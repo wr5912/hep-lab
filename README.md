@@ -5,9 +5,9 @@
 ```sh
 git clone https://github.com/wr5912/hep-lab.git
 cd hep-lab
-tools/hep-lab-space init
-tools/hep-lab-space diff
-tools/hep-lab-space verify --fast
+tools/hep-lab workspace init
+tools/hep-lab workspace diff
+tools/hep-lab workspace verify --fast
 ```
 
 `init` 按 [.hep-lab/sources.json](.hep-lab/sources.json) 的地址和 [workspace.lock.yaml](.hep-lab/workspace.lock.yaml) 的提交准备缺失的四个子仓，复用现有仓库但不切换、清理或覆盖工作树。已有提交与配置不同会给出提示并保留当前版本；需要更新时由开发者在对应仓执行 Git 操作。`sync` 在当前五仓版本上更新上下文投影，记录实际提交及 dirty 状态，不拉取代码。已有仓库按来源地址匹配远端，支持 `gitlab` 等名称；GitHub SSH/HTTPS 表示视为同一来源。
@@ -30,11 +30,11 @@ hep-lab/
 管理助手从 `manager-workspace/` 开始工作；`HARNESS_ASSET_ROOT` 指向其中的数据仓库，业务仓库通过来源登记解析。管理 HOME 的研发覆盖文件是可选的；没有该本地文件时使用其版本化 `README.md` 作为仓库上下文。
 
 ```sh
-tools/hep-lab-space sync                 # 首次默认相对符号链接，之后沿用当前模式
-tools/hep-lab-space sync --mode copy     # 完整复制，适合容器与交付目录
-tools/hep-lab-space sync --mode symlink  # 切回开发链接
-tools/hep-lab-space doctor
-tools/hep-lab-space status               # 聚合控制仓与四个子仓的分支、提交、dirty 状态
+tools/hep-lab workspace sync                 # 首次默认相对符号链接，之后沿用当前模式
+tools/hep-lab workspace sync --mode copy     # 完整复制，适合容器与交付目录
+tools/hep-lab workspace sync --mode symlink  # 切回开发链接
+tools/hep-lab workspace doctor
+tools/hep-lab workspace status               # 聚合控制仓与四个子仓的分支、提交、dirty 状态
 node --test tools/test/*.test.mjs
 ```
 
@@ -72,6 +72,8 @@ git commit
 ```
 
 `--kind platform|agent|all` 选择平台包、独立包或两者；仅指定 `--agent` 时默认为独立包。入口检查五仓工作树和锁，委托程序仓 `platform/dsh-deploy` 打包，不实现另一套运行时。`status`、`init`、`sync`、`verify`、`doctor` 也可经 `./tools/hep-lab` 调用。
+
+平台程序的统一子命令可从同一入口透传：`./tools/hep-lab platform test env-check`、`./tools/hep-lab platform platform status`、`./tools/hep-lab platform deploy --help`。工作区控制仍由本仓 `tools/hep-lab*` 负责，平台仓只维护平台和部署实现。
 
 锁文件记录五仓、标准镜像 ID 与构建指纹、Runtime 锁摘要及配置文件摘要。控制仓自身记录生成锁时的基线提交，发布目录的锁记录实际五仓 HEAD，避免提交哈希自引用。生成锁使用 JSON 兼容 YAML，工作区引导不额外安装解析器。发布目录包含 `release.manifest.yaml`、`workspace.lock.yaml`、`config.snapshot.json`、`platform-bundle/`、`agent-bundles/`、`evidence/` 和 `logs/`；配置快照仅记录来源引用和摘要，原生配置由平台打包器装配。失败记录也保留在该发布目录。全部发布产物本地忽略，不能提交或公开含现场配置的安装包。
 

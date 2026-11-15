@@ -2,9 +2,28 @@
 set -euo pipefail
 tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$tools_dir/hep-env.sh"
+usage() {
+  cat <<'EOF'
+用法：
+  tools/hep-lab workspace <init|sync|diff|status|verify|doctor|test> [参数]
+  tools/hep-lab status|pull [参数]
+  tools/hep-lab package|lock [参数]
+  tools/hep-lab platform <platform|deploy|agent|eval|instance|mcp|test> [参数]
+EOF
+}
 case "${1:-help}" in
   package|lock) exec "$HEP_NODE" "$tools_dir/package.mts" "$@" ;;
   status|pull) exec "$tools_dir/hep-lab-repos" "$@" ;;
-  init|sync|diff|verify|doctor|test) exec "$tools_dir/hep-lab-space" "$@" ;;
-  *) exec "$HEP_NODE" "$tools_dir/package.mts" --help ;;
+  workspace)
+    shift
+    exec "$tools_dir/hep-lab-space" "$@"
+    ;;
+  platform)
+    shift
+    platform_entry="$HEP_LAB_ROOT/harness-engineering-platform/platform/hep"
+    [ -x "$platform_entry" ] || { echo "hep-lab: 缺少平台统一入口：$platform_entry" >&2; exit 2; }
+    exec "$platform_entry" "$@"
+    ;;
+  help|-h|--help) usage ;;
+  *) echo "hep-lab: 未知命令：$1" >&2; usage >&2; exit 2 ;;
 esac

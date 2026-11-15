@@ -6,7 +6,7 @@
 
 ## 已通过
 
-- ARM64 170 v7 独立包由平台 UI 导出，使用标准 Runtime `ai-agent-harness/dsh:ddac96760-arm64-9eb29ba0cf5a`，未内置 LFX。运行入口：http://172.16.138.170:18511/assistant/ 。
+- ARM64 170 v7 独立包由平台 UI 导出，使用标准 Runtime `harness-engineering-platform/dsh:ddac96760-arm64-9eb29ba0cf5a`，未内置 LFX。运行入口：http://172.16.138.170:18511/assistant/ 。
 - 正式启动器启停保留会话；修改挂载的 Harness 并重启后生效，镜像 ID 不变。六项错误镜像、Compose 和清单输入均在变更容器前拒绝，并保留具体诊断。
 - 独立包通知卡片 pending 状态标识、保留草稿并填写研判输入、配置中文格式、父子任务 Qwen 模型调用均已实测。
 - 独立包和平台新建实例均经原生 MCP 调用 170 平台组合、读取进度及结果，两个巡检 Run 各完成 9/9 节点，未出现 LFX 422；SOC 对样例资产返回 NO_DATA，业务结论 unknown。

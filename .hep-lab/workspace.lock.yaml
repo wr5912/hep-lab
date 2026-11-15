@@ -36,7 +36,7 @@
   "environment": "lab",
   "arch": "arm64",
   "image": {
-    "tag": "ai-agent-harness/dsh:ddac96760-arm64-9eb29ba0cf5a",
+    "tag": "harness-engineering-platform/dsh:ddac96760-arm64-9eb29ba0cf5a",
     "fingerprint": "sha256:9eb29ba0cf5a5494324be2282cf29c259215c91f2645fd60a591f3a48879f0b9",
     "id": "sha256:09c16eab839429b71c83717a08c197544fabb0a20e7ff6bd4a96a8190cb9990b",
     "arch": "arm64"
