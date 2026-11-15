@@ -24,19 +24,23 @@ function platformPlan(root: string, environment: string) {
 }
 
 export function assertLocked(root: string, lock: any, plan: any) {
-  if (lock?.schemaVersion !== 1) throw Error('先执行 hep-lab lock --environment <环境> 并提交锁文件')
+  const warnings: string[] = []
+  if (lock?.schemaVersion !== 1) warnings.push('工作区锁缺失或版本未知；继续使用当前工作区并记录 warning')
   for (const repo of listRepositories(root)) {
     if (repo.error) throw Error(`无法读取仓库 ${repo.name}（${repo.path}）：${repo.error}`)
-    if (repo.dirty) throw Error(`${repo.name} 尚有未提交改动（${repo.path}）：\n${git(repo.path, ['status', '--short'])}\n请先提交后打包`)
+    if (repo.dirty) warnings.push(`${repo.name} 尚有未提交改动（${repo.path}）；继续打包并记录 dirty`)
     const pinned = lock.repositories?.[repo.key]?.commit
     if (repo.key === 'workspace' && pinned) {
       // 入库锁记录控制仓基线；发布快照另记实际 HEAD，避免自引用提交哈希。
-      git(root, ['merge-base', '--is-ancestor', pinned, 'HEAD'])
-    } else if (pinned !== repo.commit) throw Error(`${repo.name} 与工作区锁不符：期望提交 ${pinned ?? '缺失'}，实际 ${repo.commit}；重新 lock 并提交`)
+      try { git(root, ['merge-base', '--is-ancestor', pinned, 'HEAD']) }
+      catch { warnings.push(`workspace 当前提交不包含锁定基线 ${pinned}；继续使用当前 HEAD`) }
+    } else if (pinned !== repo.commit) warnings.push(`${repo.name} 与工作区锁不符：期望提交 ${pinned ?? '缺失'}，实际 ${repo.commit}；继续使用当前工作树`)
   }
   for (const key of ['environment', 'arch', 'image', 'runtime', 'config']) {
-    if (JSON.stringify(lock[key]) !== JSON.stringify(plan[key])) throw Error(`${key} 与工作区锁不符：期望 ${JSON.stringify(lock[key]) ?? '缺失'}，实际 ${JSON.stringify(plan[key]) ?? '缺失'}；重新 lock 并提交`)
+    if (JSON.stringify(lock[key]) !== JSON.stringify(plan[key])) warnings.push(`${key} 与工作区锁不符：期望 ${JSON.stringify(lock[key]) ?? '缺失'}，实际 ${JSON.stringify(plan[key]) ?? '缺失'}；继续使用当前计划`)
   }
+  for (const warning of warnings) console.error(`hep-lab warning: ${warning}`)
+  return warnings
 }
 
 function commands(root: string, plan: any, out: string, kind: string, agent?: string) {

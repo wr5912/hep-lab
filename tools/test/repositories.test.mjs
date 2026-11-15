@@ -83,7 +83,7 @@ test('pull 只快进 clean 目标分支，并保留 dirty 工作树和 detached 
   git(source, 'commit', '-qm', 'latest')
   const second = pullRepositories(f.root)
   assert.equal(second.ok, false)
-  assert.equal(second.results.find(item => item.name === names.data).action, 'skip')
+  assert.equal(second.results.find(item => item.name === names.data).action, 'fetched-not-applied')
   assert.equal(second.results.find(item => item.name === names.platform).action, 'skip')
   assert.equal(second.results.find(item => item.name === names.business_agents).action, 'pulled')
   assert.equal(existsSync(dirtyPath), true)

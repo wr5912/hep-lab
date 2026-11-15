@@ -249,7 +249,7 @@ export function initialize(root: string, allowFloating = false, mode?: 'symlink'
   // 预检已有目录，禁止把其他目录或用户的工作树当成可重建目标。
   for (const [key, name] of Object.entries(repositoryPaths)) {
     const repo = config.repositories[key], path = join(root, name)
-    if ((!repo.commit || !/^[0-9a-f]{40}$/.test(repo.commit)) && !allowFloating) throw Error(`${key} 需要固定的 40 位提交；开发时可使用 --allow-floating-ref`)
+    if (!repo.commit || !/^[0-9a-f]{40}$/.test(repo.commit)) console.error(`hep-lab warning: ${key} 未提供固定 commit，将按 ref/远端当前值继续使用；工作树仍允许 dirty`)
     if (exists(path)) {
       if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isDirectory() || realpathSync(path) !== path || !exists(join(path, '.git')) || resolve(git(path, ['rev-parse', '--show-toplevel'])) !== path) throw Error(`已有目录不是对应的独立仓库，保持原样：${path}`)
       sourceRemote(path, repo)
@@ -285,14 +285,15 @@ export function verify(root: string) {
   const config = load(root)
   const state = plan(root)
   const issues = [...state.conflicts, ...state.context_issues, ...state.changes.map(item => `Skill 投影需要同步：${item.name}`)]
+  const warnings: string[] = []
   const actual = repositoryStates(root, config)
   for (const [key, repository] of Object.entries(actual) as [string, any][]) {
     if (repository.configured_commit && repository.commit !== repository.configured_commit) {
-      issues.push(`${key} 当前提交 ${repository.commit} 与来源锁 ${repository.configured_commit} 不一致`)
+      warnings.push(`${key} 当前提交 ${repository.commit} 与来源锁 ${repository.configured_commit} 不一致；继续使用当前工作树`)
     }
   }
-  if (state.manifest_changed) issues.push('来源记录需要同步')
-  return { command: 'verify', valid: issues.length === 0, issues, manager_workspace_root: join(root, managerWorkspaceName), repositories: actual, skills: state.desired.skills.map(item => item.name) }
+  if (state.manifest_changed) warnings.push('来源记录需要同步；继续使用当前工作区来源')
+  return { command: 'verify', valid: issues.length === 0, issues, warnings, manager_workspace_root: join(root, managerWorkspaceName), repositories: actual, skills: state.desired.skills.map(item => item.name) }
 }
 function doctor(root: string) {
   const issues: string[] = []
@@ -303,7 +304,7 @@ function doctor(root: string) {
   let verification: ReturnType<typeof verify>
   try { verification = verify(root); issues.push(...verification.issues) }
   catch (error) { return { command: 'doctor', valid: false, issues: [...issues, (error as Error).message] } }
-  return { command: 'doctor', valid: issues.length === 0, issues, repositories: verification.repositories,
+  return { command: 'doctor', valid: issues.length === 0, issues, warnings: verification.warnings, repositories: verification.repositories,
     manager_workspace_root: verification.manager_workspace_root }
 }
 async function main() {

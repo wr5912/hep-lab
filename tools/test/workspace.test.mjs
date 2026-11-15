@@ -216,9 +216,9 @@ test('跨仓来源包来源提交可追踪；缺少上下文不生成投影', t 
   rmSync(join(f.root, repositoryPaths.data, 'AGENTS.md'))
   assert.equal(verify(f.root).valid, false); assert.throws(() => sync(f.root), /缺少研发上下文/)
 })
-test('CLI 从任意 cwd 使用指定根；缺少固定提交需显式允许浮动', t => {
+test('CLI 从任意 cwd 使用指定根；缺少固定提交只提醒并按浮动来源继续', t => {
   const f = fixture(t); delete f.config.repositories.platform.commit; save(f.configPath, f.config)
-  assert.throws(() => initialize(f.root), /固定/)
+  assert.doesNotThrow(() => initialize(f.root))
   const result = spawnSync(process.execPath, [resolve('tools/hep-lab-space.mts'), 'init', '--root', f.root, '--allow-floating-ref'], { cwd: f.temp, encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(JSON.parse(result.stdout).command, 'init')
@@ -299,10 +299,12 @@ test('工作区标记由同步恢复，已有正文保持且链接拒绝', t => 
   assert.throws(() => sync(f.root), /标记无效/)
   assert.equal(lstatSync(marker).isSymbolicLink(), true)
 })
-test('verify 拒绝仓库当前提交与来源锁漂移', t => {
+test('verify 报告仓库当前提交与来源锁漂移但继续使用工作树', t => {
   const f = fixture(t); initialize(f.root)
   const config = JSON.parse(readFileSync(f.configPath, 'utf8'))
   config.repositories.platform.commit = 'a'.repeat(40)
   save(f.configPath, config)
-  assert.equal(verify(f.root).valid, false)
+  const result = verify(f.root)
+  assert.equal(result.valid, true)
+  assert.ok(result.warnings.some(item => item.includes('不一致')))
 })

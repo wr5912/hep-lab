@@ -70,7 +70,23 @@ export function listRepositories(root: string): RepositoryState[] {
 function pullOne(repository: Repository, dryRun: boolean) {
   const state = inspect(repository)
   if (state.error) return { ...state, action: 'error', message: state.error, ok: false }
-  if (state.dirty) return { ...state, action: 'skip', message: '工作树有未提交改动，未拉取', ok: false }
+  if (state.dirty) {
+    const sources = sourceRemotes(repository.path, repository), preferred = sources[0]
+    if (dryRun) return { ...state, url: preferred?.url, remote: preferred?.remote ?? undefined, action: 'would-fetch-warning', message: '工作树有未提交改动；只预览 fetch，不覆盖当前工作树', ok: true, warning: true }
+    try {
+      let fetched: { remote: string | null, url: string } | undefined
+      let lastError: unknown
+      for (const source of sources) {
+        try { commandGit(repository.path, ['fetch', '--prune', source.remote ?? source.url, repository.ref ?? 'main']); fetched = source; break }
+        catch (error) { lastError = error }
+      }
+      if (!fetched) throw lastError
+      const next = inspect(repository)
+      return { ...next, url: fetched.url, remote: fetched.remote ?? undefined, action: 'fetched-not-applied', message: '工作树有未提交改动；已获取远端更新但未合并或覆盖当前工作树', ok: true, warning: true }
+    } catch (error) {
+      return { ...state, action: 'fetch-warning', message: `工作树有未提交改动，远端获取失败：${(error as Error).message}`, ok: true, warning: true }
+    }
+  }
   if (!state.branch || !repository.ref) return { ...state, action: 'skip', message: '当前为 detached HEAD，未切换分支', ok: false }
   if (state.branch !== repository.ref) return { ...state, action: 'skip', message: `当前分支为 ${state.branch}，目标为 ${repository.ref}，未切换分支`, ok: false }
   const sources = sourceRemotes(repository.path, repository)

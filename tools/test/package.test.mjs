@@ -11,7 +11,7 @@ const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { enco
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
 
-test('统一入口锁定五仓，委托平台打包；漂移拒绝、失败留证，发布不回写资产仓', async t => {
+test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台打包；失败留证且不回写资产仓', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hep-release-test-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repositories = {}
@@ -53,9 +53,9 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   git(root, 'add', '.'); git(root, 'commit', '-qm', 'lock')
   assert.doesNotThrow(() => assertLocked(root, lock, plan))
   write(join(program, 'dirty'), 'change')
-  assert.throws(() => assertLocked(root, lock, plan), /未提交[\s\S]*\?\? dirty/)
+  assert.doesNotThrow(() => assertLocked(root, lock, plan))
   rmSync(join(program, 'dirty'))
-  assert.throws(() => assertLocked(root, lock, { ...plan, config: { sha256: 'changed' } }), /config 与工作区锁不符：期望 \{"sha256":"config"\}，实际 \{"sha256":"changed"\}/)
+  assert.doesNotThrow(() => assertLocked(root, lock, { ...plan, config: { sha256: 'changed' } }))
   await assert.rejects(main(['package', '--root', root, '--environment', 'lab', '--output', '../outside']), /输出/)
   const out = join(root, '.hep-lab/releases/test')
   await main(['package', '--root', root, '--environment', 'lab', '--kind', 'all', '--agent', 'alpha', '--output', out, '--dry-run'])
@@ -70,9 +70,11 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(existsSync(join(root, repositoryPaths.data, '.local')), false)
   assert.equal(existsSync(join(out, 'evidence/export.json')), true)
   await assert.rejects(main(['package', '--root', root, '--environment', 'lab', '--output', out]), /已存在/)
+  const driftOut = join(root, '.hep-lab/releases/drift')
+  await main(['package', '--root', root, '--environment', 'lab', '--output', driftOut])
+  assert.equal(json(join(driftOut, 'release.manifest.yaml')).status, 'completed')
   write(join(program, 'fail'), 'fixture')
   git(program, 'add', '.'); git(program, 'commit', '-qm', 'fail fixture')
-  await assert.rejects(main(['package', '--root', root, '--environment', 'lab']), /锁不符/)
   await main(['lock', '--root', root, '--environment', 'lab'])
   git(root, 'add', '.'); git(root, 'commit', '-qm', 'new lock')
   const failed = join(root, '.hep-lab/releases/failed')
