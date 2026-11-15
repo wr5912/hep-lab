@@ -90,6 +90,20 @@ test('pull 只快进 clean 目标分支，并保留 dirty 工作树和 detached 
   assert.equal(commit(join(f.root, repositoryPaths.data)), f.sources.data.commit)
   assert.equal(commit(join(f.root, repositoryPaths.business_agents)), commit(source))
 })
+
+test('status 展示每个仓库未提交文件的状态和路径', t => {
+  const f = fixture(t)
+  const data = join(f.root, repositoryPaths.data)
+  writeFileSync(join(data, 'changed.txt'), 'changed\n')
+  const result = listRepositories(f.root).find(item => item.name === names.data)
+  assert.equal(result.dirty, true)
+  assert.deepEqual(result.changes, [{ status: '??', path: 'changed.txt' }])
+  const cli = spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'status', '--root', f.root], { encoding: 'utf8' })
+  assert.equal(cli.status, 0, cli.stderr)
+  assert.match(cli.stdout, /changed_files: 1\n\s+\?\? changed\.txt/)
+  const json = spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'status', '--root', f.root, '--json'], { encoding: 'utf8' })
+  assert.deepEqual(JSON.parse(json.stdout).find(item => item.name === names.data).changes, [{ status: '??', path: 'changed.txt' }])
+})
 test('拉取按环境选择双端，优先端失败时回退，不覆盖非快进分歧', t => {
   const f = fixture(t)
   const source = f.sources.business_agents.url

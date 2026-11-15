@@ -9,13 +9,20 @@ import { applyWorkspaceLock } from './workspace-lock.mts'
 type RepoConfig = Repo
 type Config = { repositories: Record<string, RepoConfig> }
 type Repository = { key: string, name: string, path: string, url: string, internal_url?: string, ref: string | null, remote?: string, configuredCommit?: string }
-type RepositoryState = Repository & { branch: string | null, commit: string | null, dirty: boolean, upstreamCommit?: string | null, error?: string }
+type RepositoryChange = { status: string, path: string }
+type RepositoryState = Repository & { branch: string | null, commit: string | null, dirty: boolean, changes: RepositoryChange[], upstreamCommit?: string | null, error?: string }
 
 const commandGit = (path: string, args: string[]) => execFileSync(
   'git',
   ['-c', 'core.hooksPath=/dev/null', '-C', path, ...args],
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
 ).trim()
+const commandGitRaw = (path: string, args: string[]) => execFileSync(
+  'git',
+  ['-c', 'core.hooksPath=/dev/null', '-C', path, ...args],
+  { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  },
+).replace(/\s+$/, '')
 
 function readConfig(root: string): Config {
   const path = join(root, '.hep-lab/sources.json')
@@ -57,9 +64,11 @@ function inspect(repository: Repository): RepositoryState {
     try { branch = commandGit(repository.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']) || null } catch {}
     let upstreamCommit: string | null = null
     try { upstreamCommit = commandGit(repository.path, ['rev-parse', '--verify', `${source.remote}/${repository.ref ?? branch ?? 'main'}`]) || null } catch {}
-    return { ...repository, ...source, branch, commit: commandGit(repository.path, ['rev-parse', 'HEAD']), dirty: Boolean(commandGit(repository.path, ['status', '--porcelain'])), upstreamCommit }
+    const porcelain = commandGitRaw(repository.path, ['status', '--porcelain=v1', '--untracked-files=all'])
+    const changes = porcelain ? porcelain.split('\n').map(line => ({ status: line.slice(0, 2), path: line.slice(3) })) : []
+    return { ...repository, ...source, branch, commit: commandGit(repository.path, ['rev-parse', 'HEAD']), dirty: changes.length > 0, changes, upstreamCommit }
   } catch (error) {
-    return { ...repository, branch: null, commit: null, dirty: false, error: (error as Error).message }
+    return { ...repository, branch: null, commit: null, dirty: false, changes: [], error: (error as Error).message }
   }
 }
 
@@ -136,6 +145,10 @@ function printState(state: RepositoryState) {
   console.log(`  commit: ${state.commit ?? 'unknown'}`)
   if (state.upstreamCommit) console.log(`  upstream_commit: ${state.upstreamCommit}`)
   console.log(`  dirty: ${state.dirty ? 'yes' : 'no'}`)
+  if (state.changes.length) {
+    console.log(`  changed_files: ${state.changes.length}`)
+    for (const change of state.changes) console.log(`    ${change.status} ${change.path}`)
+  }
   if (state.configuredCommit && state.configuredCommit !== state.commit) console.log(`  configured_commit: ${state.configuredCommit}`)
   if (state.error) console.log(`  error: ${state.error}`)
 }
