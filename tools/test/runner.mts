@@ -106,6 +106,14 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
 
 function blockedStep(name: string, reason: string): StepResult { return { name, state: 'blocked', reason } }
 function commandStep(name: string, command: string, args: string[], options: Partial<Step> = {}): Step { return { name, command, args, ...options } }
+function preparedRuntimeArchive(root: string, platform: string): string | undefined {
+  try {
+    const lock = JSON.parse(readFileSync(join(root, '.hep-lab/workspace.lock.yaml'), 'utf8'))
+    const arch = lock.arch === 'arm64' || lock.arch === 'amd64' ? lock.arch : process.arch === 'arm64' ? 'arm64' : 'amd64'
+    const archive = join(platform, '.local/deploy-assets', arch, 'images/dsh-runtime.tar')
+    return existsSync(archive) ? archive : undefined
+  } catch { return undefined }
+}
 
 function suiteSteps(root: string, suite: SuiteName, options: { environment: string, offline: boolean, agent?: string }): { steps: Step[], blocked: StepResult[] } {
   const steps: Step[] = [], blocked: StepResult[] = []
@@ -127,6 +135,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     if (options.offline) blocked.push(blockedStep('offline-enforcement', 'deploy 套件尚未连接真实 pull_policy/no-pull 部署入口；不会把离线标记当作通过'))
     const deploy = join(platform, 'platform/dsh-deploy')
     if (!existsSync(deploy)) blocked.push(blockedStep('release-plan', '平台 dsh-deploy 不存在'))
+    else if (!preparedRuntimeArchive(root, platform)) blocked.push(blockedStep('release-plan', '缺少当前锁定架构的标准 Runtime 镜像归档；部署计划未执行'))
     else steps.push(commandStep('release-plan', deploy, ['release-plan', '--program-root', platform, '--data-root', data, '--environment', options.environment], { timeoutMs: 120_000 }))
     addNodeTests('deploy-tests', ['harness-engineering-platform/platform/deploy/test/deploy.test.mjs', 'harness-engineering-platform/platform/deploy/test/install.test.mjs', 'harness-engineering-platform/platform/deploy/test/verify.test.mjs'], platform)
   } else if (suite === 'image') {
@@ -136,7 +145,8 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     }
     else steps.push(commandStep('docker-version', 'docker', ['version', '--format', '{{.Server.Version}} {{.Server.Arch}}'], { optional: true }))
     const plan = join(platform, 'platform/dsh-deploy')
-    if (existsSync(plan)) steps.push(commandStep('image-release-plan', plan, ['release-plan', '--program-root', platform, '--data-root', data, '--environment', options.environment], { timeoutMs: 120_000 }))
+    if (!preparedRuntimeArchive(root, platform)) blocked.push(blockedStep('image-release-plan', '缺少当前锁定架构的标准 Runtime 镜像归档；镜像计划未执行'))
+    else if (existsSync(plan)) steps.push(commandStep('image-release-plan', plan, ['release-plan', '--program-root', platform, '--data-root', data, '--environment', options.environment], { timeoutMs: 120_000 }))
     else blocked.push(blockedStep('image-release-plan', '平台 dsh-deploy 不存在'))
   } else if (suite === 'instance') {
     addNodeTests('instance-tests', ['harness-engineering-platform/platform/test_lifecycle.mjs', 'harness-engineering-platform/platform/test_dsh_platform.mjs', 'harness-engineering-platform/platform/plugin/test/instances-client.test.mjs'], platform)
