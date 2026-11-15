@@ -17,7 +17,7 @@
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "74a0fbb0d79837160a832add91c49b5d3fa914ee"
+      "commit": "a85d425d911c5bb8c4f6d2c953370b5d0e775bc1"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
@@ -62,7 +62,7 @@
       {
         "name": "repositories",
         "ref": "data:config/repositories.json",
-        "sha256": "105f44775c78e4b2377e72c0707624020e5e584accca8fc745ed027ce367050c"
+        "sha256": "d4f48106207b22a15182568e5a7d1c68db86a617a85daf6aef8ee4a185574a24"
       },
       {
         "name": "managerProfile",
