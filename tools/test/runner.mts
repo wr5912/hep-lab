@@ -13,6 +13,8 @@ type StepResult = { name: string, state: ResultState, command?: string, exitCode
 const rootFromModule = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const suiteNames: SuiteName[] = ['smoke', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'resilience']
 const now = () => new Date().toISOString()
+const nodeExecutable = () => process.env.HEP_NODE || process.execPath
+const pythonExecutable = () => process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || '/usr/bin/python3.10'
 const commandText = (step: Step, root: string) => [step.command, ...step.args].map(value => {
   if (value.startsWith('/')) {
     const relativePath = relative(root, value)
@@ -50,9 +52,25 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
   return await new Promise(resolveResult => {
     let output = ''
     let timedOut = false
-    const child = spawn(step.command, step.args, {
+    const childEnvironment = { ...process.env, ...step.env }
+    const executable = step.command === 'node'
+      ? childEnvironment.HEP_NODE || childEnvironment.HARNESS_NODE || nodeExecutable()
+      : step.command === 'python3'
+        ? childEnvironment.HEP_PYTHON || childEnvironment.HARNESS_PYTHON || pythonExecutable()
+        : step.command
+    if (step.command === 'node') {
+      childEnvironment.HEP_NODE = executable
+      childEnvironment.HARNESS_NODE = executable
+    }
+    if (step.command === 'python3') {
+      childEnvironment.HEP_PYTHON = executable
+      childEnvironment.HARNESS_PYTHON = executable
+    }
+    childEnvironment.HEP_ENV_ACTIVE = '1'
+    childEnvironment.HEP_ENV_VERSION = childEnvironment.HEP_ENV_VERSION || '1'
+    const child = spawn(executable, step.args, {
       cwd,
-      env: { ...process.env, ...step.env },
+      env: childEnvironment,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     const append = (chunk: Buffer) => { output += chunk.toString(); if (output.length > 200_000) output = output.slice(-200_000) }
@@ -93,7 +111,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   const steps: Step[] = [], blocked: StepResult[] = []
   const platform = join(root, 'harness-engineering-platform')
   const data = join(root, 'manager-workspace/harness-engineering-platform-data')
-  const python = existsSync('/usr/bin/python3.10') ? '/usr/bin/python3.10' : 'python3'
+  const python = pythonExecutable()
   const addNodeTests = (name: string, paths: string[], cwd = root) => {
     const files = nodeTests(root, paths)
     if (!files.length) { blocked.push(blockedStep(name, `未找到可执行测试文件：${paths.join(', ')}`)); return }
@@ -101,7 +119,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   }
   if (suite === 'smoke') {
     steps.push(commandStep('workspace-verify', 'node', ['tools/hep-lab-space.mts', 'verify', '--fast'], { validateJson: { field: 'valid', expected: true } }))
-    addNodeTests('control-tests', ['tools/test/package.test.mjs', 'tools/test/repositories.test.mjs', 'tools/test/workspace.test.mjs'])
+    addNodeTests('control-tests', ['tools/test/environment.test.mjs', 'tools/test/package.test.mjs', 'tools/test/repositories.test.mjs', 'tools/test/workspace.test.mjs'])
     const business = join(root, 'manager-workspace/business-agents')
     if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', python, ['tools/check_agents.py'], { cwd: business }))
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))

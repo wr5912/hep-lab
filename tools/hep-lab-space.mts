@@ -296,9 +296,9 @@ export function verify(root: string) {
 }
 function doctor(root: string) {
   const issues: string[] = []
-  for (const command of ['git', 'node']) {
+  for (const [name, command] of [['git', 'git'], ['Node.js', process.env.HEP_NODE || process.execPath] as const]) {
     try { execFileSync(command, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }
-    catch { issues.push(`缺少运行依赖：${command}`) }
+    catch { issues.push(`缺少运行依赖：${name}`) }
   }
   let verification: ReturnType<typeof verify>
   try { verification = verify(root); issues.push(...verification.issues) }

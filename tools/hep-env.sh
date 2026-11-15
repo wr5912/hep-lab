@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+
+# hep-lab 控制入口与平台安装入口共用的运行时环境合同。
+# 调用方应先 source 本文件，再执行 Node、Python 或 pnpm 命令。
+HEP_LAB_ROOT=${HEP_LAB_ROOT:-$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}
+export HEP_LAB_ROOT
+
+if [ -n "${HARNESS_PROGRAM_ROOT:-}" ] && [ -f "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh" ]; then
+  # 安装包生成的环境文件拥有目标机内的 Node/Python/PYTHONHOME 等路径。
+  # HEP_ROOT 只作为平台脚本内部变量存在，避免污染控制仓路径语义。
+  HEP_ROOT="$HARNESS_PROGRAM_ROOT"
+  export HEP_ROOT
+  . "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh"
+fi
+
+if [ -z "${HEP_NODE:-}" ] && [ -n "${HARNESS_NODE:-}" ]; then HEP_NODE=$HARNESS_NODE; fi
+if [ -n "${HEP_NODE:-}" ]; then
+  [ -f "$HEP_NODE" ] && [ -x "$HEP_NODE" ] || { echo "hep-lab: HEP_NODE 指向的文件不可执行：$HEP_NODE" >&2; return 2 2>/dev/null || exit 2; }
+else
+  HEP_NODE=$(command -v node || true)
+fi
+if [ -z "${HEP_NODE:-}" ] || [ ! -x "$HEP_NODE" ]; then
+  echo "hep-lab: 找不到可执行 Node.js；请设置 HEP_NODE 指向 Node 24.9 或更新版本" >&2
+  return 2 2>/dev/null || exit 2
+fi
+if ! "$HEP_NODE" -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 24 || (major === 24 && minor >= 9) ? 0 : 1)'; then
+  echo "hep-lab: HEP_NODE 必须是 Node.js 24.9 或更新版本：$HEP_NODE" >&2
+  return 2 2>/dev/null || exit 2
+fi
+
+if [ -n "${HARNESS_PYTHON:-}" ] && [ -z "${HEP_PYTHON:-}" ]; then HEP_PYTHON=$HARNESS_PYTHON; fi
+if [ -n "${HEP_PYTHON:-}" ]; then
+  [ -f "$HEP_PYTHON" ] && [ -x "$HEP_PYTHON" ] || { echo "hep-lab: HEP_PYTHON 指向的文件不可执行：$HEP_PYTHON" >&2; return 2 2>/dev/null || exit 2; }
+else
+  if [ -x /usr/bin/python3.10 ]; then HEP_PYTHON=/usr/bin/python3.10
+  else HEP_PYTHON=$(command -v python3 || true)
+  fi
+fi
+if [ -z "${HEP_PYTHON:-}" ] || [ ! -x "$HEP_PYTHON" ]; then
+  echo "hep-lab: 找不到可执行 Python；请设置 HEP_PYTHON/HARNESS_PYTHON 指向 Python 3.10 或更新版本" >&2
+  return 2 2>/dev/null || exit 2
+fi
+if ! "$HEP_PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+  echo "hep-lab: HEP_PYTHON 必须是 Python 3.10 或更新版本：$HEP_PYTHON" >&2
+  return 2 2>/dev/null || exit 2
+fi
+
+if [ -n "${HEP_PNPM:-}" ]; then
+  [ -f "$HEP_PNPM" ] && [ -x "$HEP_PNPM" ] || { echo "hep-lab: HEP_PNPM 指向的文件不可执行：$HEP_PNPM" >&2; return 2 2>/dev/null || exit 2; }
+else
+  HEP_PNPM=$(command -v pnpm || true)
+fi
+
+export HEP_NODE HEP_PYTHON
+export HARNESS_NODE="$HEP_NODE"
+export HARNESS_PYTHON="$HEP_PYTHON"
+if [ -n "${HEP_PNPM:-}" ] && [ -x "$HEP_PNPM" ]; then export HEP_PNPM; fi
+export HEP_ENV_ACTIVE=1 HEP_ENV_VERSION=1
+export PATH="$(dirname "$HEP_NODE"):$(dirname "$HEP_PYTHON")${HEP_PNPM:+:$(dirname "$HEP_PNPM")}:$PATH"

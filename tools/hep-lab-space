@@ -1,3 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec node "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/hep-lab-space.mts" "$@"
+tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+. "$tools_dir/hep-env.sh"
+exec "$HEP_NODE" "$tools_dir/hep-lab-space.mts" "$@"
