@@ -307,9 +307,25 @@ function doctor(root: string) {
     manager_workspace_root: verification.manager_workspace_root }
 }
 async function main() {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { root: { type: 'string' }, mode: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' } } })
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    root: { type: 'string' }, mode: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
+    report: { type: 'string' }, 'keep-env': { type: 'boolean' }, offline: { type: 'boolean' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' },
+  } })
   const command = positionals[0]
-  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor [--root PATH] [--mode symlink|copy]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref'); return }
+  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|deploy|image|instance|harness|export|gui|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --keep-env --offline --timeout-ms N --environment NAME --agent ID'); return }
+  if (command === 'test') {
+    if (positionals.length !== 2) throw Error('使用 test <smoke|deploy|image|instance|harness|export|gui|resilience|core>')
+    const { isSuite, runTests } = await import('./test/runner.mts')
+    if (!isSuite(positionals[1])) throw Error(`未知测试套件：${positionals[1]}`)
+    const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
+    const timeoutMs = values['timeout-ms'] === undefined ? undefined : Number(values['timeout-ms'])
+    if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1000)) throw Error('--timeout-ms 必须是大于等于 1000 的整数')
+    const result = await runTests({ root, suite: positionals[1], report: values.report, keepEnv: values['keep-env'], offline: values.offline, timeoutMs, environment: values.environment, agent: values.agent })
+    console.log(JSON.stringify(result, null, 2))
+    if (result.state === 'fail') process.exitCode = 1
+    else if (result.state === 'blocked' || result.state === 'inconclusive') process.exitCode = 2
+    return
+  }
   if (positionals.length !== 1 || !['init', 'sync', 'diff', 'status', 'verify', 'doctor'].includes(command)) throw Error('未知命令，使用 --help')
   if (values.mode && !['symlink', 'copy'].includes(values.mode)) throw Error('--mode 只能是 symlink 或 copy')
   if (values.mode && !['init', 'sync', 'diff'].includes(command)) throw Error('当前命令不支持 --mode')
