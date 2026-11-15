@@ -5,6 +5,16 @@
 HEP_LAB_ROOT=${HEP_LAB_ROOT:-$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}
 export HEP_LAB_ROOT
 
+# 源码工作区的程序根和数据根随工具链一起生效；安装包由其 bin/hep-env.sh 提供固定定位。
+if [ -z "${HARNESS_PROGRAM_ROOT:-}" ]; then HARNESS_PROGRAM_ROOT="$HEP_LAB_ROOT/harness-engineering-platform"; fi
+if [ -z "${HARNESS_ASSET_ROOT:-}" ] && [ -d "$HEP_LAB_ROOT/manager-workspace/harness-engineering-platform-data" ]; then
+  HARNESS_ASSET_ROOT="$HEP_LAB_ROOT/manager-workspace/harness-engineering-platform-data"
+fi
+if [ -z "${HARNESS_MANAGER_DSH_HOME:-}" ] && [ -d "$HEP_LAB_ROOT/platform-manager-dsh-home" ]; then
+  HARNESS_MANAGER_DSH_HOME="$HEP_LAB_ROOT/platform-manager-dsh-home"
+fi
+export HARNESS_PROGRAM_ROOT HARNESS_ASSET_ROOT HARNESS_MANAGER_DSH_HOME HEP_PROGRAM_ROOT="$HARNESS_PROGRAM_ROOT" HEP_ASSET_ROOT="${HARNESS_ASSET_ROOT:-}"
+
 if [ -n "${HARNESS_PROGRAM_ROOT:-}" ] && [ -f "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh" ]; then
   # 安装包生成的环境文件拥有目标机内的 Node/Python/PYTHONHOME 等路径。
   # HEP_ROOT 只作为平台脚本内部变量存在，避免污染控制仓路径语义。
