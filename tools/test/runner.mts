@@ -5,13 +5,13 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../hep-lab-space.mts'
 
-type SuiteName = 'smoke' | 'deploy' | 'image' | 'instance' | 'harness' | 'export' | 'gui' | 'resilience' | 'core'
+type SuiteName = 'smoke' | 'deploy' | 'image' | 'instance' | 'harness' | 'export' | 'gui' | 'mock' | 'resilience' | 'core'
 type ResultState = 'pass' | 'fail' | 'blocked' | 'inconclusive'
 type Step = { name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, validateJson?: { field: string, expected: unknown } }
 type StepResult = { name: string, state: ResultState, command?: string, exitCode?: number | null, signal?: string | null, durationMs?: number, timeoutMs?: number, log?: string, reason?: string }
 
 const rootFromModule = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const suiteNames: SuiteName[] = ['smoke', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'resilience']
+const suiteNames: SuiteName[] = ['smoke', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'mock', 'resilience']
 const now = () => new Date().toISOString()
 const nodeExecutable = () => process.env.HEP_NODE || process.execPath
 const pythonExecutable = () => process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || '/usr/bin/python3.10'
@@ -141,7 +141,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   } else if (suite === 'instance') {
     addNodeTests('instance-tests', ['harness-engineering-platform/platform/test_lifecycle.mjs', 'harness-engineering-platform/platform/test_dsh_platform.mjs', 'harness-engineering-platform/platform/plugin/test/instances-client.test.mjs'], platform)
   } else if (suite === 'harness') {
-    addNodeTests('asset-tests', ['harness-engineering-platform/runtime/adapters/dsh-container/test_instance_assets.mjs', 'harness-engineering-platform/platform/deploy/test/agent-assets-update.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-linked-assets.test.mjs'], platform)
+    addNodeTests('asset-tests', ['harness-engineering-platform/runtime/adapters/dsh-container/test_instance_assets.mjs', 'harness-engineering-platform/runtime/adapters/dsh-container/test_evaluation_source.mjs', 'harness-engineering-platform/platform/deploy/test/agent-assets-update.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-linked-assets.test.mjs'], platform)
   } else if (suite === 'export') {
     if (!options.agent) blocked.push(blockedStep('agent-export', '独立包测试需要 --agent <智能体ID>'))
     addNodeTests('export-tests', ['harness-engineering-platform/platform/deploy/test/agent-pack.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-launcher.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-cleanup.test.mjs'], platform)
@@ -149,6 +149,10 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     const custom = process.env.HEP_GUI_TEST_CMD
     if (custom) steps.push(commandStep('gui-custom', 'bash', ['-lc', custom], { timeoutMs: 180_000 }))
     else blocked.push(blockedStep('gui', '未配置 HEP_GUI_TEST_CMD；不会把端口或静态脚本当作 GUI 通过'))
+  } else if (suite === 'mock') {
+    const custom = process.env.HEP_MOCK_SERVICE_TEST_CMD
+    if (custom) steps.push(commandStep('mock-service-e2e', 'bash', ['-lc', custom], { timeoutMs: 300_000 }))
+    else blocked.push(blockedStep('mock-service-e2e', '未配置 HEP_MOCK_SERVICE_TEST_CMD；不会把本地 Mock 服务进程存在当作业务 E2E 通过'))
   } else if (suite === 'resilience') {
     addNodeTests('resilience-tests', ['harness-engineering-platform/platform/deploy/test/agent-launcher.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-cleanup.test.mjs', 'harness-engineering-platform/platform/deploy/test/remote-update.test.mjs'], platform)
   }

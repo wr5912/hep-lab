@@ -17,6 +17,7 @@ Node/Python 命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当�
 可用参数：
 
 - `--offline`：在镜像套件中检查离线运行前置条件。
+- `HEP_MOCK_SERVICE_TEST_CMD='...' ./tools/hep-lab-space test mock`：执行 mock_service 驱动的真实 HTTP/MCP/业务回执 E2E；未配置命令时保持 `blocked`。
 - `--keep-env`：失败时保留测试环境标记，便于排查。
 - `--timeout-ms N`：限制单个步骤的最长运行时间。
 - `--agent ID`：为独立包套件指定业务智能体。

@@ -312,9 +312,9 @@ async function main() {
     report: { type: 'string' }, 'keep-env': { type: 'boolean' }, offline: { type: 'boolean' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' },
   } })
   const command = positionals[0]
-  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|deploy|image|instance|harness|export|gui|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --keep-env --offline --timeout-ms N --environment NAME --agent ID'); return }
+  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|deploy|image|instance|harness|export|gui|mock|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --keep-env --offline --timeout-ms N --environment NAME --agent ID'); return }
   if (command === 'test') {
-    if (positionals.length !== 2) throw Error('使用 test <smoke|deploy|image|instance|harness|export|gui|resilience|core>')
+    if (positionals.length !== 2) throw Error('使用 test <smoke|deploy|image|instance|harness|export|gui|mock|resilience|core>')
     const { isSuite, runTests } = await import('./test/runner.mts')
     if (!isSuite(positionals[1])) throw Error(`未知测试套件：${positionals[1]}`)
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
