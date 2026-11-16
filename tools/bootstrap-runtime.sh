@@ -30,7 +30,9 @@ hep_bootstrap_runtime() (
   # 下载、解压及发布只写工作区私有缓存；不会修改调用者的环境或系统目录。
   umask 077
   local task_kind="${1:-}" task_root task_os task_machine task_arch task_prefix task_binary
-  local task_version task_url task_expected task_cache task_stamp task_work='' task_actual task_hash_tool task_tool task_old_python=''
+  local task_version task_url task_fallback task_expected task_cache task_stamp task_work='' task_actual task_hash_tool task_tool task_old_python=''
+  local task_downloaded task_verified=0 task_source=0
+  local -a task_urls
   case "$task_kind" in
     node) task_prefix=NODE; task_binary=node ;;
     python) task_prefix=PYTHON; task_binary=python3 ;;
@@ -44,9 +46,12 @@ hep_bootstrap_runtime() (
     Linux:aarch64|Linux:arm64) task_arch=ARM64 ;;
     *) printf 'hep-lab: 当前环境 %s/%s 不支持自动准备解释器；请提供 Node >=24.9 和 Python >=3.10\n' "$task_os" "$task_machine" >&2; return 1 ;;
   esac
+  # 可选后备只来自当前声明文件，不继承此前 source 或调用环境的旧来源。
+  unset "HEP_BOOTSTRAP_${task_prefix}_${task_arch}_FALLBACK_URL"
   . "$_HEP_BOOTSTRAP_TOOLS_DIR/bootstrap-versions.sh" || return 1
   task_tool="HEP_BOOTSTRAP_${task_prefix}_VERSION"; task_version="${!task_tool}"
   task_tool="HEP_BOOTSTRAP_${task_prefix}_${task_arch}_URL"; task_url="${!task_tool}"
+  task_tool="HEP_BOOTSTRAP_${task_prefix}_${task_arch}_FALLBACK_URL"; task_fallback="${!task_tool:-}"
   task_tool="HEP_BOOTSTRAP_${task_prefix}_${task_arch}_SHA256"; task_expected="${!task_tool}"
   if [[ ! "$task_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$task_expected" =~ ^[0-9a-f]{64}$ || -z "$task_url" ]]; then
     printf 'hep-lab: %s 官方发行包数据无效，请核对 tools/bootstrap-versions.sh\n' "$task_kind" >&2; return 1
@@ -81,13 +86,19 @@ hep_bootstrap_runtime() (
   trap 'rm -rf -- "$task_work"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  printf 'hep-lab: 正在下载 %s %s 到工作区缓存\n' "$task_kind" "$task_version" >&2
-  if command -v curl >/dev/null 2>&1; then
-    curl --fail --location --progress-bar --show-error --retry 2 --connect-timeout 15 --max-time 900 --output "$task_work/archive.tar.gz" "$task_url" || return 1
-  elif command -v wget >/dev/null 2>&1; then
-    wget --progress=dot:giga --tries=3 --timeout=60 --output-document="$task_work/archive.tar.gz" "$task_url" || { printf 'hep-lab: 下载 %s 失败，请核对网络与发行包地址\n' "$task_kind" >&2; return 1; }
-  else
-    (unset PYTHONHOME PYTHONPATH; "$task_old_python" -c 'import sys, time, urllib.request
+  task_urls=("$task_url")
+  if [ -n "$task_fallback" ] && [ "$task_fallback" != "$task_url" ]; then task_urls+=("$task_fallback"); fi
+  for task_url in "${task_urls[@]}"; do
+    task_source=$((task_source + 1))
+    printf 'hep-lab: 正在下载 %s %s 到工作区缓存（来源 %s/%s）\n' "$task_kind" "$task_version" "$task_source" "${#task_urls[@]}" >&2
+    rm -f -- "$task_work/archive.tar.gz" || return 1
+    task_downloaded=0
+    if command -v curl >/dev/null 2>&1; then
+      if curl --fail --location --progress-bar --show-error --retry 2 --connect-timeout 15 --max-time 900 --output "$task_work/archive.tar.gz" "$task_url"; then task_downloaded=1; fi
+    elif command -v wget >/dev/null 2>&1; then
+      if wget --progress=dot:giga --tries=3 --timeout=60 --output-document="$task_work/archive.tar.gz" "$task_url"; then task_downloaded=1; fi
+    else
+      if (unset PYTHONHOME PYTHONPATH; "$task_old_python" -c 'import sys, time, urllib.request
 with urllib.request.urlopen(sys.argv[1], timeout=60) as response:
     with open(sys.argv[2], "wb") as destination:
         total = int(response.headers.get("Content-Length", "0"))
@@ -102,14 +113,22 @@ with urllib.request.urlopen(sys.argv[1], timeout=60) as response:
             if now - last >= 1:
                 print("hep-lab: 已下载 %d MiB%s" % (size // (1024 * 1024), " / %d MiB" % (total // (1024 * 1024)) if total else ""), file=sys.stderr, flush=True)
                 last = now
-        print("hep-lab: 下载完成，%d 字节" % size, file=sys.stderr, flush=True)' "$task_url" "$task_work/archive.tar.gz") || return 1
-  fi
-  printf 'hep-lab: 正在校验 %s 下载摘要\n' "$task_kind" >&2
-  if [ "$task_hash_tool" = sha256sum ]; then task_actual="$(sha256sum "$task_work/archive.tar.gz")" || return 1
-  else task_actual="$(shasum -a 256 "$task_work/archive.tar.gz")" || return 1
-  fi
-  task_actual="${task_actual%% *}"
-  if [ "$task_actual" != "$task_expected" ]; then printf 'hep-lab: %s 发行包 SHA256 不匹配；缓存未发布，可重新运行\n' "$task_kind" >&2; return 1; fi
+        print("hep-lab: 下载完成，%d 字节" % size, file=sys.stderr, flush=True)' "$task_url" "$task_work/archive.tar.gz"); then task_downloaded=1; fi
+    fi
+    if [ "$task_downloaded" = 1 ]; then
+      printf 'hep-lab: 正在校验 %s 下载摘要\n' "$task_kind" >&2
+      if [ "$task_hash_tool" = sha256sum ]; then task_actual="$(sha256sum "$task_work/archive.tar.gz")" || return 1
+      else task_actual="$(shasum -a 256 "$task_work/archive.tar.gz")" || return 1
+      fi
+      task_actual="${task_actual%% *}"
+      if [ "$task_actual" = "$task_expected" ]; then task_verified=1; break; fi
+      printf 'hep-lab: %s 发行包 SHA256 不匹配；未使用此下载内容\n' "$task_kind" >&2
+    else
+      printf 'hep-lab: 下载 %s 失败，请核对网络与发行包地址\n' "$task_kind" >&2
+    fi
+    if [ "$task_source" -lt "${#task_urls[@]}" ]; then printf 'hep-lab: 正在尝试 %s 后备来源\n' "$task_kind" >&2; fi
+  done
+  if [ "$task_verified" != 1 ]; then printf 'hep-lab: %s 所有声明来源均未通过下载与摘要校验；缓存未发布，可重新运行\n' "$task_kind" >&2; return 1; fi
   mkdir -- "$task_work/install" || return 1
   printf 'hep-lab: 正在解压并验证 %s %s\n' "$task_kind" "$task_version" >&2
   tar -xzf "$task_work/archive.tar.gz" --strip-components=1 -C "$task_work/install" || { printf 'hep-lab: %s 发行包解压失败；缓存未发布，可重新运行\n' "$task_kind" >&2; return 1; }

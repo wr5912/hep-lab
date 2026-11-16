@@ -3,21 +3,21 @@
   "repositories": {
     "workspace": {
       "path": ".",
-      "url": "https://github.com/wr5912/hep-lab.git",
+      "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "a65edb6f2255b3a86164ddacb7beb176cf4b52df"
+      "commit": "422e9963aac5d6b92ec9444a891949834ccbd7b2"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "e623bbf7b5049795630e074fd3c32fc3c6a59c67"
+      "commit": "dc18778b38bbde5b85fa95e3a1175b6148b2d633"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
-      "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
+      "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "39279442f763d767fe07cea3d2520d34aa6ed5b4"
+      "commit": "e7f882dd3f6b465088cea089ff8774c02330f526"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
@@ -27,7 +27,7 @@
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
-      "url": "http://172.16.138.233/ai-soc/business-agents.git",
+      "url": "git@github.com:wr5912/business-agents.git",
       "ref": "main",
       "commit": "8fec8401c113b844069beffb587e5be94dde8f1c"
     }
@@ -36,8 +36,8 @@
   "environment": "lab",
   "arch": "arm64",
   "image": {
-    "tag": "hep_standard_image:ddac96760-arm64-3129e15db7f1",
-    "fingerprint": "sha256:3129e15db7f13cbbedcbd63513b8b70109ced34750cdb3a9e9e86e58114ee239",
+    "tag": "hep_standard_image:ddac96760-arm64-c239b6765b59",
+    "fingerprint": "sha256:c239b6765b599daf38c29d5a4df4e2042ba0183e6afa38cf363d002b4f964bd5",
     "arch": "arm64"
   },
   "runtime": {
@@ -56,7 +56,7 @@
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "9c9abe6937581e33f3e15fd3c06b4a0a6fb14e8086bbc48d19caae1038eef91c"
+        "sha256": "d7a5979862a0986c3e7bd2f8ae915218c891e7eaa34f6a8de648450424973a43"
       },
       {
         "name": "repositories",
