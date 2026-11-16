@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { names, repositoryPaths, sourceRemotes, configureCommitIdentity, type Repo } from './hep-lab-space.mts'
+import { names, repositoryPaths, sourceRemotes, configureCommitIdentity, gitCommandArgs, type Repo } from './hep-lab-space.mts'
 import { applyWorkspaceLock } from './workspace-lock.mts'
 
 type RepoConfig = Repo
@@ -14,12 +14,12 @@ type RepositoryState = Repository & { branch: string | null, commit: string | nu
 
 const commandGit = (path: string, args: string[]) => execFileSync(
   'git',
-  ['-c', 'core.hooksPath=/dev/null', '-C', path, ...args],
+  gitCommandArgs(path, args),
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
 ).trim()
 const commandGitRaw = (path: string, args: string[]) => execFileSync(
   'git',
-  ['-c', 'core.hooksPath=/dev/null', '-C', path, ...args],
+  gitCommandArgs(path, args),
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   },
 ).replace(/\s+$/, '')

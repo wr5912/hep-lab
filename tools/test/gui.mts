@@ -19,6 +19,7 @@ mkdirSync(evidence, { recursive: true, mode: 0o700 })
 const driver = fileURLToPath(new URL(exporting ? './export-driver.mjs' : './gui-driver.mjs', import.meta.url))
 // 浏览器、Playwright 和 Node 统一由标准 Runtime 提供，宿主不安装浏览器测试依赖。
 const child = spawn('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-size', '256m',
+  '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
   '--mount', `type=bind,src=${driver},dst=/opt/dsh/apps/web/hep-gui-acceptance.mjs,readonly`,
   '--mount', `type=bind,src=${evidence},dst=/evidence`,
   '--entrypoint', 'node', identity.tag, '/opt/dsh/apps/web/hep-gui-acceptance.mjs'], { stdio: ['pipe', 'pipe', 'pipe'] })

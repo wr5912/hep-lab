@@ -26,7 +26,7 @@ const publicGitText = (text: string) => text.replace(/(https?:\/\/)[^\s/@]+(?::[
 async function gitTransfer(path: string | undefined, args: string[]) {
   const operation = args[0], timeout = 30 * 60_000
   return new Promise<string>((resolve, reject) => {
-    const child = spawn('git', ['-c', 'core.hooksPath=/dev/null', ...(path ? ['-C', path] : []), operation, '--progress', ...args.slice(1)],
+    const child = spawn('git', gitCommandArgs(path, [operation, '--progress', ...args.slice(1)], process.env, true),
       { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new' } })
     let stdout = '', stderr = '', pending = '', timedOut = false
     const decoder = new StringDecoder('utf8')
@@ -47,10 +47,18 @@ async function gitTransfer(path: string | undefined, args: string[]) {
     })
   })
 }
+export function gitCommandArgs(path: string | undefined, args: string[], env: NodeJS.ProcessEnv = process.env, preserveSsh = false): string[] {
+  const proxy = env.HEP_DOWNLOAD_PROXY
+  return ['-c', 'core.hooksPath=/dev/null', ...(proxy ? [
+    '-c', `http.https://github.com/.proxy=${proxy}`,
+    ...(!preserveSsh ? ['-c', 'url.https://github.com/.insteadOf=git@github.com:',
+      '-c', 'url.https://github.com/.insteadOf=ssh://git@github.com/'] : []),
+  ] : []), ...(path ? ['-C', path] : []), ...args]
+}
 function git(path: string | undefined, args: string[]) {
   const operation = args[0], timeout = ['clone', 'fetch'].includes(operation) ? 30 * 60_000 : 120_000
   try {
-    return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...(path ? ['-C', path] : []), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim()
+    return execFileSync('git', gitCommandArgs(path, args), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim()
   } catch (error) {
     const failure = error as Error & { code?: string; status?: number | null; stderr?: Buffer | string }
     const stage = failure.code === 'ETIMEDOUT' ? `Git ${operation} 阶段超时（${timeout}ms）`
@@ -83,7 +91,11 @@ export function cloneUrls(repo: Pick<Repo, 'url' | 'internal_url'>): string[] {
       return [`git@${url.hostname}:${url.pathname.replace(/^\//, '')}`]
     } catch { return [] }
   })
-  return [...new Set([...ssh, ...configured])]
+  const httpsFallbacks = ssh.flatMap(value => {
+    const scp = /^git@([^:]+):(.+)$/.exec(value)
+    return scp ? [`https://${scp[1]}/${scp[2]}`] : []
+  })
+  return [...new Set([...ssh, ...configured, ...httpsFallbacks])]
 }
 export function sourceRemotes(path: string, repo: Pick<Repo, 'url' | 'internal_url'>) {
   const remotes = git(path, ['remote']).split('\n').filter(Boolean).map(remote => ({ remote, url: git(path, ['remote', 'get-url', remote]) }))
