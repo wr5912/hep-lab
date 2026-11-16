@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import test from 'node:test'
 import { resolve, join, relative, isAbsolute } from 'node:path'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -84,6 +84,93 @@ test('默认优先项目已准备的 Python，两入口与子进程使用其依�
     assert.equal(explicit.status, 0, explicit.stderr)
     assert.equal(explicit.stdout, base)
   }
+})
+test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 PATH 转发器及同名工具', t => {
+  const temporary = mkdtempSync(join(tmpdir(), 'hep prepared pnpm ')), program = join(temporary, 'program')
+  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  const write = (file, value, mode = 0o755) => { mkdirSync(resolve(file, '..'), { recursive: true }); writeFileSync(file, value, { mode }) }
+  for (const name of ['tool-env.sh', 'runtime-env.sh', 'build-env.mts']) {
+    mkdirSync(join(program, 'platform'), { recursive: true })
+    copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
+  }
+  const shim = join(program, 'platform/bin/pnpm'), pathBin = join(temporary, 'path-bin')
+  mkdirSync(resolve(shim, '..'), { recursive: true })
+  copyFileSync(join(root, 'harness-engineering-platform/platform/bin/pnpm'), shim); chmodSync(shim, 0o755)
+  const fake = join(pathBin, 'pnpm'), explicit = join(temporary, 'explicit-pnpm')
+  const script = label => `#!/usr/bin/env node\nconsole.log(process.argv.includes('--version') ? '11.28.5' : '${label}');\n`
+  write(fake, script('path')); write(explicit, script('explicit'))
+  write(join(pathBin, 'node'), '#!/bin/sh\necho "不能使用 PATH 中的旧 Node" >&2\nexit 97\n')
+  const lock = join(program, 'runtime/adapters/dsh-container/source.lock.json')
+  write(lock, JSON.stringify({ package_manager: 'pnpm@11.28.5' }), 0o644)
+  const cache = join(program, '.local/toolchain/pnpm/11.28.5/node_modules/pnpm/bin/pnpm.cjs')
+  const wrongCache = join(program, '.local/toolchain/pnpm/12.0.0/node_modules/pnpm/bin/pnpm.cjs')
+  write(wrongCache, script('unlocked'))
+  const env = { HARNESS_PROGRAM_ROOT: program, HEP_NODE: process.execPath, HEP_PNPM: '', HEP_DSH: '', HARNESS_DSH_ENTRY: '', HEP_LFX_PYTHON: '',
+    PATH: `${resolve(shim, '..')}:${pathBin}:${process.env.PATH}` }
+  const entries = ['tools/hep-env.sh', join(program, 'platform/tool-env.sh')]
+  for (const source of entries) {
+    const before = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s" "${HEP_PNPM:-}"', 'fixture', source], env)
+    assert.equal(before.status, 0, before.stderr)
+    assert.equal(before.stdout, '', '缺少固定版本缓存时不能选自家转发器，也不能使用其他版本缓存')
+  }
+  assert.equal(existsSync(cache), false, '只读环境发现不下载 pnpm')
+  write(cache, script('prepared'))
+  const alias = join(temporary, 'pnpm-shim-alias'); symlinkSync(shim, alias)
+  for (const source of entries) {
+    for (const inherited of ['', shim, alias]) {
+      const selected = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s\\n" "$HEP_PNPM"; pnpm selected', 'fixture', source], { ...env, HEP_PNPM: inherited })
+      assert.equal(selected.status, 0, `${source}: ${selected.stderr}`)
+      assert.deepEqual(selected.stdout.trim().split('\n'), [cache, 'prepared'])
+    }
+    const selected = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s\\n" "$HEP_PNPM"; pnpm selected', 'fixture', source], { ...env, HEP_PNPM: explicit })
+    assert.equal(selected.status, 0, selected.stderr)
+    assert.deepEqual(selected.stdout.trim().split('\n'), [explicit, 'explicit'])
+  }
+  const wrapped = run(['./tools/with-env.sh', 'pnpm', 'selected'], env)
+  assert.equal(wrapped.status, 0, wrapped.stderr); assert.equal(wrapped.stdout.trim(), 'prepared')
+  for (const source of entries) {
+    write(cache, '#!/usr/bin/env node\nconsole.log("8.0.0");\n')
+    const incompatible = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s" "${HEP_PNPM:-}"', 'fixture', source], env)
+    assert.equal(incompatible.status, 0, incompatible.stderr); assert.equal(incompatible.stdout, '', '不把不可用缓存导出为 pnpm')
+    write(cache, script('prepared'))
+    rmSync(lock)
+    const missingLock = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s" "${HEP_PNPM:-}"', 'fixture', source], env)
+    assert.equal(missingLock.status, 0, missingLock.stderr); assert.equal(missingLock.stdout, '', '来源锁未就绪不阻塞非构建入口')
+    write(lock, JSON.stringify({ package_manager: 'pnpm@11.28.5' }), 0o644)
+  }
+  const bundled = join(program, 'runtime/pnpm/bin/pnpm'); write(bundled, script('bundled'))
+  for (const source of entries) {
+    const selected = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s\\n" "$HEP_PNPM"; pnpm selected', 'fixture', source], env)
+    assert.equal(selected.status, 0, selected.stderr)
+    assert.deepEqual(selected.stdout.trim().split('\n'), [bundled, 'bundled'])
+  }
+})
+test('程序仓尚未初始化时环境不依赖构建模块或创建 pnpm 缓存', t => {
+  const temporary = mkdtempSync(join(tmpdir(), 'hep no program ')), program = join(temporary, 'missing-program')
+  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  const result = run(['bash', '-c', 'set -e; source tools/hep-env.sh --inherit; printf "%s" "$HEP_NODE"'], { HARNESS_PROGRAM_ROOT: program, HEP_NODE: process.execPath, HEP_PNPM: '', HEP_DSH: '', HARNESS_DSH_ENTRY: '', HEP_LFX_PYTHON: '' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, process.execPath)
+  assert.equal(existsSync(program), false)
+})
+test('已有程序仓缺少可选 pnpm 发现 getter 时仍可加载环境并进入 workspace init', t => {
+  const temporary = mkdtempSync(join(tmpdir(), 'hep old build env ')), program = join(temporary, 'program')
+  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  mkdirSync(join(program, 'platform/bin'), { recursive: true })
+  for (const name of ['tool-env.sh', 'runtime-env.sh']) copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
+  writeFileSync(join(program, 'platform/build-env.mts'), 'export async function prepareBuildEnvironment() { throw new Error("环境发现不应准备依赖") }\n')
+  const shim = join(program, 'platform/bin/pnpm')
+  copyFileSync(join(root, 'harness-engineering-platform/platform/bin/pnpm'), shim); chmodSync(shim, 0o755)
+  const env = { HARNESS_PROGRAM_ROOT: program, HEP_NODE: process.execPath, HEP_PNPM: '', HEP_DSH: '', HARNESS_DSH_ENTRY: '', HEP_LFX_PYTHON: '', PATH: `${resolve(shim, '..')}:${process.env.PATH}` }
+  for (const source of ['tools/hep-env.sh', join(program, 'platform/tool-env.sh')]) {
+    const selected = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s" "${HEP_PNPM:-}"', 'fixture', source], env)
+    assert.equal(selected.status, 0, selected.stderr)
+    assert.equal(selected.stdout, '', '旧模块缺可选 getter 时仍不选自身转发器')
+  }
+  const init = run(['./tools/hep-lab', 'workspace', 'init', '--help'], env)
+  assert.equal(init.status, 0, init.stderr)
+  assert.match(init.stdout, /init/)
+  assert.equal(existsSync(join(program, '.local')), false, '非构建入口不下载或创建私有缓存')
 })
 test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相同安装', t => {
   const temporary = mkdtempSync(join(tmpdir(), 'hep-env-dsh-'))

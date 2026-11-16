@@ -149,10 +149,22 @@ if ! hep_env_use_python "$HEP_PYTHON"; then
   return 2 2>/dev/null || exit 2
 fi
 
+if [ -n "${HEP_PNPM:-}" ] && [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; then
+  unset HEP_PNPM
+fi
 if [ -n "${HEP_PNPM:-}" ]; then
   [ -f "$HEP_PNPM" ] && [ -x "$HEP_PNPM" ] || { echo "hep-lab: HEP_PNPM 指向的文件不可执行：$HEP_PNPM" >&2; return 2 2>/dev/null || exit 2; }
 else
-  HEP_PNPM=$(command -v pnpm || true)
+  HEP_PNPM="$HARNESS_PROGRAM_ROOT/runtime/pnpm/bin/pnpm"
+  if { [ ! -x "$HEP_PNPM" ] || [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; } && [ -f "$HARNESS_PROGRAM_ROOT/platform/build-env.mts" ]; then
+    HEP_PNPM=$(HEP_NODE="$HEP_NODE" PATH="$(dirname -- "$HEP_NODE"):$PATH" "$HEP_NODE" --input-type=module -e '
+      const { pathToFileURL } = await import("node:url")
+      const { preparedPnpm } = await import(pathToFileURL(process.argv[1]))
+      process.stdout.write(typeof preparedPnpm === "function" ? preparedPnpm(process.argv[2]) ?? "" : "")
+    ' "$HARNESS_PROGRAM_ROOT/platform/build-env.mts" "$HARNESS_PROGRAM_ROOT")
+  fi
+  if [ ! -x "$HEP_PNPM" ]; then HEP_PNPM=$(command -v pnpm || true); fi
+  if [ -n "$HEP_PNPM" ] && [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; then HEP_PNPM=; fi
 fi
 HEP_PNPM=$(hep_env_absolute "${HEP_PNPM:-}")
 

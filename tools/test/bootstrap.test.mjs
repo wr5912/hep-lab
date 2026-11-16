@@ -93,6 +93,7 @@ async function distribution(t, f) {
     requests.push(request.url)
     const body = responses.get(request.url)
     if (body === undefined) { response.writeHead(503); response.end('fixture distribution unavailable'); return }
+    if (body === null) { response.destroy(); return }
     response.end(body)
   })
   await new Promise(done => server.listen(0, '127.0.0.1', done))
@@ -124,7 +125,8 @@ function metadata(f, server, overrides = {}) {
     const prefix = `HEP_BOOTSTRAP_${kind.toUpperCase()}`
     lines.push(`${prefix}_VERSION=${quote(version)}`)
     for (const arch of ['X64', 'ARM64']) {
-      lines.push(`${prefix}_${arch}_URL=${quote(`${server.base}/${kind}.tar.gz`)}`)
+      lines.push(`${prefix}_${arch}_URL=${quote(overrides[kind]?.url ?? `${server.base}/${kind}.tar.gz`)}`)
+      if (overrides[kind]?.fallbackUrl) lines.push(`${prefix}_${arch}_FALLBACK_URL=${quote(overrides[kind].fallbackUrl)}`)
       lines.push(`${prefix}_${arch}_SHA256=${quote(overrides[kind]?.sha256 ?? server[kind].sha256)}`)
     }
   }
@@ -364,6 +366,89 @@ test('下载失败不会发布半安装缓存，恢复分发后同一入口可�
   assert.ok(server.requests.includes('/node.tar.gz'))
   server.responses.set('/node.tar.gz', server.node.content)
   selection(await run(t, f, sourceProbe(), { HEP_PYTHON: realPython }), cachePath(f, 'node'), realPython)
+})
+
+test('首选来源通过摘要后不访问后备来源，后续离线复用已验证缓存', async t => {
+  const f = fixture(t), server = await distribution(t, f)
+  metadata(f, server, { node: { fallbackUrl: `${server.base}/official-node.tar.gz` } })
+  selection(await run(t, f, sourceProbe(), { HEP_PYTHON: realPython }), cachePath(f, 'node'), realPython)
+  assert.deepEqual(server.requests, ['/node.tar.gz'])
+  selection(await run(t, f, sourceProbe(), { HEP_OFFLINE: '1', HEP_PYTHON: realPython }), cachePath(f, 'node'), realPython)
+  assert.deepEqual(server.requests, ['/node.tar.gz'])
+})
+
+test('首选来源连接中断或返回错误时，仅回退声明的同版本后备来源', async t => {
+  for (const failure of ['断连', 'HTTP错误']) {
+    await t.test(failure, async t => {
+      const f = fixture(t), server = await distribution(t, f)
+      if (failure === '断连') server.responses.set('/node.tar.gz', null)
+      else server.responses.delete('/node.tar.gz')
+      server.responses.set('/official-node.tar.gz', server.node.content)
+      metadata(f, server, { node: { fallbackUrl: `${server.base}/official-node.tar.gz` } })
+      const result = await run(t, f, sourceProbe(), { HEP_PYTHON: realPython })
+      selection(result, cachePath(f, 'node'), realPython)
+      assert.match(result.stderr, /后备来源/)
+      assert.ok(server.requests.length >= 2)
+      assert.ok(server.requests.slice(0, -1).every(path => path === '/node.tar.gz'))
+      assert.equal(server.requests.at(-1), '/official-node.tar.gz')
+      assert.equal(readFileSync(join(dirname(dirname(cachePath(f, 'node'))), '.bootstrap-sha256'), 'utf8').trim(), server.node.sha256)
+    })
+  }
+})
+
+test('首选来源摘要错误时不执行其内容，并由后备来源重下正确归档', async t => {
+  const f = fixture(t), server = await distribution(t, f)
+  const marker = join(f.directory, 'mirror-content-executed')
+  const staging = join(f.directory, 'untrusted-mirror/node/bin')
+  executable(join(staging, 'node'), `touch ${quote(marker)}\nexec ${quote(process.execPath)} "$@"`)
+  const corruptArchive = join(f.directory, 'untrusted-mirror.tar.gz')
+  const packed = spawnSync(systemCommand('tar'), ['-czf', corruptArchive, '-C', join(f.directory, 'untrusted-mirror'), 'node'], { encoding: 'utf8' })
+  assert.equal(packed.status, 0, packed.stderr)
+  server.responses.set('/node.tar.gz', readFileSync(corruptArchive))
+  server.responses.set('/official-node.tar.gz', server.node.content)
+  metadata(f, server, { node: { fallbackUrl: `${server.base}/official-node.tar.gz` } })
+  const result = await run(t, f, sourceProbe(), { HEP_PYTHON: realPython })
+  selection(result, cachePath(f, 'node'), realPython)
+  assert.match(result.stderr, /SHA256 不匹配/)
+  assert.deepEqual(server.requests, ['/node.tar.gz', '/official-node.tar.gz'])
+  assert.equal(existsSync(marker), false)
+})
+
+test('旧环境的 wget 和 Python 标准库下载方式同样支持摘要失败后切换来源', async t => {
+  for (const downloader of ['wget', 'python']) {
+    await t.test(downloader, { skip: downloader === 'wget' && !systemCommand('wget', false) }, async t => {
+      const f = fixture(t), server = await distribution(t, f)
+      rmSync(join(f.systemBin, 'curl'), { force: true })
+      if (downloader === 'python') {
+        rmSync(join(f.systemBin, 'wget'), { force: true })
+        symlinkSync(realPython, join(f.systemBin, 'python3'))
+      }
+      server.responses.set('/node.tar.gz', Buffer.from('invalid primary archive'))
+      server.responses.set('/official-node.tar.gz', server.node.content)
+      metadata(f, server, { node: { fallbackUrl: `${server.base}/official-node.tar.gz` } })
+      selection(await run(t, f, sourceProbe(), { HEP_PYTHON: realPython }), cachePath(f, 'node'), realPython)
+      assert.deepEqual(server.requests, ['/node.tar.gz', '/official-node.tar.gz'])
+    })
+  }
+})
+
+test('两个来源均失败时有限退出，当前声明未给后备时也不继承旧来源', async t => {
+  const f = fixture(t), server = await distribution(t, f)
+  server.responses.set('/node.tar.gz', Buffer.from('invalid primary archive'))
+  server.responses.set('/official-node.tar.gz', Buffer.from('invalid fallback archive'))
+  metadata(f, server, { node: { fallbackUrl: `${server.base}/official-node.tar.gz` } })
+  const failed = await run(t, f, 'set -e\nsource tools/hep-env.sh', { HEP_PYTHON: realPython })
+  assert.notEqual(failed.status, 0)
+  assert.match(failed.stderr, /所有声明来源.*缓存未发布/)
+  assert.deepEqual(server.requests, ['/node.tar.gz', '/official-node.tar.gz'])
+  assert.equal(existsSync(cachePath(f, 'node')), false)
+  metadata(f, server)
+  const inherited = await run(t, f, 'set -e\nsource tools/hep-env.sh', {
+    HEP_PYTHON: realPython, [`HEP_BOOTSTRAP_NODE_${process.arch.toUpperCase()}_FALLBACK_URL`]: `${server.base}/unexpected-inherited.tar.gz`,
+  })
+  assert.notEqual(inherited.status, 0)
+  assert.deepEqual(server.requests, ['/node.tar.gz', '/official-node.tar.gz', '/node.tar.gz'])
+  assert.equal(existsSync(cachePath(f, 'node')), false)
 })
 
 test('摘要不匹配时不执行归档内容，修复分发后可以恢复', async t => {
