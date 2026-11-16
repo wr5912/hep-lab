@@ -55,6 +55,7 @@ hep_bootstrap_runtime() (
   task_stamp=''
   if [ -f "$task_cache/.bootstrap-sha256" ]; then IFS= read -r task_stamp < "$task_cache/.bootstrap-sha256" || :; fi
   if [ "$task_stamp" = "$task_expected" ] && "hep_runtime_${task_kind}_compatible" "$task_cache/bin/$task_binary"; then
+    printf 'hep-lab: 复用 %s %s 缓存：%s\n' "$task_kind" "$task_version" "$task_cache" >&2
     printf '%s\n' "$task_cache/bin/$task_binary"; return 0
   fi
   if [ "${HEP_OFFLINE:-0}" = 1 ]; then
@@ -82,21 +83,35 @@ hep_bootstrap_runtime() (
   trap 'exit 143' TERM
   printf 'hep-lab: 正在下载 %s %s 到工作区缓存\n' "$task_kind" "$task_version" >&2
   if command -v curl >/dev/null 2>&1; then
-    curl --fail --location --silent --show-error --retry 2 --connect-timeout 15 --max-time 900 --output "$task_work/archive.tar.gz" "$task_url" || return 1
+    curl --fail --location --progress-bar --show-error --retry 2 --connect-timeout 15 --max-time 900 --output "$task_work/archive.tar.gz" "$task_url" || return 1
   elif command -v wget >/dev/null 2>&1; then
-    wget --quiet --tries=3 --timeout=60 --output-document="$task_work/archive.tar.gz" "$task_url" || { printf 'hep-lab: 下载 %s 失败，请核对网络与发行包地址\n' "$task_kind" >&2; return 1; }
+    wget --progress=dot:giga --tries=3 --timeout=60 --output-document="$task_work/archive.tar.gz" "$task_url" || { printf 'hep-lab: 下载 %s 失败，请核对网络与发行包地址\n' "$task_kind" >&2; return 1; }
   else
-    (unset PYTHONHOME PYTHONPATH; "$task_old_python" -c 'import shutil, sys, urllib.request
+    (unset PYTHONHOME PYTHONPATH; "$task_old_python" -c 'import sys, time, urllib.request
 with urllib.request.urlopen(sys.argv[1], timeout=60) as response:
     with open(sys.argv[2], "wb") as destination:
-        shutil.copyfileobj(response, destination)' "$task_url" "$task_work/archive.tar.gz") || return 1
+        total = int(response.headers.get("Content-Length", "0"))
+        size = 0
+        last = 0
+        while True:
+            chunk = response.read(1024 * 1024)
+            if not chunk: break
+            destination.write(chunk)
+            size += len(chunk)
+            now = time.monotonic()
+            if now - last >= 1:
+                print("hep-lab: 已下载 %d MiB%s" % (size // (1024 * 1024), " / %d MiB" % (total // (1024 * 1024)) if total else ""), file=sys.stderr, flush=True)
+                last = now
+        print("hep-lab: 下载完成，%d 字节" % size, file=sys.stderr, flush=True)' "$task_url" "$task_work/archive.tar.gz") || return 1
   fi
+  printf 'hep-lab: 正在校验 %s 下载摘要\n' "$task_kind" >&2
   if [ "$task_hash_tool" = sha256sum ]; then task_actual="$(sha256sum "$task_work/archive.tar.gz")" || return 1
   else task_actual="$(shasum -a 256 "$task_work/archive.tar.gz")" || return 1
   fi
   task_actual="${task_actual%% *}"
   if [ "$task_actual" != "$task_expected" ]; then printf 'hep-lab: %s 发行包 SHA256 不匹配；缓存未发布，可重新运行\n' "$task_kind" >&2; return 1; fi
   mkdir -- "$task_work/install" || return 1
+  printf 'hep-lab: 正在解压并验证 %s %s\n' "$task_kind" "$task_version" >&2
   tar -xzf "$task_work/archive.tar.gz" --strip-components=1 -C "$task_work/install" || { printf 'hep-lab: %s 发行包解压失败；缓存未发布，可重新运行\n' "$task_kind" >&2; return 1; }
   if ! "hep_runtime_${task_kind}_compatible" "$task_work/install/bin/$task_binary"; then
     printf 'hep-lab: %s 发行包中的解释器不可运行或版本不兼容；缓存未发布\n' "$task_kind" >&2; return 1
