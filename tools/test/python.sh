@@ -5,6 +5,28 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck disable=SC1091
 . "$ROOT/tools/hep-env.sh"
 
+# 测试依赖留在隔离环境，解释器生效仍由统一环境入口负责。
+test_python="$ROOT/.local/pytest/bin/python"
+test_base="$HEP_PYTHON"
+if [[ -x "$test_python" ]]; then hep_env_use_python "$test_python"; fi
+if [[ ! -x "$test_python" ]] || ! "$test_python" -c 'import sys, site, pip; assert sys.prefix != sys.base_prefix; assert not site.ENABLE_USER_SITE' >/dev/null 2>&1; then
+  if ! "$test_base" -c 'import ensurepip, venv' >/dev/null 2>&1; then
+    test_base="${HEP_LFX_PYTHON:-}"
+  fi
+  if [[ ! -x "$test_base" ]]; then
+    echo "pytest: $HEP_PYTHON 缺少 venv/ensurepip，且没有已准备的便携 Python；请先运行 tools/hep-lab platform deploy lfx-prepare。" >&2
+    exit 2
+  fi
+  "$test_base" -m venv --clear "$ROOT/.local/pytest"
+fi
+hep_env_use_python "$test_python"
+"$HEP_PYTHON" -m pip install --disable-pip-version-check -r "$ROOT/tools/test/requirements.txt"
+if [[ "${1:-}" == "--run" ]]; then
+  shift
+  [[ $# -gt 0 ]] || { echo "用法：tools/test/python.sh --run <测试命令> [参数…]" >&2; exit 2; }
+  exec "$@"
+fi
+
 DEFAULT_LFX_PYTHON="$ROOT/.local/pytest-lfx/bin/python"
 LFX_PYTHON="$DEFAULT_LFX_PYTHON"
 if [[ "${1:-}" == "--lfx-python" ]]; then
@@ -18,9 +40,9 @@ if [[ ! -x "$LFX_PYTHON" && "$LFX_PYTHON" == "$DEFAULT_LFX_PYTHON" ]]; then
     arm64) runtime_arch=arm64 ;;
     *) echo "pytest: 当前架构没有已声明的 LFX Runtime" >&2; exit 2 ;;
   esac
-  runtime_python="$ROOT/harness-engineering-platform/.local/deploy-platform-assets/$runtime_arch/python/bin/python3"
+  runtime_python="${HEP_LFX_PYTHON:-$ROOT/harness-engineering-platform/.local/deploy-platform-assets/$runtime_arch/python/bin/python3}"
   if [[ ! -x "$runtime_python" ]]; then
-    echo "pytest: 缺少 LFX Runtime；请先运行 tools/hep-lab platform deploy release-prepare --environment <环境名> --kind platform，或用 --lfx-python 指定已安装锁定 LFX 和 pytest 的 Python。" >&2
+    echo "pytest: 缺少 LFX Runtime：$runtime_python；请先运行 tools/hep-lab platform deploy lfx-prepare，或用 --lfx-python 指定已安装锁定 LFX 和 pytest 的 Python。" >&2
     exit 2
   fi
   "$runtime_python" -m venv --system-site-packages "$(dirname -- "$LFX_PYTHON")/.."

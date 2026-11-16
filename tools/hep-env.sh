@@ -10,6 +10,23 @@ hep_env_absolute() {
     *) printf '%s/%s\n' "$PWD" "$1" ;;
   esac
 }
+hep_env_use_python() {
+  local selected_python
+  selected_python=$(hep_env_absolute "$1")
+  if [ ! -f "$selected_python" ] || [ ! -x "$selected_python" ]; then
+    echo "hep-lab: Python 文件不可执行：$selected_python" >&2
+    return 2
+  fi
+  if [ -f "$(dirname -- "$selected_python")/../pyvenv.cfg" ]; then
+    unset PYTHONHOME PYTHONPATH
+  fi
+  if ! "$selected_python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+    echo "hep-lab: HEP_PYTHON 必须是 Python 3.10 或更新版本：$selected_python" >&2
+    return 2
+  fi
+  export HEP_PYTHON="$selected_python" HARNESS_PYTHON="$selected_python"
+  export PATH="$(dirname -- "$selected_python"):$PATH"
+}
 HEP_LAB_ROOT=${HEP_LAB_ROOT:-$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}
 HEP_LAB_ROOT=$(hep_env_absolute "$HEP_LAB_ROOT")
 export HEP_LAB_ROOT
@@ -63,9 +80,7 @@ if [ -z "${HEP_PYTHON:-}" ] || [ ! -x "$HEP_PYTHON" ]; then
   echo "hep-lab: 找不到可执行 Python；请设置 HEP_PYTHON/HARNESS_PYTHON 指向 Python 3.10 或更新版本" >&2
   return 2 2>/dev/null || exit 2
 fi
-HEP_PYTHON=$(hep_env_absolute "$HEP_PYTHON")
-if ! "$HEP_PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
-  echo "hep-lab: HEP_PYTHON 必须是 Python 3.10 或更新版本：$HEP_PYTHON" >&2
+if ! hep_env_use_python "$HEP_PYTHON"; then
   return 2 2>/dev/null || exit 2
 fi
 
