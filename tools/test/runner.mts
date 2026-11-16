@@ -170,6 +170,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('deploy-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-deploy'], { timeoutMs: 900_000 }))
     steps.push(commandStep('runtime-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-runtime'], { timeoutMs: 300_000 }))
     steps.push(commandStep('research-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-research'], { timeoutMs: 600_000 }))
+    steps.push(commandStep('business-tests', 'bash', [join(root, 'tools/test/python.sh'), '--run', join(root, 'manager-workspace/business-agents/tools/with-env.sh'), 'pnpm', 'test'], { cwd: join(root, 'manager-workspace/business-agents'), timeoutMs: 900_000 }))
   } else if (suite === 'deploy' || suite === 'mcp') {
     steps.push(commandStep('offline-zip-install-e2e', 'node', ['tools/test/deploy.mts', ...(suite === 'mcp' || options.includeMcp ? ['--mcp'] : []), ...(options.release ? ['--release', options.release] : [])], { timeoutMs: 3_600_000, blockedExitCode: 2 }))
     const deploy = join(platform, 'platform/dsh-deploy')

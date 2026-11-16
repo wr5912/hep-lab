@@ -40,7 +40,7 @@ test('统一环境的国内源默认值与显式选择实际传递给 pnpm，两
       const result = run(['bash', '-c', 'set -e; source "$1" --inherit; "$HEP_NODE" -e "$2"', 'fixture', source, probe], { ...empty, ...selected })
       assert.equal(result.status, 0, `${source}: ${result.stderr}`)
       const value = JSON.parse(result.stdout)
-      assert.equal(value.registry, expected, `${source}: pnpm 必须实际采用配置，不能只核对环境变量`)
+      assert.equal(new URL(value.registry).href, new URL(expected).href, `${source}: pnpm 必须实际采用配置，不能只核对环境变量`)
       assert.deepEqual(value.inherited, variables.map(() => expected))
     }
   }
@@ -72,7 +72,7 @@ test('with-env 将裸解释器命令映射到已生效路径', () => {
   const result = run(['./tools/with-env.sh', 'node', '-e', 'process.stdout.write(`${process.execPath}|${process.env.HEP_NODE}|${process.env.HEP_ENV_ACTIVE}`)'])
   assert.equal(result.status, 0, result.stderr)
   const [actual, configured, active] = result.stdout.split('|')
-  assert.equal(actual, configured)
+  assert.equal(realpathSync(actual), realpathSync(configured))
   assert.equal(active, '1')
 })
 
