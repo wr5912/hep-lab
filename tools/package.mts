@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { listRepositories } from './hep-lab-repos.mts'
@@ -18,9 +19,10 @@ export function repositorySnapshot(root: string) {
   }))
 }
 
-function platformPlan(root: string, environment: string) {
+async function platformPlan(root: string, environment: string) {
   const program = join(root, 'harness-engineering-platform'), data = join(root, 'manager-workspace/harness-engineering-platform-data')
-  return JSON.parse(execFileSync(join(program, 'platform/dsh-deploy'), ['release-plan', '--program-root', program, '--data-root', data, '--environment', environment], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }))
+  console.error('hep-lab: 正在解析打包计划并准备构建环境')
+  return JSON.parse(await runPackageCommand(root, ['release-plan', '--program-root', program, '--data-root', data, '--environment', environment], { capture: true }))
 }
 
 export function assertLocked(root: string, lock: any, plan: any) {
@@ -55,20 +57,82 @@ function commands(root: string, plan: any, out: string, kind: string, agent?: st
   return result
 }
 
-async function invoke(root: string, args: string[], log: string) {
-  const fd = openSync(log, 'wx', 0o600)
+const publicOutput = (value: string) => value
+  .replace(/((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:Basic|Bearer)\s+)[^\s"'\\,&}]+/gi, '$1[REDACTED]')
+  .replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, '$1[REDACTED]@')
+  .replace(/\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+/g, '[REDACTED]')
+  .replace(/\bsk-[A-Za-z0-9_-]{12,}/g, '[REDACTED]')
+  .replace(/Bearer\s+[^\s"'&\\]+/gi, 'Bearer [REDACTED]')
+  .replace(/((?:api[_-]?key|password|passwd|secret|authorization|cookie|(?:access[_-]?|refresh[_-]?)?token)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s,"'&}]+)/gi, '$1"[REDACTED]"')
+
+/** stdout 可保留机器可读结果；所有过程输出同时进入终端与私有日志。 */
+export async function runPackageCommand(root: string, args: string[], options: { log?: string; capture?: boolean; heartbeatMs?: number } = {}) {
+  const fd = options.log ? openSync(options.log, 'wx', 0o600) : undefined
   try {
-    await new Promise<void>((done, fail) => {
-      const child = spawn(join(root, 'harness-engineering-platform/platform/dsh-deploy'), args, { stdio: ['ignore', fd, fd] })
-      const interrupt = () => child.kill('SIGTERM')
-      process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt)
-      child.once('error', fail)
-      child.once('exit', (code, signal) => {
-        process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt)
-        code === 0 ? done() : fail(Error(`平台打包失败（${code ?? signal}），详见 ${log}`))
+    return await new Promise<string>((done, fail) => {
+      const child = spawn(join(root, 'harness-engineering-platform/platform/dsh-deploy'), args, { detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
+      const started = Date.now()
+      const captured = new StringDecoder('utf8')
+      let lastOutput = started, stdout = '', failure: Error | undefined, interrupted: NodeJS.Signals | undefined
+      let force: ReturnType<typeof setTimeout> | undefined
+      const publish = (value: string) => {
+        const text = publicOutput(value)
+        process.stderr.write(text)
+        if (fd !== undefined) writeSync(fd, text)
+        lastOutput = Date.now()
+      }
+      const stream = () => {
+        const decoder = new StringDecoder('utf8')
+        let pending = ''
+        const append = (value: string) => {
+          pending += value
+          const lines = pending.split(/([\r\n]+)/)
+          pending = lines.pop() || ''
+          for (let i = 0; i < lines.length; i += 2) publish(lines[i] + lines[i + 1])
+        }
+        return { write: (chunk: Buffer) => append(decoder.write(chunk)), end: () => { append(decoder.end()); if (pending) publish(pending + '\n') } }
+      }
+      const output = stream(), errors = stream()
+      const terminate = (signal: NodeJS.Signals) => {
+        try {
+          if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal)
+          else child.kill(signal)
+        } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+      }
+      const stop = () => { terminate('SIGTERM'); force ??= setTimeout(() => terminate('SIGKILL'), 2000) }
+      const interrupt = () => { interrupted = 'SIGINT'; stop() }
+      const end = () => { interrupted = 'SIGTERM'; stop() }
+      process.once('SIGINT', interrupt); process.once('SIGTERM', end)
+      child.stdout.on('data', (chunk: Buffer) => {
+        if (!options.capture) output.write(chunk)
+        else {
+          stdout += captured.write(chunk)
+          if (Buffer.byteLength(stdout) > 4 * 1024 * 1024 && !failure) { failure = new Error('打包计划输出超过 4 MiB'); stop() }
+        }
+      })
+      child.stderr.on('data', (chunk: Buffer) => errors.write(chunk))
+      const heartbeatMs = options.heartbeatMs ?? 15_000
+      const timer = setInterval(() => {
+        if (Date.now() - lastOutput >= heartbeatMs) publish(`hep-lab: ${args[0]} 仍在执行，已用时 ${Math.floor((Date.now() - started) / 1000)} 秒；等待子命令输出${options.log ? `，日志 ${relative(root, options.log)}` : ''}\n`)
+      }, heartbeatMs)
+      child.once('error', error => { failure = error })
+      child.once('close', (code, signal) => {
+        clearInterval(timer)
+        // 父命令可能先退出并关闭 pipe；忽略 TERM 的孙进程仍属于本次进程组。
+        if (force && child.pid && process.platform !== 'win32') {
+          try { process.kill(-child.pid, 0) }
+          catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') clearTimeout(force) }
+        } else clearTimeout(force)
+        process.off('SIGINT', interrupt); process.off('SIGTERM', end)
+        output.end(); errors.end()
+        stdout += captured.end()
+        if (interrupted) fail(new Error(`打包已中断（${interrupted}）`, { cause: { code: 'ABORT_ERR', signal: interrupted } }))
+        else if (failure) fail(failure)
+        else if (code === 0) done(stdout)
+        else fail(Error(`平台打包失败：${args[0]}（${code ?? signal}）${options.log ? `，详见 ${options.log}` : '，请查看上方原始输出'}`))
       })
     })
-  } finally { closeSync(fd) }
+  } finally { if (fd !== undefined) closeSync(fd) }
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -81,7 +145,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const [command] = positionals
   if (positionals.length !== 1 || !['lock', 'package'].includes(command) || !values.environment) throw Error('使用 lock|package --environment <环境>')
-  const root = resolve(values.root ?? defaultRoot), plan = platformPlan(root, values.environment)
+  const root = resolve(values.root ?? defaultRoot), plan = await platformPlan(root, values.environment)
   if (command === 'lock') {
     const lock = { schemaVersion: 1, repositories: repositorySnapshot(root), controlCommit: 'base; release snapshot records exact HEAD', ...plan }
     // 绝对资源路径属于本地计划，不写进可移植的来源锁。
@@ -111,9 +175,9 @@ export async function main(argv = process.argv.slice(2)) {
   try {
     for (const step of steps) {
       console.log(`正在打包 ${step.name}；日志 ${relative(root, join(out, 'logs', step.name + '.log'))}`)
-      await invoke(root, step.args, join(out, 'logs', step.name + '.log'))
+      await runPackageCommand(root, step.args, { log: join(out, 'logs', step.name + '.log') })
       if (step.name === 'prepare') {
-        const prepared = platformPlan(root, values.environment)
+        const prepared = await platformPlan(root, values.environment)
         manifest.image = prepared.image
         snapshot.image = prepared.image
         save(join(out, 'config.snapshot.json'), snapshot)
@@ -127,7 +191,7 @@ export async function main(argv = process.argv.slice(2)) {
         manifest.artifacts.push({ path: relative(out, join(folder, name)), size: statSync(join(folder, name)).size, sha256 })
       }
     }
-    warnings.push(...assertLocked(root, readWorkspaceLock(root), platformPlan(root, values.environment)))
+    warnings.push(...assertLocked(root, readWorkspaceLock(root), await platformPlan(root, values.environment)))
     const repositoriesAtFinish = repositorySnapshot(root)
     if (JSON.stringify(repositoriesAtFinish) !== JSON.stringify(repositories)) {
       const warning = '打包期间仓库提交发生变化；各安装包保留其实际冻结来源，请核对包内来源清单'
@@ -144,5 +208,5 @@ export async function main(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch(error => { console.error(`hep-lab: ${error.message}`); process.exitCode = 1 })
+  main().catch(error => { console.error(`hep-lab: ${error.message}`); process.exitCode = error.cause?.code === 'ABORT_ERR' ? error.cause.signal === 'SIGINT' ? 130 : 143 : 1 })
 }

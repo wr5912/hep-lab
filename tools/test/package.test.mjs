@@ -1,15 +1,91 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { assertLocked, main, repositorySnapshot } from '../package.mts'
 import { loadSources, repositoryPaths } from '../hep-lab-space.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
+
+async function until(check, ms = 5000) {
+  const deadline = Date.now() + ms
+  while (!check()) {
+    assert.ok(Date.now() < deadline, '等待子进程结果超时')
+    await new Promise(done => setTimeout(done, 20))
+  }
+}
+
+test('计划准备实时输出且保留 JSON，静默有心跳，分块凭据在终端与日志中均脱敏', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'hep-release-progress-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const cli = join(root, 'harness-engineering-platform/platform/dsh-deploy')
+  write(cli, '#!' + process.execPath + '\n' + `
+const fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../..');
+process.stderr.write('准备开始\\n凭据 https://name:github_pat_split');
+setTimeout(()=>process.stderr.write('secret@example.invalid/repo?token=splitsecret\\n{"authorization":"Basic private-base64"}\\nProxy-Authorization: Basic private-proxy-base64\\n'),30);
+const wait=setInterval(()=>{
+ if(!fs.existsSync(path.join(root,'continue')))return;
+ clearInterval(wait);console.log(JSON.stringify({result:'构建已就绪'}));
+},20);
+`)
+  chmodSync(cli, 0o755)
+  const log = join(root, 'plan.log')
+  const modulePath = fileURLToPath(new URL('../package.mts', import.meta.url))
+  const source = `import {runPackageCommand} from ${JSON.stringify(modulePath)}; const result=await runPackageCommand(${JSON.stringify(root)},['release-plan'],{capture:true,heartbeatMs:50,log:${JSON.stringify(log)}}); process.stdout.write(result);`
+  const child = spawn(process.execPath, ['--input-type=module', '-e', source], { stdio: ['ignore', 'pipe', 'pipe'] })
+  t.after(() => { if (child.exitCode === null) child.kill('SIGTERM') })
+  let stdout = '', stderr = ''
+  child.stdout.on('data', value => { stdout += value })
+  child.stderr.on('data', value => { stderr += value })
+  const closed = new Promise(done => child.once('close', (code, signal) => done({code,signal})))
+  await until(() => stderr.includes('仍在执行') && stderr.includes('example.invalid'))
+  assert.equal(child.exitCode, null)
+  assert.ok(stderr.includes('准备开始'))
+  assert.equal(stdout, '')
+  assert.doesNotMatch(stderr, /splitsecret|github_pat_split|name:|private-base64|private-proxy-base64/)
+  assert.match(readFileSync(log, 'utf8'), /准备开始/)
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /splitsecret|github_pat_split|name:|private-base64|private-proxy-base64/)
+  write(join(root, 'continue'), '')
+  assert.deepEqual(await closed, {code:0,signal:null})
+  assert.deepEqual(JSON.parse(stdout), {result:'构建已就绪'})
+})
+
+test('取消打包终止其下载子进程组并及时返回', { skip: process.platform === 'win32' }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'hep-release-cancel-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const cli = join(root, 'harness-engineering-platform/platform/dsh-deploy')
+  write(cli, '#!' + process.execPath + '\n' + `
+const {spawn}=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../..');
+const source='process.on("SIGTERM",()=>{});require("node:fs").writeFileSync('+JSON.stringify(path.join(root,'download.pid'))+',String(process.pid));setInterval(()=>{},1000);';
+spawn(process.execPath,['-e',source],{stdio:'ignore'});
+setInterval(()=>{},1000);
+`)
+  chmodSync(cli, 0o755)
+  const modulePath = fileURLToPath(new URL('../package.mts', import.meta.url))
+  const source = `import {runPackageCommand} from ${JSON.stringify(modulePath)}; try {await runPackageCommand(${JSON.stringify(root)},['release-prepare']);} catch(error){process.exitCode=error.cause?.signal==='SIGTERM'?143:1;}`
+  const child = spawn(process.execPath, ['--input-type=module', '-e', source], { stdio: 'ignore' })
+  t.after(() => { if (child.exitCode === null) child.kill('SIGKILL') })
+  const closed = new Promise(done => child.once('close', code => done(code)))
+  await until(() => existsSync(join(root, 'download.pid')))
+  const download = Number(readFileSync(join(root, 'download.pid'), 'utf8'))
+  child.kill('SIGTERM')
+  const timeout = setTimeout(() => child.kill('SIGKILL'), 5000)
+  try { assert.equal(await closed, 143) } finally { clearTimeout(timeout) }
+  await until(() => {
+    try {
+      if (process.platform === 'linux') return /\) Z /.test(readFileSync(`/proc/${download}/stat`, 'utf8'))
+      process.kill(download,0);return false
+    } catch(error) { return error.code === 'ENOENT' || error.code === 'ESRCH' }
+  })
+})
 
 test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台打包；失败留证且不回写资产仓', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hep-release-test-'))
