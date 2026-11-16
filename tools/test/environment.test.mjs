@@ -92,7 +92,7 @@ test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相
     assert.equal(invalid.status, 2, source)
   }
 })
-test('统一环境使原生 fetch 使用既有代理，本机请求直接连接并保留原绕过配置', { timeout: 15000 }, async t => {
+test('单一代理参数用于原生 fetch 的外部请求，项目子命令继承选择，本机请求直接连接', { timeout: 15000 }, async t => {
   const direct = createServer((_request, response) => response.end('direct'))
   const proxy = createServer((request, response) => { assert.equal(request.url, 'http://hep-acceptance.invalid/'); response.end('proxy') })
   const tunnels = new Set()
@@ -105,7 +105,7 @@ test('统一环境使原生 fetch 使用既有代理，本机请求直接连接�
   await Promise.all([new Promise(done => direct.listen(0, '127.0.0.1', done)), new Promise(done => proxy.listen(0, '127.0.0.1', done))])
   t.after(() => { for (const socket of tunnels) socket.destroy(); direct.closeAllConnections(); proxy.closeAllConnections(); direct.close(); proxy.close() })
   const script = `const direct=await fetch('http://127.0.0.1:${direct.address().port}/',{signal:AbortSignal.timeout(5000)});const proxy=await fetch('http://hep-acceptance.invalid/',{signal:AbortSignal.timeout(5000)});console.log(JSON.stringify({direct:await direct.text(),proxy:await proxy.text(),bypass:process.env.NO_PROXY,enabled:process.env.NODE_USE_ENV_PROXY}));`
-  const child = spawn('bash', ['-c', 'source tools/hep-env.sh\nexec "$HEP_NODE" --input-type=module -'], { cwd: root,
+  const child = spawn('bash', ['-c', 'set -e; source tools/hep-env.sh --proxy "$http_proxy"\nexec ./tools/with-env.sh node --input-type=module -'], { cwd: root,
     env: { ...process.env, NODE_USE_ENV_PROXY: undefined, http_proxy: `http://127.0.0.1:${proxy.address().port}`, HTTP_PROXY: '', https_proxy: '', HTTPS_PROXY: '', NO_PROXY: 'existing.invalid,[::1]', no_proxy: 'another.invalid' }, stdio: ['pipe', 'pipe', 'pipe'] })
   let stdout = '', stderr = ''; child.stdout.on('data', value => { stdout += value }); child.stderr.on('data', value => { stderr += value }); child.stdin.end(script)
   t.after(() => child.kill())
@@ -115,6 +115,36 @@ test('统一环境使原生 fetch 使用既有代理，本机请求直接连接�
   assert.equal(value.direct, 'direct'); assert.equal(value.proxy, 'proxy'); assert.equal(value.enabled, '1')
   assert.ok(value.bypass.includes('existing.invalid')); assert.ok(value.bypass.includes('another.invalid'))
   assert.ok(value.bypass.split(',').includes('::1')); assert.ok(!value.bypass.includes('[::1]'))
+  assert.match(stderr, /下载代理：已开启/)
+})
+
+test('一个参数统一设置 HTTP、HTTPS、ALL_PROXY，无参数关闭并清除所有遗留代理', () => {
+  const variables = ['http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'NODE_USE_ENV_PROXY', 'HEP_DOWNLOAD_PROXY']
+  const probe = `console.log(JSON.stringify(${JSON.stringify(variables)}.map(key=>process.env[key]??null)))`
+  const result = run(['bash', '-c', `set -e
+    source tools/hep-env.sh http://127.0.0.1:17897
+    ./tools/with-env.sh node -e '${probe}'
+    source tools/hep-env.sh
+    ./tools/with-env.sh node -e '${probe}'
+  `], { HTTP_PROXY: 'http://old.invalid:1', all_proxy: 'socks5://old.invalid:1' })
+  assert.equal(result.status, 0, result.stderr)
+  const [enabled, disabled] = result.stdout.trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(enabled, [...Array(6).fill('http://127.0.0.1:17897'), '1', 'http://127.0.0.1:17897'])
+  assert.deepEqual(disabled, [...Array(7).fill(null), ''])
+  assert.match(result.stderr, /下载代理：已开启/)
+  assert.match(result.stderr, /下载代理：已关闭/)
+})
+
+test('代理缺参和不支持的协议明确失败，状态不输出代理凭据', () => {
+  for (const args of ['--proxy', '--proxy socks5://127.0.0.1:7897', '--proxy invalid', '--proxy ""', '--unknown']) {
+    const result = run(['bash', '-c', `source tools/hep-env.sh ${args}`])
+    assert.equal(result.status, 2, `${args}: ${result.stderr}`)
+    assert.match(result.stderr, /代理地址|用法/)
+  }
+  const result = run(['bash', '-c', 'source tools/hep-env.sh --proxy http://example-user:example-password@127.0.0.1:7897'])
+  assert.equal(result.status, 0, result.stderr)
+  assert.ok(!result.stderr.includes('example-user') && !result.stderr.includes('example-password'))
+  assert.match(result.stderr, /http:\/\/127\.0\.0\.1:7897/)
 })
 
 test('选定工具使用异名文件时，裸命令和env shebang仍使用同一解释器', t => {
@@ -177,7 +207,7 @@ test('相对工具路径生效后换cwd仍支持真实venv与env shebang，业�
     [join(root, 'manager-workspace/business-agents/tools/hep-env.sh'), program],
     [join(fallback, 'hep-env.sh'), ''],
   ]) {
-    const result = spawnSync('bash', ['-c', 'set -e; source "$1"; cd "$2"; node -e "$3"', 'fixture', entry, nested, probe], {
+    const result = spawnSync('bash', ['-c', 'set -e; source "$1" --inherit; cd "$2"; node -e "$3"', 'fixture', entry, nested, probe], {
       cwd: directory, encoding: 'utf8', env: { ...process.env, HARNESS_PROGRAM_ROOT: programRoot ? relative(directory, programRoot) : '',
         HARNESS_ASSET_ROOT: './data', HARNESS_MANAGER_DSH_HOME: './manager', HEP_DSH: './runtimes/chosen-dsh',
         HEP_NODE: './runtimes/chosen-node', HEP_PYTHON: './venv/bin/python', HEP_PNPM: './runtimes/chosen-pnpm', HEP_LFX_PYTHON: './venv/bin/python' },
@@ -203,7 +233,7 @@ test('当前用户的~根目录生效后不被子进程cwd重新解释', t => {
   for (const path of [data, manager, nested]) mkdirSync(path)
   const program = join(root, 'harness-engineering-platform'), homePath = path => '~/' + relative(process.env.HOME, path)
   for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh', 'manager-workspace/business-agents/tools/hep-env.sh']) {
-    const result = spawnSync('bash', ['-c', 'set -e; source "$1"; cd "$2"; "$HEP_NODE" -e \'console.log(JSON.stringify([process.env.HARNESS_PROGRAM_ROOT,process.env.HARNESS_ASSET_ROOT,process.env.HARNESS_MANAGER_DSH_HOME]))\'',
+    const result = spawnSync('bash', ['-c', 'set -e; source "$1" --inherit; cd "$2"; "$HEP_NODE" -e \'console.log(JSON.stringify([process.env.HARNESS_PROGRAM_ROOT,process.env.HARNESS_ASSET_ROOT,process.env.HARNESS_MANAGER_DSH_HOME]))\'',
       'fixture', join(root, entry), nested], { cwd: directory, encoding: 'utf8', env: { ...process.env,
       HARNESS_PROGRAM_ROOT: homePath(program), HARNESS_ASSET_ROOT: homePath(data), HARNESS_MANAGER_DSH_HOME: homePath(manager) } })
     assert.equal(result.status, 0, `${entry}: ${result.stderr}`)

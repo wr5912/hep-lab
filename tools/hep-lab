@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-. "$tools_dir/hep-env.sh"
+. "$tools_dir/hep-env.sh" --inherit
 usage() {
   cat <<'EOF'
 用法：

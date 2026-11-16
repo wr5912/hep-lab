@@ -2,7 +2,7 @@
 set -euo pipefail
 
 tools_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-. "$tools_dir/hep-env.sh"
+. "$tools_dir/hep-env.sh" --inherit
 
 if [ "$#" -eq 0 ]; then
   echo "用法：tools/with-env.sh <命令> [参数…]" >&2

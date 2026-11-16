@@ -2,6 +2,10 @@
 
 # hep-lab 控制入口与平台安装入口共用的运行时环境合同。
 # 调用方应先 source 本文件，再执行 Node、Python 或 pnpm 命令。
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  echo '请使用 source ./tools/hep-env.sh [--proxy <http://代理地址:端口>]，使设置对当前 shell 生效' >&2
+  exit 2
+fi
 hep_env_absolute() {
   case "$1" in
     ''|/*) printf '%s\n' "$1" ;;
@@ -49,7 +53,7 @@ if [ -n "${HARNESS_PROGRAM_ROOT:-}" ] && [ -f "$HARNESS_PROGRAM_ROOT/bin/hep-env
   # HEP_ROOT 只作为平台脚本内部变量存在，避免污染控制仓路径语义。
   HEP_ROOT="$HARNESS_PROGRAM_ROOT"
   export HEP_ROOT
-  . "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh"
+  . "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh" --inherit
 fi
 
 if [ -z "${HEP_NODE:-}" ] && [ -n "${HARNESS_NODE:-}" ]; then HEP_NODE=$HARNESS_NODE; fi
@@ -98,5 +102,6 @@ if [ -n "${HEP_PNPM:-}" ] && [ -x "$HEP_PNPM" ]; then export HEP_PNPM; fi
 export HEP_ENV_ACTIVE=1 HEP_ENV_VERSION=1
 export PATH="$(dirname "$HEP_NODE"):$(dirname "$HEP_PYTHON")${HEP_PNPM:+:$(dirname "$HEP_PNPM")}:$PATH"
 if [ -f "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" ]; then
-  . "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh"
+  . "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" || return 2
+  hep_env_proxy "$@" || return 2
 fi
