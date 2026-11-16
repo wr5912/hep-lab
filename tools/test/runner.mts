@@ -158,7 +158,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   }
   if (suite === 'smoke') {
     steps.push(commandStep('workspace-verify', 'node', ['tools/hep-lab-space.mts', 'verify', '--fast'], { validateJson: { field: 'valid', expected: true } }))
-    addNodeTests('control-tests', ['tools/test/environment.test.mjs', 'tools/test/package.test.mjs', 'tools/test/repositories.test.mjs', 'tools/test/workspace.test.mjs', 'tools/test/runner.test.mjs', 'tools/test/mock-schema.test.mjs', 'tools/test/harness.test.mjs', 'tools/test/deploy.test.mjs'], root, 900_000)
+    addNodeTests('control-tests', ['tools/test/environment.test.mjs', 'tools/test/bootstrap.test.mjs', 'tools/test/package.test.mjs', 'tools/test/repositories.test.mjs', 'tools/test/workspace.test.mjs', 'tools/test/runner.test.mjs', 'tools/test/mock-schema.test.mjs', 'tools/test/harness.test.mjs', 'tools/test/deploy.test.mjs'], root, 900_000)
     const business = join(root, 'manager-workspace/business-agents')
     if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', python, ['tools/check_agents.py'], { cwd: business }))
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))

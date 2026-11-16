@@ -20,6 +20,9 @@ hep_env_use_python() {
   if [ -f "$(dirname -- "$selected_python")/../pyvenv.cfg" ]; then
     unset PYTHONHOME PYTHONPATH
   fi
+  case "$selected_python" in
+    "$HEP_LAB_ROOT"/.local/toolchain/python/*) unset PYTHONHOME PYTHONPATH ;;
+  esac
   if ! "$selected_python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
     echo "hep-lab: HEP_PYTHON 必须是 Python 3.10 或更新版本：$selected_python" >&2
     return 2
@@ -52,18 +55,23 @@ if [ -n "${HARNESS_PROGRAM_ROOT:-}" ] && [ -f "$HARNESS_PROGRAM_ROOT/bin/hep-env
   . "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh"
 fi
 
+. "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/bootstrap-runtime.sh"
+
 if [ -z "${HEP_NODE:-}" ] && [ -n "${HARNESS_NODE:-}" ]; then HEP_NODE=$HARNESS_NODE; fi
 if [ -n "${HEP_NODE:-}" ]; then
   [ -f "$HEP_NODE" ] && [ -x "$HEP_NODE" ] || { echo "hep-lab: HEP_NODE 指向的文件不可执行：$HEP_NODE" >&2; return 2 2>/dev/null || exit 2; }
 else
   HEP_NODE=$(command -v node || true)
+  if ! hep_runtime_node_compatible "$HEP_NODE"; then
+    HEP_NODE=$(hep_bootstrap_runtime node) || { return 2 2>/dev/null || exit 2; }
+  fi
 fi
 if [ -z "${HEP_NODE:-}" ] || [ ! -x "$HEP_NODE" ]; then
   echo "hep-lab: 找不到可执行 Node.js；请设置 HEP_NODE 指向 Node 24.9 或更新版本" >&2
   return 2 2>/dev/null || exit 2
 fi
 HEP_NODE=$(hep_env_absolute "$HEP_NODE")
-if ! "$HEP_NODE" -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 24 || (major === 24 && minor >= 9) ? 0 : 1)'; then
+if ! hep_runtime_node_compatible "$HEP_NODE"; then
   echo "hep-lab: HEP_NODE 必须是 Node.js 24.9 或更新版本：$HEP_NODE" >&2
   return 2 2>/dev/null || exit 2
 fi
@@ -72,8 +80,17 @@ if [ -n "${HARNESS_PYTHON:-}" ] && [ -z "${HEP_PYTHON:-}" ]; then HEP_PYTHON=$HA
 if [ -n "${HEP_PYTHON:-}" ]; then
   [ -f "$HEP_PYTHON" ] && [ -x "$HEP_PYTHON" ] || { echo "hep-lab: HEP_PYTHON 指向的文件不可执行：$HEP_PYTHON" >&2; return 2 2>/dev/null || exit 2; }
 else
-  if [ -x /usr/bin/python3.10 ]; then HEP_PYTHON=/usr/bin/python3.10
-  else HEP_PYTHON=$(command -v python3 || true)
+  for hep_python_command in python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
+    hep_python_candidate=$(command -v "$hep_python_command" || true)
+    if hep_runtime_python_compatible "$hep_python_candidate"; then
+      # 基础解释器的跨目录别名会让 venv 记录错误的 home；原生 venv 保留自身路径。
+      HEP_PYTHON=$(unset PYTHONHOME PYTHONPATH; "$hep_python_candidate" -c 'import os, sys; print(sys.executable if sys.prefix != sys.base_prefix else os.path.realpath(sys.executable))')
+      break
+    fi
+  done
+  unset hep_python_command hep_python_candidate
+  if [ -z "${HEP_PYTHON:-}" ]; then
+    HEP_PYTHON=$(hep_bootstrap_runtime python) || { return 2 2>/dev/null || exit 2; }
   fi
 fi
 if [ -z "${HEP_PYTHON:-}" ] || [ ! -x "$HEP_PYTHON" ]; then
