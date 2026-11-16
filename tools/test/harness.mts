@@ -261,7 +261,7 @@ function retainedFiles() {
     for (const entry of readdirSync(path, { withFileTypes: true })) {
       const file = join(path, entry.name)
       if (entry.isDirectory()) walk(file)
-      else if (entry.isFile() && file.includes('/' + report.session_id + '/') && !/\.(lock|pid)$/.test(file)) {
+      else if (entry.isFile() && file.includes('/' + report.session_id + '/') && !/\.(lock|pid|tmp)$/.test(file)) {
         const bytes = readFileSync(file); files.push({ path: file, size: bytes.length, sha256: hash(bytes) })
       }
     }

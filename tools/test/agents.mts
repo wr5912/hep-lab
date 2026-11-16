@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
-import { parseArgs } from 'node:util'
+import { parseArgs, promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
+import { businessSource } from '../../harness-engineering-platform/platform/plugin/src/agents/business-source.ts'
 
 const { values } = parseArgs({ options: { 'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
   agent: { type: 'string', multiple: true }, 'timeout-ms': { type: 'string', default: '300000' }, list: { type: 'boolean' }, help: { type: 'boolean' } } })
@@ -233,6 +235,13 @@ try {
       row.load_receipt_scope = '所选来源装载回执；不把API current等同当前未提交工作树代码已纳入'
       const manifest = json(join(data, '.local/instances', row.instance, 'instance.json'))
       row.home_directory = manifest.home_directory
+      const environmentContract = businessSource(data, detail.instance.source_id)
+      const inspected = await promisify(execFile)('docker', ['inspect', '--format', '{{json .Config.Env}}', row.instance])
+      const injected = new Set((JSON.parse(inspected.stdout) as string[]).map(entry => entry.split('=', 1)[0]))
+      const expectedNames = [...new Set<string>([...Object.keys(environmentContract.environment_defaults ?? {}), ...(manifest.optional_env_names ?? [])])]
+      row.environment_contract = { source_id: detail.instance.source_id, declared_names: environmentContract.optional_env_names,
+        expected_names: expectedNames, missing_names: expectedNames.filter(name => !injected.has(name)) }
+      assert.deepEqual(row.environment_contract.missing_names, [], 'Harness 合同中的运行参数必须实际进入实例容器；缺失名称见 environment_contract.missing_names')
       if (id === 'multi-step-research-analyst') snapshotSelectedResearch(row, manifest)
       assert.equal(detail.instance.agent_id, id, '实际实例 Agent 一致'); assert.equal(detail.instance.state, 'running')
       assert.equal(detail.instance.asset_status?.status, 'current', '运行进程实际装载摘要一致')
