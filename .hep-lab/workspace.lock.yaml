@@ -3,7 +3,7 @@
   "repositories": {
     "workspace": {
       "path": ".",
-      "url": "git@github.com:wr5912/hep-lab.git",
+      "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
       "commit": "00bf17e37ac893b67b62b9892ffd2f637d81b44a"
     },
@@ -11,11 +11,15 @@
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
+<<<<<<< HEAD
       "commit": "8d09a1bb92dcbfd0350d68dbbf173c4c9cd5922b"
+=======
+      "commit": "3b06beeb53924bcb3454ab1a662947f87c461269"
+>>>>>>> 99c3e54 (统一测试环境到 hep-env 并锁定 ARM64 五仓来源)
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
-      "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
+      "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
       "commit": "aba411786057c050bc6f3cdadf77644371b1e8e0"
     },
@@ -27,19 +31,18 @@
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
-      "url": "git@github.com:wr5912/business-agents.git",
+      "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "ad12a4a7739da93c52367ad4a7b8299be9867dfc"
+      "commit": "69685d90a2f43c21f130c69041d7f95c61b104a5"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
-  "environment": "acceptance-amd64",
-  "arch": "amd64",
+  "environment": "lab",
+  "arch": "arm64",
   "image": {
-    "tag": "hep_standard_image:ddac96760-amd64-7a4f6d176518",
-    "fingerprint": "sha256:7a4f6d176518d8a129258a3d1583a0e32176a620c4337cf8f0d58ea8eaea82ee",
-    "id": "sha256:92365a517c2b3d78184d6da638feb14f881ec7a2940c6e3ea948a3b6a01d910d",
-    "arch": "amd64"
+    "tag": "hep_standard_image:ddac96760-arm64-990cd55efaba",
+    "fingerprint": "sha256:990cd55efabad3d5cb303744f3567cf2030940801b1bcf3261ec29b4893f2379",
+    "arch": "arm64"
   },
   "runtime": {
     "ref": "program:runtime/adapters/dsh-container/source.lock.json",

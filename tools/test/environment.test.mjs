@@ -10,7 +10,7 @@ const root = resolve(import.meta.dirname, '../..')
 const run = (args, env = {}) => spawnSync(args[0], args.slice(1), { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8' })
 
 test('控制仓环境入口导出统一的解释器路径', () => {
-  const result = run(['bash', '-lc', 'set -e; source tools/hep-env.sh; printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" "$HEP_NODE" "$HEP_PYTHON" "$HEP_ENV_ACTIVE" "$HARNESS_PROGRAM_ROOT" "$HARNESS_ASSET_ROOT" "$HARNESS_MANAGER_DSH_HOME"'])
+  const result = run(['bash', '-c', 'set -e; source tools/hep-env.sh; printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" "$HEP_NODE" "$HEP_PYTHON" "$HEP_ENV_ACTIVE" "$HARNESS_PROGRAM_ROOT" "$HARNESS_ASSET_ROOT" "$HARNESS_MANAGER_DSH_HOME"'])
   assert.equal(result.status, 0, result.stderr)
   const [node, python, active, programRoot, assetRoot, managerHome] = result.stdout.trim().split('\n')
   assert.match(node, /node$/)
@@ -23,9 +23,24 @@ test('控制仓环境入口导出统一的解释器路径', () => {
 
 test('显式错误的 Node/Python 路径在入口处失败', () => {
   for (const variable of ['HEP_NODE', 'HEP_PYTHON']) {
-    const result = run(['bash', '-lc', `set -e; source tools/hep-env.sh`], { [variable]: '/__hep_missing_runtime__' })
+    const result = run(['bash', '-c', `set -e; source tools/hep-env.sh`], { [variable]: '/__hep_missing_runtime__' })
     assert.equal(result.status, 2, `${variable}: ${result.stderr}`)
   }
+})
+
+test('切换测试解释器仍由统一环境入口生效，失败时保留原解释器', () => {
+  const result = run(['bash', '-c', `set -e
+    source tools/hep-env.sh
+    selected="$HEP_PYTHON"
+    hep_env_use_python "$selected"
+    if hep_env_use_python /__hep_missing_test_python__; then exit 9; fi
+    "$HEP_NODE" -e 'console.log(JSON.stringify([process.env.HEP_PYTHON, process.env.HARNESS_PYTHON, process.env.PATH.split(":")[0]]))'
+  `])
+  assert.equal(result.status, 0, result.stderr)
+  const [python, harnessPython, firstPath] = JSON.parse(result.stdout)
+  assert.equal(python, harnessPython)
+  assert.equal(resolve(firstPath, python.split('/').at(-1)), python)
+  assert.match(result.stderr, /Python 文件不可执行.*__hep_missing_test_python__/)
 })
 
 test('with-env 将裸解释器命令映射到已生效路径', () => {
@@ -37,7 +52,7 @@ test('with-env 将裸解释器命令映射到已生效路径', () => {
 })
 
 test('platform tool-env 同时提供源码工作区的程序根和数据根', () => {
-  const result = run(['bash', '-lc', 'cd harness-engineering-platform; source platform/tool-env.sh; printf "%s\\n%s\\n%s\\n%s\\n" "$HARNESS_PROGRAM_ROOT" "$HARNESS_ASSET_ROOT" "$HEP_PROGRAM_ROOT" "$HEP_ASSET_ROOT"'])
+  const result = run(['bash', '-c', 'cd harness-engineering-platform; source platform/tool-env.sh; printf "%s\\n%s\\n%s\\n%s\\n" "$HARNESS_PROGRAM_ROOT" "$HARNESS_ASSET_ROOT" "$HEP_PROGRAM_ROOT" "$HEP_ASSET_ROOT"'])
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(result.stdout.trim().split('\n'), [
     resolve('harness-engineering-platform'),
