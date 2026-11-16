@@ -76,6 +76,16 @@ for (const [code, expected] of [[2, 'blocked'], [1, 'fail']]) test(`安装驱动
   assert.ok(install.command.includes('chosen-release'))
 })
 
+test('组合缺少实际服务绑定保留blocked边界，其他测试退出2仍为失败', async t => {
+  const root = workspace(t, 'process.exitCode=2')
+  writeFileSync(join(root, 'tools/test/compositions.mts'), 'console.log("缺少已配置的实际接口");process.exitCode=2')
+  const compositions = await runTests({ root, suite: 'compositions', report: 'compositions.json' })
+  assert.equal(compositions.state, 'blocked')
+  assert.equal(compositions.results[0].steps[0].exitCode, 2)
+  const assistant = await runTests({ root, suite: 'assistant', report: 'assistant.json' })
+  assert.equal(assistant.state, 'fail')
+})
+
 for (const detached of [false, true]) test(`显式超时清理步骤子孙进程（detached=${detached}），保留失败日志和回执`, { skip: process.platform !== 'linux', timeout: 15000 }, async t => {
   const root = workspace(t, `import { spawn } from 'node:child_process';import { writeFileSync } from 'node:fs';
     const child=spawn(process.execPath,['-e','process.on("SIGTERM",()=>{});setInterval(()=>{},1000)'],{stdio:'ignore',detached:${detached}});

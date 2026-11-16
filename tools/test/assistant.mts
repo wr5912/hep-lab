@@ -10,10 +10,11 @@ const { values } = parseArgs({ options: {
   'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
   'timeout-ms': { type: 'string', default: '600000' }, agent: { type: 'string', default: 'test01' },
   'write-fixture': { type: 'boolean', default: false },
+  instance: { type: 'string' }, 'preserve-session': { type: 'string' },
   help: { type: 'boolean' },
 } })
 if (values.help) {
-  console.log('node tools/test/assistant.mts [--agent test01] [--write-fixture] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n使用现有平台和模型，新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--write-fixture 仅在 test01 唯一命名的临时 Markdown 中验收创建、编辑、摘要回读与删除，结束核对其他业务资产。')
+  console.log('tools/with-env.sh node tools/test/assistant.mts [--agent test01] [--write-fixture] [--instance NAME --preserve-session ID] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n默认新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--write-fixture 仅验收 test01 单个临时文件。--instance 在已有 SOC 实例中新建专用会话执行一次常规巡检，不修改实例模型或原会话；可核对指定旧会话历史前缀保留。')
   process.exit(0)
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -26,6 +27,8 @@ const timeoutMs = Number(values['timeout-ms'])
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少 1000 的整数')
 assert.match(values.agent!, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, '--agent 必须是业务智能体 ID')
 assert.ok(!values['write-fixture'] || values.agent === 'test01', '--write-fixture 仅用于 test01')
+assert.ok(!values.instance || !values['write-fixture'], '--instance 与 --write-fixture 不可同时使用')
+assert.ok(!values['preserve-session'] || values.instance, '--preserve-session 需要 --instance')
 const evidence = resolve(values.output || join(root, '.hep-lab/evidence/assistant', new Date().toISOString().replace(/[:.]/g, '-')))
 mkdirSync(evidence, { recursive: true, mode: 0o700 })
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', checks: [], transport: [], session_id: null, request_id: randomUUID(), scope: values['write-fixture'] ? '真实管理模型、平台读取及 test01 单个临时文件的创建/编辑/回读/删除；不验证业务任务或外部系统效果' : '真实管理模型、只读平台工具；不验证业务模型任务或外部系统效果' }
@@ -59,6 +62,7 @@ const check = (name: string, ok: unknown, detail?: unknown) => {
   console.log(`通过：${name}`)
 }
 let cookie = ''
+let nativeBase = base
 async function rpc(channel: string, endpoint: string, payload: unknown): Promise<any> {
   const rpcId = randomUUID()
   let response: Response | undefined
@@ -66,8 +70,9 @@ async function rpc(channel: string, endpoint: string, payload: unknown): Promise
   const readOnly = ['assistant/repositories', 'agents/business/list', 'assistant/status', 'session/events', 'session/wait'].includes(endpoint)
   for (let attempt = 0; !response; attempt++) {
     try {
-      const received = await fetch(new URL(`${channel}/${endpoint}`, base), {
-        method: 'POST', headers: { origin: base.origin, cookie, 'content-type': 'application/json' },
+      const target = channel === 'api' ? nativeBase : base
+      const received = await fetch(new URL(`${channel}/${endpoint}`, target), {
+        method: 'POST', headers: { origin: target.origin, ...(target.origin === base.origin ? { cookie } : {}), 'content-type': 'application/json' },
         body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload }), signal: AbortSignal.timeout(90_000),
       })
       if (received.ok) envelope = await received.json()
@@ -85,11 +90,11 @@ async function rpc(channel: string, endpoint: string, payload: unknown): Promise
 }
 const platform = (endpoint: string, payload: unknown = {}) => rpc('harness-platform', endpoint, payload)
 const native = (endpoint: string, request: unknown) => rpc('api', endpoint, { args: { request } })
-async function events() {
+async function events(sessionId = report.session_id) {
   const rows: any[] = []
   let beforeSeq: number | undefined
   for (let page = 0; page < 100; page++) {
-    const value = await native('session/events', { address: { kind: 'session', sessionId: report.session_id }, maxMessages: 100, ...(beforeSeq === undefined ? {} : { beforeSeq }) })
+    const value = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100, ...(beforeSeq === undefined ? {} : { beforeSeq }) })
     rows.unshift(...value.records.map((record: any) => record.event))
     if (!value.hasMore || !value.records.length) return rows
     const next = value.records[0].event.seq
@@ -106,12 +111,99 @@ const argumentsOf = (event: any) => {
 const textOf = (event: any) => (event.data?.message?.content || event.data?.content || [])
   .filter((part: any) => part.type === 'text').map((part: any) => part.text).join('\n')
 let settled = false
+let instanceBefore: any
+let preservedEvents: any[] | undefined
+const instanceIdentity = (instance: any) => ({
+  ...Object.fromEntries(['name', 'source_id', 'port', 'home_directory', 'image_id'].map(key => [key, instance[key] ?? null])),
+  model_policy_sha256: instance.model_policy?.sha256 ?? null,
+  model_default: instance.model_policy?.default ?? null,
+})
+async function businessInspection() {
+  report.scope = '已有 SOC 实例中新建原生会话、真实模型与已发布常规巡检组合、原运行报告读回；本地 Mock 不代表外部设备效果'
+  report.instance = values.instance
+  instanceBefore = instanceIdentity((await platform('instances/detail', { name: values.instance })).instance)
+  check('目标是已登记 SOC 实例', instanceBefore.source_id?.split('@')[0] === 'business:security-operations-expert', instanceBefore)
+  check('原实例提供真实登记模型摘要与默认选择', /^[a-f0-9]{64}$/.test(instanceBefore.model_policy_sha256) && instanceBefore.model_default?.provider && instanceBefore.model_default?.model)
+  const entry = await platform('instances/url', { name: values.instance })
+  nativeBase = new URL(entry.url)
+  report.business_url = nativeBase.href
+  if (values['preserve-session']) {
+    preservedEvents = await events(values['preserve-session'])
+    report.preserved_session = { id: values['preserve-session'], count: preservedEvents.length, last_seq: preservedEvents.at(-1)?.seq, sha256: digest(JSON.stringify(preservedEvents)) }
+    save('preserved-session-before.json', report.preserved_session)
+  }
+  const session = await native('session/create', {})
+  report.session_id = session.sessionId
+  check('新建专用会话且保留原生 SOC Preset', Boolean(session.sessionId) && session.agentPreset === 'security-operations-expert', { session_id: session.sessionId, preset: session.agentPreset })
+  await native('session/rename', { sessionId: report.session_id, title: `常规巡检验收 ${new Date().toISOString()}` })
+  const prompt = '执行一次常规巡检'
+  save('task.json', { prompt, request_id: report.request_id, session_id: report.session_id })
+  const accepted = await native('session/prompt', { requestId: report.request_id, sessionId: report.session_id, mode: 'queue', content: [{ type: 'text', text: prompt }] })
+  check('巡检原文由真实业务会话受理', accepted.accepted === true)
+  const deadline = Date.now() + timeoutMs
+  let rows: any[] = []
+  while (Date.now() < deadline) {
+    const waiting = await native('session/wait', { sessionId: report.session_id, timeoutMs: Math.min(30_000, Math.max(1, deadline - Date.now())), afterSeq: -1, maxMessages: 100 })
+    save('wait.json', waiting)
+    rows = await events(); save('events.json', rows)
+    report.models = rows.filter(item => item.type === 'request/header').map(item => item.data?.header?.config)
+    if (waiting.reason === 'input-required') throw new Error('巡检会话等待额外输入，未自动交付；保留原始会话')
+    const user = rows.find(item => item.type === 'user/message' && item.data?.source?.rpcId === report.request_id)
+    const end = rows.filter(item => item.type === 'turn/end' && user && item.seq > user.seq).at(-1)
+    if (waiting.reason === 'idle' && end) {
+      settled = true; report.turn_end = end.data
+      check('巡检模型任务正常结束', end.data?.reason?.kind === 'completed', end.data?.reason)
+      break
+    }
+  }
+  check('巡检在等待范围内结束', settled)
+  report.models = rows.filter(item => item.type === 'request/header').map(item => item.data?.header?.config)
+  report.answer = rows.filter(item => item.type === 'assistant/message').map(textOf).join('\n')
+  report.tool_calls = rows.filter(item => item.type === 'tool/call').map(item => ({ call_id: item.data.callId, name: item.data.name, ...argumentsOf(item) }))
+  check('真实调用已发布的常规巡检组合', report.tool_calls.some((item: any) => /(?:^|__)inspection_routine$/.test(item.name)))
+  const results = rows.filter(item => item.type === 'tool/result').map(item => {
+    const message = item.data?.message ?? {}, content = message.content?.filter((part: any) => part.type === 'text').map((part: any) => part.text).join('\n')
+    let value: any; try { value = JSON.parse(content) } catch { value = content }
+    return { call_id: message.toolCallId ?? message.source?.callId, is_error: message.isError === true, value }
+  })
+  report.tool_errors = results.filter(item => item.is_error || item.value?.ok === false)
+  const calls = new Map(report.tool_calls.map((item: any) => [item.call_id, item]))
+  const receipt = results.find(item => /(?:^|__)inspection_routine$/.test((calls.get(item.call_id) as any)?.name || ''))
+  const runId = receipt?.value?.result?.run_id ?? receipt?.value?.run_id
+  check('组合返回可追溯原运行标识', typeof runId === 'string', { run_id: runId, tool_errors: report.tool_errors })
+  report.run_id = runId
+  const run = await platform('mcp/compositionRun', { run_id: runId })
+  save('composition-run.json', run)
+  check('同一常规巡检运行完成', run.status === 'completed' && run.workflow === 'inspection-routine', { status: run.status, workflow: run.workflow })
+  report.artifacts = []
+  for (const artifact of run.artifacts ?? []) {
+    const response = await fetch(new URL('api/mcp-manager', base), { method: 'POST', headers: { origin: base.origin, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'callTool', serverId: 'platform-compositions', toolName: 'get_composition_artifact', arguments: { run_id: runId, artifactId: artifact.id } }), signal: AbortSignal.timeout(90_000) })
+    check(`原运行产物 ${artifact.id} 读回成功`, response.ok)
+    const body: any = await response.json()
+    let value = body.structuredContent
+    if (!value) { try { value = JSON.parse((body.content || []).filter((part: any) => part.type === 'text').map((part: any) => part.text).join('\n')) } catch {} }
+    save(`artifact-${encodeURIComponent(artifact.id)}.json`, body)
+    check(`原运行产物 ${artifact.id} 返回有效内容`, !body.isError && value?.ok !== false && typeof value?.result?.body === 'string' && value.result.body.trim().length > 0 && value.result.filename === artifact.filename)
+    if (/\.json$/.test(artifact.filename)) {
+      const details = JSON.parse(value.result.body)
+      check(`原运行产物 ${artifact.id} JSON 明细属于当前运行`, details.run_id === runId)
+    }
+    if (/\.html$/.test(artifact.filename)) check(`原运行产物 ${artifact.id} HTML 属于当前运行`, /<!doctype\s+html|<html[\s>]/i.test(value.result.body) && value.result.body.includes(runId))
+    report.artifacts.push({ id: artifact.id, filename: artifact.filename, sha256: digest(value.result.body), bytes: Buffer.byteLength(value.result.body) })
+  }
+  check('同一运行提供真实 HTML 报告和 JSON 明细', report.artifacts.some((item: any) => /\.html$/.test(item.filename)) && report.artifacts.some((item: any) => /\.json$/.test(item.filename)))
+  check('模型回答引用原运行且未发生工具错误', report.answer.includes(runId) && report.tool_errors.length === 0, { run_id: runId, tool_errors: report.tool_errors })
+}
 try {
   const account = read(join(data, '.local/credentials/admin.json'))
   const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual',
     headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(account), signal: AbortSignal.timeout(30_000) })
   check('真实平台认证', login.status === 303)
   cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+  if (values.instance) {
+    await businessInspection()
+  } else {
   const repositories = await platform('assistant/repositories')
   const business = repositories.repositories.find((item: any) => item.id === 'business-agents' && item.available)
   check('canonical 业务仓可用且 dirty 仅提醒', business && existsSync(join(business.workspace, 'agents', values.agent!)), { path: business?.workspace, dirty: business?.dirty, warnings: business?.warnings })
@@ -217,18 +309,29 @@ try {
     }
     check('模型已删除临时文件', !existsSync(join(agent.path, fixture.path)))
   }
+  }
   report.state = 'pass'
 } catch (error) {
   report.state = 'fail'
   report.failure = { message: (error as Error).message, code: (error as any).code, cause: (error as any).cause?.code }
   if (report.session_id && !settled) {
-    try { report.cancel = await platform('assistant/cancel', { session_id: report.session_id }) }
+    try { report.cancel = values.instance ? await native('session/cancel', { sessionId: report.session_id }) : await platform('assistant/cancel', { session_id: report.session_id }) }
     catch (cancelError) { report.cancel_error = (cancelError as Error).message }
   }
   if (report.session_id) {
     try { save('events.json', await events()) } catch (readError) { report.evidence_error = (readError as Error).message }
   }
 } finally {
+  if (instanceBefore) {
+    try {
+      check('原实例来源、端口、HOME、镜像和模型登记未被验收改变', JSON.stringify(instanceBefore) === JSON.stringify(instanceIdentity((await platform('instances/detail', { name: values.instance })).instance)))
+      if (preservedEvents) {
+        const after = await events(values['preserve-session'])
+        const unchanged = digest(JSON.stringify(after.slice(0, preservedEvents.length))) === digest(JSON.stringify(preservedEvents))
+        check('原用户会话完整历史前缀保持', unchanged, { count_before: preservedEvents.length, count_after: after.length })
+      }
+    } catch (error) { report.state = 'fail'; report.preservation_failure = (error as Error).message }
+  }
   if (businessWorkspace && beforeAssets) {
     try {
       if (!settled && report.session_id) {

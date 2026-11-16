@@ -14,16 +14,20 @@ const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
 const identity = JSON.parse(execFileSync(process.env.HEP_PYTHON || 'python3', [join(program, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8' }))
 execFileSync('docker', ['image', 'inspect', identity.tag], { stdio: 'ignore' })
 const exporting = process.argv.includes('--export')
-const evidence = join(root, exporting ? '.hep-lab/evidence/export' : '.hep-lab/evidence/gui', new Date().toISOString().replace(/[:.]/g, '-'))
+const businessReportIndex = process.argv.indexOf('--business-report')
+const businessReport = businessReportIndex < 0 ? null : read(resolve(root, process.argv[businessReportIndex + 1] || ''))
+if (businessReport && (exporting || businessReport.state !== 'pass' || !businessReport.session_id || !businessReport.run_id || !businessReport.business_url)) throw new Error('--business-report 需要已通过的已有实例巡检回执，且不能与 --export 同用')
+const evidence = join(root, businessReport ? '.hep-lab/evidence/business-report-gui' : exporting ? '.hep-lab/evidence/export' : '.hep-lab/evidence/gui', new Date().toISOString().replace(/[:.]/g, '-'))
 mkdirSync(evidence, { recursive: true, mode: 0o700 })
 const driver = fileURLToPath(new URL(exporting ? './export-driver.mjs' : './gui-driver.mjs', import.meta.url))
 // 浏览器、Playwright 和 Node 统一由标准 Runtime 提供，宿主不安装浏览器测试依赖。
-const child = spawn('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-size', '256m',
+const child = spawn('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-size', '256m', '--workdir', '/opt/dsh/apps/web',
   '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
-  '--mount', `type=bind,src=${driver},dst=/opt/dsh/apps/web/hep-gui-acceptance.mjs,readonly`,
+  ...(!businessReport ? ['--mount', `type=bind,src=${driver},dst=/opt/dsh/apps/web/hep-gui-acceptance.mjs,readonly`] : []),
   '--mount', `type=bind,src=${evidence},dst=/evidence`,
-  '--entrypoint', 'node', identity.tag, '/opt/dsh/apps/web/hep-gui-acceptance.mjs'], { stdio: ['pipe', 'pipe', 'pipe'] })
-const config = { base, account: read(join(data, '.local/credentials/admin.json')), agent: process.argv[2] || 'security-operations-expert' }
+  '--entrypoint', 'node', identity.tag, ...(businessReport ? ['--input-type=module', '-e', businessReportSource()] : ['/opt/dsh/apps/web/hep-gui-acceptance.mjs'])], { stdio: ['pipe', 'pipe', 'pipe'] })
+const config = businessReport ? { base: businessReport.business_url, session_id: businessReport.session_id, run_id: businessReport.run_id,
+  artifact: businessReport.artifacts.find((item: any) => item.id === 'report') } : { base, account: read(join(data, '.local/credentials/admin.json')), agent: process.argv[2] || 'security-operations-expert' }
 child.stdin.end(JSON.stringify(config))
 child.stdout.pipe(process.stdout)
 child.stderr.pipe(process.stderr)
@@ -31,3 +35,20 @@ const code = await new Promise<number>((done, reject) => { child.once('error', r
 if (!existsSync(join(evidence, 'result.json'))) writeFileSync(join(evidence, 'failure.json'), JSON.stringify({ state: 'fail', exitCode: code, message: '浏览器驱动未留下验收回执' }))
 console.log(JSON.stringify({ evidence, exitCode: code }))
 process.exitCode = code
+
+function businessReportSource() { return String.raw`
+import assert from 'node:assert/strict';import{chromium}from'playwright';import{readFileSync,writeFileSync}from'node:fs';import{createHash}from'node:crypto';
+const chunks=[];for await(const c of process.stdin)chunks.push(c);const config=JSON.parse(Buffer.concat(chunks).toString()),report={state:'running',at:new Date().toISOString(),base:config.base,session_id:config.session_id,run_id:config.run_id,checks:[],errors:[],scope:'只读现有巡检会话报告卡、原生HTML预览和浏览器下载；不重发模型任务、不重跑巡检。'};
+const check=(name,ok,detail)=>{report.checks.push({name,ok:!!ok,...(detail===undefined?{}:{detail})});assert.ok(ok,name);console.log('通过：'+name);};
+const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage']}),context=await browser.newContext({acceptDownloads:true,viewport:{width:1440,height:1000}}),page=await context.newPage();page.setDefaultTimeout(45000);page.on('pageerror',e=>report.errors.push(e.message));
+try{
+ check('输入包含本次真实HTML摘要',config.artifact?.bytes>0&&/^[a-f0-9]{64}$/.test(config.artifact?.sha256));
+ await page.goto(config.base,{waitUntil:'domcontentloaded'});await page.locator('[data-row-key="session:'+config.session_id+'"]').click();
+ let card;const until=Date.now()+45000;while(Date.now()<until&&!card){for(const candidate of page.frames().filter(frame=>frame!==page.mainFrame())){if(await candidate.getByRole('button',{name:'原始 HTML 预览',exact:true}).isVisible().catch(()=>false)&&await candidate.locator('body').innerText().then(text=>text.includes(config.run_id)).catch(()=>false)){card=candidate;break;}}if(!card)await page.waitForTimeout(200);}
+ check('本会话原生报告卡真实呈现当前Run',!!card);const preview=card.getByRole('button',{name:'原始 HTML 预览',exact:true});report.card={run_id:config.run_id,title:await card.title(),resource_bridge:await card.evaluate(()=>typeof window.dsh?.requestResource)};check('巡检卡资源桥接已装载',report.card.resource_bridge==='function');await page.screenshot({path:'/evidence/report-card.png'});
+ await preview.click();const frame=page.locator('iframe[title="HTML 文档预览"]');await frame.waitFor();const body=page.frameLocator('iframe[title="HTML 文档预览"]').locator('body');await body.filter({hasText:config.run_id}).waitFor();const previewBody=await body.innerText();
+ report.preview={title:await frame.getAttribute('title'),sandbox:await frame.getAttribute('sandbox'),body:previewBody};check('原生HTML预览呈现同Run内容',previewBody.includes(config.run_id));await page.screenshot({path:'/evidence/report-preview.png'});
+ const pending=page.waitForEvent('download');await card.getByRole('button',{name:'下载原始 HTML',exact:true}).click();const download=await pending,path='/evidence/'+download.suggestedFilename();await download.saveAs(path);check('浏览器下载完成',await download.failure()===null);
+ const bytes=readFileSync(path),sha256=createHash('sha256').update(bytes).digest('hex');report.download={filename:download.suggestedFilename(),bytes:bytes.length,sha256,matches_original:bytes.length===config.artifact.bytes&&sha256===config.artifact.sha256};check('浏览器下载逐字节对应原Run报告',report.download.matches_original);check('下载正文包含当前Run',bytes.toString('utf8').includes(config.run_id));check('原生页面没有脚本异常',report.errors.length===0,report.errors);report.state='pass';
+}catch(error){report.state='fail';report.error=error.message;report.frames=await Promise.all(page.frames().map(async frame=>({url:frame.url(),title:await frame.title().catch(()=>''),resource_status:await frame.locator('.resource-status').allTextContents().catch(()=>[]),body_tail:(await frame.locator('body').innerText().catch(()=>'')).slice(-4000)})));await page.screenshot({path:'/evidence/failure.png'}).catch(()=>{});}finally{await browser.close();writeFileSync('/evidence/result.json',JSON.stringify(report,null,2));console.log(JSON.stringify({state:report.state,checks:report.checks.length,error:report.error}));process.exitCode=report.state==='pass'?0:1;}
+` }

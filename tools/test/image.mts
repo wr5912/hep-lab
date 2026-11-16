@@ -6,11 +6,12 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
+import { interruptImageSwitch, publicImageSwitchReceipt } from './image-support.mts'
 
 const { values } = parseArgs({ options: { 'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
   'timeout-ms': { type: 'string', default: '300000' }, 'compare-image': { type: 'string' }, 'gui-archive': { type: 'string' }, help: { type: 'boolean' } } })
 if (values.help) {
-  console.log('node tools/test/image.mts [--timeout-ms 300000] [--output PATH] [--data-root PATH] [--base URL] [--compare-image 新标准镜像ID]\n--compare-image 验收真实不同构建指纹的标准版本与CJK渲染，保留正式镜像；默认模式使用技术fixture。\n真实标准镜像派生两个无网络 LABEL 技术 fixture，验证归档导入、无 tag 默认创建、并发切换、中断恢复、HOME/Session 与跨工作区清理保护。保留现有默认镜像；只删除本次专用实例/fixture，不调用模型，不声称跨 DSH 版本业务等效。')
+  console.log('node tools/test/image.mts [--timeout-ms 300000] [--output PATH] [--data-root PATH] [--base URL] [--compare-image 新标准镜像ID]\n--compare-image 验收真实不同构建指纹的标准版本与CJK渲染，保留正式镜像；默认模式使用技术fixture。\n从真实标准镜像派生本次技术 fixture，验证归档导入、无 tag 默认创建、在途会话、真实启动失败与切换进程中断恢复、多实例隔离、HOME/Session及跨工作区清理保护。在途检查使用现配模型的专用有界会话；不声称跨 DSH 版本业务等效。')
   process.exit(0)
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -21,31 +22,44 @@ mkdirSync(directory, { recursive: true, mode: 0o700 })
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const write = (path: string, value: unknown) => { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 }) }
 const report: any = { at: new Date().toISOString(), run_id: runId, state: 'running', checks: [], commands: [], fixtures: [],
-  scope: '真实 Docker/平台专用实例与原生空会话；LABEL 技术 fixture 仅验证 immutable ID、恢复和引用合同，不证明 DSH 跨版本业务效果；不调用模型' }
+  scope: '真实 Docker/平台专用实例；技术 fixture 验证 immutable ID、真实启动失败、切换进程中断及恢复合同，在途检查使用现配模型的专用有界会话；不证明 DSH 跨版本业务效果' }
 const save = () => write(join(directory, 'result.json'), report)
 const check = (name: string, valid: unknown, detail?: unknown) => { report.checks.push({ name, ok: Boolean(valid), detail }); save(); assert.ok(valid, name); console.log(`通过：${name}`) }
 const timeoutMs = Number(values['timeout-ms']); assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000)
-async function command(executable: string, args: string[], options: { cwd?: string; allowFailure?: boolean; input?: string } = {}) {
+async function command(executable: string, args: string[], options: { cwd?: string; allowFailure?: boolean; input?: string; result?: any } = {}) {
   const started = Date.now()
   return await new Promise<string>((done, reject) => {
-    const child = spawn(executable, args, { cwd: options.cwd || program, env: { ...process.env, HEP_NODE: process.execPath }, stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
+    const child = spawn(executable, args, { cwd: options.cwd || program, env: process.env,
+      detached: process.platform !== 'win32', stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
     if (options.input !== undefined) child.stdin?.end(options.input)
     let stdout = '', stderr = ''; child.stdout!.on('data', part => { stdout += part }); child.stderr!.on('data', part => { stderr += part })
-    const timer = setTimeout(() => { child.kill('SIGTERM') }, timeoutMs)
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      try {
+        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL')
+        else child.kill('SIGKILL')
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') reject(error) }
+    }, timeoutMs)
     child.on('error', error => { clearTimeout(timer); reject(error) })
-    child.on('close', code => {
-      clearTimeout(timer); report.commands.push({ executable, args, code, elapsed_ms: Date.now() - started, stderr: stderr.slice(-12000) }); save()
-      if (code !== 0 && !options.allowFailure) reject(new Error(`${executable} ${args[0]} exit ${code}: ${stderr.slice(-12000)}`))
+    child.on('close', (code, signal) => {
+      const result = { executable, args, code, signal, timed_out: timedOut, elapsed_ms: Date.now() - started, stderr: stderr.slice(-12000) }
+      if (options.result) Object.assign(options.result, result)
+      clearTimeout(timer); report.commands.push(result); save()
+      if (timedOut || code !== 0 && !options.allowFailure) reject(new Error(`${executable} ${args[0]} exit ${code}${timedOut ? ' timed-out' : ''}: ${stderr.slice(-12000)}`))
       else done(stdout.trim())
     })
   })
 }
-const cli = async (action: string, args: string[] = [], target = data): Promise<any> => JSON.parse(await command(process.execPath,
-  [join(program, 'platform/deploy/cli.mts'), `runtime-image-${action}`, '--data-root', target, ...args]))
+const cliArgs = (action: string, args: string[] = [], target = data) => [join(program, 'platform/deploy/cli.mts'), `runtime-image-${action}`, '--data-root', target, ...args]
+const cli = async (action: string, args: string[] = [], target = data): Promise<any> => JSON.parse(await command(process.execPath, cliArgs(action, args, target)))
 const docker = (...args: string[]) => command('docker', args)
 const inspect = async (id: string) => JSON.parse(await docker('image', 'inspect', id))[0]
 const registryFile = join(data, '.local/runtime-images/registry.json')
 let original: any, cookie = '', created = false, defaultChanged = false, native: ((method: string, request?: any) => Promise<any>) | undefined
+const peers: Array<{ name: string; home?: string; created: boolean }> = []
+const unverifiedFixtures: string[] = []
+const fixtureAliases: string[] = []
 const instanceDirectory = join(data, '.local/instances', runId), manifestPath = join(instanceDirectory, 'instance.json')
 const serviceState = read(join(data, '.local/platform-service/state.json'))
 const base = new URL(values.base || serviceState.publicUrl || serviceState.url)
@@ -67,13 +81,14 @@ async function rpc(url: URL, channel: string, endpoint: string, payload: unknown
   }
 }
 const platform = (endpoint: string, payload: unknown = {}) => rpc(base, 'harness-platform', endpoint, payload, true)
-async function operation(input: any) {
-  const target = { operation_id: randomUUID(), name: runId, operation: input.operation }
+async function operation(input: any, name = runId) {
+  const target = { operation_id: randomUUID(), name, operation: input.operation }
   return await instanceOperation<any>((endpoint, payload) => platform(`instances/${endpoint}`, payload), target,
     { submit: { ...input, ...target }, intervalMs: 1000, timeoutMs })
 }
-const update = (image: any) => cli('update-instance', ['--instance', runId, '--image-id', image.id, '--fingerprint', image.fingerprint || original.fingerprint, '--arch', original.arch])
-const receipt = () => read(join(instanceDirectory, 'runtime-image-switch.json'))
+const updateArgs = (image: any, name = runId) => ['--instance', name, '--image-id', image.id, '--fingerprint', image.fingerprint || original.fingerprint, '--arch', original.arch]
+const update = (image: any, name = runId) => cli('update-instance', updateArgs(image, name))
+const receipt = () => publicImageSwitchReceipt(read(join(instanceDirectory, 'runtime-image-switch.json')))
 const nonce = () => read(join(instanceDirectory, 'asset-load/expected.json')).nonce
 const running = async () => JSON.parse(await docker('inspect', runId))[0]
 async function preserveSession(stage: string) {
@@ -134,6 +149,144 @@ async function createSelectedInstance(expectedId: string) {
   report.retained_manifest = manifestRetention(read(manifestPath)); save()
 }
 
+async function createPeerInstance(expectedId: string) {
+  const peer = { name: `${runId}-peer`, home: undefined as string | undefined, created: true }
+  peers.push(peer); report.peers = peers; save()
+  const request = { operation: 'create', source: 'business:test01', name: peer.name, business_control: true, access_mode: 'anonymous', identity_mode: 'development' }
+  const preview = await platform('instances/preview', request)
+  const result = await operation({ ...request, port: preview.port ?? preview.plan?.port, model_selection: preview.model_selection,
+    expected_source_id: preview.source_id ?? preview.plan?.source_id, expected_model_policy_hash: preview.model_policy_hash,
+    expected_source_digest: preview.plan?.business_control?.source_digest }, peer.name)
+  const manifest = read(join(data, '.local/instances', peer.name, 'instance.json'))
+  peer.home = manifest.home_directory
+  check('多实例验收的第二专用实例实际采用原默认镜像', result.ok && manifest.image_id === expectedId, { name: peer.name, image_id: manifest.image_id })
+  return peer
+}
+
+async function verifyBusySession(target: any) {
+  const accepted = await native!('session/prompt', { sessionId: report.session_id, requestId: randomUUID(), mode: 'queue',
+    content: [{ type: 'text', text: '这是当前专用实例的在途任务验收。不要使用工具，请用约1500字连续说明如何区分计划、真实执行证据和未知结果。不要把本次验收说成外部设备或业务效果已经通过。' }] })
+  check('本次专用原生会话接受有界模型任务', accepted.accepted === true)
+  try {
+    const deadline = Date.now() + Math.min(timeoutMs, 30_000)
+    let busy: any
+    while (Date.now() < deadline) {
+      const listing = await native!('session/list', {})
+      busy = listing.items.find((item: any) => item.sessionId === report.session_id && item.running === true)
+      if (busy) break
+      await new Promise(done => setTimeout(done, 20))
+    }
+    check('原生session/list实际确认本次会话在运行', busy, { session_id: report.session_id, running: busy?.running })
+    const before = await running(), failed: any = {}
+    await command(process.execPath, cliArgs('update-instance', updateArgs(target)), { allowFailure: true, result: failed })
+    report.busy_switch = failed
+    check('真实在途任务阻止镜像切换且原容器保持', failed.code !== 0 && /在途会话/.test(failed.stderr)
+      && (await running()).Id === before.Id && read(manifestPath).image_id === before.Image, failed)
+  } finally {
+    // 在途检查完成后只取消自己的专用任务，不继续消耗无关模型输出。
+    report.busy_task_cancel = await native!('session/cancel', { sessionId: report.session_id })
+    let settled = false
+    const until = Date.now() + timeoutMs
+    while (Date.now() < until) {
+      const waiting = await native!('session/wait', { sessionId: report.session_id, timeoutMs: Math.min(30_000, Math.max(1, until - Date.now())),
+        afterSeq: -1, maxMessages: 100 })
+      if (waiting.reason === 'idle') { settled = true; report.busy_task_settled = waiting.reason; break }
+      if (waiting.reason === 'input-required') throw new Error('专用在途任务转为等待输入，未自动结束')
+    }
+    check('在途验收任务实际结束后才继续切换', settled)
+  }
+  await preserveSession('在途任务后')
+}
+
+async function verifyInterruptedSwitch(target: any) {
+  const path = join(instanceDirectory, 'runtime-image-switch.json')
+  const interrupted = await interruptImageSwitch({ executable: process.execPath,
+    args: cliArgs('update-instance', updateArgs(target)), cwd: program, env: process.env,
+    receiptFile: path, imageId: target.id, timeoutMs: Math.min(timeoutMs, 30_000) })
+  report.interrupted_process = interrupted; save()
+  check('真实切换写出本次switching回执后命令组被中断', interrupted.pid && interrupted.observed
+    && interrupted.signal === 'SIGKILL' && interrupted.interrupted_at && !interrupted.timed_out, interrupted)
+  check('中断后原产品回执保留真实previous与目标', receipt().started_at === interrupted.observed.started_at
+    && receipt().previous.image_id === interrupted.observed.previous.image_id && receipt().image.image_id === target.id)
+  const interruptedNonce = nonce(), rollback = await cli('rollback', ['--instance', runId])
+  report.interrupted_rollback = rollback
+  check('真实进程中断回退终结原回执并恢复镜像与HOME', rollback.result?.status === 'rolled_back' && rollback.result?.image_verified
+    && receipt().status === 'rolled_back' && (await running()).Image === interrupted.observed.previous.image_id
+    && nonce() !== interruptedNonce && rollback.result.home?.verified, rollback)
+  await preserveSession('真实进程中断恢复后')
+}
+
+async function verifyMixedInstanceFailure(success: any, failure: any) {
+  const peer = await createPeerInstance(original.id), before = JSON.parse(await docker('inspect', peer.name))[0]
+  const peerManifest = read(join(data, '.local/instances', peer.name, 'instance.json'))
+  const marker = join(peer.home!, `${runId}-peer.json`)
+  write(marker, { run_id: runId, purpose: '启动失败自动恢复仍须保留的专用用户资产' })
+  const retained = retainedFile(marker), failed: any = {}
+  const [switched] = await Promise.all([update(success), command(process.execPath,
+    cliArgs('update-instance', updateArgs(failure, peer.name)), { allowFailure: true, result: failed })])
+  const peerAfter = JSON.parse(await docker('inspect', peer.name))[0]
+  const saved = publicImageSwitchReceipt(read(join(data, '.local/instances', peer.name, 'runtime-image-switch.json')))
+  report.mixed_instances = { success: { name: runId, result: switched }, failure: { name: peer.name, command: failed, receipt: saved } }; save()
+  check('多实例混合更新一项成功且实际目标ID一致', switched.result?.image_verified && (await running()).Image === success.id)
+  check('第二实例实际启动失败并自动恢复旧镜像', failed.code !== 0 && saved.status === 'rolled_back'
+    && saved.rollback?.verified === true && saved.image.image_id === failure.id && saved.previous.image_id === before.Image
+    && peerAfter.Image === before.Image && peerAfter.State.Running === true, { command: failed, receipt: saved, image_id: peerAfter.Image })
+  const afterManifest = read(join(data, '.local/instances', peer.name, 'instance.json'))
+  check('失败实例恢复保留其端口HOME来源及用户资产', JSON.stringify(manifestRetention(peerManifest)) === JSON.stringify(manifestRetention(afterManifest))
+    && retainedFile(marker).sha256 === retained.sha256 && afterManifest.image_id === before.Image)
+  await preserveSession('多实例混合更新后')
+}
+
+async function verifyInvalidImageInputs() {
+  const before = readFileSync(registryFile)
+  const corrupt = join(directory, 'truncated-runtime.tar'), failure: any = {}
+  writeFileSync(corrupt, Buffer.from('private truncated Docker archive\n'))
+  await command(process.execPath, cliArgs('import', ['--archive', corrupt]), { allowFailure: true, result: failure })
+  report.corrupt_archive = failure
+  check('损坏Docker归档明确失败且不改变默认登记', failure.code !== 0 && readFileSync(registryFile).equals(before), failure)
+  rmSync(corrupt)
+  const rootfs = join(directory, 'nonstandard-rootfs'), archive = join(directory, 'nonstandard-rootfs.tar')
+  mkdirSync(rootfs); writeFileSync(join(rootfs, `${runId}.txt`), '仅本次镜像元数据负向验收，不执行此rootfs\n')
+  await command('tar', ['-cf', archive, '-C', rootfs, '.'])
+  const pseudoTag = `hep_standard_image:uat-${runId}`
+  const pseudo = await docker('import', '--platform', `linux/${original.arch}`, archive, pseudoTag)
+  unverifiedFixtures.push(pseudo); report.unverified_fixtures = unverifiedFixtures; save()
+  const listed = await cli('list'), row = listed.items.find((item: any) => item.id === pseudo)
+  const denied: any = {}
+  const deniedResult = JSON.parse(await command(process.execPath, cliArgs('select', ['--image', pseudoTag]), { result: denied }))
+  check('伪标准tag缺指纹实际显示未验证并拒绝选择', row && row.standard === false && row.warnings.length > 0
+    && deniedResult.warnings?.length > 0 && deniedResult.candidate?.id === pseudo && deniedResult.selected?.id === original.id
+    && readFileSync(registryFile).equals(before), { row, denied, result: deniedResult })
+  const wrongArch = original.arch === 'amd64' ? 'arm64' : 'amd64'
+  const opposite = await docker('import', '--platform', `linux/${wrongArch}`, '--change',
+    `LABEL org.harness-engineering-platform.dsh.image-build-fingerprint=${original.fingerprint}`, archive)
+  unverifiedFixtures.push(opposite); save()
+  const info = await inspect(opposite), rejected: any = {}
+  const rejectedResult = JSON.parse(await command(process.execPath, cliArgs('select', ['--image', opposite, '--arch', original.arch]), { result: rejected }))
+  check('真实相反架构镜像只校验元数据且不执行，默认保持', info.Architecture === wrongArch && rejectedResult.warnings?.some((text: string) => /架构/.test(text))
+    && rejectedResult.candidate?.id === opposite && rejectedResult.selected?.id === original.id
+    && readFileSync(registryFile).equals(before), { actual_arch: info.Architecture, rejected, result: rejectedResult })
+  rmSync(archive)
+}
+
+async function verifyMovedAlias(before: any, after: any) {
+  const alias = `hep-runtime-uat:${runId}`, unreachable = `hep-runtime-unreachable.invalid/uat:${runId}`
+  await docker('image', 'tag', before.id, alias)
+  fixtureAliases.push(alias)
+  const initial = await cli('inspect', ['--image', alias]), container = await running()
+  await docker('image', 'tag', after.id, alias)
+  const moved = await cli('inspect', ['--image', alias])
+  check('同一技术tag移动后按实际ID区分且既有实例保持', initial.image.id === before.id && moved.image.id === after.id
+    && (await running()).Id === container.Id && (await running()).Image === before.id)
+  await docker('image', 'tag', after.id, unreachable)
+  fixtureAliases.push(unreachable)
+  const result = await cli('update-instance', [...updateArgs(after), '--image-tag', unreachable])
+  check('不可达Registry显示别名仍按本地不可变ID切换', result.result?.image_verified
+    && (await running()).Image === after.id && read(manifestPath).image_tag === unreachable, { image_id: after.id, display_tag: unreachable })
+  await preserveSession('不可达Registry别名切换后')
+  await update(before)
+}
+
 async function verifyTechnicalFixtures() {
   const evidenceFiles = readdirSync(join(data, '.local/image-build')).filter(name => name.endsWith('.json')).map(name => join(data, '.local/image-build', name))
   const sourceEvidence = evidenceFiles.map(path => ({ path, value: read(path) })).find(item => item.value.local_image_id === original.id && item.value.build_status === 'pass')
@@ -141,25 +294,34 @@ async function verifyTechnicalFixtures() {
   report.base_build_evidence = sourceEvidence.path
   await docker('image', 'tag', original.id, fixtureBase); fixtureBaseCreated = true
   check('技术fixture本地构建别名绑定原始ID', (await inspect(fixtureBase)).Id === original.id)
-  for (const label of ['b', 'c']) {
+  await verifyInvalidImageInputs()
+  for (const label of ['b', 'c', 'startup-failure']) {
     const context = join(directory, `fixture-${label}`); mkdirSync(context, { recursive: true })
-    const dockerfile = `FROM ${fixtureBase}\nLABEL hep.runtime.technical-fixture="${runId}-${label}"\n`
+    const startupFailure = label === 'startup-failure'
+    const fault = 'process.stderr.write("hep-private-runtime-startup-failure\\n");process.exit(73);\n'
+    const dockerfile = `FROM ${fixtureBase}\nLABEL hep.runtime.technical-fixture="${runId}-${label}"\n` + (startupFailure
+      ? 'USER root\nCOPY startup-failure.js /opt/dsh/apps/cli/lib/bin.js\nUSER node\n' : '')
     writeFileSync(join(context, 'Dockerfile'), dockerfile)
+    if (startupFailure) writeFileSync(join(context, 'startup-failure.js'), fault)
     const id = (await docker('build', '--pull=false', '--network', 'none', '--quiet', context)).split('\n').at(-1)!
     const info = await inspect(id); check(`技术fixture ${label}是独立无tag镜像`, id !== original.id && !info.RepoTags?.length, { id })
     const proof = { ...sourceEvidence.value, local_image_id: id, build_network_mode: 'none', recorded_at: new Date().toISOString(),
-      image_input_digests: { ...sourceEvidence.value.image_input_digests, fixture_Dockerfile: `sha256:${createHash('sha256').update(dockerfile).digest('hex')}` },
-      scope: '仅在真实标准镜像上添加唯一LABEL的技术fixture；不证明DSH跨版本业务等效' }
+      image_input_digests: { ...sourceEvidence.value.image_input_digests, fixture_Dockerfile: `sha256:${createHash('sha256').update(dockerfile).digest('hex')}`,
+        ...(startupFailure ? { fixture_startup_failure: `sha256:${createHash('sha256').update(fault).digest('hex')}` } : {}) },
+      scope: startupFailure ? '真实标准镜像的本次受控CLI启动失败技术fixture；不证明DSH跨版本业务等效'
+        : '仅在真实标准镜像上添加唯一LABEL的技术fixture；不证明DSH跨版本业务等效' }
     const evidence = join(context, 'build-evidence.json'); write(evidence, proof)
     report.fixtures.push({ label, id, evidence, scope: proof.scope }); save()
   }
-  const [b, c] = report.fixtures
+  const [b, c, failure] = report.fixtures
   const archive = join(directory, 'runtime-fixture.tar'); await docker('save', '--output', archive, b.id)
   report.archive_bytes = statSync(archive).size
   const imported = await cli('import', ['--archive', archive, '--evidence', b.evidence]); report.imported = imported
   check('真实归档导入绑定实际ID与技术来源', imported.imported.id === b.id && imported.imported.source.scope.includes('技术fixture'))
   rmSync(archive); report.archive_removed = true
   const verified = await cli('validate', ['--image', c.id, '--evidence', c.evidence]); check('另一个技术版本可独立验证', verified.image.standard)
+  const bad = await cli('validate', ['--image', failure.id, '--evidence', failure.evidence])
+  check('受控启动失败镜像具有独立技术来源证明', bad.image.standard && bad.image.source.scope.includes('启动失败'))
   const registryBeforeProofs = readFileSync(registryFile, 'utf8')
   report.concurrent_proofs = await Promise.all([b, c].map(image => cli('validate', ['--image', image.id, '--evidence', image.evidence])))
   check('真实并发来源验证保留逐Image proof且不改共享registry', [b, c].every(image => read(join(data, '.local/runtime-images/proofs', `${image.id.slice(7)}.json`)).id === image.id)
@@ -168,6 +330,8 @@ async function verifyTechnicalFixtures() {
   const selection = await cli('select', ['--image', b.id, '--evidence', b.evidence])
   check('无tag技术镜像按ID成为默认值', selection.selected?.id === b.id && !selection.selected.tag)
   await createSelectedInstance(b.id)
+  await verifyBusySession(c)
+  await verifyMovedAlias(b, c)
   const initialNonce = nonce(), toA = await update(original); report.to_original = toA
   check('实际切换验证加载及HOME', toA.result?.image_verified && toA.result.home?.verified && nonce() !== initialNonce, toA.result)
   await preserveSession('切换后')
@@ -177,23 +341,13 @@ async function verifyTechnicalFixtures() {
     && savedPrevious.id === lastReceipt.previous.image_id && lastManifest.image_id === lastReceipt.image.image_id
     && lastReceipt.previous.image_id !== original.id, { savedPrevious, receipt: lastReceipt })
   await update(original); await update(b)
-  const before = read(manifestPath), previous = Object.fromEntries(['image_tag', 'image_id', 'image_build_fingerprint', 'image_platform'].map(key => [key, before[key]]))
-  const adapter = join(program, 'runtime/adapters/dsh-container/dsh-dev')
-  const snapshot = JSON.parse(await command(process.env.HEP_PYTHON || '/usr/bin/python3.10', ['-c',
-    'import json,runpy,sys;from pathlib import Path;sys.path.insert(0,str(Path(sys.argv[1]).parent));m=runpy.run_path(sys.argv[1]);print(json.dumps(m["image_switch_home_snapshot"](json.loads(sys.argv[2]))))', adapter, JSON.stringify(before)]))
-  write(join(instanceDirectory, 'runtime-image-switch.json'), { name: runId, status: 'switching', previous, previous_manifest: before, home_snapshot: snapshot,
-    image: { image_id: c.id, local_image_tag: c.id, build_fingerprint: original.fingerprint, platform: `linux/${original.arch}` }, started_at: new Date().toISOString(),
-    test_fault: '仅本次专用实例模拟B到C容器重建前中断；容器仍运行B，registry previous仍A' })
-  write(manifestPath, { ...before, image_id: c.id, image_tag: c.id })
-  const interruptedNonce = nonce(), rollback = await cli('rollback', ['--instance', runId]); report.interrupted_rollback = rollback
-  check('中断回退采用pending B并终结回执，重新验证加载与HOME', rollback.result?.status === 'rolled_back' && rollback.result?.image_verified
-    && receipt().status === 'rolled_back' && (await running()).Image === b.id && nonce() !== interruptedNonce && rollback.result.home?.verified, rollback)
-  await preserveSession('中断恢复后')
+  await verifyInterruptedSwitch(c)
   const restoredContainer = (await running()).Id
   const repeated = await cli('rollback', ['--instance', runId]); report.repeated_rollback = repeated
   check('恢复后重复回退幂等', repeated.result?.status === 'unchanged' && (await running()).Id === restoredContainer)
   const afterRecovery = await update(c); check('已终结pending不阻止后续合法切换', afterRecovery.result?.image_verified && (await running()).Image === c.id)
   await preserveSession('后续切换后')
+  await verifyMixedInstanceFailure(b, failure)
   await deleteOwnInstance()
   const otherInstance = join(other, '.local/instances/technical-reference')
   for (const mode of ['default', 'registered', 'pending', 'rollback']) {
@@ -371,26 +525,48 @@ try {
   report.state = 'pass'
 } catch (error) { report.state = 'fail'; report.failure = { message: (error as Error).message, stack: (error as Error).stack }; console.error((error as Error).message) }
 finally {
-  try {
+  const cleanupErrors: Array<{ stage: string; message: string }> = []
+  const cleanup = async (stage: string, task: () => Promise<void>) => {
+    try { await task() } catch (error) { cleanupErrors.push({ stage, message: (error as Error).message }) }
+  }
+  await cleanup('default', async () => {
     if (defaultChanged && original) { const result = await cli('select', ['--image', original.id]); assert.equal(result.selected?.id, original.id); defaultChanged = false; report.cleanup_default = result }
-    if (created) await deleteOwnInstance()
+  })
+  await cleanup('instance', async () => { if (created) await deleteOwnInstance() })
+  for (const peer of peers.filter(item => item.created)) {
+    await cleanup(peer.name, async () => {
+      const result = await operation({ operation: 'delete' }, peer.name)
+      assert.ok(result.ok, result.error?.message || `第二专用实例 ${peer.name} 删除结果未知`)
+      peer.created = false
+      check('产品入口仅删除本次第二实例并保留HOME', !existsSync(join(data, '.local/instances', peer.name, 'instance.json'))
+        && (!peer.home || existsSync(peer.home)), { name: peer.name, home: peer.home })
+    })
+  }
+  for (const id of unverifiedFixtures) await cleanup(id, async () => { await docker('image', 'rm', id) })
+  await cleanup('workspace-references', async () => {
     if (existsSync(other)) {
       rmSync(join(other, '.local/instances'), { recursive: true, force: true }); write(otherRegistry, { schemaVersion: 1, environment: 'lab', previousByInstance: {} })
       report.cleanup_references = await cli('sync', [], other)
     }
+  })
+  await cleanup('fixture-images', async () => {
     if (report.fixtures.length) {
       // 即使导入阶段中断，也通过已有来源验证/清理入口回收本次已创建的技术镜像。
       for (const fixture of report.fixtures) await cli('validate', ['--image', fixture.id, '--evidence', fixture.evidence])
       const cleaned = await cli('prune', ['--image-ids-json', JSON.stringify(report.fixtures.map((item: any) => item.id))]); report.cleanup_images = cleaned
       check('仅清理本次技术fixtures，默认镜像与用户实例不受影响', cleaned.failed.length === 0 && report.fixtures.every((item: any) => cleaned.deleted.includes(item.id)), cleaned)
+      report.cleanup_aliases = fixtureAliases
     }
-    if (fixtureBaseCreated) { await docker('image', 'rm', fixtureBase); fixtureBaseCreated = false }
-    if (original) check('最终默认镜像保持原值', read(registryFile).selected?.id === original.id)
-    for (const [name, before] of Object.entries(report.protected_containers ?? {}) as [string, any][]) {
+  })
+  await cleanup('base-alias', async () => { if (fixtureBaseCreated) { await docker('image', 'rm', fixtureBase); fixtureBaseCreated = false } })
+  await cleanup('original-default', async () => { if (original) check('最终默认镜像保持原值', read(registryFile).selected?.id === original.id) })
+  for (const [name, before] of Object.entries(report.protected_containers ?? {}) as [string, any][]) {
+    await cleanup(name, async () => {
       const after = JSON.parse(await docker('inspect', name))[0]
       check(`用户实例 ${name} 容器与状态保持原值`, before.id === after.Id && before.image === after.Image && before.status === after.State.Status)
-    }
-  } catch (error) { report.state = 'fail'; report.cleanup_error = (error as Error).message }
+    })
+  }
+  if (cleanupErrors.length) { report.state = 'fail'; report.cleanup_error = cleanupErrors }
   rmSync(join(directory, 'runtime-fixture.tar'), { force: true }); report.finished_at = new Date().toISOString(); save()
   console.log(JSON.stringify({ state: report.state, evidence: directory, instance: runId, session_id: report.session_id, failure: report.failure, cleanup_error: report.cleanup_error }))
   process.exitCode = report.state === 'pass' ? 0 : 1

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { mcpCredentialFile } from '../../harness-engineering-platform/platform/plugin/src/mcp/credential-path.ts'
 
 const { values } = parseArgs({ options: {
   'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
@@ -33,6 +34,8 @@ const save = (name: string, value: unknown) => writeFileSync(join(directory, nam
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', scope: '真实平台发现、调用、原运行与报告读回；本地固定 Mock 结果不代表外部业务系统效果', tools: [], drafts: [], gui: null }
 const managerPath = join(data, existsSync(join(data, 'mcp/manager.json')) ? 'mcp/manager.json' : 'config/mcp-manager.json')
 const managerBefore = createHash('sha256').update(readFileSync(managerPath)).digest('hex')
+const credentialFile = mcpCredentialFile(data)
+const credentialBefore = createHash('sha256').update(readFileSync(credentialFile)).digest('hex')
 const manager = read(managerPath)
 for (const server of manager.servers) {
   assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(server.specUrl || server.url).hostname), `组合验收需要本地 Mock 服务：${server.id}`)
@@ -166,9 +169,11 @@ try {
   }
   if (values.gui) {
     const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
-    const identity = process.env.HEP_TEST_RUNTIME_IMAGE ? { tag: process.env.HEP_TEST_RUNTIME_IMAGE } : JSON.parse(execFileSync(process.env.HEP_PYTHON || '/usr/bin/python3.10', [join(program, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8' }))
+    const identity = JSON.parse(execFileSync(process.env.HEP_PYTHON || 'python3', [join(program, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8' }))
     const child = spawn('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-size', '256m', '--workdir', '/opt/dsh/apps/web', '--mount', `type=bind,src=${directory},dst=/evidence`, '--entrypoint', 'node', identity.tag, '--input-type=module', '-e', browserSource()], { stdio: ['pipe', 'pipe', 'pipe'] })
-    child.stdin.end(JSON.stringify({ base: base.href, account, cases: report.tools.map((row: any) => ({ name: row.name, input: row.request?.arguments })) }))
+    child.stdin.end(JSON.stringify({ base: base.href, account,
+      optionalCredentialServers: manager.servers.filter((server: any) => server.specUrl && server.authType !== 'login').map((server: any) => server.id),
+      cases: report.tools.map((row: any) => ({ name: row.name, input: row.request?.arguments })) }))
     child.stdout.pipe(process.stdout); child.stderr.pipe(process.stderr)
     report.gui = { exitCode: await new Promise<number>((done, reject) => { child.once('error', reject); child.once('close', code => done(code ?? 1)) }) }
     if (existsSync(join(directory, 'gui.json'))) report.gui = { ...report.gui, ...read(join(directory, 'gui.json')) }
@@ -181,7 +186,8 @@ try {
 } catch (error) { report.state = 'fail'; report.error = { message: (error as Error).message } }
 finally {
   report.configuration_unchanged = managerBefore === createHash('sha256').update(readFileSync(managerPath)).digest('hex')
-  if (!report.configuration_unchanged) report.state = 'fail'
+  report.credentials_unchanged = credentialBefore === createHash('sha256').update(readFileSync(credentialFile)).digest('hex')
+  if (!report.configuration_unchanged || !report.credentials_unchanged) report.state = 'fail'
   save('result.json', report)
   console.log(JSON.stringify({ state: report.state, published: report.tools.length, drafts: report.drafts.length, gui: report.gui?.state || 'not_run', evidence: directory }))
   process.exitCode = report.state === 'pass' ? 0 : report.state === 'blocked' ? 2 : 1
@@ -192,9 +198,22 @@ import { chromium } from 'playwright'; import {writeFileSync} from 'node:fs';
 const chunks=[];for await(const chunk of process.stdin)chunks.push(chunk);const config=JSON.parse(Buffer.concat(chunks).toString());
 const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage']});
 const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();page.setDefaultTimeout(30000);
-const report={state:'running',cases:[],errors:[]};page.on('pageerror',error=>report.errors.push(error.message));
+const report={state:'running',cases:[],configuration_checks:[],errors:[]};page.on('pageerror',error=>report.errors.push(error.message));
+const fixture='gui-group-'+Date.now().toString(36);let groupSaved=false;
+const check=(name,ok,detail)=>{report.configuration_checks.push({name,ok:!!ok,...(detail===undefined?{}:{detail})});if(!ok)throw new Error(name);};
+const saveChanges=async()=>{const response=page.waitForResponse(r=>r.url().includes('/harness-platform/mcp/saveConfiguration')&&r.request().method()==='POST');await page.getByRole('button',{name:'保存更改',exact:true}).first().click();const r=await response,v=await r.json();check('GUI配置保存返回成功回执',r.ok()&&v.result?.ok===true);};
+const removeOwnGroup=async()=>{await page.goto(config.base+'#/mcp?tab=groups',{waitUntil:'domcontentloaded'});const list=page.getByRole('complementary',{name:'分组列表'});await list.waitFor();const own=list.getByRole('button').filter({hasText:fixture});if(await own.count()){await own.click();page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'删除分组',exact:true}).click();await saveChanges();await own.waitFor({state:'detached'});}groupSaved=false;};
 try{
   const login=await context.request.post(config.base+'login',{form:config.account,headers:{origin:new URL(config.base).origin},maxRedirects:0});if(login.status()!==303)throw new Error('GUI认证失败');
+ await page.goto(config.base+'#/mcp?tab=servers',{waitUntil:'domcontentloaded'});
+ const servers=page.getByRole('complementary',{name:'服务器列表'});await servers.waitFor();
+ for(const id of config.optionalCredentialServers){const item=servers.locator('[data-server-id="'+id+'"]');await item.waitFor();const badge=await item.locator('.mcp-service-badge').innerText();check('可选凭据服务不显示缺必填凭据：'+id,!/凭据待补充|登录授权信息待补充|请求 Header 凭据待补充/.test(badge),{server_id:id,badge});}
+ await page.screenshot({path:'/evidence/gui-optional-credentials.png'});
+ await page.goto(config.base+'#/mcp?tab=groups',{waitUntil:'domcontentloaded'});const token=page.locator('#mcp-shared-token');await token.waitFor();const existingToken=await token.inputValue();check('分组页无需点击生成即可使用已持久化Token',existingToken.length>0);
+ await page.getByRole('button',{name:'＋ 新增分组',exact:true}).click();await page.getByRole('textbox',{name:'分组 ID',exact:true}).fill(fixture);check('未保存分组尚未发布链接',await page.locator('code.mcp-link').count()===0);groupSaved=true;await saveChanges();
+ const link=page.locator('code.mcp-link');await link.waitFor();const href=await link.innerText();check('保存分组后立即生成v2链接',new URL(href).pathname.endsWith('/mcp/groups/'+fixture+'/v2'),{group:fixture,url:href});check('现有Token未被轮换',await token.inputValue()===existingToken);check('保存后复制链接按钮可用',await page.getByRole('button',{name:'复制分组链接',exact:true}).isEnabled());await page.screenshot({path:'/evidence/gui-saved-group-link.png'});
+ await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('complementary',{name:'分组列表'}).getByRole('button').filter({hasText:fixture}).click();await page.locator('code.mcp-link').waitFor();check('刷新后分组链接与Token保留',await page.locator('code.mcp-link').innerText()===href&&await page.locator('#mcp-shared-token').inputValue()===existingToken);
+ await removeOwnGroup();check('本次分组已清理',await page.getByRole('complementary',{name:'分组列表'}).getByRole('button').filter({hasText:fixture}).count()===0);check('清理保存后现有Token保持',await page.locator('#mcp-shared-token').inputValue()===existingToken);
  await page.goto(config.base+'#/mcp?tab=connection&server_id=platform-compositions',{waitUntil:'domcontentloaded'});
  await page.getByRole('button',{name:'发现工具与资源',exact:true}).click();
  await page.getByRole('combobox',{name:'工具',exact:true}).waitFor();
@@ -209,5 +228,5 @@ try{
   await page.locator('.mcp-debug-status').filter({hasText:/调用完成|工具返回错误|请求失败|结果待核对/}).waitFor();row.phase=await page.locator('.mcp-debug-status').getAttribute('data-phase');row.ok=response.ok()&&!result.isError&&(!row.run_id||row.workflow_status==='completed');row.configuration_gap=/^xx_device_/.test(item.name)&&/真实XX(?:连接|工具)未配置/.test(JSON.stringify(row.error));await page.screenshot({path:'/evidence/gui-'+item.name+'.png'});
  }catch(error){row.ok=false;row.error=error.message;await page.screenshot({path:'/evidence/gui-'+item.name+'-failed.png'}).catch(()=>{});}}
  report.state=report.cases.length!==config.cases.length||report.cases.some(row=>!row.ok&&!row.configuration_gap)||report.errors.length?'fail':report.cases.some(row=>row.configuration_gap)?'blocked':'pass';
-}catch(error){report.state='fail';report.error=error.message;}finally{await browser.close();writeFileSync('/evidence/gui.json',JSON.stringify(report,null,2));console.log(JSON.stringify({gui:report.state,cases:report.cases.length,error:report.error}));process.exitCode=report.state==='pass'?0:report.state==='blocked'?2:1;}
+}catch(error){report.state='fail';report.error=error.message;}finally{if(groupSaved){try{await removeOwnGroup();report.fixture_cleanup=true;}catch(error){report.state='fail';report.cleanup_error=error.message;}}await browser.close();writeFileSync('/evidence/gui.json',JSON.stringify(report,null,2));console.log(JSON.stringify({gui:report.state,cases:report.cases.length,error:report.error}));process.exitCode=report.state==='pass'?0:report.state==='blocked'?2:1;}
 ` }
