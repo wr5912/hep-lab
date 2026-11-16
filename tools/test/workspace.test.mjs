@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import childProcess, { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import os from 'node:os'
 import { join, resolve } from 'node:path'
+import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
 import { initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, configureCommitIdentity } from '../hep-lab-space.mts'
 
@@ -43,6 +44,43 @@ function fixture(t) {
   const configPath = join(root, '.hep-lab/sources.json'); save(configPath, config)
   return { temp, root, pack, target, config, configPath }
 }
+test('完整仓库 clone/fetch 使用独立传输预算，短 Git 查询仍有界且保留失败原文', t => {
+  const f = fixture(t), original = childProcess.execFileSync, calls = []
+  f.config.repositories.platform.commit = 'a'.repeat(40); save(f.configPath, f.config)
+  const mocked = t.mock.method(childProcess, 'execFileSync', (command, args, options) => {
+    if (command === 'git') calls.push({ operation: args.find(arg => ['clone', 'fetch', 'cat-file'].includes(arg)), timeout: options.timeout })
+    return original(command, args, options)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { mocked.mock.restore(); syncBuiltinESMExports() })
+  assert.throws(() => initialize(f.root), error => {
+    assert.match(error.message, /Git fetch 执行失败（退出码 128）/)
+    assert.match(error.message, /not our ref/)
+    assert.ok(error.cause)
+    return true
+  })
+  assert.equal(calls.find(call => call.operation === 'clone').timeout, 30 * 60_000)
+  assert.equal(calls.find(call => call.operation === 'fetch').timeout, 30 * 60_000)
+  assert.equal(calls.find(call => call.operation === 'cat-file').timeout, 120_000)
+  assert.equal(existsSync(join(f.root, repositoryPaths.platform)), false)
+})
+test('真实初始化入口的 Git 超时报告具体操作、预算和原 stderr，保留 cause', t => {
+  const f = fixture(t), original = childProcess.execFileSync
+  const timeout = Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT', stderr: Buffer.from('Resolving deltas: 18%\n原始传输诊断\n') })
+  const mocked = t.mock.method(childProcess, 'execFileSync', (command, args, options) => {
+    if (command === 'git' && args.includes('clone')) throw timeout
+    return original(command, args, options)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { mocked.mock.restore(); syncBuiltinESMExports() })
+  assert.throws(() => initialize(f.root), error => {
+    assert.match(error.message, /Git clone 阶段超时（1800000ms）/)
+    assert.match(error.message, /Resolving deltas: 18%\n原始传输诊断/)
+    assert.equal(error.cause, timeout)
+    return true
+  })
+  assert.equal(existsSync(join(f.root, repositoryPaths.platform)), false)
+})
 test('首次克隆固定提交，真实包资源与可执行权限可达；重复 init/sync 不改写', t => {
   const f = fixture(t), first = initialize(f.root)
   assert.equal(first.changed, true); assert.deepEqual(first.warnings, [])
