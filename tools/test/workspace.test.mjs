@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import childProcess, { execFileSync, spawnSync } from 'node:child_process'
+import childProcess, { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import os from 'node:os'
@@ -107,6 +107,47 @@ test('实时 Git 超时报告具体操作、预算和原 stderr，并终止传�
   assert.equal(stopped, true)
   assert.doesNotMatch(progress.join(''), /fixture-user|fixture-password/)
   assert.equal(existsSync(join(f.root, repositoryPaths.platform)), false)
+})
+
+test('取消初始化清理忽略 TERM 的下载子进程且不切换其他来源', { skip: process.platform === 'win32' }, async t => {
+  const f = fixture(t), bin = join(f.temp, 'bin'), pidFile = join(f.temp, 'download.pid'), calls = join(f.temp, 'clones.jsonl')
+  const actualGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  f.config.repositories.platform.url = 'https://github.com/fixture/owned-cancel.git'
+  save(f.configPath, f.config)
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'git'), '#!' + process.execPath + '\n' + `
+const cp=require('node:child_process'),fs=require('node:fs');
+const args=process.argv.slice(2);
+if(!args.includes('clone')){const result=cp.spawnSync(${JSON.stringify(actualGit)},args,{stdio:'inherit'});process.exit(result.status??1)}
+fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+'\\n');
+const source='process.on("SIGTERM",()=>{});require("node:fs").writeFileSync('+JSON.stringify(${JSON.stringify(pidFile)})+',String(process.pid));setInterval(()=>{},1000)';
+cp.spawn(process.execPath,['-e',source],{stdio:'ignore'});
+process.stderr.write('clone waiting\\n');setInterval(()=>{},1000);
+`, { mode: 0o755 })
+  const module = new URL('../hep-lab-space.mts', import.meta.url).href
+  const source = `import {initialize} from ${JSON.stringify(module)};try{await initialize(${JSON.stringify(f.root)})}catch(error){process.exitCode=error.cause?.code==='ABORT_ERR'&&error.cause.signal==='SIGTERM'?143:1}`
+  const child = spawn(process.execPath, ['--input-type=module', '-e', source], { stdio: 'ignore', env: { ...process.env, PATH: bin + ':' + process.env.PATH } })
+  let download
+  t.after(() => { if(child.exitCode===null)child.kill('SIGKILL'); if(download)try{process.kill(download,'SIGKILL')}catch{} })
+  const closed = new Promise(done => child.once('close', code => done(code)))
+  const deadline = Date.now() + 5000
+  while (!existsSync(pidFile)) {
+    assert.ok(Date.now() < deadline, '下载子进程未进入等待')
+    await new Promise(done => setTimeout(done, 20))
+  }
+  download = Number(readFileSync(pidFile, 'utf8'))
+  child.kill('SIGTERM')
+  const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
+  try { assert.equal(await closed, 143) } finally { clearTimeout(timer) }
+  assert.equal(readFileSync(calls, 'utf8').trim().split('\n').length, 1)
+  for(let attempt=0;attempt<100;attempt++) {
+    try {
+      if(process.platform==='linux' && /\) Z /.test(readFileSync(`/proc/${download}/stat`,'utf8'))) return
+      process.kill(download,0)
+    } catch(error) { if(['ENOENT','ESRCH'].includes(error.code))return;throw error }
+    await new Promise(done=>setTimeout(done,20))
+  }
+  assert.fail('本次下载子进程仍在运行')
 })
 test('首次克隆固定提交，真实包资源与可执行权限可达；重复 init/sync 不改写', async t => {
   const f = fixture(t), first = (await initialize(f.root))

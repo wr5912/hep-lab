@@ -27,8 +27,22 @@ async function gitTransfer(path: string | undefined, args: string[]) {
   const operation = args[0], timeout = 30 * 60_000
   return new Promise<string>((resolve, reject) => {
     const child = spawn('git', gitCommandArgs(path, [operation, '--progress', ...args.slice(1)], process.env, true),
-      { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new' } })
-    let stdout = '', stderr = '', pending = '', timedOut = false
+      { detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new' } })
+    let stdout = '', stderr = '', pending = '', timedOut = false, interrupted: string | undefined
+    let escalation: ReturnType<typeof setTimeout> | undefined
+    const terminate = (signal: NodeJS.Signals) => {
+      try {
+        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal)
+        else child.kill(signal)
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+    }
+    const stop = () => {
+      terminate('SIGTERM')
+      escalation ??= setTimeout(() => terminate('SIGKILL'), 2000)
+    }
+    const interrupt = () => { interrupted = 'SIGINT'; stop() }
+    const end = () => { interrupted = 'SIGTERM'; stop() }
+    process.once('SIGINT', interrupt); process.once('SIGTERM', end)
     const decoder = new StringDecoder('utf8')
     child.stdout.on('data', chunk => { stdout += chunk })
     const progress = (text: string) => {
@@ -37,13 +51,21 @@ async function gitTransfer(path: string | undefined, args: string[]) {
       for (let i = 0; i < rows.length; i += 2) process.stderr.write(publicGitText(rows[i]) + rows[i + 1])
     }
     child.stderr.on('data', chunk => { const text = decoder.write(chunk); stderr += text; progress(text) })
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM') }, timeout)
-    child.on('error', error => { clearTimeout(timer); reject(error) })
+    const timer = setTimeout(() => { timedOut = true; stop() }, timeout)
+    const release = () => {
+      clearTimeout(timer)
+      if (escalation && child.pid && process.platform !== 'win32') {
+        try { process.kill(-child.pid, 0) }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') clearTimeout(escalation) }
+      } else clearTimeout(escalation)
+      process.off('SIGINT', interrupt); process.off('SIGTERM', end)
+    }
+    child.on('error', error => { release(); reject(error) })
     child.on('close', (code, signal) => {
-      clearTimeout(timer); progress(decoder.end()); if (pending) process.stderr.write(publicGitText(pending) + '\n')
-      if (code === 0) { resolve(stdout.trim()); return }
-      const stage = timedOut ? `Git ${operation} 阶段超时（${timeout}ms）` : `Git ${operation} 执行失败${code === null ? `（信号 ${signal}）` : `（退出码 ${code}）`}`
-      reject(new Error(`${stage}：${publicGitText(stderr).trimEnd()}`, { cause: Object.assign(new Error(stage), { code: timedOut ? 'ETIMEDOUT' : code, signal }) }))
+      release(); progress(decoder.end()); if (pending) process.stderr.write(publicGitText(pending) + '\n')
+      if (code === 0 && !timedOut && !interrupted) { resolve(stdout.trim()); return }
+      const stage = interrupted ? `Git ${operation} 已中断（${interrupted}）` : timedOut ? `Git ${operation} 阶段超时（${timeout}ms）` : `Git ${operation} 执行失败${code === null ? `（信号 ${signal}）` : `（退出码 ${code}）`}`
+      reject(new Error(`${stage}：${publicGitText(stderr).trimEnd()}`, { cause: Object.assign(new Error(stage), { code: interrupted ? 'ABORT_ERR' : timedOut ? 'ETIMEDOUT' : code, signal: interrupted || signal }) }))
     })
   })
 }
@@ -340,7 +362,10 @@ export async function initialize(root: string, allowFloating = false, mode?: 'sy
         console.error(`hep-lab: [${index}/4] 仓库已就绪 ${name}（${git(path, ['rev-parse', '--short', 'HEAD'])}）`)
         lastError = undefined
         break
-      } catch (error) { lastError = error; console.error(`hep-lab: ${name} 来源失败：${publicGitText((error as Error).message)}${attempt + 1 < urls.length ? '；正在尝试下一来源' : ''}`) }
+      } catch (error) {
+        if ((error as Error & { cause?: { code?: string } }).cause?.code === 'ABORT_ERR') throw error
+        lastError = error; console.error(`hep-lab: ${name} 来源失败：${publicGitText((error as Error).message)}${attempt + 1 < urls.length ? '；正在尝试下一来源' : ''}`)
+      }
       finally { rmSync(temporary, { recursive: true, force: true }) }
     }
     if (lastError) throw lastError
@@ -407,4 +432,7 @@ async function main() {
   console.log(JSON.stringify(result, null, 2))
   if ('valid' in result && !result.valid) process.exitCode = 1
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(`hep-lab-space: ${error.message}`); process.exitCode = 1 })
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => {
+  console.error(`hep-lab-space: ${error.message}`)
+  process.exitCode = error.cause?.code === 'ABORT_ERR' ? error.cause.signal === 'SIGINT' ? 130 : 143 : 1
+})
