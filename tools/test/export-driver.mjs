@@ -15,6 +15,7 @@ page.on('pageerror', error => report.errors.push(error.message))
 const check = (name, condition, detail) => { report.checks.push({ name, ok: Boolean(condition), detail }); assert.ok(condition, name); console.log(`通过：${name}`) }
 const rpc = async (action, payload = {}) => {
   const response = await context.request.post(base + 'harness-platform/agents/deployment/' + action, { headers: { origin }, timeout: 120_000,
+    maxRetries: action === 'status' ? 2 : 0,
     data: { type: 'client-request', rpcId: crypto.randomUUID(), method: 'agents/deployment/' + action, payload } })
   const result = (await response.json()).result
   if (!result?.ok) throw new Error(result?.error?.message || `导出接口 HTTP ${response.status()}`)
@@ -86,7 +87,7 @@ try {
   await page.screenshot({ path: '/evidence/mobile.png' })
   check('页面无脚本异常', report.errors.length === 0, report.errors)
 } catch (error) {
-  report.failure = error.stack
+  report.failure = error.stack?.replace(/^(\s*-\s*(?:cookie|authorization|proxy-authorization):).*$/gim, '$1 [redacted]')
   await page.screenshot({ path: '/evidence/failure.png' }).catch(() => {})
   if (report.jobId) {
     try { const job = await rpc('status', { job_id: report.jobId }); if (job.state === 'running') await rpc('cancel', { job_id: report.jobId }) } catch {}
