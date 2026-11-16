@@ -166,9 +166,9 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('python-tests', 'bash', ['tools/test/python.sh'], { timeoutMs: 3_600_000 }))
   } else if (suite === 'node') {
     steps.push(commandStep('plugin-typecheck', join(platform, 'platform/test.sh'), ['check'], { timeoutMs: 120_000 }))
-    steps.push(commandStep('plugin-tests', join(platform, 'platform/test.sh'), ['test-plugin'], { timeoutMs: 1_800_000 }))
-    steps.push(commandStep('deploy-node-tests', join(platform, 'platform/test.sh'), ['test-deploy'], { timeoutMs: 900_000 }))
-    steps.push(commandStep('runtime-node-tests', join(platform, 'platform/test.sh'), ['test-runtime'], { timeoutMs: 300_000 }))
+    steps.push(commandStep('plugin-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-plugin'], { timeoutMs: 1_800_000 }))
+    steps.push(commandStep('deploy-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-deploy'], { timeoutMs: 900_000 }))
+    steps.push(commandStep('runtime-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-runtime'], { timeoutMs: 300_000 }))
     steps.push(commandStep('research-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-research'], { timeoutMs: 600_000 }))
   } else if (suite === 'deploy') {
     steps.push(commandStep('offline-zip-install-e2e', 'node', ['tools/test/deploy.mts', ...(options.release ? ['--release', options.release] : [])], { timeoutMs: 3_600_000, blockedExitCode: 2 }))
