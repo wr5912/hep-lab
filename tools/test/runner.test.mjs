@@ -50,9 +50,11 @@ test('Node 套件的跨语言测试统一经过现有 Python 测试环境入口'
   mkdirSync(join(root, 'manager-workspace/business-agents/tools'))
   writeFileSync(join(root, 'manager-workspace/business-agents/tools/with-env.sh'), '#!/bin/bash\n[[ "$1" == pnpm && "$2" == test ]] || exit 8\nexec "${HEP_NODE:-node}" --test test.mjs\n', { mode: 0o755 })
   writeFileSync(join(root, 'manager-workspace/business-agents/test.mjs'), 'import test from "node:test";import assert from "node:assert/strict";test("业务测试使用统一Python环境",()=>assert.equal(process.env.HEP_RUNNER_TEST_PYTHON_READY,"1"))')
-  const result = await runTests({ root, suite: 'node', report: 'report.json' })
+  const result = await runTests({ root, suite: 'node', runtimeImage: 'sha256:fixture-runtime', report: 'report.json' })
   assert.equal(result.state, 'pass')
   assert.equal(result.results[0].steps.length, 6)
+  assert.match(result.results[0].steps.find(step => step.name === 'runtime-node-tests').command, /--image.*sha256:fixture-runtime/)
+  assert.equal(result.options.runtimeImage, 'sha256:fixture-runtime')
   for (const step of result.results[0].steps.slice(1)) assert.ok(step.command.includes('tools/test/python.sh'))
 })
 

@@ -146,7 +146,7 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
 
 function blockedStep(name: string, reason: string): StepResult { return { name, state: 'blocked', reason } }
 function commandStep(name: string, command: string, args: string[], options: Partial<Step> = {}): Step { return { name, command, args, ...options } }
-function suiteSteps(root: string, suite: SuiteName, options: { environment: string, agent?: string, release?: string, includeMcp?: boolean }): { steps: Step[], blocked: StepResult[] } {
+function suiteSteps(root: string, suite: SuiteName, options: { environment: string, agent?: string, release?: string, runtimeImage?: string, includeMcp?: boolean }): { steps: Step[], blocked: StepResult[] } {
   const steps: Step[] = [], blocked: StepResult[] = []
   const platform = join(root, 'harness-engineering-platform')
   const data = join(root, 'manager-workspace/harness-engineering-platform-data')
@@ -168,7 +168,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('plugin-typecheck', join(platform, 'platform/test.sh'), ['check'], { timeoutMs: 120_000 }))
     steps.push(commandStep('plugin-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-plugin'], { timeoutMs: 1_800_000 }))
     steps.push(commandStep('deploy-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-deploy'], { timeoutMs: 900_000 }))
-    steps.push(commandStep('runtime-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-runtime'], { timeoutMs: 300_000 }))
+    steps.push(commandStep('runtime-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-runtime', ...(options.runtimeImage ? ['--image', options.runtimeImage] : [])], { timeoutMs: 300_000 }))
     steps.push(commandStep('research-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-research'], { timeoutMs: 600_000 }))
     steps.push(commandStep('business-tests', 'bash', [join(root, 'tools/test/python.sh'), '--run', join(root, 'manager-workspace/business-agents/tools/with-env.sh'), 'pnpm', 'test'], { cwd: join(root, 'manager-workspace/business-agents'), timeoutMs: 900_000 }))
   } else if (suite === 'deploy' || suite === 'mcp') {
@@ -193,7 +193,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   } else if (suite === 'browser') {
     try {
       const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
-      const identity = JSON.parse(execFileSync(python, [join(platform, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+      const identity = options.runtimeImage ? { tag: options.runtimeImage } : JSON.parse(execFileSync(python, [join(platform, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
       if (typeof identity.tag !== 'string' || !identity.tag) throw new Error('标准 Runtime 未提供镜像标识')
       steps.push(commandStep('browser-tool-e2e', 'node', ['--test', 'test/assistant-browser.test.mjs'], {
         cwd: join(platform, 'platform/plugin'), env: { HEP_BROWSER_TEST_IMAGE: identity.tag }, timeoutMs: 300_000,
@@ -222,7 +222,7 @@ function stateFor(results: StepResult[]): ResultState {
   return 'pass'
 }
 
-export async function runTests(options: { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string }) {
+export async function runTests(options: { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string, runtimeImage?: string }) {
   if (options.release && !['core', 'deploy', 'mcp'].includes(options.suite)) throw new Error('--release 仅用于 deploy、mcp 或 core 套件')
   const root = resolve(options.root ?? rootFromModule)
   const startedAt = now()
@@ -234,7 +234,7 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
   const results: Array<{ suite: SuiteName, state: ResultState, steps: StepResult[] }> = []
   for (const suite of suites) {
     const agent = options.suite === 'core' && suite === 'agents' ? undefined : options.agent
-    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', agent, release: options.release, includeMcp: options.suite === 'core' })
+    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', agent, release: options.release, runtimeImage: options.runtimeImage, includeMcp: options.suite === 'core' })
     const stepResults: StepResult[] = [...plan.blocked]
     for (const step of plan.steps) stepResults.push(await runStep(root, options.timeoutMs === undefined ? step : { ...step, timeoutMs: options.timeoutMs }, evidenceDir, 180_000))
     results.push({ suite, state: stateFor(stepResults), steps: stepResults })
@@ -246,7 +246,7 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
     state: stateFor(results.flatMap(result => result.steps)),
     startedAt,
     finishedAt: now(),
-    options: { offlineInstall: ['core', 'deploy', 'mcp'].includes(options.suite), environment: options.environment ?? 'lab', agent: options.agent ?? null, release: options.release ?? null },
+    options: { offlineInstall: ['core', 'deploy', 'mcp'].includes(options.suite), environment: options.environment ?? 'lab', agent: options.agent ?? null, release: options.release ?? null, runtimeImage: options.runtimeImage ?? null },
     environment: environmentSnapshot(root),
     cleanup: { policy: 'driver-owned', note: '真实驱动经产品入口清理自己的实例并记录 HOME、会话与未清理对象，远端安装保留。超时终止步骤进程组及继承该步骤标识的本 UID 本地进程；容器、远端和主动清空环境的服务由驱动按回执清理。' },
     results,

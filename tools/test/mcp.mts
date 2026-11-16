@@ -8,7 +8,10 @@ import { networkInterfaces } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { parseEnv } from 'node:util'
 import { sample } from './mock.mts'
+import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
+import { bindPlatformGroupConnection } from '../../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
 
 type Command = (label: string, executable: string, args: string[], environment?: NodeJS.ProcessEnv, allowFailure?: boolean) => Promise<{ code: number | null; stdout: string }>
 export type McpAcceptanceContext = {
@@ -47,6 +50,24 @@ export function mcpInstallationHost(interfaces = networkInterfaces()) {
   assert.ok(address, '真实 bridge MCP 验收需要已有 Docker docker0 IPv4，不创建宿主网络')
   return address
 }
+/** 直接复用公开回执消费者，受理丢包与 unknown 不会重新派发写请求。 */
+export async function mcpInstanceOperation(call: any, input: any, options: { signal?: AbortSignal; intervalMs?: number; timeoutMs?: number } = {}) {
+  const target = { name: input.name, operation: input.operation, operation_id: input.operation_id ?? randomUUID() }
+  const receipt = await instanceOperation<any>(call, target, { ...options, submit: { ...input, ...target } })
+  assert.ok(receipt.ok, receipt.error?.message || JSON.stringify(receipt))
+  return receipt
+}
+/** 现场连接参数沿用已有分组绑定，保留来源、工具和资源选择。 */
+export function privateGroupConnections(mcp: any, entry: URL, token: string) {
+  return { ...mcp, servers: mcp.servers.map((server: any) => {
+    const bound = bindPlatformGroupConnection(server, id => new URL(`mcp/groups/${id}/v2`, entry).href)
+    return bound ? { ...bound, headers: [...(server.headers ?? []).filter((header: any) => header.name.toLowerCase() !== 'authorization'), { name: 'Authorization', value: `Bearer ${token}` }] } : server
+  }) }
+}
+const connectionProof = (mcp: any) => mcp.servers.map((server: any) => {
+  const address = (value?: string) => { if (!value) return undefined; const url = new URL(value); return url.origin + url.pathname }
+  return { id: server.id, url: address(server.url), specUrl: address(server.specUrl), credential_configured: Boolean(server.apiKey || server.headers?.some((header: any) => header.value)), selection_sha256: digest(server.tools) }
+})
 
 /** 在既有 ZIP 安装的生命周期内验收；所有连接修改仅作用本次私有数据根。 */
 export async function runMcpAcceptance(context: McpAcceptanceContext) {
@@ -97,14 +118,10 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
   }
   async function operation(input: any) {
     const operation_id = randomUUID(), target = { name, operation: input.operation, operation_id }
-    const receipt = await platform('instances/start-operation', { ...input, ...target })
-    const deadline = Date.now() + 300_000
-    let value = receipt
-    while (value.state !== 'completed') {
-      assert.ok(Date.now() < deadline, `实例操作 ${input.operation} 未完成`)
-      await delay(1000, undefined, cleaning ? undefined : { signal: context.signal }); value = await platform('instances/operation', target)
-    }
-    assert.ok(value.ok, value.error?.message || JSON.stringify(value)); return value
+    report.operations ??= []; report.operations.push(target); persist()
+    return mcpInstanceOperation((endpoint: string, payload: unknown) => platform(`instances/${endpoint}`, payload), { ...input, ...target }, {
+      signal: cleaning ? undefined : context.signal, timeoutMs: 300_000, intervalMs: 1000,
+    })
   }
   async function until(predicate: () => Promise<unknown> | unknown, label: string, timeout = 30_000) {
     const end = Date.now() + timeout
@@ -245,11 +262,11 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const groupResource = groupTemplates.resourceTemplates[0].uriTemplate.replace(/\{\?[^}]+\}$/, '?assetId=9106')
     const groupRead = await group.readResource({ uri: groupResource })
     check('官方SDK读取所选Resource模板', groupRead.contents.length === 1 && groupRead.contents[0].uri === groupResource && simulated(JSON.parse(groupRead.contents[0].text)))
-    const beforeNotSelected = ledger.length
+    const beforeNotSelected = ledger.filter(row => row.path === '/uat/master/soc/asset/probe' && row.forwarded).length
     let notSelected: any
     try { notSelected = await group.callTool({ name: 'create_soc_asset_probe', arguments: { body: {} } }) }
     catch (error) { notSelected = { error: (error as Error).message } }
-    check('分组不扩大到未选择的写工具', failed(notSelected) && ledger.length === beforeNotSelected)
+    check('分组不扩大到未选择的写工具', failed(notSelected) && ledger.filter(row => row.path === '/uat/master/soc/asset/probe' && row.forwarded).length === beforeNotSelected)
     await assert.rejects(group.readResource({ uri: groupResource.replace(`/${groupId}/`, '/other-group/') }))
     check('分组资源不能跨组读取', true)
     const typed = ingestCatalog.tools.find((tool: any) => tool.name === 'get_admin_baseline_report_latest')
@@ -267,6 +284,12 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     await operation({ ...request, port: preview.port ?? preview.plan?.port, model_selection: preview.model_selection, expected_source_id: preview.source_id ?? preview.plan?.source_id, expected_model_policy_hash: preview.model_policy_hash, expected_source_digest: preview.plan?.business_control?.source_digest })
     const managedDetail = (await platform('instances/detail', { name })).instance, entry = new URL((await platform('instances/url', { name })).url)
     report.managed = { name, source_id: managedDetail.source_id, home: managedDetail.home_directory, image_id: managedDetail.image_id, port: managedDetail.port, source_digest: managedDetail.source_digest, url: entry.href }
+    const dockerFacts = '{"id":{{json .Id}},"image":{{json .Image}},"network":{{json .HostConfig.NetworkMode}},"running":{{json .State.Running}},"ports":{{json .NetworkSettings.Ports}}}'
+    const managedContainer = JSON.parse((await context.command('mcp-managed-container', 'docker', ['inspect', '--format', dockerFacts, name])).stdout)
+    const managedBindings = Object.values(managedContainer.ports).flat().filter(Boolean)
+    report.managed.container = managedContainer
+    check('新建托管实例自动使用随包实际镜像', managedDetail.image_id === context.imageId && managedContainer.image === context.imageId)
+    check('托管MCP实际运行在private bridge', managedContainer.running && !['host', 'none'].includes(managedContainer.network) && managedBindings.length > 0 && managedBindings.every((binding: any) => binding.HostIp === '127.0.0.1'))
     const managedClient = await sdk(new URL('mcp/servers/ai-soc-master/v2', entry), current.value.sharedToken)
     const managedCatalog = { ...await managedClient.listTools(), ...await managedClient.listResources(), ...await managedClient.listResourceTemplates() }
     save('managed-master-catalog.json', managedCatalog)
@@ -293,13 +316,22 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     }
     save('same-harness-files.json', { compared, package_generated_files: generated })
     check('同来源Harness实际字节一致', compared.some(item => item.path === 'harness.yaml') && compared.some(item => item.path.startsWith('dsh/managed/')) && compared.some(item => item.path.startsWith('dsh/presets/')) && compared.every(item => item.same), { files: compared.length, generated: generated.length })
-    const independentMcp = structuredClone(stored.mcp)
+    let independentMcp = privateGroupConnections(structuredClone(stored.mcp), base, current.value.sharedToken)
     independentMcp.servers = independentMcp.servers.map((server: any) => server.id === 'ai-soc-master' ? connection(server, a, keyA, true) : server)
     const configureFile = join(directory, 'standalone-connection.llm-api-key')
     save('standalone-source.json', { agent_id: stored.agentId, source_id: stored.experimentId, source_digest: stored.sourceDigest, mountServerIds: stored.mcp.mountServerIds })
+    save('standalone-connections-original.json', connectionProof(stored.mcp))
     writeFileSync(configureFile, JSON.stringify({ mcp: independentMcp, defaultModel: request.model_selection }), { mode: 0o600 })
     await context.command('mcp-standalone-configure', launcher, ['configure', '--config-file', configureFile])
     await context.command('mcp-standalone-start', launcher, ['start'])
+    const deployment = parseEnv(readFileSync(join(installed, 'config/deployment.env'), 'utf8'))
+    const independentId = (await context.command('mcp-standalone-container-id', 'docker', ['ps', '--filter', `label=com.docker.compose.project=${deployment.COMPOSE_PROJECT_NAME}`, '--filter', 'label=com.docker.compose.service=dsh', '--format', '{{.ID}}'])).stdout.trim()
+    assert.match(independentId, /^[a-f0-9]{12,64}$/, '本次独立安装只有一个运行中dsh服务')
+    const independentContainer = JSON.parse((await context.command('mcp-standalone-container', 'docker', ['inspect', '--format', dockerFacts, independentId])).stdout)
+    report.standalone = { container: independentContainer, port: standalonePort }
+    check('同发布独立包实际使用同一随包镜像', independentContainer.running && independentContainer.image === context.imageId)
+    save('standalone-connections-configured.json', connectionProof(read(configFile).mcp))
+    check('现场连接参数不改变Harness的工具和资源选择', digest(stored.mcp.groups) === digest(read(configFile).mcp.groups) && digest(stored.mcp.servers.map((server: any) => [server.id, server.tools])) === digest(read(configFile).mcp.servers.map((server: any) => [server.id, server.tools])))
     const independent = new URL(`http://127.0.0.1:${standalonePort}/assistant/`)
     const standaloneClient = await sdk(new URL('mcp/servers/ai-soc-master/v2', independent), read(configFile).mcp.sharedToken)
     const standaloneCatalog = { ...await standaloneClient.listTools(), ...await standaloneClient.listResources(), ...await standaloneClient.listResourceTemplates() }
@@ -320,7 +352,8 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const changed = await call(entry, { serverId: 'ai-soc-master' }, 'get_soc_asset_by_asset_id', { assetId: 9106 })
     check('同实例动态采用新地址端口凭据', !failed(changed.value) && ledger.filter(row => row.target === 'b' && row.path === '/uat/master/soc/asset/9106' && row.status === 200).length > beforeB)
     const afterDetail = (await platform('instances/detail', { name })).instance
-    check('动态连接不重建实例/HOME/端口', digest(baselineIdentity) === digest({ image_id: afterDetail.image_id, home: afterDetail.home_directory, port: afterDetail.port }))
+    const afterContainerId = JSON.parse((await context.command('mcp-managed-after-connection', 'docker', ['inspect', '--format', '{{json .Id}}', name])).stdout)
+    check('动态连接不重建实际容器/HOME/端口', afterContainerId === managedContainer.id && digest(baselineIdentity) === digest({ image_id: afterDetail.image_id, home: afterDetail.home_directory, port: afterDetail.port }))
     check('动态连接后原生 Session 保持', (await native(entry, 'session/list')).items.some((item: any) => item.sessionId === managedSession))
     await modelRead(entry, 'managed-after-connection', managedSession)
     const wrong = serversAt(b, keyA); await update({ servers: wrong })
@@ -372,8 +405,9 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     check('重新启用恢复', !failed((await call(entry, { serverId: 'ai-soc-master' }, 'get_soc_asset_by_asset_id', { assetId: 9106 })).value))
     const groupsBeforeDelete = current.value.groups
     await update({ servers: serversAt(b, keyB).filter((server: any) => server.id !== 'ai-soc-master'), groups: groupsBeforeDelete.map((group: any) => ({ ...group, members: group.members.filter((member: any) => member.serverId !== 'ai-soc-master') })) })
-    const beforeDeleteRead = ledger.length, missing = await call(entry, { serverId: 'ai-soc-master' }, 'get_soc_asset_by_asset_id', { assetId: 9106 })
-    check('删除来源后不继续旧连接请求', (missing.status >= 400 || failed(missing.value)) && ledger.length === beforeDeleteRead)
+    const beforeDeleteRead = ledger.filter(row => row.path === '/uat/master/soc/asset/9106' && row.forwarded).length
+    const missing = await call(entry, { serverId: 'ai-soc-master' }, 'get_soc_asset_by_asset_id', { assetId: 9106 })
+    check('删除来源后不继续旧连接请求', (missing.status >= 400 || failed(missing.value)) && ledger.filter(row => row.path === '/uat/master/soc/asset/9106' && row.forwarded).length === beforeDeleteRead)
     await update({ servers: serversAt(b, keyB), groups: groupsBeforeDelete })
     check('恢复来源后原实例重新可用', !failed((await call(entry, { serverId: 'ai-soc-master' }, 'get_soc_asset_by_asset_id', { assetId: 9106 })).value))
     const sitesPath = join(context.data, 'config/sites.json'), accessPath = join(context.data, 'config/business-access.json')
@@ -397,16 +431,21 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const prefixResource = prefixTemplates.resourceTemplates[0].uriTemplate.replace(/\{\?[^}]+\}$/, '?assetId=9106')
     check('新平台前缀仍保留资源模板', prefixTemplates.resourceTemplates.length === 1 && simulated(JSON.parse((await prefixGroup.readResource({ uri: prefixResource })).contents[0].text)))
     check('新平台前缀原生Session保持', (await native(movedEntry, 'session/list')).items.some((item: any) => item.sessionId === managedSession))
+    check('平台前缀变更不重建业务容器', JSON.parse((await context.command('mcp-managed-after-prefix', 'docker', ['inspect', '--format', '{{json .Id}}', name])).stdout) === managedContainer.id)
     const beforeStandalone = await events(independent, independentSession)
+    independentMcp = privateGroupConnections(independentMcp, base, current.value.sharedToken)
     independentMcp.servers = independentMcp.servers.map((server: any) => server.id === 'ai-soc-master' ? connection(server, b, keyB, true) : server)
     writeFileSync(configureFile, JSON.stringify({ mcp: independentMcp }), { mode: 0o600 })
     await context.command('mcp-standalone-reconfigure', launcher, ['configure', '--config-file', configureFile])
     await context.command('mcp-standalone-restart', launcher, ['restart'])
     const standaloneCurrent = read(configFile)
+    save('standalone-connections-prefix-configured.json', connectionProof(standaloneCurrent.mcp))
     check('独立目标配置通过公开入口持久保存', standaloneCurrent.mcp.servers.find((server: any) => server.id === 'ai-soc-master')?.specUrl === `${b.local}/uat/master/v3/api-docs/mcp`)
     const afterStandalone = await events(independent, independentSession)
     check('独立重启保留原会话与完整已有事件', beforeStandalone.every(row => afterStandalone.some(after => row.seq === after.seq && digest(row) === digest(after))))
     check('独立重启采用新目标可继续调用', !failed((await call(independent, { serverId: 'ai-soc-master' }, 'get_soc_asset_by_asset_id', { assetId: 9106 })).value))
+    const independentGroupRead = await call(independent, { serverId: 'soc-readonly' }, 'get_soc_asset_by_asset_id', { assetId: 9106 })
+    check('独立现场配置采用新平台前缀的原生分组连接', !failed(independentGroupRead.value) && simulated(independentGroupRead.value))
     await modelRead(independent, 'standalone-after-restart', independentSession)
     report.state = 'pass'
   } catch (error) { report.state = 'fail'; report.error = (error as Error).message; throw error }

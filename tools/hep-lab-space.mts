@@ -407,10 +407,10 @@ function doctor(root: string) {
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     root: { type: 'string' }, mode: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
-    report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' },
+    report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' },
   } })
   const command = positionals[0]
-  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|mcp|compositions|assistant|agents|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID；deploy/core 实际离线安装，可选 --release 已完成发布目录或ZIP'); return }
+  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|mcp|compositions|assistant|agents|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag；deploy/core 实际离线安装，可选 --release 已完成发布目录或ZIP'); return }
   if (command === 'test') {
     if (positionals.length !== 2) throw Error('使用 test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|mcp|compositions|assistant|agents|resilience|core>')
     const { isSuite, runTests } = await import('./test/runner.mts')
@@ -418,7 +418,7 @@ async function main() {
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
     const timeoutMs = values['timeout-ms'] === undefined ? undefined : Number(values['timeout-ms'])
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1000)) throw Error('--timeout-ms 必须是大于等于 1000 的整数')
-    const result = await runTests({ root, suite: positionals[1], report: values.report, timeoutMs, environment: values.environment, agent: values.agent, release: values.release })
+    const result = await runTests({ root, suite: positionals[1], report: values.report, timeoutMs, environment: values.environment, agent: values.agent, release: values.release, runtimeImage: values['runtime-image'] })
     console.log(JSON.stringify(result, null, 2))
     if (result.state === 'fail') process.exitCode = 1
     else if (result.state === 'blocked' || result.state === 'inconclusive') process.exitCode = 2
