@@ -28,7 +28,15 @@ export function gitCommandArgs(path: string | undefined, args: string[], env: No
   ] : []), ...(path ? ['-C', path] : []), ...args]
 }
 function git(path: string | undefined, args: string[]) {
-  return execFileSync('git', gitCommandArgs(path, args), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim()
+  const operation = args[0], timeout = ['clone', 'fetch'].includes(operation) ? 30 * 60_000 : 120_000
+  try {
+    return execFileSync('git', gitCommandArgs(path, args), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim()
+  } catch (error) {
+    const failure = error as Error & { code?: string; status?: number | null; stderr?: Buffer | string }
+    const stage = failure.code === 'ETIMEDOUT' ? `Git ${operation} 阶段超时（${timeout}ms）`
+      : `Git ${operation} 执行失败${typeof failure.status === 'number' ? `（退出码 ${failure.status}）` : ''}`
+    throw new Error(`${stage}：${String(failure.stderr || failure.message).trimEnd()}`, { cause: error })
+  }
 }
 export function originIdentity(url: string) {
   return url.replace(/^git@([^:]+):/, 'https://$1/').replace(/^ssh:\/\/git@/, 'https://').replace(/\.git\/?$/, '').replace(/\/$/, '')

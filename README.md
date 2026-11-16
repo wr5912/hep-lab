@@ -1,6 +1,6 @@
 # hep-lab
 
-五仓开发工作区（控制仓 + 四个子仓）。仓库职责和协作入口见 [AGENTS.md](AGENTS.md)。各仓统一使用 Node.js 24.9+、Python 3.10+。工作区工具只需要 Node.js 和 Git；完整平台的环境要求见[程序仓说明](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md#快速启动)。
+五仓开发工作区（控制仓 + 四个子仓）。仓库职责和协作入口见 [AGENTS.md](AGENTS.md)。统一使用 Node.js 24.9+、Python 3.10+。Linux x64/ARM64 首次执行入口时，缺失或过旧的解释器会自动从官方发行源下载至本工作区 `.local/toolchain/`，统一生效并复用缓存，不替换系统解释器；已有兼容版本会直接复用。首次准备需要 Git、Bash、tar/gzip、摘要工具，以及 curl、wget 或已有 Python 3 的下载能力。完整平台的环境要求见[程序仓说明](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md#快速启动)。
 
 ```sh
 git clone https://github.com/wr5912/hep-lab.git

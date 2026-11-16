@@ -12,12 +12,11 @@ if [[ -x "$test_python" ]]; then hep_env_use_python "$test_python"; fi
 if [[ ! -x "$test_python" ]] || ! "$test_python" -c 'import sys, site, pip; assert sys.prefix != sys.base_prefix; assert not site.ENABLE_USER_SITE' >/dev/null 2>&1; then
   if ! "$test_base" -c 'import ensurepip, venv' >/dev/null 2>&1; then
     test_base="${HEP_LFX_PYTHON:-}"
+    if [[ ! -x "$test_base" ]] || ! (unset PYTHONHOME PYTHONPATH; "$test_base" -c 'import ensurepip, venv' >/dev/null 2>&1); then
+      test_base=$(hep_bootstrap_runtime python) || exit 2
+    fi
   fi
-  if [[ ! -x "$test_base" ]]; then
-    echo "pytest: $HEP_PYTHON 缺少 venv/ensurepip，且没有已准备的便携 Python；请先运行 tools/hep-lab platform deploy lfx-prepare。" >&2
-    exit 2
-  fi
-  "$test_base" -m venv --clear "$ROOT/.local/pytest"
+  (unset PYTHONHOME PYTHONPATH; "$test_base" -m venv --clear "$ROOT/.local/pytest")
 fi
 hep_env_use_python "$test_python"
 "$HEP_PYTHON" -m pip install --disable-pip-version-check -r "$ROOT/tools/test/requirements.txt"
