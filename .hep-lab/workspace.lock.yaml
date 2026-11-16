@@ -5,17 +5,13 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "00bf17e37ac893b67b62b9892ffd2f637d81b44a"
+      "commit": "07fe56beac1f07c26c460e7552870ef604aceef4"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-<<<<<<< HEAD
-      "commit": "8d09a1bb92dcbfd0350d68dbbf173c4c9cd5922b"
-=======
       "commit": "3b06beeb53924bcb3454ab1a662947f87c461269"
->>>>>>> 99c3e54 (统一测试环境到 hep-env 并锁定 ARM64 五仓来源)
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
