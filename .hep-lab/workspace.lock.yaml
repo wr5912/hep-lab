@@ -5,13 +5,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "422e9963aac5d6b92ec9444a891949834ccbd7b2"
+      "commit": "4f1f3e8f0157d264726a4a6726d2081a8ed67920"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "dc18778b38bbde5b85fa95e3a1175b6148b2d633"
+      "commit": "6db28de1ea59a634bb523d7b547bc3749e4d8ff3"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -23,7 +23,7 @@
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "b304138065d3d7dcfc609e63dc91f0774229ee64"
+      "commit": "f6f4f5b1d6fa4573c0bcc4d8f2ba745b9be097e8"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
@@ -35,10 +35,15 @@
   "controlCommit": "base; release snapshot records exact HEAD",
   "environment": "lab",
   "arch": "arm64",
+  "warnings": [
+    "镜像架构不符：期望 arm64，实际 amd64",
+    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:749097b70c6963bc85409e9e049c6ebbc2e52d8cc8603d241472a10e0c909805，实际 sha256:7a4f6d176518d8a129258a3d1583a0e32176a620c4337cf8f0d58ea8eaea82ee"
+  ],
   "image": {
-    "tag": "hep_standard_image:ddac96760-arm64-c239b6765b59",
-    "fingerprint": "sha256:c239b6765b599daf38c29d5a4df4e2042ba0183e6afa38cf363d002b4f964bd5",
-    "arch": "arm64"
+    "id": "sha256:92365a517c2b3d78184d6da638feb14f881ec7a2940c6e3ea948a3b6a01d910d",
+    "tag": "hep_standard_image:ddac96760-amd64-7a4f6d176518",
+    "fingerprint": "sha256:7a4f6d176518d8a129258a3d1583a0e32176a620c4337cf8f0d58ea8eaea82ee",
+    "arch": "amd64"
   },
   "runtime": {
     "ref": "program:runtime/adapters/dsh-container/source.lock.json",
@@ -66,7 +71,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "cfaeb46d9859cfd421c940d076ea040193fe7d0ed434c2aab3a516c84e9f0547"
+        "sha256": "23e84d7e04fca4c14a5a155394109fdd00f5e8f5f0b9171dc151ae4b91d56653"
       }
     ]
   }

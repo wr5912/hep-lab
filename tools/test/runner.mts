@@ -5,13 +5,13 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../hep-lab-space.mts'
 
-type SuiteName = 'smoke' | 'python' | 'node' | 'deploy' | 'image' | 'instance' | 'harness' | 'export' | 'gui' | 'browser' | 'mock' | 'compositions' | 'assistant' | 'agents' | 'resilience' | 'core'
+type SuiteName = 'smoke' | 'python' | 'node' | 'deploy' | 'image' | 'instance' | 'harness' | 'export' | 'gui' | 'browser' | 'mock' | 'mcp' | 'compositions' | 'assistant' | 'agents' | 'resilience' | 'core'
 type ResultState = 'pass' | 'fail' | 'blocked' | 'inconclusive'
 type Step = { name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, blockedExitCode?: number, validateJson?: { field: string, expected: unknown } }
 type StepResult = { name: string, state: ResultState, command?: string, exitCode?: number | null, signal?: string | null, durationMs?: number, timeoutMs?: number, log?: string, reason?: string }
 
 const rootFromModule = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const suiteNames: SuiteName[] = ['smoke', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'compositions', 'assistant', 'agents', 'resilience']
+const suiteNames: SuiteName[] = ['smoke', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'assistant', 'agents', 'resilience']
 const now = () => new Date().toISOString()
 const nodeExecutable = () => process.env.HEP_NODE || process.execPath
 const pythonExecutable = () => process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || '/usr/bin/python3.10'
@@ -146,7 +146,7 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
 
 function blockedStep(name: string, reason: string): StepResult { return { name, state: 'blocked', reason } }
 function commandStep(name: string, command: string, args: string[], options: Partial<Step> = {}): Step { return { name, command, args, ...options } }
-function suiteSteps(root: string, suite: SuiteName, options: { environment: string, agent?: string, release?: string }): { steps: Step[], blocked: StepResult[] } {
+function suiteSteps(root: string, suite: SuiteName, options: { environment: string, agent?: string, release?: string, includeMcp?: boolean }): { steps: Step[], blocked: StepResult[] } {
   const steps: Step[] = [], blocked: StepResult[] = []
   const platform = join(root, 'harness-engineering-platform')
   const data = join(root, 'manager-workspace/harness-engineering-platform-data')
@@ -170,8 +170,8 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('deploy-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-deploy'], { timeoutMs: 900_000 }))
     steps.push(commandStep('runtime-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-runtime'], { timeoutMs: 300_000 }))
     steps.push(commandStep('research-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-research'], { timeoutMs: 600_000 }))
-  } else if (suite === 'deploy') {
-    steps.push(commandStep('offline-zip-install-e2e', 'node', ['tools/test/deploy.mts', ...(options.release ? ['--release', options.release] : [])], { timeoutMs: 3_600_000, blockedExitCode: 2 }))
+  } else if (suite === 'deploy' || suite === 'mcp') {
+    steps.push(commandStep('offline-zip-install-e2e', 'node', ['tools/test/deploy.mts', ...(suite === 'mcp' || options.includeMcp ? ['--mcp'] : []), ...(options.release ? ['--release', options.release] : [])], { timeoutMs: 3_600_000, blockedExitCode: 2 }))
     const deploy = join(platform, 'platform/dsh-deploy')
     if (!existsSync(deploy)) blocked.push(blockedStep('release-plan', '平台 dsh-deploy 不存在'))
     else steps.push(commandStep('release-plan', deploy, ['release-plan', '--program-root', platform, '--data-root', data, '--environment', options.environment], { timeoutMs: 120_000 }))
@@ -222,18 +222,18 @@ function stateFor(results: StepResult[]): ResultState {
 }
 
 export async function runTests(options: { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string }) {
-  if (options.release && !['core', 'deploy'].includes(options.suite)) throw new Error('--release 仅用于 deploy 或 core 套件')
+  if (options.release && !['core', 'deploy', 'mcp'].includes(options.suite)) throw new Error('--release 仅用于 deploy、mcp 或 core 套件')
   const root = resolve(options.root ?? rootFromModule)
   const startedAt = now()
   const reportPath = resolve(root, options.report ?? join('.hep-lab/evidence', `test-${Date.now()}.json`))
   const jsonPath = /\.json$/i.test(reportPath) ? reportPath : `${reportPath}.json`
   const evidenceDir = `${jsonPath.replace(/\.json$/i, '')}.logs`
   mkdirSync(evidenceDir, { recursive: true, mode: 0o700 })
-  const suites = options.suite === 'core' ? suiteNames : [options.suite]
+  const suites = options.suite === 'core' ? suiteNames.filter(suite => suite !== 'mcp') : [options.suite]
   const results: Array<{ suite: SuiteName, state: ResultState, steps: StepResult[] }> = []
   for (const suite of suites) {
     const agent = options.suite === 'core' && suite === 'agents' ? undefined : options.agent
-    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', agent, release: options.release })
+    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', agent, release: options.release, includeMcp: options.suite === 'core' })
     const stepResults: StepResult[] = [...plan.blocked]
     for (const step of plan.steps) stepResults.push(await runStep(root, options.timeoutMs === undefined ? step : { ...step, timeoutMs: options.timeoutMs }, evidenceDir, 180_000))
     results.push({ suite, state: stateFor(stepResults), steps: stepResults })
@@ -245,7 +245,7 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
     state: stateFor(results.flatMap(result => result.steps)),
     startedAt,
     finishedAt: now(),
-    options: { offlineInstall: ['core', 'deploy'].includes(options.suite), environment: options.environment ?? 'lab', agent: options.agent ?? null, release: options.release ?? null },
+    options: { offlineInstall: ['core', 'deploy', 'mcp'].includes(options.suite), environment: options.environment ?? 'lab', agent: options.agent ?? null, release: options.release ?? null },
     environment: environmentSnapshot(root),
     cleanup: { policy: 'driver-owned', note: '真实驱动经产品入口清理自己的实例并记录 HOME、会话与未清理对象，远端安装保留。超时终止步骤进程组及继承该步骤标识的本 UID 本地进程；容器、远端和主动清空环境的服务由驱动按回执清理。' },
     results,

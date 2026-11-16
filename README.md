@@ -83,6 +83,8 @@ tools/hep-lab-repos pull --dry-run
 
 完整平台包和独立智能体包统一输出 ZIP64 与 `.zip.sha256`。将 ZIP 和同目录生成的 `install.sh` 放到目标机，执行 `./install.sh --archive <安装包.zip> [安装参数]`，一次解压、离线准备宿主依赖、安装并启动；平台安装参数可指定 `--prefix <五仓根>/harness-engineering-platform --data-root <五仓根>/manager-workspace/harness-engineering-platform-data --host <目标IPv4>`。入口复用系统已有的 Python 标准库或 ZIP 解压功能，包内自带后续运行的 Node、pnpm、Python 与 Runtime；缺少 Docker/Compose 时以 root 使用随包资源准备。
 
+平台 ZIP 解压根直接保持上方五仓相对目录；安装材料集中于 `install/`（`install.sh`、`manifest.json`、`offline/`、`images/`、`host-resources/`、`repositories/`）。手工解包后从该根执行 `./install/install.sh [安装参数]`。默认安装五仓根为 `~/hep-lab/`，外层 `install.sh` 负责解压并调用同一个包内安装入口。
+
 平台程序的统一子命令可从同一入口透传：`./tools/hep-lab platform test env-check`、`./tools/hep-lab platform platform status`、`./tools/hep-lab platform deploy --help`。工作区控制仍由本仓 `tools/hep-lab*` 负责，平台仓只维护平台和部署实现。
 
 全量验证使用 `tools/hep-lab workspace test core --environment <环境> [--agent <ID>] [--release <发布目录>]`；也可选择 `python`、`node`、`gui`、`browser`、`mock`、`compositions`、`assistant`、`agents`、`image`、`instance`、`harness`、`resilience`、`deploy`、`export` 套件。`deploy` 使用指定发布目录或最新完成的本机架构平台 ZIP，在独立目录离线安装并验证；没有安装包时明确报告阻塞。`browser` 在标准 Runtime 内验证原生浏览器工具、登录、操作和中文截图；单独运行 `agents` 时可用 `--agent` 限定对象，`core` 始终验证全部 active 智能体。`--agent` 同时选择 GUI、助手只读验收和独立导出的业务来源；助手写入验收使用唯一命名的 test01 临时文件并还原，未指定时导出网络安全运营专家。报告及完整步骤日志写入 `.hep-lab/evidence/`，`--report` 可指定报告路径。真实驱动保留会话证据，经产品入口删除自身测试实例。

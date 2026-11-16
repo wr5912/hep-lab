@@ -54,7 +54,7 @@ test('Node 套件的跨语言测试统一经过现有 Python 测试环境入口'
 
 test('core 的导出来源不会缩窄全部 active Agent 验收', async t => {
   const root = workspace(t, 'console.log(JSON.stringify(process.argv.slice(2)))')
-  for (const file of ['agents.mts', 'gui.mts', 'mock.mts', 'compositions.mts', 'image.mts']) {
+  for (const file of ['agents.mts', 'gui.mts', 'mock.mts', 'compositions.mts', 'image.mts', 'deploy.mts']) {
     writeFileSync(join(root, 'tools/test', file), 'console.log(JSON.stringify(process.argv.slice(2)))')
   }
   const result = await runTests({ root, suite: 'core', agent: 'security-operations-expert', report: 'report.json' })
@@ -64,6 +64,9 @@ test('core 的导出来源不会缩窄全部 active Agent 验收', async t => {
   const exported = result.results.find(item => item.suite === 'export').steps.find(item => item.name === 'agent-export-browser-e2e')
   assert.equal(exported.state, 'pass')
   assert.ok(readFileSync(join(root, exported.log), 'utf8').endsWith('["security-operations-expert","--export"]\n'))
+  const installs = result.results.flatMap(item => item.steps).filter(item => item.name === 'offline-zip-install-e2e')
+  assert.equal(installs.length, 1)
+  assert.ok(readFileSync(join(root, installs[0].log), 'utf8').endsWith('["--mcp"]\n'))
 })
 
 for (const [code, expected] of [[2, 'blocked'], [1, 'fail']]) test(`安装驱动退出${code}保留${expected}边界`, async t => {
@@ -74,6 +77,16 @@ for (const [code, expected] of [[2, 'blocked'], [1, 'fail']]) test(`安装驱动
   assert.equal(install.state, expected)
   assert.equal(result.state, expected)
   assert.ok(install.command.includes('chosen-release'))
+})
+
+test('MCP 套件复用离线安装驱动并传递实际发布目录', async t => {
+  const root = workspace(t, '')
+  writeFileSync(join(root, 'tools/test/deploy.mts'), 'console.log(JSON.stringify(process.argv.slice(2)))')
+  const result = await runTests({ root, suite: 'mcp', release: 'chosen release', report: 'report.json' })
+  const install = result.results[0].steps.find(item => item.name === 'offline-zip-install-e2e')
+  assert.equal(install.state, 'pass')
+  assert.equal(result.options.offlineInstall, true)
+  assert.ok(readFileSync(join(root, install.log), 'utf8').endsWith('["--mcp","--release","chosen release"]\n'))
 })
 
 test('组合缺少实际服务绑定保留blocked边界，其他测试退出2仍为失败', async t => {

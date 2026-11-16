@@ -410,9 +410,9 @@ async function main() {
     report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' },
   } })
   const command = positionals[0]
-  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|compositions|assistant|agents|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID；deploy/core 实际离线安装，可选 --release 已完成发布目录或ZIP'); return }
+  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|mcp|compositions|assistant|agents|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID；deploy/core 实际离线安装，可选 --release 已完成发布目录或ZIP'); return }
   if (command === 'test') {
-    if (positionals.length !== 2) throw Error('使用 test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|compositions|assistant|agents|resilience|core>')
+    if (positionals.length !== 2) throw Error('使用 test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|mcp|compositions|assistant|agents|resilience|core>')
     const { isSuite, runTests } = await import('./test/runner.mts')
     if (!isSuite(positionals[1])) throw Error(`未知测试套件：${positionals[1]}`)
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))

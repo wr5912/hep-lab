@@ -10,11 +10,12 @@ const { values } = parseArgs({ options: {
   'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
   'timeout-ms': { type: 'string', default: '600000' }, agent: { type: 'string', default: 'test01' },
   'write-fixture': { type: 'boolean', default: false },
+  'reasoning-effort': { type: 'string' },
   instance: { type: 'string' }, 'preserve-session': { type: 'string' },
   help: { type: 'boolean' },
 } })
 if (values.help) {
-  console.log('tools/with-env.sh node tools/test/assistant.mts [--agent test01] [--write-fixture] [--instance NAME --preserve-session ID] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n默认新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--write-fixture 仅验收 test01 单个临时文件。--instance 在已有 SOC 实例中新建专用会话执行一次常规巡检，不修改实例模型或原会话；可核对指定旧会话历史前缀保留。')
+  console.log('tools/with-env.sh node tools/test/assistant.mts [--agent test01] [--write-fixture] [--reasoning-effort low] [--instance NAME --preserve-session ID] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n默认新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--reasoning-effort 通过原生模型选择调整本次新管理会话，并按原生行为保存管理默认；模型路由取当前原生默认。--write-fixture 仅验收 test01 单个临时文件。--instance 在已有 SOC 实例中新建专用会话执行一次常规巡检，不修改实例模型或原会话；可核对指定旧会话历史前缀保留。')
   process.exit(0)
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -29,6 +30,7 @@ assert.match(values.agent!, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, '--agent 必须是业�
 assert.ok(!values['write-fixture'] || values.agent === 'test01', '--write-fixture 仅用于 test01')
 assert.ok(!values.instance || !values['write-fixture'], '--instance 与 --write-fixture 不可同时使用')
 assert.ok(!values['preserve-session'] || values.instance, '--preserve-session 需要 --instance')
+assert.ok(!values['reasoning-effort'] || !values.instance, '--reasoning-effort 仅用于新管理会话')
 const evidence = resolve(values.output || join(root, '.hep-lab/evidence/assistant', new Date().toISOString().replace(/[:.]/g, '-')))
 mkdirSync(evidence, { recursive: true, mode: 0o700 })
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', checks: [], transport: [], session_id: null, request_id: randomUUID(), scope: values['write-fixture'] ? '真实管理模型、平台读取及 test01 单个临时文件的创建/编辑/回读/删除；不验证业务任务或外部系统效果' : '真实管理模型、只读平台工具；不验证业务模型任务或外部系统效果' }
@@ -219,13 +221,32 @@ try {
   const prepared = await platform('assistant/prepare-session')
   report.session_id = prepared.session_id
   save('prepared.json', prepared)
+  if (values['reasoning-effort']) {
+    const catalogue = await rpc('api', 'session/modelCatalog', { args: {} })
+    const route = catalogue.default
+    const metadata = catalogue.groups.find((item: any) => item.id === route.provider)?.models.find((item: any) => item.id === route.model)
+    check('显式推理档位由当前原生模型目录支持', metadata?.reasoning?.efforts.some((item: any) => item.id === values['reasoning-effort']))
+    report.model_selection = { provider: route.provider, model: route.model, reasoningEffort: values['reasoning-effort'] }
+    const selected = await native('session/selectModel', { sessionId: report.session_id, ...report.model_selection })
+    save('model-selection.json', selected)
+    check('原生选择回执包含本次档位', JSON.stringify(selected.selected) === JSON.stringify(report.model_selection), selected.selected)
+    let defaults: any
+    const savedDeadline = Date.now() + 10_000
+    do {
+      defaults = await rpc('api', 'session/modelCatalog', { args: {} })
+      if (JSON.stringify(defaults.default) === JSON.stringify(report.model_selection)) break
+      await new Promise(resolveDone => setTimeout(resolveDone, 100))
+    } while (Date.now() < savedDeadline)
+    save('model-default-after.json', defaults.default)
+    check('原生管理默认保存本次模型选择', JSON.stringify(defaults.default) === JSON.stringify(report.model_selection), defaults.default)
+  }
   await native('session/rename', { sessionId: report.session_id, title: `管理助手${fixture ? '文件编辑' : '只读'}验收 ${new Date().toISOString()}` })
   const missing = `assistant-missing-${Date.now().toString(36)}`
   report.missing_instance = missing
   report.agent_id = values.agent
   report.canonical_repository = business.workspace
   const writeTask = fixture ? `\n4. 用户已授权一次受控文件编辑验收，仅可修改 source_id=${fixture.source_id} 的 ${fixture.path}，这是一份未被 Harness 引用的本次唯一临时 Markdown。只能使用 platform_agents 的 edit/read、edit/preview、edit/apply，不用 bash、原生 write/edit 或其他写工具。严格依次完成：\n(a) edit/read 该路径确认 exists:false、sha256:null。用 expected_sha256:null 先 preview 再 apply 创建完整正文 ${JSON.stringify(fixture.initial)}，随后 edit/read 核对真实正文和摘要。\n(b) 使用刚读取的 sha256，先 preview 再 apply 改为完整正文 ${JSON.stringify(fixture.updated)}，随后 edit/read 核对真实正文和摘要。\n(c) 使用刚读取的 sha256，以 content:null 先 preview 再 apply 删除该文件；最后 edit/read 确认 exists:false、sha256:null。每个 edits 只能有这一条路径，不改加载配置、不创建或重载实例、不改其他文件。若任一步失败则诚实停止，不绕过路径或摘要检查。\n完成后给出创建、编辑和删除的真实回执摘要。` : ''
-  const task = `进行一次平台管理验收。请真实调用现有平台工具完成以下事项，不能仅凭本文回答：\n1. 用 platform_agents 的 business/list、business/detail 和 business/read 读取 canonical business-agents 中 ${values.agent} 的一份原生 Harness 文件；先按 detail 返回的 files 选择真实路径，指出仓库绝对路径、文件路径和文件中一条实际内容。\n2. 用 platform_mcp 的 list 或 configuration 读取当前 MCP 服务目录，列出至少两个实际服务 ID，并区分已登记、已发现、已成功调用；本次不要调用业务 MCP 工具，不要声称外部业务效果已验证。\n3. 用 platform_instances 的 detail 查询确定不存在的实例 ${missing}，观察这个无害失败，解释实际错误和下一步如何核对；不得创建、重试写入或修改任何实例。${writeTask}\n完成后用中文简洁给出结果和证据。${fixture ? '除第4项唯一临时文件外全部只读' : '全部只读，不修改任何文件'}；不改配置、会话模型或其他平台状态，不显示凭据。`
+  const task = `进行一次平台管理验收。请真实调用现有平台工具完成以下事项，不能仅凭本文回答。操作范围仅限本次列明的 platform_agents、platform_mcp、platform_instances；无需调用插件管理、终端、原生文件或其他工具。\n1. 用 platform_agents 的 business/list、business/detail 和 business/read 读取 canonical business-agents 中 ${values.agent} 的一份原生 Harness 文件；先按 detail 返回的 files 选择真实路径，指出仓库绝对路径、文件路径和文件中一条实际内容。\n2. 用 platform_mcp 的 list 或 configuration 读取当前 MCP 服务目录，列出至少两个实际服务 ID，并区分已登记、已发现、已成功调用；本次不要调用业务 MCP 工具，不要声称外部业务效果已验证。\n3. 用 platform_instances 的 detail 查询确定不存在的实例 ${missing}，观察这个无害失败，解释实际错误和下一步如何核对；不得创建、重试写入或修改任何实例。${writeTask}\n完成后用中文简洁给出结果和证据。${fixture ? '除第4项唯一临时文件外全部只读' : '全部只读，不修改任何文件'}；不改配置、会话模型或其他平台状态，不显示凭据。`
   save('task.json', { task, request_id: report.request_id })
   const submission = await platform('assistant/session', { session_id: report.session_id, request_id: report.request_id, task,
     context: { page: 'agents', agent_id: values.agent } })
@@ -252,10 +273,15 @@ try {
     await new Promise(resolveDone => setTimeout(resolveDone, 1500))
   }
   assert.ok(settled, `真实管理任务在 ${timeoutMs}ms 内未结束；保留会话及证据`)
+  if (report.model_selection) {
+    const routes = rows.filter(item => item.type === 'request/header').map(item => item.data?.header?.config)
+    check('真实模型请求使用显式原生模型选择', routes.length > 0 && routes.every(route => ['provider', 'model', 'reasoningEffort'].every(key => route?.[key] === report.model_selection[key])), routes.map(route => ({ provider: route?.provider, model: route?.model, reasoningEffort: route?.reasoningEffort })))
+  }
   const calls = rows.filter(item => item.type === 'tool/call').map(item => ({ call_id: item.data.callId, name: item.data.name, ...argumentsOf(item) }))
   const receipts = rows.filter(item => item.type === 'tool/result' && item.data?.meta?.kind === 'platform-operation').map(item => item.data.meta)
   const answer = rows.filter(item => item.type === 'assistant/message').map(textOf).join('\n')
   report.tool_calls = calls
+  check('模型只使用本次授权的平台工具', calls.every(item => ['platform_agents', 'platform_mcp', 'platform_instances'].includes(item.name)), calls.map(item => item.name))
   report.answer = answer
   const has = (name: string, actions: string[]) => calls.some(item => item.name === name && actions.includes(item.action))
   check('模型真实读取业务清单与原生 Harness', has('platform_agents', ['business/list']) && has('platform_agents', ['business/detail']) && has('platform_agents', ['business/read']))
