@@ -3,46 +3,45 @@
   "repositories": {
     "workspace": {
       "path": ".",
-      "url": "git@github.com:wr5912/hep-lab.git",
+      "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "75ad990642fbdb5cf745e0936efdc4ab0e27d926"
+      "commit": "f86a1f1400b2525aa1800f1904520da137044b13"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "70d8d4af565430579d2db5771579dfe1b155a38c"
+      "commit": "c977eb6169899a501559ea8a7de5367ac6a54485"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
-      "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
+      "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "e7f882dd3f6b465088cea089ff8774c02330f526"
+      "commit": "9e9904d39119547a4e134068b0502ff86fcb42a8"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "f6f4f5b1d6fa4573c0bcc4d8f2ba745b9be097e8"
+      "commit": "992e4db777bc2850d30de3f831675c75bd737d83"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
-      "url": "git@github.com:wr5912/business-agents.git",
+      "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "8fec8401c113b844069beffb587e5be94dde8f1c"
+      "commit": "03596de2a2b2d9f4c706739d2a56804cb4b55220"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
-  "environment": "lab",
-  "arch": "arm64",
+  "environment": "acceptance-amd64",
+  "arch": "amd64",
   "warnings": [
-    "镜像架构不符：期望 arm64，实际 amd64",
-    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:49e128c27d2fe2aa9d910512d2a4717d4c8a3487fdcae6c01ac87a80f2eadc7c，实际 sha256:7a4f6d176518d8a129258a3d1583a0e32176a620c4337cf8f0d58ea8eaea82ee"
+    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:593f8787bdc1e3b95197e46e465f094ba7ece7ed9914534c6fe409100e7f5a1f，实际 sha256:d9974b6a9b62a3c874b698bdb242fb05451ef7141534c91d899863191dd61e4c"
   ],
   "image": {
-    "id": "sha256:92365a517c2b3d78184d6da638feb14f881ec7a2940c6e3ea948a3b6a01d910d",
-    "tag": "hep_standard_image:ddac96760-amd64-7a4f6d176518",
-    "fingerprint": "sha256:7a4f6d176518d8a129258a3d1583a0e32176a620c4337cf8f0d58ea8eaea82ee",
+    "id": "sha256:910034013bd72e92ed34ccc828afb45d781b11ddb11f873bc259702215f31509",
+    "tag": "hep_standard_image:ddac96760-amd64-d9974b6a9b62",
+    "fingerprint": "sha256:d9974b6a9b62a3c874b698bdb242fb05451ef7141534c91d899863191dd61e4c",
     "arch": "amd64"
   },
   "runtime": {
@@ -61,7 +60,7 @@
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "d7a5979862a0986c3e7bd2f8ae915218c891e7eaa34f6a8de648450424973a43"
+        "sha256": "b91759f040375097149986e989e5b84795beb5e614d60104c7a2c795152b39b3"
       },
       {
         "name": "repositories",

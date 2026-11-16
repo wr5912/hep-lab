@@ -14,10 +14,12 @@ const { values } = parseArgs({ options: {
   instance: { type: 'string' }, 'preserve-session': { type: 'string' },
   incident: { type: 'string' },
   'resume-session': { type: 'string' },
+  'schedule-session': { type: 'string' },
   help: { type: 'boolean' },
 } })
 if (values.help) {
-  console.log('tools/with-env.sh node tools/test/assistant.mts [--agent test01] [--write-fixture] [--reasoning-effort low] [--incident INC-YYYYMMDD-NNNNNN --resume-session ID] [--instance NAME --preserve-session ID] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n默认新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--reasoning-effort 通过原生模型选择调整本次新管理会话，并按原生行为保存管理默认；模型路由取当前原生默认。--write-fixture 仅验收 test01 单个临时文件。--instance 在已有 SOC 实例中新建专用会话执行一次常规巡检，不修改实例模型或原会话；可核对指定旧会话历史前缀保留。--incident 改为已授权威胁事件研判；--resume-session 只读核验既有主会话和子任务，不重新派发。')
+  console.log('--instance NAME --schedule-session ID：在指定已有会话中将唯一自动研判任务改为每隔 2 分钟，从现在开始，核对原生编辑回执、北京时间与持久化结果；会实际修改该任务。')
+  console.log('tools/with-env.sh node tools/test/assistant.mts [--agent test01] [--write-fixture] [--reasoning-effort low] [--instance NAME --preserve-session ID] [--incident INC-YYYYMMDD-NNNNNN --resume-session ID] [--instance NAME --schedule-session ID] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n默认新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--reasoning-effort 通过原生模型选择调整本次新管理会话，并按原生行为保存管理默认；模型路由取当前原生默认。--write-fixture 仅验收 test01 单个临时文件。--instance 在已有 SOC 实例中新建专用会话执行一次常规巡检；--incident 改为真实威胁研判，包含认领、取证和结果回写，须使用已授权事件。--resume-session 只读核验指定事件的已有研判会话，不重新派发任务。业务模式保留实例模型与既有会话历史；--preserve-session 核对指定旧会话的历史前缀。')
   process.exit(0)
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -35,6 +37,7 @@ assert.ok(!values['preserve-session'] || values.instance, '--preserve-session �
 assert.ok(!values['reasoning-effort'] || !values.instance, '--reasoning-effort 仅用于新管理会话')
 assert.ok(!values.incident || values.instance && /^INC-\d{8}-\d{6}$/.test(values.incident), '--incident 需要 --instance 和有效事件 ID')
 assert.ok(!values['resume-session'] || values.incident, '--resume-session 需要 --instance 和 --incident')
+assert.ok(!values['schedule-session'] || values.instance && !values.incident && !values['resume-session'], '--schedule-session 需要 --instance，且不能同时验收威胁研判')
 const evidence = resolve(values.output || join(root, '.hep-lab/evidence/assistant', new Date().toISOString().replace(/[:.]/g, '-')))
 mkdirSync(evidence, { recursive: true, mode: 0o700 })
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', checks: [], transport: [], session_id: null, request_id: randomUUID(), scope: values['write-fixture'] ? '真实管理模型、平台读取及 test01 单个临时文件的创建/编辑/回读/删除；不验证业务任务或外部系统效果' : '真实管理模型、只读平台工具；不验证业务模型任务或外部系统效果' }
@@ -133,6 +136,7 @@ async function businessInspection() {
   const entry = await platform('instances/url', { name: values.instance })
   nativeBase = new URL(entry.url)
   report.business_url = nativeBase.href
+  if (values['schedule-session']) return businessSchedule()
   if (values['preserve-session']) {
     preservedEvents = await events(values['preserve-session'])
     report.preserved_session = { id: values['preserve-session'], count: preservedEvents.length, last_seq: preservedEvents.at(-1)?.seq, sha256: digest(JSON.stringify(preservedEvents)) }
@@ -209,6 +213,58 @@ async function businessInspection() {
   }
   check('同一运行提供真实 HTML 报告和 JSON 明细', report.artifacts.some((item: any) => /\.html$/.test(item.filename)) && report.artifacts.some((item: any) => /\.json$/.test(item.filename)))
   check('模型回答引用原运行且未发生工具错误', report.answer.includes(runId) && report.tool_errors.length === 0, { run_id: runId, tool_errors: report.tool_errors })
+}
+async function businessSchedule() {
+  report.scope = '在已有真实业务会话中原地修改自动研判周期，核对当前原生 schedule 工具、显式北京时间、下次到期及原任务保留'
+  report.session_id = values['schedule-session']
+  const before = await events()
+  const storage = join(instanceBefore.home_directory, 'storages/schedule.json')
+  const tasks = () => Object.values(read(storage).tables.tasks) as any[]
+  const matches = tasks().filter(task => task.target?.sessionId === report.session_id
+    && task.record.prompt === '{"type":"threat-analysis.pending","version":1,"batchSize":1}' && task.status === 'active')
+  check('当前会话只有一个自动研判活动任务', matches.length === 1)
+  const task = matches[0], id = task.record.id
+  save('schedule-before.json', task)
+  const prompt = '刚才这个定时任务改成每隔 2 分钟研判一次。'
+  save('task.json', { prompt, request_id: report.request_id, session_id: report.session_id, schedule_id: id })
+  const accepted = await native('session/prompt', { requestId: report.request_id, sessionId: report.session_id, mode: 'queue', content: [{ type: 'text', text: prompt }] })
+  check('原会话受理用户的修改请求', accepted.accepted === true)
+  const deadline = Date.now() + timeoutMs
+  let rows: any[] = []
+  let afterSeq = before.at(-1)?.seq ?? -1
+  while (Date.now() < deadline) {
+    const waiting = await native('session/wait', { sessionId: report.session_id, timeoutMs: Math.min(30_000, Math.max(1, deadline - Date.now())), afterSeq, maxMessages: 100 })
+    rows = await events(); save('events.json', rows)
+    afterSeq = rows.at(-1)?.seq ?? afterSeq
+    const user = rows.find(item => item.type === 'user/message' && item.data?.source?.rpcId === report.request_id)
+    const end = rows.find(item => item.type === 'turn/end' && user && item.seq > user.seq)
+    if (end) {
+      settled = true
+      check('修改任务正常结束', end.data.reason?.kind === 'completed', end.data.reason)
+      break
+    }
+    if (waiting.reason === 'input-required') throw new Error('修改定时任务等待额外输入，未完成')
+  }
+  check('修改任务在等待范围内结束', settled)
+  check('原会话历史前缀完整保留', digest(JSON.stringify(rows.slice(0, before.length))) === digest(JSON.stringify(before)))
+  const current = rows.filter(item => item.seq > (before.at(-1)?.seq ?? -1))
+  const calls = current.filter(item => item.type === 'tool/call').map(item => ({ call_id: item.data.callId, name: item.data.name, ...argumentsOf(item) }))
+  report.tool_calls = calls
+  check('模型使用当前原生查询与原地编辑工具', calls.some(item => item.name === 'schedule_list')
+    && calls.some(item => item.name === 'schedule_view' && item.id === id)
+    && calls.some(item => item.name === 'schedule_edit' && item.id === id && item.action === 'update'))
+  const errors = current.filter(item => item.type === 'tool/result' && item.data?.message?.isError).map(textOf)
+  check('定时工具未被 Guard 拒绝且没有工具错误', errors.length === 0, errors)
+  check('没有删除或重建任务', !calls.some(item => item.name === 'schedule_create' || item.name === 'schedule_edit' && item.action === 'delete'))
+  const after = tasks().find(item => item.record.id === id)
+  save('schedule-after.json', after)
+  check('固定自动研判 prompt 和投递会话保留', after?.record.prompt === task.record.prompt && JSON.stringify(after.target) === JSON.stringify(task.target))
+  check('实际规则为北京时间每隔两分钟', /^DTSTART;TZID=Asia\/Shanghai:\d{8}T\d{6}\nRRULE:/.test(after.record.rrule)
+    && /(?:[:;])FREQ=MINUTELY(?:;|$)/.test(after.record.rrule) && /;INTERVAL=2(?:;|$)/.test(after.record.rrule) && !/COUNT=1(?:;|$)/.test(after.record.rrule))
+  const next = Date.parse(after.record.scheduledAt), updated = Date.parse(after.updatedAt)
+  check('下次到期在修改后两分钟内，未延后八小时', next > updated && next - updated <= 120_000, { scheduled_at: after.record.scheduledAt, updated_at: after.updatedAt })
+  check('实际任务保持活动状态', after.status === 'active')
+  report.answer = current.filter(item => item.type === 'assistant/message').map(textOf).join('\n')
 }
 async function verifyThreatAnalysis(parent: any[], deadline: number) {
   const catalog = parent.find(item => item.type === 'subagent/catalog')?.data

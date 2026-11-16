@@ -20,13 +20,18 @@ const { image } = inspectRuntimeImage(program, data, imageTarget, 'lab', arch)
 if (!image.standard) throw new Error(`GUI 浏览器 Runtime 校验失败：${image.warnings.join('；')}`)
 const exporting = process.argv.includes('--export')
 const workspaceFiles = process.argv.includes('--workspace-files')
+const connection = process.argv.includes('--connection')
+const instanceIndex = process.argv.indexOf('--instance')
+const instance = instanceIndex < 0 ? undefined : process.argv[instanceIndex + 1]
+if (instanceIndex >= 0 && (!connection || !instance || instance.startsWith('--'))) throw new Error('--instance 需要与 --connection 同用并指定实例名称')
 const businessReportIndex = process.argv.indexOf('--business-report')
 const businessReport = businessReportIndex < 0 ? null : read(resolve(root, process.argv[businessReportIndex + 1] || ''))
 if (workspaceFiles && (exporting || businessReport)) throw new Error('--workspace-files 不可与 --export 或 --business-report 同用')
+if (connection && (workspaceFiles || exporting || businessReport)) throw new Error('--connection 不可与其他 GUI 验收模式同用')
 if (businessReport && (exporting || businessReport.state !== 'pass' || !businessReport.session_id || !businessReport.run_id || !businessReport.business_url)) throw new Error('--business-report 需要已通过的已有实例巡检回执，且不能与 --export 同用')
-const evidence = join(root, workspaceFiles ? '.hep-lab/evidence/workspace-files-gui' : businessReport ? '.hep-lab/evidence/business-report-gui' : exporting ? '.hep-lab/evidence/export' : '.hep-lab/evidence/gui', new Date().toISOString().replace(/[:.]/g, '-'))
+const evidence = join(root, connection ? '.hep-lab/evidence/connection-gui' : workspaceFiles ? '.hep-lab/evidence/workspace-files-gui' : businessReport ? '.hep-lab/evidence/business-report-gui' : exporting ? '.hep-lab/evidence/export' : '.hep-lab/evidence/gui', new Date().toISOString().replace(/[:.]/g, '-'))
 mkdirSync(evidence, { recursive: true, mode: 0o700 })
-const driver = fileURLToPath(new URL(workspaceFiles ? './workspace-files-driver.mjs' : exporting ? './export-driver.mjs' : './gui-driver.mjs', import.meta.url))
+const driver = fileURLToPath(new URL(connection ? './connection-driver.mjs' : workspaceFiles ? './workspace-files-driver.mjs' : exporting ? './export-driver.mjs' : './gui-driver.mjs', import.meta.url))
 // 浏览器、Playwright 和 Node 统一由标准 Runtime 提供，宿主不安装浏览器测试依赖。
 const child = spawn('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-size', '256m', '--workdir', '/opt/dsh/apps/web',
   '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
@@ -34,7 +39,7 @@ const child = spawn('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-
   '--mount', `type=bind,src=${evidence},dst=/evidence`,
   '--entrypoint', 'node', image.id, ...(businessReport ? ['--input-type=module', '-e', businessReportSource()] : ['/opt/dsh/apps/web/hep-gui-acceptance.mjs'])], { stdio: ['pipe', 'pipe', 'pipe'] })
 const config = businessReport ? { base: businessReport.business_url, session_id: businessReport.session_id, run_id: businessReport.run_id,
-  artifact: businessReport.artifacts.find((item: any) => item.id === 'report') } : { base, account: read(join(data, '.local/credentials/admin.json')), agent: process.argv[2] || 'security-operations-expert' }
+  artifact: businessReport.artifacts.find((item: any) => item.id === 'report') } : { base, account: read(join(data, '.local/credentials/admin.json')), agent: process.argv[2] || 'security-operations-expert', ...(instance ? { instance } : {}) }
 child.stdin.end(JSON.stringify(config))
 child.stdout.pipe(process.stdout)
 child.stderr.pipe(process.stderr)
