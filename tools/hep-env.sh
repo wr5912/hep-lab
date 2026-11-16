@@ -14,6 +14,42 @@ hep_env_absolute() {
     *) printf '%s/%s\n' "$PWD" "$1" ;;
   esac
 }
+
+# 首次下载发生在 Node 与程序仓就绪前；这里只用 Bash 应用同一代理选择。
+hep_env_prepare_download() {
+  local selected=${HEP_DOWNLOAD_PROXY:-} bypass='' item
+  local -a bypass_items
+  case "$#:${1:-}" in
+    0:) selected= ;;
+    1:--inherit) ;;
+    1:--help|1:-h)
+      echo '用法：source tools/hep-env.sh [--proxy <http://代理地址:端口>]' >&2
+      return 0 ;;
+    1:http://*|1:https://*) selected=$1 ;;
+    2:--proxy) selected=$2 ;;
+    *) echo 'hep-env: 用法：source tools/hep-env.sh [--proxy <http://代理地址:端口>]' >&2; return 2 ;;
+  esac
+  case "$selected" in
+    '') if [ "${1:-}" = --proxy ]; then echo 'hep-env: --proxy 需要代理地址' >&2; return 2; fi ;;
+    http://?*|https://?*) ;;
+    *) echo 'hep-env: 代理地址必须是完整的 HTTP/HTTPS 代理 URL' >&2; return 2 ;;
+  esac
+  export HEP_DOWNLOAD_PROXY=$selected
+  unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY NODE_USE_ENV_PROXY
+  if [ -n "$selected" ]; then
+    export http_proxy="$selected" https_proxy="$selected" HTTP_PROXY="$selected" HTTPS_PROXY="$selected"
+    export all_proxy="$selected" ALL_PROXY="$selected" NODE_USE_ENV_PROXY=1
+    IFS=, read -r -a bypass_items <<< "${NO_PROXY:-},${no_proxy:-},localhost,127.0.0.1,::1"
+    for item in "${bypass_items[@]}"; do
+      [ -n "$item" ] || continue
+      case ",$bypass," in *",$item,"*) ;; *) bypass="${bypass:+$bypass,}$item" ;; esac
+    done
+    NO_PROXY=$bypass
+    export NO_PROXY no_proxy="$NO_PROXY"
+  fi
+}
+hep_env_prepare_download "$@" || return 2
+
 hep_env_use_python() {
   local selected_python
   selected_python=$(hep_env_absolute "$1")
@@ -79,6 +115,9 @@ if ! hep_runtime_node_compatible "$HEP_NODE"; then
   echo "hep-lab: HEP_NODE 必须是 Node.js 24.9 或更新版本：$HEP_NODE" >&2
   return 2 2>/dev/null || exit 2
 fi
+if [ -n "${HEP_DOWNLOAD_PROXY:-}" ]; then
+  "$HEP_NODE" -e 'try { const u=new URL(process.env.HEP_DOWNLOAD_PROXY); if (!["http:","https:"].includes(u.protocol)||!u.hostname) throw Error(); } catch { console.error("hep-env: 代理地址必须是完整的 HTTP/HTTPS 代理 URL"); process.exit(2); }' || return 2
+fi
 
 if [ -n "${HARNESS_PYTHON:-}" ] && [ -z "${HEP_PYTHON:-}" ]; then HEP_PYTHON=$HARNESS_PYTHON; fi
 if [ -n "${HEP_PYTHON:-}" ]; then
@@ -121,4 +160,10 @@ export PATH="$(dirname "$HEP_NODE"):$(dirname "$HEP_PYTHON")${HEP_PNPM:+:$(dirna
 if [ -f "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" ]; then
   . "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" || return 2
   hep_env_proxy "$@" || return 2
+elif [ "${1:-}" != --inherit ]; then
+  if [ -n "${HEP_DOWNLOAD_PROXY:-}" ]; then
+    "$HEP_NODE" -e 'const url=new URL(process.env.HEP_DOWNLOAD_PROXY); console.error(`[hep-env] 下载代理：已开启（${url.protocol}//${url.host}）；HTTP/HTTPS 共用，平台与智能体运行直连`);'
+  else
+    echo '[hep-env] 下载代理：已关闭；平台与智能体运行直连' >&2
+  fi
 fi

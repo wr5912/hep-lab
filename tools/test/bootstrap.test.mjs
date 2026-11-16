@@ -103,6 +103,21 @@ async function distribution(t, f) {
   return value
 }
 
+async function downloadProxy(t, distribution) {
+  const requests = []
+  const server = createServer((request, response) => {
+    requests.push(request.url)
+    let target
+    try { target = new URL(request.url) } catch { response.writeHead(400); response.end('absolute proxy URL required'); return }
+    const body = target.hostname === 'hep-bootstrap.invalid' ? distribution.responses.get(target.pathname) : undefined
+    if (!body) { response.writeHead(502); response.end('fixture proxy denied destination'); return }
+    response.end(body)
+  })
+  await new Promise(done => server.listen(0, '127.0.0.1', done))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  return { requests, url: `http://127.0.0.1:${server.address().port}` }
+}
+
 function metadata(f, server, overrides = {}) {
   const lines = []
   for (const [kind, version] of [['node', '24.19.0'], ['python', '3.12.11']]) {
@@ -128,6 +143,9 @@ function selection(result, node, python) {
 function sourceProbe() {
   return `set -e\nsource tools/hep-env.sh\n"$HEP_NODE" -e 'console.log(JSON.stringify({node:process.env.HEP_NODE,python:process.env.HEP_PYTHON,harnessNode:process.env.HARNESS_NODE,harnessPython:process.env.HARNESS_PYTHON,active:process.env.HEP_ENV_ACTIVE,path:process.env.PATH}))'`
 }
+
+const proxyVariables = ['http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'NODE_USE_ENV_PROXY', 'HEP_DOWNLOAD_PROXY']
+const proxyProbe = `console.log(JSON.stringify({node:process.env.HEP_NODE,python:process.env.HEP_PYTHON,proxy:${JSON.stringify(proxyVariables)}.map(key=>process.env[key]??null)}))`
 
 function repositories(f) {
   const repositories = {}
@@ -229,6 +247,52 @@ test('全新环境无 Node 和 Python 时自动下载安装，重复生效和离
   assert.deepEqual(snapshot(join(f.lab, '.local/toolchain')), cache)
   assert.deepEqual(snapshot(f.systemBin), beforeBin, '不覆盖 PATH 中的系统文件')
   assert.deepEqual(snapshot(f.home), beforeHome, '运行时安装只写工作区缓存')
+})
+
+test('无 Node 和子仓时显式代理实际下载两运行时，with-env 安静继承且无参数 source 关闭代理', async t => {
+  const f = fixture(t), origin = await distribution(t, f), proxy = await downloadProxy(t, origin)
+  metadata(f, { ...origin, base: 'http://hep-bootstrap.invalid' })
+  const authenticated = proxy.url.replace('://', '://bootstrap-user:bootstrap-password@')
+  const script = `set -e
+source tools/hep-env.sh --proxy ${quote(authenticated)}
+./tools/with-env.sh node -e ${quote(proxyProbe)}
+source tools/hep-env.sh
+./tools/with-env.sh node -e ${quote(proxyProbe)}`
+  const result = await run(t, f, script)
+  assert.equal(result.status, 0, result.stderr)
+  const [enabled, disabled] = result.stdout.trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(enabled, { node: cachePath(f, 'node'), python: cachePath(f, 'python'), proxy: [...Array(6).fill(authenticated), '1', authenticated] })
+  assert.deepEqual(disabled, { node: cachePath(f, 'node'), python: cachePath(f, 'python'), proxy: [...Array(7).fill(null), ''] })
+  assert.deepEqual(proxy.requests.sort(), ['http://hep-bootstrap.invalid/node.tar.gz', 'http://hep-bootstrap.invalid/python.tar.gz'])
+  assert.deepEqual(origin.requests, [], '分发体只能由代理返回，不应绕过代理连接源站')
+  assert.match(result.stderr, /下载代理：已开启/)
+  assert.match(result.stderr, /下载代理：已关闭/)
+  assert.equal((result.stderr.match(/下载代理：/g) ?? []).length, 2, '--inherit 不应重复输出代理状态')
+  assert.ok(!result.stderr.includes('bootstrap-user') && !result.stderr.includes('bootstrap-password'), '状态不得输出代理凭据')
+  assert.equal(existsSync(join(f.lab, 'harness-engineering-platform')), false)
+})
+
+test('无 Node 时默认清除宿主遗留 HTTP、HTTPS、ALL 代理，真实直连下载不接触旧代理', async t => {
+  const f = fixture(t), origin = await distribution(t, f), staleProxy = await downloadProxy(t, origin)
+  const inherited = Object.fromEntries(proxyVariables.slice(0, 6).map(name => [name, staleProxy.url]))
+  Object.assign(inherited, { NO_PROXY: '', no_proxy: '', NODE_USE_ENV_PROXY: '1' })
+  const result = await run(t, f, `set -e\nsource tools/hep-env.sh\n"$HEP_NODE" -e ${quote(proxyProbe)}`, inherited)
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout), { node: cachePath(f, 'node'), python: cachePath(f, 'python'), proxy: [...Array(7).fill(null), ''] })
+  assert.ok(origin.requests.includes('/node.tar.gz'))
+  assert.ok(origin.requests.includes('/python.tar.gz'))
+  assert.deepEqual(staleProxy.requests, [])
+  assert.match(result.stderr, /下载代理：已关闭/)
+})
+
+test('无 Node 和 curl 时已有 wget 经显式代理下载假域名归档', { skip: !systemCommand('wget', false) }, async t => {
+  const f = fixture(t), origin = await distribution(t, f), proxy = await downloadProxy(t, origin)
+  rmSync(join(f.systemBin, 'curl'), { force: true })
+  metadata(f, { ...origin, base: 'http://hep-bootstrap.invalid' })
+  const script = sourceProbe().replace('source tools/hep-env.sh', `source tools/hep-env.sh --proxy ${quote(proxy.url)}`)
+  selection(await run(t, f, script), cachePath(f, 'node'), cachePath(f, 'python'))
+  assert.deepEqual(proxy.requests.sort(), ['http://hep-bootstrap.invalid/node.tar.gz', 'http://hep-bootstrap.invalid/python.tar.gz'])
+  assert.deepEqual(origin.requests, [])
 })
 
 test('PATH 中只有旧 Node 和旧 Python 时使用工作区运行时，原文件保持完整', async t => {
@@ -346,6 +410,32 @@ test('运行时可执行但摘要登记写入失败时不发布缓存，修正�
   server.responses.set('/node.tar.gz', server.node.content)
   metadata(f, server)
   selection(await run(t, f, sourceProbe(), { HEP_PYTHON: realPython }), cachePath(f, 'node'), realPython)
+})
+
+test('系统 Python 缺 ensurepip 时测试入口下载完整 Python 并创建真实隔离 venv，无需准备 LFX', async t => {
+  const f = fixture(t), origin = await distribution(t, f)
+  mkdirSync(join(f.lab, 'tools/test'))
+  cpSync(join(root, 'tools/test/python.sh'), join(f.lab, 'tools/test/python.sh'))
+  writeFileSync(join(f.lab, 'tools/test/requirements.txt'), '# 私有验收无需联网安装依赖\n')
+  const incomplete = executable(join(f.directory, 'system-python-without-ensurepip'), `if [ "$1" = '-c' ] && [ "$2" = 'import ensurepip, venv' ]; then exit 1; fi\nexec ${quote(realPython)} "$@"`)
+  const pythonProbe = 'import json, sys, site, pip; print(json.dumps({"executable":sys.executable,"prefix":sys.prefix,"base_prefix":sys.base_prefix,"user_site":site.ENABLE_USER_SITE}))'
+  const probe = `const {spawnSync}=require('node:child_process');const r=spawnSync(process.env.HEP_PYTHON,['-c',${JSON.stringify(pythonProbe)}],{encoding:'utf8'});if(r.status!==0)throw Error(r.stderr);console.log('HEP_TEST_VENV='+JSON.stringify({selected:process.env.HEP_PYTHON,python:JSON.parse(r.stdout)}));`
+  const result = await run(t, f, `exec ./tools/test/python.sh --run ./tools/with-env.sh node -e ${quote(probe)}`, {
+    HEP_NODE: process.execPath, HEP_PYTHON: incomplete, PIP_NO_INDEX: '1', PIP_CONFIG_FILE: '/dev/null', PIP_DISABLE_PIP_VERSION_CHECK: '1',
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const marker = result.stdout.split('\n').find(line => line.startsWith('HEP_TEST_VENV='))
+  assert.ok(marker, result.stdout)
+  const actual = JSON.parse(marker.slice('HEP_TEST_VENV='.length)), venv = join(f.lab, '.local/pytest')
+  assert.equal(actual.selected, join(venv, 'bin/python'))
+  assert.equal(actual.python.executable, actual.selected)
+  assert.equal(actual.python.prefix, venv)
+  assert.notEqual(actual.python.base_prefix, venv)
+  assert.equal(actual.python.user_site, false)
+  assert.ok(origin.requests.includes('/python.tar.gz'))
+  assert.ok(!origin.requests.includes('/node.tar.gz'))
+  assert.equal(existsSync(join(f.lab, '.local/pytest-lfx')), false)
+  assert.equal(existsSync(join(f.lab, 'harness-engineering-platform')), false)
 })
 
 test('无子仓时自动准备解释器并真实克隆四仓，加载真实程序环境和命令适配器后可离线重入和 verify', async t => {
