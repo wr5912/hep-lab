@@ -147,7 +147,7 @@ try {
   report.cleanup = { complete: true, home_preserved: true }
   check('页面无脚本异常', report.errors.length === 0, report.errors)
 } catch (error) {
-  report.failure = error.stack
+  report.failure = error.stack?.replace(/^(\s*-\s*(?:cookie|authorization|proxy-authorization):).*$/gim, '$1 [redacted]')
   await page.screenshot({ path: '/evidence/failure.png' }).catch(() => {})
   process.exitCode = 1
 } finally {
