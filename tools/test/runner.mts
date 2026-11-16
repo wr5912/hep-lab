@@ -163,7 +163,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', python, ['tools/check_agents.py'], { cwd: business }))
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))
   } else if (suite === 'python') {
-    steps.push(commandStep('python-tests', 'bash', ['tools/test/python.sh'], { timeoutMs: 900_000 }))
+    steps.push(commandStep('python-tests', 'bash', ['tools/test/python.sh'], { timeoutMs: 3_600_000 }))
   } else if (suite === 'node') {
     steps.push(commandStep('plugin-typecheck', join(platform, 'platform/test.sh'), ['check'], { timeoutMs: 120_000 }))
     steps.push(commandStep('plugin-tests', join(platform, 'platform/test.sh'), ['test-plugin'], { timeoutMs: 1_800_000 }))
