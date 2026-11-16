@@ -11,10 +11,12 @@ const { values } = parseArgs({ options: {
   'timeout-ms': { type: 'string', default: '600000' }, agent: { type: 'string', default: 'test01' },
   'write-fixture': { type: 'boolean', default: false },
   instance: { type: 'string' }, 'preserve-session': { type: 'string' },
+  incident: { type: 'string' },
+  'resume-session': { type: 'string' },
   help: { type: 'boolean' },
 } })
 if (values.help) {
-  console.log('tools/with-env.sh node tools/test/assistant.mts [--agent test01] [--write-fixture] [--instance NAME --preserve-session ID] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n默认新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--write-fixture 仅验收 test01 单个临时文件。--instance 在已有 SOC 实例中新建专用会话执行一次常规巡检，不修改实例模型或原会话；可核对指定旧会话历史前缀保留。')
+  console.log('tools/with-env.sh node tools/test/assistant.mts [--agent test01] [--write-fixture] [--instance NAME --preserve-session ID] [--incident INC-YYYYMMDD-NNNNNN --resume-session ID] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n默认新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--write-fixture 仅验收 test01 单个临时文件。--instance 在已有 SOC 实例中新建专用会话执行一次常规巡检；--incident 改为真实威胁研判，包含认领、取证和结果回写，须使用已授权事件。--resume-session 只读核验指定事件的已有研判会话，不重新派发任务。不修改实例模型或原会话；可核对指定旧会话历史前缀保留。')
   process.exit(0)
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -29,6 +31,8 @@ assert.match(values.agent!, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, '--agent 必须是业�
 assert.ok(!values['write-fixture'] || values.agent === 'test01', '--write-fixture 仅用于 test01')
 assert.ok(!values.instance || !values['write-fixture'], '--instance 与 --write-fixture 不可同时使用')
 assert.ok(!values['preserve-session'] || values.instance, '--preserve-session 需要 --instance')
+assert.ok(!values.incident || values.instance && /^INC-\d{8}-\d{6}$/.test(values.incident), '--incident 需要 --instance 和有效事件 ID')
+assert.ok(!values['resume-session'] || values.incident, '--resume-session 需要 --instance 和 --incident')
 const evidence = resolve(values.output || join(root, '.hep-lab/evidence/assistant', new Date().toISOString().replace(/[:.]/g, '-')))
 mkdirSync(evidence, { recursive: true, mode: 0o700 })
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', checks: [], transport: [], session_id: null, request_id: randomUUID(), scope: values['write-fixture'] ? '真实管理模型、平台读取及 test01 单个临时文件的创建/编辑/回读/删除；不验证业务任务或外部系统效果' : '真实管理模型、只读平台工具；不验证业务模型任务或外部系统效果' }
@@ -83,18 +87,18 @@ async function rpc(channel: string, endpoint: string, payload: unknown): Promise
       await new Promise(resolveDone => setTimeout(resolveDone, 1000 * (attempt + 1)))
     }
   }
-  if (!response.ok) throw new Error(`${channel}/${endpoint} HTTP ${response.status}`)
+  if (!response.ok) throw new Error(`${channel}/${endpoint} HTTP ${response.status}: ${(await response.text()).slice(0, 1000)}`)
   assert.equal(envelope.rpcId, rpcId, '原生 RPC 响应标识与请求一致')
   if (!envelope.result?.ok) throw Object.assign(new Error(envelope.result?.error?.message || 'RPC 缺少结果'), { code: envelope.result?.error?.code })
   return envelope.result.value
 }
 const platform = (endpoint: string, payload: unknown = {}) => rpc('harness-platform', endpoint, payload)
 const native = (endpoint: string, request: unknown) => rpc('api', endpoint, { args: { request } })
-async function events(sessionId = report.session_id) {
+async function events(sessionId = report.session_id, address: any = { kind: 'session', sessionId }) {
   const rows: any[] = []
   let beforeSeq: number | undefined
   for (let page = 0; page < 100; page++) {
-    const value = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100, ...(beforeSeq === undefined ? {} : { beforeSeq }) })
+    const value = await native('session/events', { address, maxMessages: 100, ...(beforeSeq === undefined ? {} : { beforeSeq }) })
     rows.unshift(...value.records.map((record: any) => record.event))
     if (!value.hasMore || !value.records.length) return rows
     const next = value.records[0].event.seq
@@ -119,7 +123,7 @@ const instanceIdentity = (instance: any) => ({
   model_default: instance.model_policy?.default ?? null,
 })
 async function businessInspection() {
-  report.scope = '已有 SOC 实例中新建原生会话、真实模型与已发布常规巡检组合、原运行报告读回；本地 Mock 不代表外部设备效果'
+  report.scope = values.incident ? '已有 SOC 实例中新建原生会话、真实威胁研判子任务、取证与 SOC 回写、原报告下载' : '已有 SOC 实例中新建原生会话、真实模型与已发布常规巡检组合、原运行报告读回；本地 Mock 不代表外部设备效果'
   report.instance = values.instance
   instanceBefore = instanceIdentity((await platform('instances/detail', { name: values.instance })).instance)
   check('目标是已登记 SOC 实例', instanceBefore.source_id?.split('@')[0] === 'business:security-operations-expert', instanceBefore)
@@ -132,14 +136,22 @@ async function businessInspection() {
     report.preserved_session = { id: values['preserve-session'], count: preservedEvents.length, last_seq: preservedEvents.at(-1)?.seq, sha256: digest(JSON.stringify(preservedEvents)) }
     save('preserved-session-before.json', report.preserved_session)
   }
+  if (values['resume-session']) {
+    report.session_id = values['resume-session']
+    report.scope = '只读已派发的原生威胁研判主会话及子任务、SOC 交付结果和原始报告，不重发消息或重跑取证'
+    const rows = await events()
+    save('events.json', rows)
+    check('原会话包含目标事件的研判请求', rows.some(item => item.type === 'user/message' && textOf(item).includes(values.incident!)))
+    return verifyThreatAnalysis(rows, Date.now() + timeoutMs)
+  }
   const session = await native('session/create', {})
   report.session_id = session.sessionId
   check('新建专用会话且保留原生 SOC Preset', Boolean(session.sessionId) && session.agentPreset === 'security-operations-expert', { session_id: session.sessionId, preset: session.agentPreset })
-  await native('session/rename', { sessionId: report.session_id, title: `常规巡检验收 ${new Date().toISOString()}` })
-  const prompt = '执行一次常规巡检'
+  await native('session/rename', { sessionId: report.session_id, title: `${values.incident ? '威胁研判 ' + values.incident : '常规巡检'}验收 ${new Date().toISOString()}` })
+  const prompt = values.incident ? `${values.incident} 研判这个威胁事件` : '执行一次常规巡检'
   save('task.json', { prompt, request_id: report.request_id, session_id: report.session_id })
   const accepted = await native('session/prompt', { requestId: report.request_id, sessionId: report.session_id, mode: 'queue', content: [{ type: 'text', text: prompt }] })
-  check('巡检原文由真实业务会话受理', accepted.accepted === true)
+  check('任务原文由真实业务会话受理', accepted.accepted === true)
   const deadline = Date.now() + timeoutMs
   let rows: any[] = []
   while (Date.now() < deadline) {
@@ -147,16 +159,17 @@ async function businessInspection() {
     save('wait.json', waiting)
     rows = await events(); save('events.json', rows)
     report.models = rows.filter(item => item.type === 'request/header').map(item => item.data?.header?.config)
-    if (waiting.reason === 'input-required') throw new Error('巡检会话等待额外输入，未自动交付；保留原始会话')
+    if (waiting.reason === 'input-required') throw new Error('业务会话等待额外输入，未自动交付；保留原始会话')
     const user = rows.find(item => item.type === 'user/message' && item.data?.source?.rpcId === report.request_id)
     const end = rows.filter(item => item.type === 'turn/end' && user && item.seq > user.seq).at(-1)
     if (waiting.reason === 'idle' && end) {
       settled = true; report.turn_end = end.data
-      check('巡检模型任务正常结束', end.data?.reason?.kind === 'completed', end.data?.reason)
+      check('业务模型任务正常结束', end.data?.reason?.kind === 'completed', end.data?.reason)
       break
     }
   }
-  check('巡检在等待范围内结束', settled)
+  check('业务任务在等待范围内结束', settled)
+  if (values.incident) return verifyThreatAnalysis(rows, deadline)
   report.models = rows.filter(item => item.type === 'request/header').map(item => item.data?.header?.config)
   report.answer = rows.filter(item => item.type === 'assistant/message').map(textOf).join('\n')
   report.tool_calls = rows.filter(item => item.type === 'tool/call').map(item => ({ call_id: item.data.callId, name: item.data.name, ...argumentsOf(item) }))
@@ -194,6 +207,43 @@ async function businessInspection() {
   }
   check('同一运行提供真实 HTML 报告和 JSON 明细', report.artifacts.some((item: any) => /\.html$/.test(item.filename)) && report.artifacts.some((item: any) => /\.json$/.test(item.filename)))
   check('模型回答引用原运行且未发生工具错误', report.answer.includes(runId) && report.tool_errors.length === 0, { run_id: runId, tool_errors: report.tool_errors })
+}
+async function verifyThreatAnalysis(parent: any[], deadline: number) {
+  const catalog = parent.find(item => item.type === 'subagent/catalog')?.data
+  check('真实业务会话派发研判子任务', catalog?.childId && catalog.mode === 'continuable', catalog)
+  report.incident_id = values.incident
+  report.child_session_id = catalog.childId
+  const address = { kind: 'subagent', parentSessionId: report.session_id, childSessionId: catalog.childId, mode: catalog.mode }
+  let rows: any[] = []
+  let receipt: any
+  while (Date.now() < deadline) {
+    rows = await events(catalog.childId, address)
+    save('child-events.json', rows)
+    receipt = rows.find(item => item.type === 'tool/result' && item.data?.meta?.threat_analysis)
+    if (receipt || rows.some(item => item.type === 'turn/end')) break
+    await new Promise(done => setTimeout(done, 1500))
+  }
+  report.tool_errors = rows.filter(item => item.type === 'tool/result' && item.data?.message?.isError).map(item => ({ message: textOf(item), meta: item.data?.meta }))
+  check('研判子任务实际调用业务 Python 工具', rows.some(item => item.type === 'tool/call' && item.data.name === 'analyze_threat_incident'))
+  const value = receipt?.data?.meta?.threat_analysis
+  report.threat_analysis = value
+  report.run_id = value?.run_id
+  check('研判返回同一事件的可追溯运行', value?.incident_id === values.incident && /^run-[a-f0-9-]{36}$/i.test(value?.run_id ?? ''), report.tool_errors)
+  check('真实研判完成且没有工具错误', value.status === 'completed' && report.tool_errors.length === 0, { status: value.status, error_type: value.error_type })
+  check('SOC 摘要回写和本地报告存储成功', value.delivery?.storage?.summary?.status === 'saved' && value.delivery?.storage?.report?.status === 'saved', value.delivery?.storage)
+  const link = value.delivery.storage.report.download_url
+  const response = await fetch(new URL(link, nativeBase), { headers: { cookie }, signal: AbortSignal.timeout(30_000) })
+  const html = await response.text()
+  check('原始 HTML 报告可下载且属于本事件和运行', response.ok && /<!doctype\s+html|<html[\s>]/i.test(html) && html.includes(values.incident!) && html.includes(value.run_id))
+  report.artifacts = [{ id: 'report', bytes: Buffer.byteLength(html), sha256: digest(html) }]
+  while (Date.now() < deadline) {
+    parent = await events()
+    report.answer = parent.filter(item => item.type === 'assistant/message').map(textOf).join('\n')
+    if (report.answer.includes(value.run_id)) break
+    await new Promise(done => setTimeout(done, 1500))
+  }
+  save('events.json', parent)
+  check('主会话收到同一研判任务的完成回执', report.answer.includes(value.run_id) && report.answer.includes(values.incident!))
 }
 try {
   const account = read(join(data, '.local/credentials/admin.json'))
