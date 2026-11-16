@@ -118,11 +118,11 @@ try {
   const catalogue = await platform('agents/business/list')
   const agent = catalogue.agents.find((item: any) => item.id === values.agent)
   check('平台清单读取 canonical Harness', agent?.repository === business.workspace && agent.path === join(business.workspace, 'agents', values.agent!))
+  businessWorkspace = business.workspace
+  beforeAssets = assetSnapshot(business.workspace)
+  save('assets-before.json', beforeAssets)
   if (fixture) {
-    businessWorkspace = business.workspace
     check('本次临时文件尚不存在且位于现有 test01 workspace', !existsSync(join(agent.path, fixture.path)) && existsSync(join(agent.path, dirname(fixture.path))))
-    beforeAssets = assetSnapshot(business.workspace)
-    save('assets-before.json', beforeAssets)
   }
   const prepared = await platform('assistant/prepare-session')
   report.session_id = prepared.session_id
@@ -183,10 +183,11 @@ try {
   check('缺失实例返回真实失败回执', expectedFailure, expectedFailure?.result.error)
   check('原生会话包含真实模型路由', rows.some(item => item.type === 'request/header'), rows.filter(item => item.type === 'request/header').map(item => item.data?.header?.config))
   check('模型回答包含 canonical 来源、失败和核对建议', answer.includes('business-agents') && answer.includes(missing) && /不存在|未找到|未登记|not.found/i.test(answer) && /核对|检查|确认|查看/.test(answer))
-  const writes = calls.filter(item => ['write', 'edit', 'apply_patch', 'bash'].includes(item.name)
+  report.shell_calls = calls.filter(item => item.name === 'bash')
+  const writes = calls.filter(item => ['write', 'edit', 'apply_patch'].includes(item.name) || fixture && item.name === 'bash'
     || /^platform_/.test(item.name) && !['context', 'describe', 'business/list', 'business/detail', 'business/read', 'list', 'configuration', 'detail'].includes(item.action)
       && !(fixture && item.name === 'platform_agents' && ['edit/read', 'edit/preview', 'edit/apply'].includes(item.action)))
-  check(fixture ? '模型未派发受控文件之外的写入操作' : '模型未派发写入操作', writes.length === 0, writes)
+  check(fixture ? '模型未派发受控文件之外的写入操作' : '模型未派发显式文件或平台写入操作', writes.length === 0, writes)
   if (fixture) {
     const edits = calls.filter(item => item.name === 'platform_agents' && ['edit/read', 'edit/preview', 'edit/apply'].includes(item.action))
     const matchesPath = (path: unknown) => path === fixture.path || path === `agents/test01/${fixture.path}`
@@ -228,7 +229,7 @@ try {
     try { save('events.json', await events()) } catch (readError) { report.evidence_error = (readError as Error).message }
   }
 } finally {
-  if (fixture && businessWorkspace && beforeAssets) {
+  if (businessWorkspace && beforeAssets) {
     try {
       if (!settled && report.session_id) {
         const deadline = Date.now() + 30_000
@@ -237,13 +238,15 @@ try {
           await new Promise(done => setTimeout(done, 1000))
         }
       }
-      const current = await platform('agents/edit/read', { source_id: fixture.source_id, path: fixture.path })
-      if (current.exists) {
-        const payload = { source_id: fixture.source_id, edits: [{ path: fixture.path, content: null, expected_sha256: current.sha256 }] }
-        report.fixture_cleanup = { before_sha256: current.sha256, preview: await platform('agents/edit/preview', payload), apply: await platform('agents/edit/apply', payload) }
+      if (fixture) {
+        const current = await platform('agents/edit/read', { source_id: fixture.source_id, path: fixture.path })
+        if (current.exists) {
+          const payload = { source_id: fixture.source_id, edits: [{ path: fixture.path, content: null, expected_sha256: current.sha256 }] }
+          report.fixture_cleanup = { before_sha256: current.sha256, preview: await platform('agents/edit/preview', payload), apply: await platform('agents/edit/apply', payload) }
+        }
+        const final = await platform('agents/edit/read', { source_id: fixture.source_id, path: fixture.path })
+        check('产品回读确认本次临时文件已清理', final.exists === false && final.sha256 === null)
       }
-      const final = await platform('agents/edit/read', { source_id: fixture.source_id, path: fixture.path })
-      check('产品回读确认本次临时文件已清理', final.exists === false && final.sha256 === null)
       const afterAssets = assetSnapshot(businessWorkspace)
       save('assets-after.json', afterAssets)
       const changed = [...new Set([...Object.keys(beforeAssets), ...Object.keys(afterAssets)])].filter(path => JSON.stringify(beforeAssets![path]) !== JSON.stringify(afterAssets[path]))
