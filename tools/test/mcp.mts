@@ -38,11 +38,13 @@ export function resourceIdentity(uri: string) {
   if (!/^https?:\/\//.test(actual)) return actual
   return actual.replace(/^https?:\/\/[^/]+/, '')
 }
+const schemaIdentity = (value: any): any => Array.isArray(value) ? value.map(schemaIdentity) : value && typeof value === 'object'
+  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, schemaIdentity(item)])) : value
 export function catalogIdentity(value: any) {
   return {
-    tools: (value.tools ?? []).map((tool: any) => ({ name: tool.name, inputSchema: tool.inputSchema ?? tool.input_schema, outputSchema: tool.outputSchema })).sort((a: any, b: any) => a.name.localeCompare(b.name)),
+    tools: (value.tools ?? []).map((tool: any) => ({ name: tool.name, inputSchema: schemaIdentity(tool.inputSchema ?? tool.input_schema), outputSchema: schemaIdentity(tool.outputSchema) })).sort((a: any, b: any) => a.name.localeCompare(b.name)),
     resources: (value.resources?.resources ?? value.resources ?? []).map((item: any) => ({ name: item.name, uri: resourceIdentity(item.uri), mimeType: item.mimeType })).sort((a: any, b: any) => a.uri.localeCompare(b.uri)),
-    templates: (value.resourceTemplates?.resourceTemplates ?? value.resourceTemplates ?? []).map((item: any) => ({ name: item.name, uriTemplate: resourceIdentity(item.uriTemplate), inputSchema: item.inputSchema })).sort((a: any, b: any) => a.uriTemplate.localeCompare(b.uriTemplate)),
+    templates: (value.resourceTemplates?.resourceTemplates ?? value.resourceTemplates ?? []).map((item: any) => ({ name: item.name, uriTemplate: resourceIdentity(item.uriTemplate), inputSchema: schemaIdentity(item.inputSchema) })).sort((a: any, b: any) => a.uriTemplate.localeCompare(b.uriTemplate)),
   }
 }
 export function mcpInstallationHost(interfaces = networkInterfaces()) {

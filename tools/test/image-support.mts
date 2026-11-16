@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
+/** 选择回执须绑定 Docker 实际身份；来源标记或架构差异不等于拒绝选择。 */
+export function selectedImageMatchesInspection(result: any, inspected: { Id: string; Architecture: string }): boolean {
+  return Boolean(inspected?.Id && inspected?.Architecture && result?.selected?.id === inspected.Id && result?.selected?.arch === inspected.Architecture)
+}
+
 /** 与产品公开回执一致；配置快照只留在实例自己的恢复文件。 */
 export function publicImageSwitchReceipt(value: any) {
   if (!value || typeof value !== 'object') return value

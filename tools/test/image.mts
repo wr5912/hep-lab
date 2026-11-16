@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
-import { interruptImageSwitch, publicImageSwitchReceipt } from './image-support.mts'
+import { interruptImageSwitch, publicImageSwitchReceipt, selectedImageMatchesInspection } from './image-support.mts'
 
 const { values } = parseArgs({ options: { 'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
   'timeout-ms': { type: 'string', default: '300000' }, 'compare-image': { type: 'string' }, 'gui-archive': { type: 'string' }, help: { type: 'boolean' } } })
@@ -239,11 +239,14 @@ async function verifyMixedInstanceFailure(success: any, failure: any) {
 
 async function verifyInvalidImageInputs() {
   const before = readFileSync(registryFile)
+  write(metadataRegistry, { schemaVersion: 1, environment: 'lab', previousByInstance: {}, selected: original })
+  const privateBefore = readFileSync(metadataRegistry)
   const corrupt = join(directory, 'truncated-runtime.tar'), failure: any = {}
   writeFileSync(corrupt, Buffer.from('private truncated Docker archive\n'))
-  await command(process.execPath, cliArgs('import', ['--archive', corrupt]), { allowFailure: true, result: failure })
+  await command(process.execPath, cliArgs('import', ['--archive', corrupt], metadataData), { allowFailure: true, result: failure })
   report.corrupt_archive = failure
-  check('损坏Docker归档明确失败且不改变默认登记', failure.code !== 0 && readFileSync(registryFile).equals(before), failure)
+  check('损坏Docker归档明确失败且不改变现场与私有默认登记', failure.code !== 0 && readFileSync(registryFile).equals(before)
+    && readFileSync(metadataRegistry).equals(privateBefore), failure)
   rmSync(corrupt)
   const rootfs = join(directory, 'nonstandard-rootfs'), archive = join(directory, 'nonstandard-rootfs.tar')
   mkdirSync(rootfs); writeFileSync(join(rootfs, `${runId}.txt`), '仅本次镜像元数据负向验收，不执行此rootfs\n')
@@ -251,21 +254,23 @@ async function verifyInvalidImageInputs() {
   const pseudoTag = `hep_standard_image:uat-${runId}`
   const pseudo = await docker('import', '--platform', `linux/${original.arch}`, archive, pseudoTag)
   unverifiedFixtures.push(pseudo); report.unverified_fixtures = unverifiedFixtures; save()
-  const listed = await cli('list'), row = listed.items.find((item: any) => item.id === pseudo)
-  const denied: any = {}
-  const deniedResult = JSON.parse(await command(process.execPath, cliArgs('select', ['--image', pseudoTag]), { result: denied }))
-  check('伪标准tag缺指纹实际显示未验证并拒绝选择', row && row.standard === false && row.warnings.length > 0
-    && deniedResult.warnings?.length > 0 && deniedResult.candidate?.id === pseudo && deniedResult.selected?.id === original.id
-    && readFileSync(registryFile).equals(before), { row, denied, result: deniedResult })
+  const listed = await cli('list', [], metadataData), row = listed.items.find((item: any) => item.id === pseudo), actual = await inspect(pseudo)
+  const selected: any = {}
+  const selectedResult = JSON.parse(await command(process.execPath, cliArgs('select', ['--image', pseudoTag], metadataData), { result: selected }))
+  check('缺指纹镜像提示差异但可在私有工作区选择，现场默认保持', row && row.standard === false && row.warnings.length > 0
+    && selectedResult.warnings?.length > 0 && selectedImageMatchesInspection(selectedResult, actual)
+    && read(metadataRegistry).selected?.id === pseudo && readFileSync(registryFile).equals(before), { row, selected, result: selectedResult })
   const wrongArch = original.arch === 'amd64' ? 'arm64' : 'amd64'
   const opposite = await docker('import', '--platform', `linux/${wrongArch}`, '--change',
     `LABEL org.harness-engineering-platform.dsh.image-build-fingerprint=${original.fingerprint}`, archive)
   unverifiedFixtures.push(opposite); save()
-  const info = await inspect(opposite), rejected: any = {}
-  const rejectedResult = JSON.parse(await command(process.execPath, cliArgs('select', ['--image', opposite, '--arch', original.arch]), { result: rejected }))
-  check('真实相反架构镜像只校验元数据且不执行，默认保持', info.Architecture === wrongArch && rejectedResult.warnings?.some((text: string) => /架构/.test(text))
-    && rejectedResult.candidate?.id === opposite && rejectedResult.selected?.id === original.id
-    && readFileSync(registryFile).equals(before), { actual_arch: info.Architecture, rejected, result: rejectedResult })
+  const info = await inspect(opposite), selection: any = {}
+  const selectionResult = JSON.parse(await command(process.execPath, cliArgs('select', ['--image', opposite, '--arch', original.arch], metadataData), { result: selection }))
+  check('相反架构镜像仅提醒并在私有工作区记录实际ID与架构，现场默认保持', info.Architecture === wrongArch
+    && selectionResult.warnings?.some((text: string) => /架构/.test(text)) && selectedImageMatchesInspection(selectionResult, info)
+    && read(metadataRegistry).selected?.id === opposite && readFileSync(registryFile).equals(before), { actual_arch: info.Architecture, selection, result: selectionResult })
+  for (const id of [pseudo, opposite]) check('元数据样本未创建或执行容器：' + id.slice(7, 19),
+    !(await docker('ps', '--all', '--filter', `ancestor=${id}`, '--format', '{{.ID}}')).trim())
   rmSync(archive)
 }
 
@@ -328,7 +333,8 @@ async function verifyTechnicalFixtures() {
     && readFileSync(registryFile, 'utf8') === registryBeforeProofs)
   defaultChanged = true
   const selection = await cli('select', ['--image', b.id, '--evidence', b.evidence])
-  check('无tag技术镜像按ID成为默认值', selection.selected?.id === b.id && !selection.selected.tag)
+  check('无tag技术镜像按实际ID成为默认引用', selectedImageMatchesInspection(selection, await inspect(b.id))
+    && (!selection.selected.tag || selection.selected.tag === b.id))
   await createSelectedInstance(b.id)
   await verifyBusySession(c)
   await verifyMovedAlias(b, c)
@@ -507,6 +513,7 @@ async function verifyStandardVersion(targetName: string) {
 const fixtureBase = `hep-runtime-cache:fixture-base-${runId}`
 let fixtureBaseCreated = false
 const other = join(directory, 'other-data-root'), otherRegistry = join(other, '.local/runtime-images/registry.json')
+const metadataData = join(directory, 'metadata-data-root'), metadataRegistry = join(metadataData, '.local/runtime-images/registry.json')
 try {
   const auth = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(read(join(data, '.local/credentials/admin.json'))), signal: AbortSignal.timeout(30_000) })
@@ -542,7 +549,17 @@ finally {
         && (!peer.home || existsSync(peer.home)), { name: peer.name, home: peer.home })
     })
   }
-  for (const id of unverifiedFixtures) await cleanup(id, async () => { await docker('image', 'rm', id) })
+  await cleanup('metadata-workspace-references', async () => {
+    if (existsSync(metadataRegistry)) {
+      write(metadataRegistry, { schemaVersion: 1, environment: 'lab', previousByInstance: {} })
+      report.cleanup_metadata_references = await cli('sync', [], metadataData)
+    }
+  })
+  for (const id of unverifiedFixtures) await cleanup(id, async () => {
+    const result: any = {}
+    await command('docker', ['image', 'rm', id], { allowFailure: true, result })
+    if (result.code !== 0 && !/No such image|does not exist/.test(result.stderr)) throw new Error(result.stderr || `删除本次元数据样本失败：${id}`)
+  })
   await cleanup('workspace-references', async () => {
     if (existsSync(other)) {
       rmSync(join(other, '.local/instances'), { recursive: true, force: true }); write(otherRegistry, { schemaVersion: 1, environment: 'lab', previousByInstance: {} })

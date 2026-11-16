@@ -72,7 +72,8 @@ test('core 的导出来源不会缩窄全部 active Agent 验收', async t => {
   assert.ok(readFileSync(join(root, exported.log), 'utf8').endsWith('["security-operations-expert","--export"]\n'))
   const installs = result.results.flatMap(item => item.steps).filter(item => item.name === 'offline-zip-install-e2e')
   assert.equal(installs.length, 1)
-  assert.ok(readFileSync(join(root, installs[0].log), 'utf8').endsWith('["--mcp"]\n'))
+  const installArgs = JSON.parse(readFileSync(join(root, installs[0].log), 'utf8').trim().split('\n').at(-1))
+  assert.deepEqual(installArgs, ['--output', join(root, 'report.logs/offline-install'), '--mcp'])
 })
 
 for (const [code, expected] of [[2, 'blocked'], [1, 'fail']]) test(`安装驱动退出${code}保留${expected}边界`, async t => {
@@ -92,7 +93,8 @@ test('MCP 套件复用离线安装驱动并传递实际发布目录', async t =>
   const install = result.results[0].steps.find(item => item.name === 'offline-zip-install-e2e')
   assert.equal(install.state, 'pass')
   assert.equal(result.options.offlineInstall, true)
-  assert.ok(readFileSync(join(root, install.log), 'utf8').endsWith('["--mcp","--release","chosen release"]\n'))
+  const args = JSON.parse(readFileSync(join(root, install.log), 'utf8').trim().split('\n').at(-1))
+  assert.deepEqual(args, ['--output', join(root, 'report.logs/offline-install'), '--mcp', '--release', 'chosen release'])
 })
 
 test('组合缺少实际服务绑定保留blocked边界，其他测试退出2仍为失败', async t => {

@@ -11,7 +11,9 @@ test('目录比较保留真实Schema差异，顺序和部署地址不造成差�
     resources: [{ name: 'status', uri: 'http://first:18087/uat/status' }], resourceTemplates: [{ name: 'asset', uriTemplate: 'http://first:18087/uat/asset/{id}' }] }
   const moved = structuredClone(catalog)
   moved.tools.reverse(); moved.resources[0].uri = 'https://second:4443/uat/status'; moved.resourceTemplates[0].uriTemplate = 'https://second:4443/uat/asset/{id}'
+  moved.tools[1].inputSchema = { properties: moved.tools[1].inputSchema.properties, type: 'object' }
   assert.deepEqual(catalogIdentity(catalog), catalogIdentity(moved))
+  assert.equal(JSON.stringify(catalogIdentity(catalog)), JSON.stringify(catalogIdentity(moved)))
   moved.tools[1].inputSchema.properties.id.type = 'string'
   assert.notDeepEqual(catalogIdentity(catalog), catalogIdentity(moved))
 })

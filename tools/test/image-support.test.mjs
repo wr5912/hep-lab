@@ -3,7 +3,17 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { interruptImageSwitch } from './image-support.mts'
+import { interruptImageSwitch, selectedImageMatchesInspection } from './image-support.mts'
+
+test('元数据选择合同只核对真实选中ID和实际架构，提醒不会被当成拒绝或候选回执', () => {
+  const actual = { Id: 'sha256:' + 'a'.repeat(64), Architecture: 'arm64' }
+  const selected = { id: actual.Id, arch: actual.Architecture }
+  assert.equal(selectedImageMatchesInspection({ selected, warnings: ['架构记录不同', '构建指纹缺失'] }, actual), true)
+  assert.equal(selectedImageMatchesInspection({ candidate: selected, selected: null, warnings: ['未选择'] }, actual), false)
+  assert.equal(selectedImageMatchesInspection({ selected: { ...selected, id: 'sha256:' + 'b'.repeat(64) } }, actual), false)
+  assert.equal(selectedImageMatchesInspection({ selected: { ...selected, arch: 'amd64' } }, actual), false)
+  assert.equal(selectedImageMatchesInspection({}, {}), false)
+})
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'hep-image-interruption-'))
