@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "main",
-      "commit": "03596de2a2b2d9f4c706739d2a56804cb4b55220"
+      "commit": "85e7ed2169c1d36d9e834d44a63e702ee1066155"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
