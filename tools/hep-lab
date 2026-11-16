@@ -11,7 +11,7 @@ usage() {
 EOF
 }
 case "${1:-help}" in help|-h|--help) usage; exit 0 ;; esac
-. "$tools_dir/hep-env.sh"
+. "$tools_dir/hep-env.sh" --inherit
 case "${1:-help}" in
   package|lock) exec "$HEP_NODE" "$tools_dir/package.mts" "$@" ;;
   status|pull) exec "$tools_dir/hep-lab-repos" "$@" ;;

@@ -29,6 +29,16 @@ hep-lab/
 
 管理助手从 `manager-workspace/` 开始工作；`HARNESS_ASSET_ROOT` 指向其中的数据仓库，业务仓库通过来源登记解析。管理 HOME 的研发覆盖文件是可选的；没有该本地文件时使用其版本化 `README.md` 作为仓库上下文。
 
+在当前 Bash 会话中统一选择下载代理，入口会显示启用状态。填写一个 HTTP/HTTPS 代理地址即可供 HTTP、HTTPS 下载及支持 `ALL_PROXY` 的工具共用；本机地址直连。平台与智能体启动时保持直连，代理设置不写入镜像或业务 Harness。SSH 和 Docker daemon 的网络不由这些环境变量接管。
+
+```sh
+source ./tools/hep-env.sh --proxy http://127.0.0.1:7897  # 开启下载代理
+source ./tools/hep-env.sh                              # 关闭下载代理
+./tools/hep-lab-repos pull
+```
+
+后续项目命令继承本次选择，不必逐条设置环境变量。使用安装包时，对应入口为程序目录中的 `bin/hep-env.sh`。
+
 ```sh
 tools/hep-lab workspace sync                 # 首次默认相对符号链接，之后沿用当前模式
 tools/hep-lab workspace sync --mode copy     # 完整复制，适合容器与交付目录

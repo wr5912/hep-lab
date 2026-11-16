@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck disable=SC1091
-. "$ROOT/tools/hep-env.sh"
+. "$ROOT/tools/hep-env.sh" --inherit
 
 # 测试依赖留在隔离环境，解释器生效仍由统一环境入口负责。
 test_python="$ROOT/.local/pytest/bin/python"
