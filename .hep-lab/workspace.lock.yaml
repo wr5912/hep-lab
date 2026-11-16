@@ -5,7 +5,7 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "f57db05dd59daa10f2b70991b4701b39e95a5487"
+      "commit": "a65edb6f2255b3a86164ddacb7beb176cf4b52df"
     },
     "platform": {
       "path": "harness-engineering-platform",
