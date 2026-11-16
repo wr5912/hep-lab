@@ -123,15 +123,20 @@ if [ -n "${HARNESS_PYTHON:-}" ] && [ -z "${HEP_PYTHON:-}" ]; then HEP_PYTHON=$HA
 if [ -n "${HEP_PYTHON:-}" ]; then
   [ -f "$HEP_PYTHON" ] && [ -x "$HEP_PYTHON" ] || { echo "hep-lab: HEP_PYTHON 指向的文件不可执行：$HEP_PYTHON" >&2; return 2 2>/dev/null || exit 2; }
 else
-  for hep_python_command in python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
-    hep_python_candidate=$(command -v "$hep_python_command" || true)
+  case "$(uname -m)" in aarch64|arm64) hep_python_arch=arm64 ;; *) hep_python_arch=amd64 ;; esac
+  for hep_python_command in \
+    "$HARNESS_PROGRAM_ROOT/runtime/python/bin/python3" \
+    "$HARNESS_PROGRAM_ROOT/.local/lfx-runtime/$hep_python_arch/python/bin/python3" \
+    "$HARNESS_PROGRAM_ROOT/.local/deploy-platform-assets/$hep_python_arch/python/bin/python3" \
+    python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
+    case "$hep_python_command" in /*) hep_python_candidate=$hep_python_command ;; *) hep_python_candidate=$(command -v "$hep_python_command" || true) ;; esac
     if hep_runtime_python_compatible "$hep_python_candidate"; then
       # 基础解释器的跨目录别名会让 venv 记录错误的 home；原生 venv 保留自身路径。
       HEP_PYTHON=$(unset PYTHONHOME PYTHONPATH; "$hep_python_candidate" -c 'import os, sys; print(sys.executable if sys.prefix != sys.base_prefix else os.path.realpath(sys.executable))')
       break
     fi
   done
-  unset hep_python_command hep_python_candidate
+  unset hep_python_command hep_python_candidate hep_python_arch
   if [ -z "${HEP_PYTHON:-}" ]; then
     HEP_PYTHON=$(hep_bootstrap_runtime python) || { return 2 2>/dev/null || exit 2; }
   fi

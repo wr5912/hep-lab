@@ -61,6 +61,30 @@ test('platform tool-env 同时提供源码工作区的程序根和数据根', ()
     resolve('manager-workspace/harness-engineering-platform-data'),
   ])
 })
+test('默认优先项目已准备的 Python，两入口与子进程使用其依赖，显式选择仍优先', t => {
+  const temporary = mkdtempSync(join(tmpdir(), 'hep-prepared-python-'))
+  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  const arch = process.arch === 'arm64' ? 'arm64' : 'amd64', program = join(temporary, 'program')
+  const prepared = join(program, '.local/deploy-platform-assets', arch, 'python')
+  mkdirSync(join(program, 'platform'), { recursive: true })
+  for (const file of ['tool-env.sh', 'runtime-env.sh']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(program, 'platform', file))
+  const base = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
+  assert.ok(base, '请通过统一入口运行环境测试')
+  const created = run([base, '-m', 'venv', '--without-pip', prepared])
+  assert.equal(created.status, 0, created.stderr)
+  const executable = join(prepared, 'bin/python3')
+  const installed = run([executable, '-c', 'import pathlib,sysconfig; pathlib.Path(sysconfig.get_path("purelib"),"hep_prepared_dependency.py").write_text("value = \'prepared-project\'\\n")'])
+  assert.equal(installed.status, 0, installed.stderr)
+  const env = { HARNESS_PROGRAM_ROOT: program, HEP_PYTHON: '', HARNESS_PYTHON: '', HEP_LFX_PYTHON: '', HEP_DSH: '', HARNESS_DSH_ENTRY: '', PYTHONHOME: '', PYTHONPATH: '' }
+  for (const source of ['tools/hep-env.sh', join(program, 'platform/tool-env.sh')]) {
+    const result = run(['bash', '-c', 'set -e; source "$1" --inherit; "$HEP_PYTHON" -c \'import hep_prepared_dependency; print(hep_prepared_dependency.value)\'; python3 -c \'import hep_prepared_dependency; print(hep_prepared_dependency.value)\'; printf "%s\\n" "$HEP_PYTHON"', 'fixture', source], env)
+    assert.equal(result.status, 0, `${source}: ${result.stderr}`)
+    assert.deepEqual(result.stdout.trim().split('\n'), ['prepared-project', 'prepared-project', executable])
+    const explicit = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s" "$HEP_PYTHON"', 'fixture', source], { ...env, HEP_PYTHON: base })
+    assert.equal(explicit.status, 0, explicit.stderr)
+    assert.equal(explicit.stdout, base)
+  }
+})
 test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相同安装', t => {
   const temporary = mkdtempSync(join(tmpdir(), 'hep-env-dsh-'))
   t.after(() => rmSync(temporary, { recursive: true, force: true }))

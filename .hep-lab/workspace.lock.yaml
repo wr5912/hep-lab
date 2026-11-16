@@ -11,7 +11,7 @@
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "4082fd6227476fdb73b617a7efc521b30c23d49a"
+      "commit": "b9286deae0a73b4a9717415b53bd2c2571165cfa"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
