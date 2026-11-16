@@ -5,25 +5,25 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "04f815e493cb18d4039e895cc8414a0dfc80aac8"
+      "commit": "b4d390b62399e44167311625f2af13a06a9211fc"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "a10e180d511dad7a4e71f34406a596473ebbd33d"
+      "commit": "c1e6829f05078ffcd9a2e8c47baccf0d288c4e73"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "6588b9b0a4cce280bb4163ccb2c4b3b887bc816b"
+      "commit": "aba411786057c050bc6f3cdadf77644371b1e8e0"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "4999e7986b5c0eb6fc0c6ec258f1c84adce54646"
+      "commit": "8ee450a015ece92766a774670f7e56ced66039d3"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
@@ -52,7 +52,7 @@
       {
         "name": "businessModel",
         "ref": "data:config/business-model-default.json",
-        "sha256": "bb336f1a83476af76c5755eddf94ebd3d8cd3064041a963f9cf00c5834675562"
+        "sha256": "a577ad752a59c24fc0417aed7ebc6013dfbc90c5d661fb0e8fb157727a955e83"
       },
       {
         "name": "businessAccess",
@@ -67,7 +67,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "5b459a5a1e108efdf7f4ee7a2c967cda164701f8642e4f45a77d010d7e4907a9"
+        "sha256": "062d3f3cd57d78a4e55a03c55820a4b31fe3ffad5406be165da8c802d36cb0fe"
       }
     ]
   }
