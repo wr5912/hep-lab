@@ -41,6 +41,17 @@ test('助手套件将用户指定的业务来源传给实际驱动', async t => 
   assert.ok(log.endsWith('["--agent","security-operations-expert"]\n'))
 })
 
+test('Node 套件的跨语言测试统一经过现有 Python 测试环境入口', async t => {
+  const root = workspace(t, '')
+  mkdirSync(join(root, 'harness-engineering-platform/platform'), { recursive: true })
+  writeFileSync(join(root, 'tools/test/python.sh'), 'export HEP_RUNNER_TEST_PYTHON_READY=1\nshift\nexec "$@"\n')
+  writeFileSync(join(root, 'harness-engineering-platform/platform/test.sh'), '#!/bin/bash\nif [[ "$1" != check && "${HEP_RUNNER_TEST_PYTHON_READY:-}" != 1 ]]; then exit 9; fi\necho "$1"\n', { mode: 0o755 })
+  const result = await runTests({ root, suite: 'node', report: 'report.json' })
+  assert.equal(result.state, 'pass')
+  assert.equal(result.results[0].steps.length, 5)
+  for (const step of result.results[0].steps.slice(1)) assert.ok(step.command.includes('tools/test/python.sh'))
+})
+
 test('core 的导出来源不会缩窄全部 active Agent 验收', async t => {
   const root = workspace(t, 'console.log(JSON.stringify(process.argv.slice(2)))')
   for (const file of ['agents.mts', 'gui.mts', 'mock.mts', 'compositions.mts', 'image.mts']) {
