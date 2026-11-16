@@ -1,0 +1,341 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
+import { createServer, type Server } from 'node:net'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { listRepositories } from '../hep-lab-repos.mts'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
+const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
+const blocked = (message: string) => Object.assign(new Error(message), { blocked: true })
+const contained = (base: string, target: string) => { const path = relative(base, target); return !path.startsWith('..' + '/') && path !== '..' && !isAbsolute(path) }
+
+/** 只选择完整发布中的本机平台 ZIP；默认选择不等于宣称其包含当前工作树。 */
+export function selectRelease(workspace: string, explicit?: string, hostArch = arch) {
+  const releases = join(workspace, '.hep-lab/releases')
+  const locate = (path: string) => {
+    let directory = path.endsWith('.zip') || path.endsWith('release.manifest.yaml') ? dirname(path) : path
+    for (let level = 0; level < 3; level++, directory = dirname(directory)) {
+      if (existsSync(join(directory, 'release.manifest.yaml'))) return directory
+    }
+    throw blocked(`未找到已完成的 release.manifest.yaml：${path}`)
+  }
+  const candidate = (directory: string, archive?: string) => {
+    const manifest = read(join(directory, 'release.manifest.yaml'))
+    const snapshot = read(join(directory, 'config.snapshot.json'))
+    if (manifest.status !== 'completed') throw blocked(`发布尚未完成：${directory}（${manifest.status ?? '未知'}）`)
+    if (snapshot.arch !== hostArch) throw blocked(`发布架构 ${snapshot.arch} 与本机 ${hostArch} 不符：${directory}`)
+    const artifacts = manifest.artifacts?.filter((item: any) => typeof item.path === 'string' && item.path.startsWith('platform-bundle/') && item.path.endsWith('.zip')) ?? []
+    const artifact = archive ? artifacts.find((item: any) => resolve(directory, item.path) === archive) : artifacts.length === 1 ? artifacts[0] : undefined
+    if (!artifact) throw blocked(`发布中没有唯一匹配的平台 ZIP：${directory}`)
+    const path = resolve(directory, artifact.path)
+    assert.ok(contained(directory, path), '发布 ZIP 路径必须位于发布目录中')
+    return { directory, manifest, snapshot, artifact, archive: path, installer: join(dirname(path), 'install.sh') }
+  }
+  if (explicit) {
+    const path = resolve(workspace, explicit)
+    return candidate(locate(path), path.endsWith('.zip') ? path : undefined)
+  }
+  const candidates = existsSync(releases) ? readdirSync(releases, { withFileTypes: true }).filter(item => item.isDirectory()).flatMap(item => {
+    try { return [candidate(join(releases, item.name))] } catch { return [] }
+  }) : []
+  candidates.sort((a, b) => String(b.manifest.finishedAt ?? b.manifest.createdAt).localeCompare(String(a.manifest.finishedAt ?? a.manifest.createdAt)))
+  if (!candidates.length) throw blocked(`没有本机 ${hostArch} 已完成的平台 ZIP；请先运行 tools/hep-lab package --environment <环境> --kind platform，或传 --release <已完成发布目录或ZIP>`)
+  return candidates[0]
+}
+
+async function sha256(file: string, signal?: AbortSignal) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file, { signal })) hash.update(chunk)
+  return hash.digest('hex')
+}
+const inspectZip = String.raw`
+import json, os, sys, zipfile
+archive, target = sys.argv[1:]
+with zipfile.ZipFile(archive) as bundle:
+    entries = bundle.infolist()
+    names = [item.filename for item in entries]
+    if len(names) != len(set(names)): raise ValueError("ZIP 包含重复路径")
+    if any(name.startswith("/") or "\\" in name or ".." in name.split("/") for name in names): raise ValueError("ZIP 包含越界路径")
+    raw = bundle.read("manifest.json")
+    manifest = json.loads(raw)
+    expected = {item["path"] for item in manifest["files"]} | {"manifest.json"}
+    actual = {item.filename for item in entries if not item.is_dir()}
+    if actual != expected: raise ValueError("ZIP 内容与文件清单不一致")
+    for path in ["install.sh", "program/platform/hep", "program/platform/dsh-platform", "program/platform/deploy/cli.mts"]:
+        if path not in actual: raise ValueError("ZIP 缺少正式安装/平台入口：" + path)
+    for prefix in ["offline/node/", "offline/python/", "offline/dsh/", "offline/standard-node/node_modules/"]:
+        if not any(path.startswith(prefix) for path in actual): raise ValueError("ZIP 缺少离线资源：" + prefix)
+    with open(target, "wb") as output: output.write(raw)
+    os.chmod(target, 0o600)
+    print(json.dumps({"zip_entries":len(entries), "manifest_files":len(manifest["files"]), "uncompressed_bytes":sum(item.file_size for item in entries), "package":manifest["package"], "image":manifest.get("image")}))
+`
+
+export async function main(argv = process.argv.slice(2)) {
+  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
+  if (values.help) {
+    console.log('node tools/test/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--timeout-ms 1800000]\n默认取 .hep-lab/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。不会调用模型、配置自启动或管理既有平台；结束停止自己的服务，保留安装与证据。没有合适发布返回 blocked/退出2。')
+    return
+  }
+  const timeoutMs = Number(values['timeout-ms'])
+  assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少1000的整数')
+  const id = `deploy-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
+  const evidence = resolve(values.output || join(root, '.hep-lab/evidence/deploy', id))
+  assert.ok(!existsSync(evidence), `证据目录必须是新的：${evidence}`)
+  mkdirSync(evidence, { recursive: true, mode: 0o700 })
+  const report: any = { at: new Date().toISOString(), id, state: 'running', arch, checks: [], commands: [], warnings: [],
+    scope: '已完成 ZIP 的本机离线安装、原生平台生命周期/认证/RPC/空会话持久化；不运行模型，不验自启动，不代表当前工作树已被打包' }
+  const save = (name: string, value: unknown) => writeFileSync(join(evidence, name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
+  const persist = () => save('result.json', report)
+  const check = (name: string, ok: unknown, detail?: unknown) => { report.checks.push({ name, ok: Boolean(ok), detail }); persist(); assert.ok(ok, name); console.log(`通过：${name}`) }
+  const warn = (message: string) => { report.warnings.push(message); console.log(`提醒：${message}`) }
+  const cancellation = new AbortController()
+  let cleaning = false, interruptCommand: (() => void) | undefined
+  const interrupt = (signal: NodeJS.Signals) => {
+    if (report.interrupted) return
+    report.interrupted = signal
+    report.state = 'fail'
+    report.failure = { message: `收到${signal}，停止本次安装的服务并保留证据` }
+    cancellation.abort(new Error(report.failure.message))
+    if (!cleaning) interruptCommand?.()
+  }
+  const onInterrupt = () => interrupt('SIGINT'), onTerminate = () => interrupt('SIGTERM')
+  process.on('SIGINT', onInterrupt); process.on('SIGTERM', onTerminate)
+  const home = join(evidence, 'home'), temporary = join(evidence, 'tmp'), installation = join(evidence, 'installation')
+  const program = join(installation, 'harness-engineering-platform'), data = join(installation, 'manager-workspace/harness-engineering-platform-data')
+  const manager = join(installation, 'platform-manager-dsh-home')
+  for (const path of [home, temporary, join(home, '.config'), join(home, '.cache'), join(home, '.local/share'), join(home, '.runtime'), join(evidence, 'commands')]) mkdirSync(path, { recursive: true, mode: 0o700 })
+  // 从白名单构造；不把调用者的管理 HOME、Python/Node 模块路径、代理及 systemd 用户总线带入目标。
+  const environment: NodeJS.ProcessEnv = { HOME: home, USER: process.env.USER || 'admin', LOGNAME: process.env.LOGNAME || process.env.USER || 'admin',
+    PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
+    XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local/share'), XDG_RUNTIME_DIR: join(home, '.runtime'), TMPDIR: temporary,
+    HARNESS_PROGRAM_ROOT: program, HARNESS_ASSET_ROOT: data, HARNESS_MANAGER_DSH_HOME: manager, DSH_HOME: manager,
+    HEP_OFFLINE: '1', PYTHONDONTWRITEBYTECODE: '1', GIT_TERMINAL_PROMPT: '0', NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1' }
+  if (process.env.DOCKER_HOST) environment.DOCKER_HOST = process.env.DOCKER_HOST
+  if (process.env.HEP_TEST_PROCESS_SCOPE) environment.HEP_TEST_PROCESS_SCOPE = process.env.HEP_TEST_PROCESS_SCOPE
+  report.paths = { evidence, home, installation, program, data, manager }
+  const command = async (label: string, executable: string, args: string[], env = environment, allowFailure = false): Promise<{ code: number | null; stdout: string }> => {
+    if (!cleaning) cancellation.signal.throwIfAborted()
+    const log = join(evidence, 'commands', `${String(report.commands.length + 1).padStart(3, '0')}-${label}.log`)
+    const fd = openSync(log, 'wx', 0o600), started = Date.now()
+    const entry = { label, executable, args, log: relative(evidence, log), startedAt: new Date().toISOString(), code: null as number | null, elapsed_ms: 0 }
+    report.commands.push(entry); persist(); console.log(`阶段：${label}；日志 ${relative(root, log)}`)
+    return await new Promise((done, reject) => {
+      let stdout = '', timedOut = false, problem: Error | undefined
+      const child = spawn(executable, args, { cwd: evidence, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
+      const append = (part: Buffer) => writeSync(fd, part)
+      child.stdout.on('data', part => { append(part); stdout = (stdout + part.toString()).slice(-8_000_000) })
+      child.stderr.on('data', append)
+      const progress = setInterval(() => console.log(`阶段：${label}，已运行${Math.floor((Date.now() - started) / 1000)}秒`), 20_000)
+      const signal = (name: NodeJS.Signals) => {
+        try { if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, name); else child.kill(name) }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+      }
+      let killTimer: ReturnType<typeof setTimeout> | undefined
+      const timer = setTimeout(() => { timedOut = true; signal('SIGTERM'); killTimer = setTimeout(() => signal('SIGKILL'), 3000) }, timeoutMs)
+      const cancel = () => { problem = new Error(report.failure?.message || '验收已中断'); signal('SIGTERM'); killTimer = setTimeout(() => signal('SIGKILL'), 3000) }
+      interruptCommand = cancel
+      child.once('error', error => { problem = error; writeSync(fd, String(error)) })
+      child.once('close', code => {
+        clearInterval(progress); clearTimeout(timer); if (killTimer) clearTimeout(killTimer); closeSync(fd)
+        if (interruptCommand === cancel) interruptCommand = undefined
+        entry.code = code; entry.elapsed_ms = Date.now() - started; persist()
+        if (problem || timedOut || code !== 0 && !allowFailure) reject(Object.assign(new Error(`${label}${timedOut ? '超时' : `退出${code}`}；详见 ${log}`), { cause: problem }))
+        else done({ code, stdout })
+      })
+    })
+  }
+  const parse = (value: string) => {
+    try { return JSON.parse(value) } catch {
+      for (let index = value.lastIndexOf('\n{'); index >= 0; index = value.lastIndexOf('\n{', index - 1)) {
+        try { return JSON.parse(value.slice(index + 1)) } catch { /* 外层安装器在最终 JSON 前打印校验与构建进度。 */ }
+      }
+      throw new Error('正式入口未返回可读取的最终 JSON，详见对应阶段日志')
+    }
+  }
+  const cli = async (action: string, args: string[] = []) => command(`platform-${action}`, join(program, 'platform/hep'), ['platform', action, ...args])
+  let reserved: Server[] = [], started = false, cookie = '', base: URL | undefined, eventsBefore: any[] = [], configurations: Record<string, string> = {}
+  let packageManifest: any, dockerReady = false
+  let imageEvents: { stop: () => Promise<{ pulls: any[]; startedAt: string; finishedAt: string; complete: boolean }> } | undefined
+  async function collectImageEvents() {
+    const startedAt = new Date().toISOString(), log = join(evidence, 'docker-image-events.jsonl'), fd = openSync(log, 'wx', 0o600)
+    const child = spawn('docker', ['events', '--since', startedAt, '--filter', 'type=image', '--filter', 'event=pull', '--format', '{{json .}}'], { cwd: evidence, env: environment, stdio: ['ignore', 'pipe', 'pipe'] })
+    let pending = '', stopping = false, closed = false, problem: Error | undefined
+    const pulls: any[] = []
+    const parseLine = (line: string) => { if (line.trim()) { try { pulls.push(JSON.parse(line)) } catch { problem = new Error('Docker连续事件不是完整JSON行') } } }
+    child.stdout.on('data', part => {
+      writeSync(fd, part); pending += part.toString()
+      for (let index = pending.indexOf('\n'); index >= 0; index = pending.indexOf('\n')) { parseLine(pending.slice(0, index)); pending = pending.slice(index + 1) }
+    })
+    child.stderr.on('data', part => writeSync(fd, part))
+    child.once('error', error => { problem = error })
+    const finished = new Promise<void>(done => child.once('close', () => { closed = true; if (!stopping) problem ??= new Error('Docker连续事件采集提前断开'); done() }))
+    // since 覆盖订阅建立前的短窗口；安装在确认采集进程未失败后才开始。
+    await new Promise(done => setTimeout(done, 300))
+    return { stop: async () => {
+      stopping = true
+      if (!closed) child.kill('SIGTERM')
+      const timer = setTimeout(() => child.kill('SIGKILL'), 3000)
+      try { await finished; parseLine(pending) } finally { clearTimeout(timer); closeSync(fd) }
+      return { pulls, startedAt, finishedAt: new Date().toISOString(), complete: !problem, ...(problem ? { error: problem.message } : {}) }
+    }, ready: !closed && !problem }
+  }
+  async function freePort() {
+    const server = createServer()
+    await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
+    reserved.push(server)
+    return (server.address() as { port: number }).port
+  }
+  async function releasePorts() { await Promise.all(reserved.map(server => new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done())))); reserved = [] }
+  async function rpc(channel: string, method: string, payload: unknown) {
+    assert.ok(base)
+    const rpcId = randomUUID()
+    const response = await fetch(new URL(`${channel}/${method}`, base), { method: 'POST', headers: { origin: base.origin, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId, method, payload }), signal: AbortSignal.any([AbortSignal.timeout(30_000), cancellation.signal]) })
+    assert.equal(response.status, 200, `${method} HTTP状态`)
+    const result: any = await response.json()
+    assert.equal(result.rpcId, rpcId, '原生RPC请求标识匹配')
+    assert.ok(result.result?.ok, `${method}：${result.result?.error?.message || '没有成功回执'}`)
+    return result.result.value
+  }
+  const native = (method: string, request: unknown = {}) => rpc('api', method, { args: { [method === 'session/list' ? '_request' : 'request']: request } })
+  async function loginAndInventory(stage: string) {
+    const status = parse((await cli('status', ['--json'])).stdout)
+    check(`${stage}状态属于本次安装且就绪`, status.status === 'running' && status.programRoot === program && status.dataRoot === data && status.owner !== 'systemd', { pid: status.pid, owner: status.owner, programRoot: status.programRoot, dataRoot: status.dataRoot })
+    base = new URL(status.publicUrl || status.url)
+    const account = read(join(data, '.local/credentials/admin.json'))
+    const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: account.username, password: account.password }), signal: AbortSignal.any([AbortSignal.timeout(30_000), cancellation.signal]) })
+    cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+    check(`${stage}私有安装密码认证`, login.status === 303 && cookie.length > 0)
+    const inventory = await rpc('harness-platform', 'inventory', {})
+    check(`${stage}真实清单RPC绑定私有数据根`, inventory.root === data && inventory.workspace?.root === data, { root: inventory.root, workspace: inventory.workspace?.id })
+    const verified = await command(`deployment-verify-${report.pids?.length ?? 0}`, join(program, 'platform/hep'), ['deploy', 'verify', '--prefix', program, '--data-root', data, '--url', base.href, '--json'])
+    const verification = parse(verified.stdout)
+    check(`${stage}安装后正式verify核对完整路径、Runtime与在线身份`, verification.ok === true && verification.onlineVerified === true, verification.checks)
+    report.pids ??= []; report.pids.push(status.pid)
+    if (process.platform === 'linux') {
+      const entries = readFileSync(`/proc/${status.pid}/environ`, 'utf8').split('\0').map(item => { const split = item.indexOf('='); return [item.slice(0, split), item.slice(split + 1)] })
+      const actual = Object.fromEntries(entries), selected: Record<string, string> = {}
+      for (const key of ['HOME', 'DSH_HOME', 'HARNESS_PROGRAM_ROOT', 'HARNESS_ASSET_ROOT', 'HARNESS_MANAGER_DSH_HOME', 'HEP_NODE', 'HEP_PYTHON', 'HEP_LFX_PYTHON', 'HEP_DSH', 'PATH']) selected[key] = actual[key]
+      check(`${stage}真实进程使用本次HOME和随包解释器`, actual.HOME === home && actual.DSH_HOME === manager && actual.HARNESS_PROGRAM_ROOT === program && actual.HARNESS_ASSET_ROOT === data
+        && ['HEP_NODE', 'HEP_PYTHON', 'HEP_LFX_PYTHON', 'HEP_DSH'].every(key => typeof actual[key] === 'string' && contained(program, actual[key])), selected)
+      const oldRoots = [packageManifest.source.programRoot, packageManifest.source.dataRoot, packageManifest.source.managerDshHome, packageManifest.workspace?.sourceRoot].filter(Boolean)
+      const references = [...selected.PATH.split(':'), realpathSync(`/proc/${status.pid}/exe`), realpathSync(`/proc/${status.pid}/cwd`)]
+        .filter(path => oldRoots.some((old: string) => contained(old, path)) && !contained(installation, path) && !contained(home, path))
+      check(`${stage}进程路径不依赖旧开发目录`, references.length === 0, references)
+    }
+    return status
+  }
+  async function verifyRetention(stage: string) {
+    const sessions = await native('session/list')
+    check(`${stage}保留专用原生会话与管理工作区`, sessions.items.some((item: any) => item.sessionId === report.session_id && item.cwd === join(installation, 'manager-workspace')))
+    const result = await native('session/events', { address: { kind: 'session', sessionId: report.session_id }, maxMessages: 100 })
+    assert.equal(result.hasMore, false, '专用无模型会话事件完整读取')
+    const events = result.records.map((item: any) => item.event)
+    save(`session-events-${report.pids.length}.json`, events)
+    check(`${stage}原生标题事件及已有事件保持`, events.some((item: any) => item.type === 'session/title' && item.data?.title === report.session_title)
+      && eventsBefore.every(before => events.some((after: any) => before.seq === after.seq && JSON.stringify(before) === JSON.stringify(after))), { events: events.length })
+    for (const [path, expected] of Object.entries(configurations)) check(`${stage}配置保持：${path}`, await sha256(join(data, path)) === expected)
+  }
+  try {
+    const release = selectRelease(root, values.release)
+    report.release = { path: release.directory, archive: release.archive, id: release.manifest.id, finishedAt: release.manifest.finishedAt, repositories: release.manifest.repositories, explicit: Boolean(values.release) }
+    report.current_repositories = listRepositories(root).map(item => ({ key: item.key, path: item.path, commit: item.commit, dirty: item.dirty, error: item.error }))
+    for (const current of report.current_repositories) {
+      const bundled = release.manifest.repositories?.[current.key]
+      if (current.dirty) warn(`${current.key} 当前工作树 dirty；本次仅验收所选冻结ZIP`)
+      if (current.commit !== bundled?.commit) warn(`${current.key} 当前HEAD ${current.commit ?? '未知'} 与发布记录 ${bundled?.commit ?? '未知'} 不同`)
+    }
+    check('已完成发布与本机架构匹配', release.manifest.status === 'completed' && release.snapshot.arch === arch)
+    check('平台ZIP及随包外部安装器存在', existsSync(release.archive) && existsSync(release.installer) && existsSync(release.archive + '.sha256'))
+    console.log(`阶段：流式计算ZIP摘要；安装包 ${release.archive}`)
+    const checksum = await sha256(release.archive, cancellation.signal), sidecar = readFileSync(release.archive + '.sha256', 'utf8').trim().split(/\s+/)[0]
+    check('ZIP摘要同时匹配发布清单和随包sha256', /^[a-f0-9]{64}$/.test(checksum) && checksum === release.artifact.sha256 && checksum === sidecar, { sha256: checksum })
+    const hostPython = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
+    if (!hostPython || !isAbsolute(hostPython)) throw blocked('ZIP验收需要通过统一环境入口提供绝对 HEP_PYTHON')
+    const inspectionEnv = { ...environment, ...(process.env.PYTHONHOME ? { PYTHONHOME: process.env.PYTHONHOME } : {}), ...(process.env.PYTHONPATH ? { PYTHONPATH: process.env.PYTHONPATH } : {}), ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) }
+    report.zip = parse((await command('zip-content', hostPython, ['-c', inspectZip, release.archive, join(evidence, 'bundle.manifest.json')], inspectionEnv)).stdout)
+    packageManifest = read(join(evidence, 'bundle.manifest.json'))
+    check('ZIP内是完整本架构五仓平台与离线镜像', packageManifest.schemaVersion === 1 && packageManifest.package.arch === arch && packageManifest.workspace && packageManifest.image?.id && packageManifest.image?.archive)
+    report.package_source = { package: packageManifest.package, source: packageManifest.source, workspace: packageManifest.workspace, data: packageManifest.data }
+    if (packageManifest.package.dirty) warn('包内程序快照记录dirty，保留其实际冻结来源；不将工作树差异变成安装拒绝')
+    try {
+      await command('docker-ready', 'docker', ['version', '--format', '{{.Server.Version}} {{.Server.Arch}}'])
+      await command('compose-ready', 'docker', ['compose', 'version'])
+      dockerReady = true
+    } catch (error) { throw blocked(`私有安装验收需要既有 Docker 与 Compose；不改宿主环境。${(error as Error).message}`) }
+    const collector = await collectImageEvents()
+    imageEvents = collector
+    check('安装前已启动连续Docker镜像事件采集', collector.ready)
+    const port = await freePort(), gatewayPort = await freePort()
+    report.ports = { platform: port, gateway: gatewayPort }
+    const sitesEntry = packageManifest.files.find((item: any) => item.path === 'data/config/sites.json')
+    check('包内包含实际平台站点配置', sitesEntry)
+    const installed = await command('offline-install', '/bin/bash', [release.installer, '--archive', release.archive, '--prefix', program, '--data-root', data,
+      '--host', '127.0.0.1', '--port', String(port), '--gateway-port', String(gatewayPort), '--start=false', '--json'], { ...environment, HEP_PYTHON: hostPython })
+    report.install = parse(installed.stdout)
+    check('正式外部安装器完整离线准备且未配置自启动', report.install.status === 'installed' && report.install.prefix === program && report.install.dataRoot === data
+      && report.install.prepare === 'ok' && report.install.autostart === 'skipped' && report.install.image?.id === packageManifest.image.id, { status: report.install.status, prepare: report.install.prepare, autostart: report.install.autostart, image: report.install.image })
+    check('安装器路径迁移无旧引用', report.install.oldReferences?.length === 0, report.install.oldReferences)
+    const unit = join(home, '.config/systemd/user/harness-engineering-platform.service')
+    check('私有HOME未产生自启动单元', !existsSync(unit))
+    await releasePorts()
+    const startArguments = ['--host', '127.0.0.1', '--port', String(port)]
+    started = true
+    await cli('start', startArguments)
+    await loginAndInventory('首次启动')
+    const session = await native('session/create')
+    report.session_id = session.sessionId
+    report.session_title = `${id} 离线安装持久验收`
+    await native('session/rename', { sessionId: report.session_id, title: report.session_title })
+    const recorded = await native('session/events', { address: { kind: 'session', sessionId: report.session_id }, maxMessages: 100 })
+    eventsBefore = recorded.records.map((item: any) => item.event)
+    save('session-events-before.json', eventsBefore)
+    for (const path of ['config/sites.json', 'config/business-access.json', 'config/repositories.json', 'config/assistant-workspace.json']) if (existsSync(join(data, path))) configurations[path] = await sha256(join(data, path))
+    report.retained_configurations = configurations
+    await verifyRetention('首次启动')
+    await cli('stop')
+    check('产品stop停止自己的服务', parse((await cli('status', ['--json'])).stdout).status === 'stopped')
+    await cli('start')
+    await loginAndInventory('停止后再次启动')
+    await verifyRetention('停止后再次启动')
+    await cli('restart')
+    await loginAndInventory('原生restart后')
+    await verifyRetention('原生restart后')
+    report.state = 'pass'
+  } catch (error) {
+    report.state = (error as any).blocked ? 'blocked' : 'fail'
+    report.failure = { message: (error as Error).message }
+  } finally {
+    cleaning = true
+    try {
+      await releasePorts()
+      if (started) {
+        await cli('stop')
+        check('结束只停止本次私有安装', parse((await cli('status', ['--json'])).stdout).status === 'stopped')
+      }
+    } catch (error) {
+      report.state = 'fail'; report.cleanup_failure = (error as Error).message
+    }
+    try {
+      if (packageManifest?.image && dockerReady && imageEvents) {
+        report.image_event_collection = await imageEvents.stop()
+        check('Docker镜像事件连续采集完整结束', report.image_event_collection.complete, report.image_event_collection)
+        report.image_pull_events = report.image_event_collection.pulls.filter((item: any) => [item.Actor?.ID, item.id, item.Actor?.Attributes?.name].some(value => [packageManifest.image.id, packageManifest.image.tag].includes(value)))
+        check('完整连续采集期间未观察到包内镜像pull', report.image_pull_events.length === 0, report.image_pull_events)
+      }
+    } catch (error) {
+      report.state = 'fail'; report.cleanup_failure = [report.cleanup_failure, (error as Error).message].filter(Boolean).join('；')
+    }
+    report.finishedAt = new Date().toISOString(); persist()
+    process.off('SIGINT', onInterrupt); process.off('SIGTERM', onTerminate)
+    console.log(JSON.stringify({ state: report.state, evidence, release: report.release?.path, checks: report.checks.length, session_id: report.session_id, failure: report.failure, cleanup_failure: report.cleanup_failure }))
+    process.exitCode = report.state === 'pass' ? 0 : report.state === 'blocked' ? 2 : 1
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()

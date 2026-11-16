@@ -46,8 +46,8 @@ export function assertLocked(root: string, lock: any, plan: any) {
 function commands(root: string, plan: any, out: string, kind: string, agent?: string) {
   const program = join(root, 'harness-engineering-platform'), data = join(root, 'manager-workspace/harness-engineering-platform-data')
   const common = ['--program-root', program, '--data-root', data, '--arch', plan.arch]
-  const result: Array<{ name: string; args: string[] }> = []
-  if (kind === 'platform' || kind === 'all') result.push({ name: 'platform', args: ['pack', ...common, '--assets-dir', plan.platform.assetsDir, '--image-archive', plan.platform.imageArchive, '--image-id', plan.image.id, '--out', join(out, 'platform-bundle')] })
+  const result: Array<{ name: string; args: string[] }> = [{ name: 'prepare', args: ['release-prepare', '--program-root', program, '--data-root', data, '--environment', plan.environment, '--kind', kind, ...(agent ? ['--agent-id', agent] : [])] }]
+  if (kind === 'platform' || kind === 'all') result.push({ name: 'platform', args: ['pack', ...common, '--assets-dir', plan.platform.assetsDir, '--image-archive', plan.platform.imageArchive, '--include-working-tree', '--out', join(out, 'platform-bundle')] })
   if (kind === 'agent' || kind === 'all') {
     if (!agent) throw Error('独立包需要 --agent <智能体ID>')
     result.push({ name: 'agent', args: ['agent-pack', ...common, '--agent-id', agent, '--source', `business:${agent}`, '--mode', plan.agent.mode, '--resources-dir', plan.agent.resourcesDir, '--out', join(out, 'agent-bundles'), '--evidence-dir', join(out, 'evidence')] })
@@ -92,7 +92,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
   if (!['platform', 'agent', 'all'].includes(kind)) throw Error('--kind 只能是 platform、agent 或 all')
-  assertLocked(root, readWorkspaceLock(root), plan)
+  const warnings = assertLocked(root, readWorkspaceLock(root), plan)
   const releases = join(root, '.hep-lab/releases'), out = resolve(root, values.output ?? join(releases, new Date().toISOString().replace(/[:.]/g, '-')))
   const rel = relative(releases, out)
   if (!rel || rel.startsWith('..') || resolve(releases, rel) !== out) throw Error('输出须为 .hep-lab/releases/<release-id> 子目录')
@@ -105,21 +105,36 @@ export async function main(argv = process.argv.slice(2)) {
   const snapshot = { schemaVersion: 1, environment: plan.environment, arch: plan.arch, config: plan.config, image: plan.image, runtime: plan.runtime }
   save(join(out, 'workspace.lock.yaml'), { ...readWorkspaceLock(root), repositories, controlCommit: 'exact' })
   save(join(out, 'config.snapshot.json'), snapshot)
-  const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, repositories, configSnapshotSha256: createHash('sha256').update(readFileSync(join(out, 'config.snapshot.json'))).digest('hex'), image: plan.image, artifacts: [] }
+  const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, repositories, warnings, configSnapshotSha256: createHash('sha256').update(readFileSync(join(out, 'config.snapshot.json'))).digest('hex'), image: plan.image, artifacts: [] }
   const manifestPath = join(out, 'release.manifest.yaml')
   save(manifestPath, manifest)
   try {
     for (const step of steps) {
       console.log(`正在打包 ${step.name}；日志 ${relative(root, join(out, 'logs', step.name + '.log'))}`)
       await invoke(root, step.args, join(out, 'logs', step.name + '.log'))
+      if (step.name === 'prepare') {
+        const prepared = platformPlan(root, values.environment)
+        manifest.image = prepared.image
+        snapshot.image = prepared.image
+        save(join(out, 'config.snapshot.json'), snapshot)
+        manifest.configSnapshotSha256 = createHash('sha256').update(readFileSync(join(out, 'config.snapshot.json'))).digest('hex')
+        save(join(out, 'workspace.lock.yaml'), { ...readWorkspaceLock(root), ...snapshot, repositories, controlCommit: 'exact' })
+        continue
+      }
       const folder = join(out, step.name === 'platform' ? 'platform-bundle' : 'agent-bundles')
-      for (const name of readdirSync(folder).filter(name => name.endsWith('.tar.gz'))) {
+      for (const name of readdirSync(folder).filter(name => name.endsWith('.zip'))) {
         const sha256 = readFileSync(join(folder, name + '.sha256'), 'utf8').split(/\s+/)[0]
         manifest.artifacts.push({ path: relative(out, join(folder, name)), size: statSync(join(folder, name)).size, sha256 })
       }
     }
-    assertLocked(root, readWorkspaceLock(root), platformPlan(root, values.environment))
-    if (JSON.stringify(repositorySnapshot(root)) !== JSON.stringify(repositories)) throw Error('打包期间仓库提交变化，请重新打包')
+    warnings.push(...assertLocked(root, readWorkspaceLock(root), platformPlan(root, values.environment)))
+    const repositoriesAtFinish = repositorySnapshot(root)
+    if (JSON.stringify(repositoriesAtFinish) !== JSON.stringify(repositories)) {
+      const warning = '打包期间仓库提交发生变化；各安装包保留其实际冻结来源，请核对包内来源清单'
+      console.error(`hep-lab warning: ${warning}`)
+      warnings.push(warning)
+      manifest.repositoriesAtFinish = repositoriesAtFinish
+    }
     manifest.status = 'completed'
     console.log(relative(root, manifestPath))
   } catch (error) {

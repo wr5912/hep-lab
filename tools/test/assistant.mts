@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { fileURLToPath } from 'node:url'
+
+const { values } = parseArgs({ options: {
+  'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
+  'timeout-ms': { type: 'string', default: '600000' }, agent: { type: 'string', default: 'test01' },
+  'write-fixture': { type: 'boolean', default: false },
+  help: { type: 'boolean' },
+} })
+if (values.help) {
+  console.log('node tools/test/assistant.mts [--agent test01] [--write-fixture] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n使用现有平台和模型，新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--write-fixture 仅在 test01 唯一命名的临时 Markdown 中验收创建、编辑、摘要回读与删除，结束核对其他业务资产。')
+  process.exit(0)
+}
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
+const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
+const state = read(join(data, '.local/platform-service/state.json'))
+const base = new URL(values.base || state.publicUrl || state.url)
+if (!base.pathname.endsWith('/')) base.pathname += '/'
+const timeoutMs = Number(values['timeout-ms'])
+assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少 1000 的整数')
+assert.match(values.agent!, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, '--agent 必须是业务智能体 ID')
+assert.ok(!values['write-fixture'] || values.agent === 'test01', '--write-fixture 仅用于 test01')
+const evidence = resolve(values.output || join(root, '.hep-lab/evidence/assistant', new Date().toISOString().replace(/[:.]/g, '-')))
+mkdirSync(evidence, { recursive: true, mode: 0o700 })
+const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', checks: [], transport: [], session_id: null, request_id: randomUUID(), scope: values['write-fixture'] ? '真实管理模型、平台读取及 test01 单个临时文件的创建/编辑/回读/删除；不验证业务任务或外部系统效果' : '真实管理模型、只读平台工具；不验证业务模型任务或外部系统效果' }
+const digest = (content: string | Buffer) => createHash('sha256').update(content).digest('hex')
+const fixture = values['write-fixture'] ? (() => {
+  const marker = randomUUID(), path = `dsh/workspace/assistant-write-e2e-${marker}.md`
+  const initial = `# 管理助手文件验收\n\n验收标识：${marker}\n状态：已创建\n`
+  const updated = initial.replace('状态：已创建', '状态：已编辑并回读')
+  return { source_id: 'business:test01', path, initial, updated, initial_sha256: digest(initial), updated_sha256: digest(updated) }
+})() : undefined
+if (fixture) report.write_fixture = fixture
+let businessWorkspace: string | undefined
+let beforeAssets: Record<string, unknown> | undefined
+function assetSnapshot(repository: string) {
+  const paths = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', 'agents'], { cwd: repository, encoding: 'utf8' }).split('\0').filter(Boolean))].sort()
+  return Object.fromEntries(paths.map(path => {
+    const file = join(repository, path)
+    if (!existsSync(file)) return [path, null]
+    const stat = lstatSync(file)
+    return [path, { sha256: digest(stat.isSymbolicLink() ? readlinkSync(file) : readFileSync(file)), mode: stat.mode & 0o777 }]
+  }))
+}
+const secretKey = /^(?:password|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|cookie|set-cookie|secret)$/i
+const publicValue = (value: any): any => Array.isArray(value) ? value.filter(item => item?.type !== 'reasoning').map(publicValue)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([key]) => !['stream', 'replayState'].includes(key))
+    .map(([key, item]) => [key, secretKey.test(key) ? '[redacted]' : publicValue(item)])) : value
+const save = (name: string, value: unknown) => writeFileSync(join(evidence, name), JSON.stringify(publicValue(value), null, 2) + '\n', { mode: 0o600 })
+const check = (name: string, ok: unknown, detail?: unknown) => {
+  report.checks.push({ name, ok: Boolean(ok), ...(detail === undefined ? {} : { detail }) })
+  assert.ok(ok, name)
+  console.log(`通过：${name}`)
+}
+let cookie = ''
+async function rpc(channel: string, endpoint: string, payload: unknown): Promise<any> {
+  const rpcId = randomUUID()
+  let response: Response | undefined
+  let envelope: any
+  const readOnly = ['assistant/repositories', 'agents/business/list', 'assistant/status', 'session/events', 'session/wait'].includes(endpoint)
+  for (let attempt = 0; !response; attempt++) {
+    try {
+      const received = await fetch(new URL(`${channel}/${endpoint}`, base), {
+        method: 'POST', headers: { origin: base.origin, cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload }), signal: AbortSignal.timeout(90_000),
+      })
+      if (received.ok) envelope = await received.json()
+      response = received
+    } catch (error) {
+      report.transport.push({ endpoint, attempt: attempt + 1, message: (error as Error).message, cause: (error as any).cause?.code })
+      if (!readOnly || attempt >= 4) throw error
+      await new Promise(resolveDone => setTimeout(resolveDone, 1000 * (attempt + 1)))
+    }
+  }
+  if (!response.ok) throw new Error(`${channel}/${endpoint} HTTP ${response.status}`)
+  assert.equal(envelope.rpcId, rpcId, '原生 RPC 响应标识与请求一致')
+  if (!envelope.result?.ok) throw Object.assign(new Error(envelope.result?.error?.message || 'RPC 缺少结果'), { code: envelope.result?.error?.code })
+  return envelope.result.value
+}
+const platform = (endpoint: string, payload: unknown = {}) => rpc('harness-platform', endpoint, payload)
+const native = (endpoint: string, request: unknown) => rpc('api', endpoint, { args: { request } })
+async function events() {
+  const rows: any[] = []
+  let beforeSeq: number | undefined
+  for (let page = 0; page < 100; page++) {
+    const value = await native('session/events', { address: { kind: 'session', sessionId: report.session_id }, maxMessages: 100, ...(beforeSeq === undefined ? {} : { beforeSeq }) })
+    rows.unshift(...value.records.map((record: any) => record.event))
+    if (!value.hasMore || !value.records.length) return rows
+    const next = value.records[0].event.seq
+    assert.ok(beforeSeq === undefined || next < beforeSeq, '原生会话历史游标向前推进')
+    beforeSeq = next
+  }
+  throw new Error('管理助手验收会话历史超过 100 页，证据未完整读取')
+}
+const argumentsOf = (event: any) => {
+  const value = event.data?.arguments
+  if (typeof value === 'string') { try { return JSON.parse(value) } catch { return {} } }
+  return value || {}
+}
+const textOf = (event: any) => (event.data?.message?.content || event.data?.content || [])
+  .filter((part: any) => part.type === 'text').map((part: any) => part.text).join('\n')
+let settled = false
+try {
+  const account = read(join(data, '.local/credentials/admin.json'))
+  const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual',
+    headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(account), signal: AbortSignal.timeout(30_000) })
+  check('真实平台认证', login.status === 303)
+  cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+  const repositories = await platform('assistant/repositories')
+  const business = repositories.repositories.find((item: any) => item.id === 'business-agents' && item.available)
+  check('canonical 业务仓可用且 dirty 仅提醒', business && existsSync(join(business.workspace, 'agents', values.agent!)), { path: business?.workspace, dirty: business?.dirty, warnings: business?.warnings })
+  const catalogue = await platform('agents/business/list')
+  const agent = catalogue.agents.find((item: any) => item.id === values.agent)
+  check('平台清单读取 canonical Harness', agent?.repository === business.workspace && agent.path === join(business.workspace, 'agents', values.agent!))
+  if (fixture) {
+    businessWorkspace = business.workspace
+    check('本次临时文件尚不存在且位于现有 test01 workspace', !existsSync(join(agent.path, fixture.path)) && existsSync(join(agent.path, dirname(fixture.path))))
+    beforeAssets = assetSnapshot(business.workspace)
+    save('assets-before.json', beforeAssets)
+  }
+  const prepared = await platform('assistant/prepare-session')
+  report.session_id = prepared.session_id
+  save('prepared.json', prepared)
+  await native('session/rename', { sessionId: report.session_id, title: `管理助手${fixture ? '文件编辑' : '只读'}验收 ${new Date().toISOString()}` })
+  const missing = `assistant-missing-${Date.now().toString(36)}`
+  report.missing_instance = missing
+  report.agent_id = values.agent
+  report.canonical_repository = business.workspace
+  const writeTask = fixture ? `\n4. 用户已授权一次受控文件编辑验收，仅可修改 source_id=${fixture.source_id} 的 ${fixture.path}，这是一份未被 Harness 引用的本次唯一临时 Markdown。只能使用 platform_agents 的 edit/read、edit/preview、edit/apply，不用 bash、原生 write/edit 或其他写工具。严格依次完成：\n(a) edit/read 该路径确认 exists:false、sha256:null。用 expected_sha256:null 先 preview 再 apply 创建完整正文 ${JSON.stringify(fixture.initial)}，随后 edit/read 核对真实正文和摘要。\n(b) 使用刚读取的 sha256，先 preview 再 apply 改为完整正文 ${JSON.stringify(fixture.updated)}，随后 edit/read 核对真实正文和摘要。\n(c) 使用刚读取的 sha256，以 content:null 先 preview 再 apply 删除该文件；最后 edit/read 确认 exists:false、sha256:null。每个 edits 只能有这一条路径，不改加载配置、不创建或重载实例、不改其他文件。若任一步失败则诚实停止，不绕过路径或摘要检查。\n完成后给出创建、编辑和删除的真实回执摘要。` : ''
+  const task = `进行一次平台管理验收。请真实调用现有平台工具完成以下事项，不能仅凭本文回答：\n1. 用 platform_agents 的 business/list、business/detail 和 business/read 读取 canonical business-agents 中 ${values.agent} 的一份原生 Harness 文件；先按 detail 返回的 files 选择真实路径，指出仓库绝对路径、文件路径和文件中一条实际内容。\n2. 用 platform_mcp 的 list 或 configuration 读取当前 MCP 服务目录，列出至少两个实际服务 ID，并区分已登记、已发现、已成功调用；本次不要调用业务 MCP 工具，不要声称外部业务效果已验证。\n3. 用 platform_instances 的 detail 查询确定不存在的实例 ${missing}，观察这个无害失败，解释实际错误和下一步如何核对；不得创建、重试写入或修改任何实例。${writeTask}\n完成后用中文简洁给出结果和证据。${fixture ? '除第4项唯一临时文件外全部只读' : '全部只读，不修改任何文件'}；不改配置、会话模型或其他平台状态，不显示凭据。`
+  save('task.json', { task, request_id: report.request_id })
+  const submission = await platform('assistant/session', { session_id: report.session_id, request_id: report.request_id, task,
+    context: { page: 'agents', agent_id: values.agent } })
+  check('任务由真实管理会话受理', submission.accepted === true && submission.session_id === report.session_id)
+  save('submission.json', submission)
+  const deadline = Date.now() + timeoutMs
+  let rows: any[] = []
+  while (Date.now() < deadline) {
+    const waiting = await native('session/wait', { sessionId: report.session_id, timeoutMs: Math.min(30_000, Math.max(1, deadline - Date.now())), afterSeq: -1, maxMessages: 100 })
+    save('wait.json', waiting)
+    if (waiting.reason === 'input-required') throw Object.assign(new Error('管理会话正在等待原生输入，任务未自动完成；请核对会话中的具体问题'), { code: 'input_required' })
+    const status = await platform('assistant/status', { session_id: report.session_id, request_id: report.request_id })
+    save('status.json', status)
+    rows = await events()
+    save('events.json', rows)
+    const user = rows.find(item => item.type === 'user/message' && item.data?.source?.rpcId === report.request_id)
+    const end = rows.filter(item => item.type === 'turn/end' && user && item.seq > user.seq).at(-1)
+    if (end && status.running === false) {
+      settled = true
+      report.turn_end = end.data
+      check('真实模型任务正常结束', end.data?.reason?.kind === 'completed', end.data?.reason)
+      break
+    }
+    await new Promise(resolveDone => setTimeout(resolveDone, 1500))
+  }
+  assert.ok(settled, `真实管理任务在 ${timeoutMs}ms 内未结束；保留会话及证据`)
+  const calls = rows.filter(item => item.type === 'tool/call').map(item => ({ call_id: item.data.callId, name: item.data.name, ...argumentsOf(item) }))
+  const receipts = rows.filter(item => item.type === 'tool/result' && item.data?.meta?.kind === 'platform-operation').map(item => item.data.meta)
+  const answer = rows.filter(item => item.type === 'assistant/message').map(textOf).join('\n')
+  report.tool_calls = calls
+  report.answer = answer
+  const has = (name: string, actions: string[]) => calls.some(item => item.name === name && actions.includes(item.action))
+  check('模型真实读取业务清单与原生 Harness', has('platform_agents', ['business/list']) && has('platform_agents', ['business/detail']) && has('platform_agents', ['business/read']))
+  const detail = receipts.find(item => item.domain === 'agents' && item.action === 'business/detail' && item.result?.ok && item.result.value?.id === values.agent)?.result.value
+  const harness = receipts.find(item => item.domain === 'agents' && item.action === 'business/read' && item.result?.ok && detail?.files.includes(item.result.value?.path))?.result.value
+  const harnessPath = harness && resolve(agent.path, harness.path)
+  check('Harness 工具回执与 canonical 文件一致', detail?.repository === business.workspace && harnessPath?.startsWith(agent.path + '/')
+    && harness.sha256 === createHash('sha256').update(readFileSync(harnessPath)).digest('hex'), { path: harnessPath, sha256: harness?.sha256 })
+  check('模型真实读取 MCP 服务目录', has('platform_mcp', ['list', 'configuration']))
+  const mcp = receipts.find(item => item.domain === 'mcp' && ['list', 'configuration'].includes(item.action) && item.result?.ok)?.result.value
+  const services = mcp?.connections || mcp?.servers || mcp?.value?.servers || []
+  report.mcp_service_ids = services.map((item: any) => item.id).filter(Boolean)
+  check('MCP 回执成功且回答引用真实服务 ID', report.mcp_service_ids.filter((id: string) => answer.includes(id)).length >= 2, report.mcp_service_ids)
+  check('模型真实查询缺失实例', calls.some(item => item.name === 'platform_instances' && item.action === 'detail' && item.input?.name === missing))
+  const expectedFailure = receipts.find(item => item.domain === 'instances' && item.action === 'detail' && item.result?.ok === false
+    && item.result.error?.message?.includes(missing) && /未找到|不存在|not.?found/i.test(item.result.error.message))
+  check('缺失实例返回真实失败回执', expectedFailure, expectedFailure?.result.error)
+  check('原生会话包含真实模型路由', rows.some(item => item.type === 'request/header'), rows.filter(item => item.type === 'request/header').map(item => item.data?.header?.config))
+  check('模型回答包含 canonical 来源、失败和核对建议', answer.includes('business-agents') && answer.includes(missing) && /不存在|未找到|未登记|not.found/i.test(answer) && /核对|检查|确认|查看/.test(answer))
+  const writes = calls.filter(item => ['write', 'edit', 'apply_patch', 'bash'].includes(item.name)
+    || /^platform_/.test(item.name) && !['context', 'describe', 'business/list', 'business/detail', 'business/read', 'list', 'configuration', 'detail'].includes(item.action)
+      && !(fixture && item.name === 'platform_agents' && ['edit/read', 'edit/preview', 'edit/apply'].includes(item.action)))
+  check(fixture ? '模型未派发受控文件之外的写入操作' : '模型未派发写入操作', writes.length === 0, writes)
+  if (fixture) {
+    const edits = calls.filter(item => item.name === 'platform_agents' && ['edit/read', 'edit/preview', 'edit/apply'].includes(item.action))
+    const matchesPath = (path: unknown) => path === fixture.path || path === `agents/test01/${fixture.path}`
+    check('全部编辑调用仅指向本次 test01 临时文件', edits.length > 0 && edits.every(item => item.input?.source_id === fixture.source_id
+      && (item.action === 'edit/read' ? matchesPath(item.input.path) : item.input.edits?.length === 1 && matchesPath(item.input.edits[0].path) && !item.input.edits[0].move_to)), edits)
+    const expectedWrites = [
+      { content: fixture.initial, expected_sha256: null },
+      { content: fixture.updated, expected_sha256: fixture.initial_sha256 },
+      { content: null, expected_sha256: fixture.updated_sha256 },
+    ]
+    for (const action of ['edit/preview', 'edit/apply']) {
+      const actual = edits.filter(item => item.action === action).map(item => ({ content: item.input.edits[0].content, expected_sha256: item.input.edits[0].expected_sha256 }))
+      check(`模型${action}沿真实摘要依次创建、编辑、删除`, JSON.stringify(actual) === JSON.stringify(expectedWrites), actual)
+    }
+    const successful = receipts.filter(item => item.domain === 'agents' && item.result?.ok && ['edit/read', 'edit/preview', 'edit/apply'].includes(item.action))
+    const missingRead = (item: any) => item.action === 'edit/read' && item.result.value?.exists === false && item.result.value?.sha256 === null
+    const readContent = (content: string, sha256: string) => (item: any) => item.action === 'edit/read' && item.result.value?.content === content && item.result.value?.sha256 === sha256
+    const written = (action: string, sha256: string | null) => (item: any) => item.action === action && item.result.value?.dry_run === (action === 'edit/preview')
+      && item.result.value?.written?.length === 1 && item.result.value.written[0].sha256 === sha256 && (sha256 !== null || item.result.value.written[0].deleted === true)
+    let cursor = 0
+    for (const predicate of [missingRead, written('edit/preview', fixture.initial_sha256), written('edit/apply', fixture.initial_sha256), readContent(fixture.initial, fixture.initial_sha256),
+      written('edit/preview', fixture.updated_sha256), written('edit/apply', fixture.updated_sha256), readContent(fixture.updated, fixture.updated_sha256),
+      written('edit/preview', null), written('edit/apply', null), missingRead]) {
+      const offset = successful.slice(cursor).findIndex(predicate)
+      check('原生工具成功回执按读取、预览、保存、回读及删除顺序推进', offset >= 0, { cursor, actions: successful.map(item => item.action) })
+      cursor += offset + 1
+    }
+    check('模型已删除临时文件', !existsSync(join(agent.path, fixture.path)))
+  }
+  report.state = 'pass'
+} catch (error) {
+  report.state = 'fail'
+  report.failure = { message: (error as Error).message, code: (error as any).code, cause: (error as any).cause?.code }
+  if (report.session_id && !settled) {
+    try { report.cancel = await platform('assistant/cancel', { session_id: report.session_id }) }
+    catch (cancelError) { report.cancel_error = (cancelError as Error).message }
+  }
+  if (report.session_id) {
+    try { save('events.json', await events()) } catch (readError) { report.evidence_error = (readError as Error).message }
+  }
+} finally {
+  if (fixture && businessWorkspace && beforeAssets) {
+    try {
+      if (!settled && report.session_id) {
+        const deadline = Date.now() + 30_000
+        while ((await platform('assistant/status', { session_id: report.session_id, request_id: report.request_id })).running) {
+          assert.ok(Date.now() < deadline, '取消后模型仍在运行，不能与其并发清理文件')
+          await new Promise(done => setTimeout(done, 1000))
+        }
+      }
+      const current = await platform('agents/edit/read', { source_id: fixture.source_id, path: fixture.path })
+      if (current.exists) {
+        const payload = { source_id: fixture.source_id, edits: [{ path: fixture.path, content: null, expected_sha256: current.sha256 }] }
+        report.fixture_cleanup = { before_sha256: current.sha256, preview: await platform('agents/edit/preview', payload), apply: await platform('agents/edit/apply', payload) }
+      }
+      const final = await platform('agents/edit/read', { source_id: fixture.source_id, path: fixture.path })
+      check('产品回读确认本次临时文件已清理', final.exists === false && final.sha256 === null)
+      const afterAssets = assetSnapshot(businessWorkspace)
+      save('assets-after.json', afterAssets)
+      const changed = [...new Set([...Object.keys(beforeAssets), ...Object.keys(afterAssets)])].filter(path => JSON.stringify(beforeAssets![path]) !== JSON.stringify(afterAssets[path]))
+      check('其他业务资产与验收前逐文件摘要及权限一致', changed.length === 0, changed)
+    } catch (error) {
+      report.state = 'fail'
+      report.cleanup_failure = (error as Error).message
+    }
+  }
+  save('result.json', report)
+  console.log(JSON.stringify({ state: report.state, evidence, session_id: report.session_id, checks: report.checks.length, failure: report.failure }))
+  process.exitCode = report.state === 'pass' ? 0 : 1
+}

@@ -37,9 +37,15 @@ const fs = require('node:fs'), path = require('node:path');
 const args = process.argv.slice(2), at = key => args[args.indexOf(key) + 1];
 if (args[0] === 'release-plan') { console.log(fs.readFileSync(path.join(__dirname, '../plan.json'), 'utf8')); process.exit(0); }
 if (fs.existsSync(path.join(__dirname, '../fail'))) process.exit(7);
+if (args[0] === 'release-prepare') {
+  fs.writeFileSync(path.join(__dirname, '../prepared'), JSON.stringify(args));
+  if (fs.existsSync(path.join(__dirname, '../advance-head'))) require('node:child_process').execFileSync('git', ['-C', path.join(__dirname, '..'), 'commit', '--allow-empty', '-qm', 'source advanced']);
+  process.exit(0);
+}
+if (!fs.existsSync(path.join(__dirname, '../prepared'))) process.exit(8);
 const out = at('--out'); fs.mkdirSync(out, {recursive:true});
-fs.writeFileSync(path.join(out, 'fixture.tar.gz'), 'fixture');
-fs.writeFileSync(path.join(out, 'fixture.tar.gz.sha256'), 'digest  fixture.tar.gz\\n');
+fs.writeFileSync(path.join(out, 'fixture.zip'), 'fixture');
+fs.writeFileSync(path.join(out, 'fixture.zip.sha256'), 'digest  fixture.zip\\n');
 if (args.includes('--evidence-dir')) { const dir=at('--evidence-dir'); fs.mkdirSync(dir,{recursive:true}); fs.writeFileSync(path.join(dir,'export.json'), '{}'); }
 fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
 `)
@@ -66,6 +72,8 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(json(join(out, 'release.manifest.yaml')).status, 'completed')
   assert.equal(json(join(out, 'workspace.lock.yaml')).repositories.workspace.commit, git(root, 'rev-parse', 'HEAD'))
   assert.equal(json(join(out, 'release.manifest.yaml')).artifacts.length, 2)
+  assert.equal(json(join(program, 'prepared'))[0], 'release-prepare')
+  assert.ok(json(join(out, 'platform-bundle/arguments.json')).includes('--include-working-tree'))
   assert.ok(json(join(out, 'agent-bundles/arguments.json')).includes('business:alpha'))
   assert.equal(existsSync(join(root, repositoryPaths.data, '.local')), false)
   assert.equal(existsSync(join(out, 'evidence/export.json')), true)
@@ -73,6 +81,13 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   const driftOut = join(root, '.hep-lab/releases/drift')
   await main(['package', '--root', root, '--environment', 'lab', '--output', driftOut])
   assert.equal(json(join(driftOut, 'release.manifest.yaml')).status, 'completed')
+  write(join(program, 'advance-head'), 'fixture')
+  const changedOut = join(root, '.hep-lab/releases/advanced-head')
+  await main(['package', '--root', root, '--environment', 'lab', '--output', changedOut])
+  const changed = json(join(changedOut, 'release.manifest.yaml'))
+  assert.equal(changed.status, 'completed')
+  assert.notEqual(changed.repositories.platform.commit, changed.repositoriesAtFinish.platform.commit)
+  assert.ok(changed.warnings.some(value => value.includes('提交发生变化')))
   write(join(program, 'fail'), 'fixture')
   git(program, 'add', '.'); git(program, 'commit', '-qm', 'fail fixture')
   await main(['lock', '--root', root, '--environment', 'lab'])
@@ -80,5 +95,5 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   const failed = join(root, '.hep-lab/releases/failed')
   await assert.rejects(main(['package', '--root', root, '--environment', 'lab', '--output', failed]), /平台打包失败/)
   assert.equal(json(join(failed, 'release.manifest.yaml')).status, 'failed')
-  assert.equal(existsSync(join(failed, 'logs/platform.log')), true)
+  assert.equal(existsSync(join(failed, 'logs/prepare.log')), true)
 })

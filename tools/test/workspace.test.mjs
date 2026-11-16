@@ -308,3 +308,12 @@ test('verify 报告仓库当前提交与来源锁漂移但继续使用工作树'
   assert.equal(result.valid, true)
   assert.ok(result.warnings.some(item => item.includes('不一致')))
 })
+test('已生效的 Skill 链接只因来源 dirty 或提交记录变化时提醒，不判定投影失效', t => {
+  const f = fixture(t); initialize(f.root)
+  writeFileSync(join(f.pack, 'references/detail.md'), '当前已保存的内容\n')
+  const result = verify(f.root)
+  assert.equal(result.valid, true)
+  assert.deepEqual(result.issues, [])
+  assert.ok(result.warnings.some(item => item.includes('来源记录需要同步')))
+  assert.equal(readFileSync(join(f.target, 'references/detail.md'), 'utf8'), '当前已保存的内容\n')
+})

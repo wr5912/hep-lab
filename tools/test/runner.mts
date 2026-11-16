@@ -1,17 +1,17 @@
-import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../hep-lab-space.mts'
 
-type SuiteName = 'smoke' | 'deploy' | 'image' | 'instance' | 'harness' | 'export' | 'gui' | 'mock' | 'resilience' | 'core'
+type SuiteName = 'smoke' | 'python' | 'node' | 'deploy' | 'image' | 'instance' | 'harness' | 'export' | 'gui' | 'browser' | 'mock' | 'compositions' | 'assistant' | 'agents' | 'resilience' | 'core'
 type ResultState = 'pass' | 'fail' | 'blocked' | 'inconclusive'
-type Step = { name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, validateJson?: { field: string, expected: unknown } }
+type Step = { name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, blockedExitCode?: number, validateJson?: { field: string, expected: unknown } }
 type StepResult = { name: string, state: ResultState, command?: string, exitCode?: number | null, signal?: string | null, durationMs?: number, timeoutMs?: number, log?: string, reason?: string }
 
 const rootFromModule = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const suiteNames: SuiteName[] = ['smoke', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'mock', 'resilience']
+const suiteNames: SuiteName[] = ['smoke', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'compositions', 'assistant', 'agents', 'resilience']
 const now = () => new Date().toISOString()
 const nodeExecutable = () => process.env.HEP_NODE || process.execPath
 const pythonExecutable = () => process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || '/usr/bin/python3.10'
@@ -50,9 +50,12 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
   const cwd = step.cwd ?? root
   const timeoutMs = step.timeoutMs ?? defaultTimeoutMs
   return await new Promise(resolveResult => {
-    let output = ''
+    const log = openSync(logPath, 'w', 0o600)
+    writeSync(log, `${command}\n`)
     let timedOut = false
     const childEnvironment = { ...process.env, ...step.env }
+    const processScope = randomUUID()
+    childEnvironment.HEP_TEST_PROCESS_SCOPE = processScope
     const executable = step.command === 'node'
       ? childEnvironment.HEP_NODE || childEnvironment.HARNESS_NODE || nodeExecutable()
       : step.command === 'python3'
@@ -66,29 +69,67 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
       childEnvironment.HEP_PYTHON = executable
       childEnvironment.HARNESS_PYTHON = executable
     }
-    childEnvironment.HEP_ENV_ACTIVE = '1'
-    childEnvironment.HEP_ENV_VERSION = childEnvironment.HEP_ENV_VERSION || '1'
     const child = spawn(executable, step.args, {
       cwd,
       env: childEnvironment,
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     })
-    const append = (chunk: Buffer) => { output += chunk.toString(); if (output.length > 200_000) output = output.slice(-200_000) }
+    const append = (chunk: Buffer) => writeSync(log, chunk)
     child.stdout.on('data', append)
     child.stderr.on('data', append)
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 3000).unref() }, timeoutMs)
+    const descendants = new Map<number, string>()
+    const processState = (pid: number) => {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+        const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+        return { start: fields[19] }
+      } catch { return undefined }
+    }
+    const childStartedAt = child.pid && process.platform === 'linux' ? processState(child.pid)?.start : undefined
+    const collectDescendants = () => {
+      if (process.platform !== 'linux') return
+      const marker = Buffer.from(`\0HEP_TEST_PROCESS_SCOPE=${processScope}\0`)
+      for (const name of readdirSync('/proc').filter(name => /^\d+$/.test(name))) {
+        const pid = Number(name)
+        try {
+          if (statSync(`/proc/${pid}`).uid !== process.getuid!()) continue
+          const before = processState(pid)
+          const environment = readFileSync(`/proc/${pid}/environ`)
+          if (!before?.start || !Buffer.concat([Buffer.from([0]), environment]).includes(marker)) continue
+          if (processState(pid)?.start === before.start) descendants.set(pid, before.start)
+        } catch { /* 退出、权限变化及未继承标识的外部进程不作为本步骤所有。 */ }
+      }
+    }
+    const signalTree = (signal: NodeJS.Signals) => {
+      collectDescendants()
+      try {
+        if (process.platform === 'linux' && child.pid) {
+          if (childStartedAt && processState(child.pid)?.start === childStartedAt) process.kill(-child.pid, signal)
+        } else if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal)
+        else child.kill(signal)
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+      for (const [pid, start] of descendants) if (processState(pid)?.start === start) {
+        try { process.kill(pid, signal) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+      }
+    }
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    const timer = setTimeout(() => { timedOut = true; signalTree('SIGTERM'); killTimer = setTimeout(() => signalTree('SIGKILL'), 3000); killTimer.unref() }, timeoutMs)
+    let spawnError: Error | undefined
     child.once('error', error => {
-      clearTimeout(timer)
-      writeFileSync(logPath, `${command}\n${error.stack ?? error.message}\n`, { mode: 0o600 })
-      resolveResult({ name: step.name, state: step.optional ? 'blocked' : 'fail', command, exitCode: null, durationMs: Date.now() - started, timeoutMs, log: relative(root, logPath), reason: error.message })
+      spawnError = error
+      writeSync(log, `${error.stack ?? error.message}\n`)
     })
     child.once('close', (code, signal) => {
       clearTimeout(timer)
+      if (killTimer) clearTimeout(killTimer)
+      if (timedOut) signalTree('SIGKILL')
+      closeSync(log)
       let validationFailed = false
       let validationReason: string | undefined
       if (!timedOut && code === 0 && step.validateJson) {
         try {
-          const parsed = JSON.parse(output)
+          const parsed = JSON.parse(readFileSync(logPath, 'utf8').slice(command.length + 1))
           const actual = step.validateJson.field.split('.').reduce((value: any, key) => value?.[key], parsed)
           validationFailed = JSON.stringify(actual) !== JSON.stringify(step.validateJson.expected)
           if (validationFailed) validationReason = `JSON 字段 ${step.validateJson.field} 期望 ${JSON.stringify(step.validateJson.expected)}，实际 ${JSON.stringify(actual)}`
@@ -97,73 +138,77 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
           validationReason = `无法解析 JSON 结果：${(error as Error).message}`
         }
       }
-      const reason = timedOut ? `超时（${timeoutMs}ms）` : validationReason ?? (code === 0 ? undefined : `退出码 ${code ?? 'null'}${signal ? `，信号 ${signal}` : ''}`)
-      writeFileSync(logPath, `${command}\n${output}`, { mode: 0o600 })
-      resolveResult({ name: step.name, state: timedOut || validationFailed ? 'fail' : code === 0 ? 'pass' : step.optional ? 'blocked' : 'fail', command, exitCode: code, signal, durationMs: Date.now() - started, timeoutMs, log: relative(root, logPath), reason })
+      const reason = timedOut ? `超时（${timeoutMs}ms）` : spawnError?.message ?? validationReason ?? (code === 0 ? undefined : `退出码 ${code ?? 'null'}${signal ? `，信号 ${signal}` : ''}`)
+      resolveResult({ name: step.name, state: timedOut || validationFailed ? 'fail' : code === 0 ? 'pass' : code === step.blockedExitCode || step.optional ? 'blocked' : 'fail', command, exitCode: code, signal, durationMs: Date.now() - started, timeoutMs, log: relative(root, logPath), reason })
     })
   })
 }
 
 function blockedStep(name: string, reason: string): StepResult { return { name, state: 'blocked', reason } }
 function commandStep(name: string, command: string, args: string[], options: Partial<Step> = {}): Step { return { name, command, args, ...options } }
-function preparedRuntimeArchive(root: string, platform: string): string | undefined {
-  try {
-    const lock = JSON.parse(readFileSync(join(root, '.hep-lab/workspace.lock.yaml'), 'utf8'))
-    const arch = lock.arch === 'arm64' || lock.arch === 'amd64' ? lock.arch : process.arch === 'arm64' ? 'arm64' : 'amd64'
-    const archive = join(platform, '.local/deploy-assets', arch, 'images/dsh-runtime.tar')
-    return existsSync(archive) ? archive : undefined
-  } catch { return undefined }
-}
-
-function suiteSteps(root: string, suite: SuiteName, options: { environment: string, offline: boolean, agent?: string }): { steps: Step[], blocked: StepResult[] } {
+function suiteSteps(root: string, suite: SuiteName, options: { environment: string, agent?: string, release?: string }): { steps: Step[], blocked: StepResult[] } {
   const steps: Step[] = [], blocked: StepResult[] = []
   const platform = join(root, 'harness-engineering-platform')
   const data = join(root, 'manager-workspace/harness-engineering-platform-data')
   const python = pythonExecutable()
-  const addNodeTests = (name: string, paths: string[], cwd = root) => {
+  const addNodeTests = (name: string, paths: string[], cwd = root, timeoutMs?: number) => {
     const files = nodeTests(root, paths)
     if (!files.length) { blocked.push(blockedStep(name, `未找到可执行测试文件：${paths.join(', ')}`)); return }
-    steps.push(commandStep(name, 'node', ['--test', '--test-concurrency=1', ...files], { cwd }))
+    steps.push(commandStep(name, 'node', ['--test', '--test-concurrency=1', ...files], { cwd, timeoutMs }))
   }
   if (suite === 'smoke') {
     steps.push(commandStep('workspace-verify', 'node', ['tools/hep-lab-space.mts', 'verify', '--fast'], { validateJson: { field: 'valid', expected: true } }))
-    addNodeTests('control-tests', ['tools/test/environment.test.mjs', 'tools/test/package.test.mjs', 'tools/test/repositories.test.mjs', 'tools/test/workspace.test.mjs'])
+    addNodeTests('control-tests', ['tools/test/environment.test.mjs', 'tools/test/package.test.mjs', 'tools/test/repositories.test.mjs', 'tools/test/workspace.test.mjs', 'tools/test/runner.test.mjs', 'tools/test/mock-schema.test.mjs', 'tools/test/harness.test.mjs', 'tools/test/deploy.test.mjs'], root, 300_000)
     const business = join(root, 'manager-workspace/business-agents')
     if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', python, ['tools/check_agents.py'], { cwd: business }))
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))
+  } else if (suite === 'python') {
+    steps.push(commandStep('python-tests', 'bash', ['tools/test/python.sh'], { timeoutMs: 900_000 }))
+  } else if (suite === 'node') {
+    steps.push(commandStep('plugin-typecheck', join(platform, 'platform/test.sh'), ['check'], { timeoutMs: 120_000 }))
+    steps.push(commandStep('plugin-tests', join(platform, 'platform/test.sh'), ['test-plugin'], { timeoutMs: 1_800_000 }))
+    steps.push(commandStep('deploy-node-tests', join(platform, 'platform/test.sh'), ['test-deploy'], { timeoutMs: 900_000 }))
+    steps.push(commandStep('runtime-node-tests', join(platform, 'platform/test.sh'), ['test-runtime'], { timeoutMs: 300_000 }))
+    steps.push(commandStep('research-node-tests', join(platform, 'platform/test.sh'), ['test-research'], { timeoutMs: 600_000 }))
   } else if (suite === 'deploy') {
-    if (options.offline) blocked.push(blockedStep('offline-enforcement', 'deploy 套件尚未连接真实 pull_policy/no-pull 部署入口；不会把离线标记当作通过'))
+    steps.push(commandStep('offline-zip-install-e2e', 'node', ['tools/test/deploy.mts', ...(options.release ? ['--release', options.release] : [])], { timeoutMs: 3_600_000, blockedExitCode: 2 }))
     const deploy = join(platform, 'platform/dsh-deploy')
     if (!existsSync(deploy)) blocked.push(blockedStep('release-plan', '平台 dsh-deploy 不存在'))
-    else if (!preparedRuntimeArchive(root, platform)) blocked.push(blockedStep('release-plan', '缺少当前锁定架构的标准 Runtime 镜像归档；部署计划未执行'))
     else steps.push(commandStep('release-plan', deploy, ['release-plan', '--program-root', platform, '--data-root', data, '--environment', options.environment], { timeoutMs: 120_000 }))
     addNodeTests('deploy-tests', ['harness-engineering-platform/platform/deploy/test/deploy.test.mjs', 'harness-engineering-platform/platform/deploy/test/install.test.mjs', 'harness-engineering-platform/platform/deploy/test/verify.test.mjs'], platform)
   } else if (suite === 'image') {
-    if (options.offline) {
-      blocked.push(blockedStep('offline-enforcement', 'image 套件尚未连接真实 pull_policy/no-pull 部署入口；docker version 不能证明离线启动'))
-      steps.push(commandStep('docker-version-offline', 'docker', ['version', '--format', '{{.Server.Version}} {{.Server.Arch}}'], { optional: true }))
-    }
-    else steps.push(commandStep('docker-version', 'docker', ['version', '--format', '{{.Server.Version}} {{.Server.Arch}}'], { optional: true }))
-    const plan = join(platform, 'platform/dsh-deploy')
-    if (!preparedRuntimeArchive(root, platform)) blocked.push(blockedStep('image-release-plan', '缺少当前锁定架构的标准 Runtime 镜像归档；镜像计划未执行'))
-    else if (existsSync(plan)) steps.push(commandStep('image-release-plan', plan, ['release-plan', '--program-root', platform, '--data-root', data, '--environment', options.environment], { timeoutMs: 120_000 }))
-    else blocked.push(blockedStep('image-release-plan', '平台 dsh-deploy 不存在'))
+    steps.push(commandStep('runtime-image-e2e', 'node', ['tools/test/image.mts'], { timeoutMs: 1_800_000 }))
   } else if (suite === 'instance') {
+    steps.push(commandStep('cross-workspace-instance-ports-e2e', 'node', ['tools/test/instance-ports.mts'], { timeoutMs: 600_000 }))
     addNodeTests('instance-tests', ['harness-engineering-platform/platform/test_lifecycle.mjs', 'harness-engineering-platform/platform/test_dsh_platform.mjs', 'harness-engineering-platform/platform/plugin/test/instances-client.test.mjs'], platform)
   } else if (suite === 'harness') {
-    addNodeTests('asset-tests', ['harness-engineering-platform/runtime/adapters/dsh-container/test_instance_assets.mjs', 'harness-engineering-platform/runtime/adapters/dsh-container/test_evaluation_source.mjs', 'harness-engineering-platform/platform/deploy/test/agent-assets-update.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-linked-assets.test.mjs'], platform)
+    steps.push(commandStep('harness-native-reload-e2e', 'node', ['tools/test/harness.mts', '--mode', 'harness'], { timeoutMs: 900_000 }))
+    addNodeTests('asset-tests', ['harness-engineering-platform/runtime/adapters/dsh-container/test_instance_assets.mjs', 'harness-engineering-platform/runtime/adapters/dsh-container/test_mcp_fixture.mjs', 'harness-engineering-platform/platform/deploy/test/agent-assets-update.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-linked-assets.test.mjs'], platform)
   } else if (suite === 'export') {
-    if (!options.agent) blocked.push(blockedStep('agent-export', '独立包测试需要 --agent <智能体ID>'))
+    steps.push(commandStep('agent-export-browser-e2e', 'node', ['tools/test/gui.mts', options.agent ?? 'security-operations-expert', '--export'], { timeoutMs: 900_000 }))
     addNodeTests('export-tests', ['harness-engineering-platform/platform/deploy/test/agent-pack.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-launcher.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-cleanup.test.mjs'], platform)
   } else if (suite === 'gui') {
-    const custom = process.env.HEP_GUI_TEST_CMD
-    if (custom) steps.push(commandStep('gui-custom', 'bash', ['-lc', custom], { timeoutMs: 180_000 }))
-    else blocked.push(blockedStep('gui', '未配置 HEP_GUI_TEST_CMD；不会把端口或静态脚本当作 GUI 通过'))
+    steps.push(commandStep('gui-browser-e2e', 'node', ['tools/test/gui.mts', ...(options.agent ? [options.agent] : [])], { timeoutMs: 900_000 }))
+  } else if (suite === 'browser') {
+    try {
+      const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
+      const identity = JSON.parse(execFileSync(python, [join(platform, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+      if (typeof identity.tag !== 'string' || !identity.tag) throw new Error('标准 Runtime 未提供镜像标识')
+      steps.push(commandStep('browser-tool-e2e', 'node', ['--test', 'test/assistant-browser.test.mjs'], {
+        cwd: join(platform, 'platform/plugin'), env: { HEP_BROWSER_TEST_IMAGE: identity.tag }, timeoutMs: 300_000,
+      }))
+    } catch (error) { blocked.push(blockedStep('browser-tool-e2e', `无法选择标准 Runtime：${(error as Error).message}`)) }
   } else if (suite === 'mock') {
-    const custom = process.env.HEP_MOCK_SERVICE_TEST_CMD
-    if (custom) steps.push(commandStep('mock-service-e2e', 'bash', ['-lc', custom], { timeoutMs: 300_000 }))
-    else blocked.push(blockedStep('mock-service-e2e', '未配置 HEP_MOCK_SERVICE_TEST_CMD；不会把本地 Mock 服务进程存在当作业务 E2E 通过'))
+    steps.push(commandStep('mock-service-e2e', 'node', ['tools/test/mock.mts'], { timeoutMs: 600_000 }))
+  } else if (suite === 'compositions') {
+    steps.push(commandStep('compositions-e2e', 'node', ['tools/test/compositions.mts', '--gui'], { timeoutMs: 900_000 }))
+  } else if (suite === 'assistant') {
+    steps.push(commandStep('assistant-e2e', 'node', ['tools/test/assistant.mts', ...(options.agent ? ['--agent', options.agent] : [])], { timeoutMs: 900_000 }))
+    steps.push(commandStep('assistant-write-e2e', 'node', ['tools/test/assistant.mts', '--agent', 'test01', '--write-fixture'], { timeoutMs: 900_000 }))
+  } else if (suite === 'agents') {
+    steps.push(commandStep('business-agents-e2e', 'node', ['tools/test/agents.mts', ...(options.agent ? ['--agent', options.agent] : [])], { timeoutMs: 3_600_000 }))
   } else if (suite === 'resilience') {
+    steps.push(commandStep('native-resilience-e2e', 'node', ['tools/test/harness.mts', '--mode', 'resilience'], { timeoutMs: 900_000 }))
     addNodeTests('resilience-tests', ['harness-engineering-platform/platform/deploy/test/agent-launcher.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-cleanup.test.mjs', 'harness-engineering-platform/platform/deploy/test/remote-update.test.mjs'], platform)
   }
   return { steps, blocked }
@@ -176,17 +221,21 @@ function stateFor(results: StepResult[]): ResultState {
   return 'pass'
 }
 
-export async function runTests(options: { root?: string, suite: SuiteName, report?: string, keepEnv?: boolean, offline?: boolean, timeoutMs?: number, environment?: string, agent?: string }) {
+export async function runTests(options: { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string }) {
+  if (options.release && !['core', 'deploy'].includes(options.suite)) throw new Error('--release 仅用于 deploy 或 core 套件')
   const root = resolve(options.root ?? rootFromModule)
   const startedAt = now()
-  const evidenceDir = resolve(root, options.report ? dirname(options.report) : '.hep-lab/evidence')
+  const reportPath = resolve(root, options.report ?? join('.hep-lab/evidence', `test-${Date.now()}.json`))
+  const jsonPath = /\.json$/i.test(reportPath) ? reportPath : `${reportPath}.json`
+  const evidenceDir = `${jsonPath.replace(/\.json$/i, '')}.logs`
   mkdirSync(evidenceDir, { recursive: true, mode: 0o700 })
   const suites = options.suite === 'core' ? suiteNames : [options.suite]
   const results: Array<{ suite: SuiteName, state: ResultState, steps: StepResult[] }> = []
   for (const suite of suites) {
-    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', offline: Boolean(options.offline), agent: options.agent })
+    const agent = options.suite === 'core' && suite === 'agents' ? undefined : options.agent
+    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', agent, release: options.release })
     const stepResults: StepResult[] = [...plan.blocked]
-    for (const step of plan.steps) stepResults.push(await runStep(root, step, evidenceDir, options.timeoutMs ?? 180_000))
+    for (const step of plan.steps) stepResults.push(await runStep(root, options.timeoutMs === undefined ? step : { ...step, timeoutMs: options.timeoutMs }, evidenceDir, 180_000))
     results.push({ suite, state: stateFor(stepResults), steps: stepResults })
   }
   const report = {
@@ -196,12 +245,11 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
     state: stateFor(results.flatMap(result => result.steps)),
     startedAt,
     finishedAt: now(),
-    options: { offline: Boolean(options.offline), keepEnv: Boolean(options.keepEnv), environment: options.environment ?? 'lab', agent: options.agent ?? null },
+    options: { offlineInstall: ['core', 'deploy'].includes(options.suite), environment: options.environment ?? 'lab', agent: options.agent ?? null, release: options.release ?? null },
     environment: environmentSnapshot(root),
-    cleanup: { automatic: false, policy: options.keepEnv ? 'keep-environment-requested' : 'no-created-environment', note: '当前 runner 只编排已有测试和诊断，不自动创建或清理远程部署环境；真实部署套件必须使用产品清理入口并留存回执。' },
+    cleanup: { policy: 'driver-owned', note: '真实驱动经产品入口清理自己的实例并记录 HOME、会话与未清理对象，远端安装保留。超时终止步骤进程组及继承该步骤标识的本 UID 本地进程；容器、远端和主动清空环境的服务由驱动按回执清理。' },
     results,
   }
-  const jsonPath = resolve(root, options.report ?? join('.hep-lab/evidence', `test-${Date.now()}.json`))
   mkdirSync(dirname(jsonPath), { recursive: true, mode: 0o700 })
   writeFileSync(jsonPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 })
   const htmlPath = jsonPath.replace(/\.json$/i, '.html')

@@ -28,7 +28,7 @@ export function originIdentity(url: string) {
 export function isInternalNetwork(interfaces = os.networkInterfaces()) {
   return Object.entries(interfaces).some(([name, addresses]) =>
     !/^(?:lo\d*$|docker|veth|br-|cni|virbr|lxcbr|lxdbr|podman|flannel|cali|kube)/i.test(name)
-    && (addresses ?? []).some(item => item && !item.internal && (item.family === 'IPv4' || item.family === 4) && item.address.startsWith('172.16.')))
+    && (addresses ?? []).some(item => item && !item.internal && item.family === 'IPv4' && item.address.startsWith('172.16.')))
 }
 export function configureCommitIdentity(path: string) {
   if (isInternalNetwork() && exists(join(path, '.git'))) git(path, ['config', '--local', 'user.email', 'luopeng@123.com'])
@@ -284,7 +284,10 @@ export function initialize(root: string, allowFloating = false, mode?: 'symlink'
 export function verify(root: string) {
   const config = load(root)
   const state = plan(root)
-  const issues = [...state.conflicts, ...state.context_issues, ...state.changes.map(item => `Skill 投影需要同步：${item.name}`)]
+  const projectionChanges = state.changes.filter(item => item.action === 'remove' || !item.next
+    || targetHash(join(root, item.next.target)) !== item.next.target_hash
+    || item.next.mode === 'symlink' && !existsSync(join(root, item.next.target)))
+  const issues = [...state.conflicts, ...state.context_issues, ...projectionChanges.map(item => `Skill 投影需要同步：${item.name}`)]
   const warnings: string[] = []
   const actual = repositoryStates(root, config)
   for (const [key, repository] of Object.entries(actual) as [string, any][]) {
@@ -310,18 +313,18 @@ function doctor(root: string) {
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     root: { type: 'string' }, mode: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
-    report: { type: 'string' }, 'keep-env': { type: 'boolean' }, offline: { type: 'boolean' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' },
+    report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' },
   } })
   const command = positionals[0]
-  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|deploy|image|instance|harness|export|gui|mock|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --keep-env --offline --timeout-ms N --environment NAME --agent ID'); return }
+  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|compositions|assistant|agents|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID；deploy/core 实际离线安装，可选 --release 已完成发布目录或ZIP'); return }
   if (command === 'test') {
-    if (positionals.length !== 2) throw Error('使用 test <smoke|deploy|image|instance|harness|export|gui|mock|resilience|core>')
+    if (positionals.length !== 2) throw Error('使用 test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|compositions|assistant|agents|resilience|core>')
     const { isSuite, runTests } = await import('./test/runner.mts')
     if (!isSuite(positionals[1])) throw Error(`未知测试套件：${positionals[1]}`)
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
     const timeoutMs = values['timeout-ms'] === undefined ? undefined : Number(values['timeout-ms'])
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1000)) throw Error('--timeout-ms 必须是大于等于 1000 的整数')
-    const result = await runTests({ root, suite: positionals[1], report: values.report, keepEnv: values['keep-env'], offline: values.offline, timeoutMs, environment: values.environment, agent: values.agent })
+    const result = await runTests({ root, suite: positionals[1], report: values.report, timeoutMs, environment: values.environment, agent: values.agent, release: values.release })
     console.log(JSON.stringify(result, null, 2))
     if (result.state === 'fail') process.exitCode = 1
     else if (result.state === 'blocked' || result.state === 'inconclusive') process.exitCode = 2

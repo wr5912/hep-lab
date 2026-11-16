@@ -8,4 +8,5 @@
 /.hep-lab/evidence/
 /.hep-lab/state/
 /.hep-lab/releases/
+/.local/
 *.tmp

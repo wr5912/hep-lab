@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import test from 'node:test'
-import { resolve } from 'node:path'
+import { resolve, join, relative, isAbsolute } from 'node:path'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 
 const root = resolve(import.meta.dirname, '../..')
 const run = (args, env = {}) => spawnSync(args[0], args.slice(1), { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8' })
@@ -42,4 +45,187 @@ test('platform tool-env 同时提供源码工作区的程序根和数据根', ()
     resolve('harness-engineering-platform'),
     resolve('manager-workspace/harness-engineering-platform-data'),
   ])
+})
+test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相同安装', t => {
+  const temporary = mkdtempSync(join(tmpdir(), 'hep-env-dsh-'))
+  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
+  mkdirSync(join(temporary, 'platform'), { recursive: true })
+  copyFileSync(join(root, 'harness-engineering-platform/platform/runtime-env.sh'), join(temporary, 'platform/runtime-env.sh'))
+  mkdirSync(join(temporary, 'platform/bin'), { recursive: true })
+  const wrapper = join(temporary, 'platform/bin/dsh')
+  copyFileSync(join(root, 'harness-engineering-platform/platform/bin/dsh'), wrapper); chmodSync(wrapper, 0o755)
+  const entry = join(temporary, '.local/deploy-platform-assets', arch, 'dsh/apps/cli/lib/bin.js')
+  mkdirSync(resolve(entry, '..'), { recursive: true })
+  writeFileSync(entry, '#!/usr/bin/env node\nconsole.log("prepared");\n'); chmodSync(entry, 0o755)
+  const explicit = join(temporary, 'explicit-dsh')
+  writeFileSync(explicit, '#!/usr/bin/env node\nconsole.log("explicit");\n'); chmodSync(explicit, 0o755)
+  const env = { HARNESS_PROGRAM_ROOT: temporary, HEP_DSH: '', HARNESS_DSH_ENTRY: '', HEP_LFX_PYTHON: '' }
+  const read = source => run(['bash', '-c', `source ${source}\nprintf '%s\\n%s' "$HARNESS_DSH_ENTRY" "$HEP_DSH"`], env)
+  const control = read('tools/hep-env.sh'), platform = read('harness-engineering-platform/platform/tool-env.sh')
+  assert.equal(control.status, 0, control.stderr); assert.equal(platform.status, 0, platform.stderr)
+  assert.deepEqual(control.stdout.split('\n'), [realpathSync(entry), realpathSync(entry)])
+  assert.equal(control.stdout, platform.stdout)
+  const configured = run(['./tools/with-env.sh', 'dsh', '--version'], { ...env, HEP_DSH: explicit, HARNESS_DSH_ENTRY: entry })
+  assert.equal(configured.status, 0, configured.stderr); assert.equal(configured.stdout.trim(), 'explicit')
+  const bare = run(['bash', '-c', 'source tools/hep-env.sh\ndsh --version'], env)
+  assert.equal(bare.status, 0, bare.stderr); assert.equal(bare.stdout.trim(), 'prepared')
+  const missing = run(['bash', '-c', 'source tools/hep-env.sh'], { ...env, HARNESS_DSH_ENTRY: join(temporary, 'missing') })
+  assert.equal(missing.status, 2)
+  for (const source of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh']) {
+    const invalid = run(['bash', '-c', `source ${source}`], { ...env, HARNESS_DSH_ENTRY: join(temporary, 'missing') })
+    assert.equal(invalid.status, 2, source)
+  }
+})
+test('统一环境使原生 fetch 使用既有代理，本机请求直接连接并保留原绕过配置', { timeout: 15000 }, async t => {
+  const direct = createServer((_request, response) => response.end('direct'))
+  const proxy = createServer((request, response) => { assert.equal(request.url, 'http://hep-acceptance.invalid/'); response.end('proxy') })
+  const tunnels = new Set()
+  proxy.on('connect', (request, socket) => {
+    assert.equal(request.url, 'hep-acceptance.invalid:80')
+    tunnels.add(socket); socket.on('close', () => tunnels.delete(socket))
+    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+    socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nproxy'))
+  })
+  await Promise.all([new Promise(done => direct.listen(0, '127.0.0.1', done)), new Promise(done => proxy.listen(0, '127.0.0.1', done))])
+  t.after(() => { for (const socket of tunnels) socket.destroy(); direct.closeAllConnections(); proxy.closeAllConnections(); direct.close(); proxy.close() })
+  const script = `const direct=await fetch('http://127.0.0.1:${direct.address().port}/',{signal:AbortSignal.timeout(5000)});const proxy=await fetch('http://hep-acceptance.invalid/',{signal:AbortSignal.timeout(5000)});console.log(JSON.stringify({direct:await direct.text(),proxy:await proxy.text(),bypass:process.env.NO_PROXY,enabled:process.env.NODE_USE_ENV_PROXY}));`
+  const child = spawn('bash', ['-c', 'source tools/hep-env.sh\nexec "$HEP_NODE" --input-type=module -'], { cwd: root,
+    env: { ...process.env, NODE_USE_ENV_PROXY: undefined, http_proxy: `http://127.0.0.1:${proxy.address().port}`, HTTP_PROXY: '', https_proxy: '', HTTPS_PROXY: '', NO_PROXY: 'existing.invalid,[::1]', no_proxy: 'another.invalid' }, stdio: ['pipe', 'pipe', 'pipe'] })
+  let stdout = '', stderr = ''; child.stdout.on('data', value => { stdout += value }); child.stderr.on('data', value => { stderr += value }); child.stdin.end(script)
+  t.after(() => child.kill())
+  const code = await new Promise((done, reject) => { child.once('error', reject); child.once('close', done) })
+  assert.equal(code, 0, stderr)
+  const value = JSON.parse(stdout)
+  assert.equal(value.direct, 'direct'); assert.equal(value.proxy, 'proxy'); assert.equal(value.enabled, '1')
+  assert.ok(value.bypass.includes('existing.invalid')); assert.ok(value.bypass.includes('another.invalid'))
+  assert.ok(value.bypass.split(',').includes('::1')); assert.ok(!value.bypass.includes('[::1]'))
+})
+
+test('选定工具使用异名文件时，裸命令和env shebang仍使用同一解释器', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'hep-command-selection-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
+  const script = (name, content) => {
+    const file = join(directory, name)
+    writeFileSync(file, `#!/bin/sh\n${content}\n`); chmodSync(file, 0o755)
+    return file
+  }
+  const expectedPython = run(['./tools/with-env.sh', 'python3', '-c', 'import sys; print(sys.executable)'])
+  assert.equal(expectedPython.status, 0, expectedPython.stderr)
+  const python = script('python3.10-selected', `exec ${quote(expectedPython.stdout.trim())} "$@"`)
+  const node = script('node-selected', `exec ${quote(process.execPath)} "$@"`)
+  const pnpm = script('pnpm-selected', 'printf "selected-pnpm\\n"')
+  for (const name of ['python', 'python3', 'node', 'pnpm']) script(name, `printf "foreign-${name}\\n"`)
+  const nodeShebang = join(directory, 'node-shebang')
+  writeFileSync(nodeShebang, '#!/usr/bin/env node\nconsole.log(process.version)\n'); chmodSync(nodeShebang, 0o755)
+  const pythonShebang = join(directory, 'python-shebang')
+  writeFileSync(pythonShebang, '#!/usr/bin/env python3\nimport sys; print(sys.executable)\n'); chmodSync(pythonShebang, 0o755)
+  const probe = `const {spawnSync}=require('node:child_process');const call=(command,args=[])=>{const r=spawnSync(command,args,{encoding:'utf8'});if(r.status!==0)throw Error(r.stderr);return r.stdout.trim()};console.log(JSON.stringify({node:process.version,python:call('python',['-c','import sys; print(sys.executable)']),python3:call('python3',['-c','import sys; print(sys.executable)']),pnpm:call('pnpm',['--version']),nodeShebang:call(${JSON.stringify(nodeShebang)}),pythonShebang:call(${JSON.stringify(pythonShebang)})}));`
+  for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh']) {
+    const result = run(['bash', '-c', `source ${entry}\nnode -e ${quote(probe)}`], { HEP_NODE: node, HEP_PYTHON: python, HEP_PNPM: pnpm })
+    assert.equal(result.status, 0, `${entry}: ${result.stderr}`)
+    assert.deepEqual(JSON.parse(result.stdout), { node: process.version, python: expectedPython.stdout.trim(), python3: expectedPython.stdout.trim(), pnpm: 'selected-pnpm', nodeShebang: process.version, pythonShebang: expectedPython.stdout.trim() })
+  }
+})
+
+test('相对工具路径生效后换cwd仍支持真实venv与env shebang，业务独立fallback保持同一选择', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'hep relative tools '))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
+  const scripts = join(directory, 'runtimes'), nested = join(directory, 'nested'), fallback = join(directory, 'standalone-business/tools')
+  for (const path of [scripts, nested, fallback]) mkdirSync(path, { recursive: true })
+  const script = (path, text) => { writeFileSync(path, text); chmodSync(path, 0o755); return path }
+  const node = script(join(scripts, 'chosen-node'), `#!/bin/sh\nexec ${quote(process.execPath)} "$@"\n`)
+  const pnpm = script(join(scripts, 'chosen-pnpm'), '#!/usr/bin/env node\nconsole.log("selected-pnpm:"+process.version)\n')
+  const dsh = script(join(scripts, 'chosen-dsh'), '#!/usr/bin/env node\nconsole.log("selected-dsh:"+process.version)\n')
+  for (const name of ['node', 'python3', 'pnpm']) script(join(scripts, name), `#!/bin/sh\nprintf 'foreign-${name}\\n'\n`)
+  const selectedPython = run(['./tools/with-env.sh', 'python3', '-c', 'import sys; print(sys.executable)'])
+  assert.equal(selectedPython.status, 0, selectedPython.stderr)
+  const venv = join(directory, 'venv'), python = join(venv, 'bin/python')
+  const prepared = spawnSync(selectedPython.stdout.trim(), ['-m', 'venv', '--without-pip', venv], { encoding: 'utf8' })
+  assert.equal(prepared.status, 0, prepared.stderr)
+  for (const name of ['hep-env.sh', 'node', 'python3']) {
+    const target = join(fallback, name)
+    copyFileSync(join(root, 'manager-workspace/business-agents/tools', name), target); chmodSync(target, 0o755)
+  }
+  const nodeShebang = script(join(directory, 'node-shebang'), '#!/usr/bin/env node\nconsole.log(process.version)\n')
+  const pythonCode = 'import json,sys; print(json.dumps({"prefix":sys.prefix,"executable":sys.executable}))'
+  const pythonShebang = script(join(directory, 'python-shebang'), `#!/usr/bin/env python3\n${pythonCode}\n`)
+  const probe = `const {spawnSync}=require('node:child_process');const call=(command,args=[])=>{const r=spawnSync(command,args,{encoding:'utf8'});if(r.status!==0)throw Error(r.stderr);return r.stdout.trim()};console.log(JSON.stringify({selected:[process.env.HEP_NODE,process.env.HEP_PYTHON,process.env.HEP_PNPM,process.env.HEP_LFX_PYTHON,process.env.HEP_DSH,process.env.HARNESS_DSH_ENTRY],roots:[process.env.HARNESS_PROGRAM_ROOT,process.env.HARNESS_ASSET_ROOT,process.env.HARNESS_MANAGER_DSH_HOME],node:process.version,python:JSON.parse(call('python3',['-c',${JSON.stringify(pythonCode)}])),lfx:JSON.parse(call(process.env.HEP_LFX_PYTHON,['-c',${JSON.stringify(pythonCode)}])),pnpm:call(process.env.HEP_PNPM,['--version']),dsh:call(process.env.HEP_DSH,['--version']),nodeShebang:call(${JSON.stringify(nodeShebang)}),pythonShebang:JSON.parse(call(${JSON.stringify(pythonShebang)}))}));`
+  const program = join(root, 'harness-engineering-platform')
+  const data = join(directory, 'data'), manager = join(directory, 'manager')
+  mkdirSync(data); mkdirSync(manager)
+  for (const [entry, programRoot] of [
+    [join(root, 'tools/hep-env.sh'), program],
+    [join(program, 'platform/tool-env.sh'), program],
+    [join(root, 'manager-workspace/business-agents/tools/hep-env.sh'), program],
+    [join(fallback, 'hep-env.sh'), ''],
+  ]) {
+    const result = spawnSync('bash', ['-c', 'set -e; source "$1"; cd "$2"; node -e "$3"', 'fixture', entry, nested, probe], {
+      cwd: directory, encoding: 'utf8', env: { ...process.env, HARNESS_PROGRAM_ROOT: programRoot ? relative(directory, programRoot) : '',
+        HARNESS_ASSET_ROOT: './data', HARNESS_MANAGER_DSH_HOME: './manager', HEP_DSH: './runtimes/chosen-dsh',
+        HEP_NODE: './runtimes/chosen-node', HEP_PYTHON: './venv/bin/python', HEP_PNPM: './runtimes/chosen-pnpm', HEP_LFX_PYTHON: './venv/bin/python' },
+    })
+    assert.equal(result.status, 0, `${entry}: ${result.stderr}`)
+    const actual = JSON.parse(result.stdout)
+    assert.ok(actual.selected.every(isAbsolute), entry)
+    assert.deepEqual(actual.selected.map(path => resolve(path)), [node, python, pnpm, python, dsh, dsh], '固定目录；Python不解开可执行文件符号链接')
+    assert.deepEqual(actual.roots.map(path => path ? resolve(path) : ''), [programRoot, data, manager], '根目录按调用者cwd固定')
+    assert.equal(actual.node, process.version); assert.equal(actual.nodeShebang, process.version)
+    assert.equal(actual.pnpm, `selected-pnpm:${process.version}`)
+    assert.equal(actual.dsh, `selected-dsh:${process.version}`)
+    for (const value of [actual.python, actual.pythonShebang, actual.lfx]) {
+      assert.equal(resolve(value.executable), python, '保留venv解释器路径')
+      assert.equal(realpathSync(value.prefix), realpathSync(venv), '真实Python仍使用venv前缀')
+    }
+  }
+})
+
+test('当前用户的~根目录生效后不被子进程cwd重新解释', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'hep roots ')), data = join(directory, 'data'), manager = join(directory, 'manager'), nested = join(directory, 'nested')
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  for (const path of [data, manager, nested]) mkdirSync(path)
+  const program = join(root, 'harness-engineering-platform'), homePath = path => '~/' + relative(process.env.HOME, path)
+  for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh', 'manager-workspace/business-agents/tools/hep-env.sh']) {
+    const result = spawnSync('bash', ['-c', 'set -e; source "$1"; cd "$2"; "$HEP_NODE" -e \'console.log(JSON.stringify([process.env.HARNESS_PROGRAM_ROOT,process.env.HARNESS_ASSET_ROOT,process.env.HARNESS_MANAGER_DSH_HOME]))\'',
+      'fixture', join(root, entry), nested], { cwd: directory, encoding: 'utf8', env: { ...process.env,
+      HARNESS_PROGRAM_ROOT: homePath(program), HARNESS_ASSET_ROOT: homePath(data), HARNESS_MANAGER_DSH_HOME: homePath(manager) } })
+    assert.equal(result.status, 0, `${entry}: ${result.stderr}`)
+    const actual = JSON.parse(result.stdout)
+    assert.ok(actual.every(isAbsolute))
+    assert.deepEqual(actual.map(path => resolve(path)), [program, data, manager])
+  }
+})
+
+test('标准镜像构建与装载验证入口先加载共同环境，不启动Docker也能核对解释器', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'hep adapter entry ')), log = join(directory, 'python-calls')
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const selected = run(['./tools/with-env.sh', 'python3', '-c', 'import sys; print(sys.executable)'])
+  assert.equal(selected.status, 0, selected.stderr)
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
+  const python = join(directory, 'python-selected')
+  writeFileSync(python, `#!/bin/sh\nprintf 'probe\\n' >> ${quote(log)}\n[ "$HEP_TEST_DENY_PYTHON" != 1 ] || exit 14\nexec ${quote(selected.stdout.trim())} "$@"\n`); chmodSync(python, 0o755)
+  for (const name of ['build-image.sh', 'verify-load.sh']) {
+    const entry = join(root, 'harness-engineering-platform/runtime/adapters/dsh-container', name)
+    const env = { ...process.env, HEP_NODE: process.execPath, HEP_PYTHON: './python-selected' }
+    const valid = spawnSync('bash', [entry, '--help'], { cwd: directory, env, encoding: 'utf8' })
+    assert.equal(valid.status, 0, `${name}: ${valid.stderr}`)
+    assert.match(valid.stdout, /Usage:/)
+    const invalid = spawnSync('bash', [entry, '--help'], { cwd: directory, env: { ...env, HEP_TEST_DENY_PYTHON: '1' }, encoding: 'utf8' })
+    assert.equal(invalid.status, 2, name)
+    assert.match(invalid.stderr, /Python 3\.10/)
+  }
+})
+
+test('命令适配器拒绝缺失目标、自身及交叉适配器，避免PATH再次选择导致递归', () => {
+  const variables = { node: 'HEP_NODE', python: 'HEP_PYTHON', python3: 'HEP_PYTHON', pnpm: 'HEP_PNPM' }
+  for (const [name, variable] of Object.entries(variables)) {
+    const file = join(root, 'harness-engineering-platform/platform/bin', name)
+    for (const target of ['', file, join(root, 'harness-engineering-platform/platform/bin', name === 'python' ? 'python3' : 'node')]) {
+      const result = spawnSync(file, ['--version'], { encoding: 'utf8', env: { ...process.env, [variable]: target }, timeout: 1500 })
+      assert.equal(result.status, 2, `${name}: ${result.stderr}`)
+      assert.equal(result.error, undefined)
+    }
+  }
 })

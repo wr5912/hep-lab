@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import test from 'node:test'
+import { runTests } from './runner.mts'
+
+function workspace(t, source) {
+  const root = mkdtempSync(join(tmpdir(), 'hep-runner-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'tools/test'), { recursive: true })
+  writeFileSync(join(root, 'tools/test/assistant.mts'), source)
+  return root
+}
+
+test('步骤日志完整保存开头与结尾，不因输出超过200KB截断', async t => {
+  const root = workspace(t, 'process.stdout.write("first\\n" + "x".repeat(250000) + "\\nlast\\n")')
+  const result = await runTests({ root, suite: 'assistant', report: 'report.json' })
+  assert.equal(result.state, 'pass')
+  const log = readFileSync(join(root, result.results[0].steps[0].log), 'utf8')
+  assert.ok(log.includes('\nfirst\n'))
+  assert.ok(log.endsWith('\nlast\n'))
+  assert.ok(log.length > 250000)
+})
+
+test('无JSON后缀的报告独立生成JSON和HTML，两种证据不会互相覆盖', async t => {
+  const root = workspace(t, 'console.log("done")')
+  const result = await runTests({ root, suite: 'assistant', report: 'plain-report' })
+  assert.equal(result.report.json, 'plain-report.json')
+  assert.equal(result.report.html, 'plain-report.html')
+  assert.equal(JSON.parse(readFileSync(join(root, result.report.json), 'utf8')).state, 'pass')
+  assert.ok(readFileSync(join(root, result.report.html), 'utf8').startsWith('<!doctype html>'))
+})
+
+test('助手套件将用户指定的业务来源传给实际驱动', async t => {
+  const root = workspace(t, 'console.log(JSON.stringify(process.argv.slice(2)))')
+  const result = await runTests({ root, suite: 'assistant', agent: 'security-operations-expert', report: 'report.json' })
+  assert.equal(result.state, 'pass')
+  const log = readFileSync(join(root, result.results[0].steps[0].log), 'utf8')
+  assert.ok(log.endsWith('["--agent","security-operations-expert"]\n'))
+})
+
+test('core 的导出来源不会缩窄全部 active Agent 验收', async t => {
+  const root = workspace(t, 'console.log(JSON.stringify(process.argv.slice(2)))')
+  for (const file of ['agents.mts', 'gui.mts', 'mock.mts', 'compositions.mts', 'image.mts']) {
+    writeFileSync(join(root, 'tools/test', file), 'console.log(JSON.stringify(process.argv.slice(2)))')
+  }
+  const result = await runTests({ root, suite: 'core', agent: 'security-operations-expert', report: 'report.json' })
+  const agents = result.results.find(item => item.suite === 'agents').steps.find(item => item.name === 'business-agents-e2e')
+  assert.equal(agents.state, 'pass')
+  assert.ok(readFileSync(join(root, agents.log), 'utf8').endsWith('[]\n'))
+  const exported = result.results.find(item => item.suite === 'export').steps.find(item => item.name === 'agent-export-browser-e2e')
+  assert.equal(exported.state, 'pass')
+  assert.ok(readFileSync(join(root, exported.log), 'utf8').endsWith('["security-operations-expert","--export"]\n'))
+})
+
+for (const [code, expected] of [[2, 'blocked'], [1, 'fail']]) test(`安装驱动退出${code}保留${expected}边界`, async t => {
+  const root = workspace(t, '')
+  writeFileSync(join(root, 'tools/test/deploy.mts'), `console.log('fixture installation outcome');process.exitCode=${code}`)
+  const result = await runTests({ root, suite: 'deploy', release: 'chosen-release', report: 'report.json' })
+  const install = result.results[0].steps.find(item => item.name === 'offline-zip-install-e2e')
+  assert.equal(install.state, expected)
+  assert.equal(result.state, expected)
+  assert.ok(install.command.includes('chosen-release'))
+})
+
+for (const detached of [false, true]) test(`显式超时清理步骤子孙进程（detached=${detached}），保留失败日志和回执`, { skip: process.platform !== 'linux', timeout: 15000 }, async t => {
+  const root = workspace(t, `import { spawn } from 'node:child_process';import { writeFileSync } from 'node:fs';
+    const child=spawn(process.execPath,['-e','process.on("SIGTERM",()=>{});setInterval(()=>{},1000)'],{stdio:'ignore',detached:${detached}});
+    writeFileSync('child.pid',String(child.pid));console.log('started');setInterval(()=>{},1000);`)
+  let pid
+  t.after(() => { if (pid) try { process.kill(pid, 'SIGKILL') } catch {} })
+  const result = await runTests({ root, suite: 'assistant', timeoutMs: 1000, report: 'report.json' })
+  const step = result.results[0].steps[0]
+  assert.equal(result.state, 'fail')
+  assert.match(step.reason, /超时（1000ms）/)
+  assert.ok(readFileSync(join(root, step.log), 'utf8').includes('started'))
+  pid = Number(readFileSync(join(root, 'child.pid'), 'utf8'))
+  for (let attempt = 0; attempt < 30; attempt++) {
+    try {
+      const state = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1][0]
+      if (state === 'Z') return
+    } catch (error) { if (error.code === 'ENOENT') return; throw error }
+    await new Promise(done => setTimeout(done, 30))
+  }
+  assert.fail(`超时步骤的子进程 ${pid} 仍在运行`)
+})
+
+test('超时清理已被重新托管的本步骤孤孙，保留同UID无标识进程', { skip: process.platform !== 'linux', timeout: 15000 }, async t => {
+  const unmarkedEnvironment = { ...process.env }; delete unmarkedEnvironment.HEP_TEST_PROCESS_SCOPE
+  const neighbour = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { detached: true, stdio: 'ignore', env: unmarkedEnvironment })
+  let pid
+  t.after(() => { neighbour.kill('SIGKILL'); if (pid) try { process.kill(pid, 'SIGKILL') } catch {} })
+  const launcher = `const {spawn}=require('node:child_process');const {writeFileSync}=require('node:fs');
+    const child=spawn(process.execPath,['-e','process.on("SIGTERM",()=>{});setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});
+    writeFileSync('child.pid',String(child.pid));child.unref();`
+  const root = workspace(t, `import {spawn} from 'node:child_process';
+    spawn(process.execPath,['-e',${JSON.stringify(launcher)}],{detached:true,stdio:'ignore'}).unref();setInterval(()=>{},1000);`)
+  const result = await runTests({ root, suite: 'assistant', timeoutMs: 1000, report: 'report.json' })
+  assert.equal(result.state, 'fail')
+  assert.doesNotThrow(() => process.kill(neighbour.pid, 0))
+  pid = Number(readFileSync(join(root, 'child.pid'), 'utf8'))
+  for (let attempt = 0; attempt < 30; attempt++) {
+    try { if (readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1][0] === 'Z') return }
+    catch (error) { if (error.code === 'ENOENT') return; throw error }
+    await new Promise(done => setTimeout(done, 30))
+  }
+  assert.fail(`本步骤孤孙 ${pid} 仍在运行`)
+})
