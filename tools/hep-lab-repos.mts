@@ -96,8 +96,8 @@ function pullOne(repository: Repository, dryRun: boolean) {
       return { ...state, action: 'fetch-warning', message: `工作树有未提交改动，远端获取失败：${(error as Error).message}`, ok: true, warning: true }
     }
   }
-  if (!state.branch || !repository.ref) return { ...state, action: 'skip', message: '当前为 detached HEAD，未切换分支', ok: false }
-  if (state.branch !== repository.ref) return { ...state, action: 'skip', message: `当前分支为 ${state.branch}，目标为 ${repository.ref}，未切换分支`, ok: false }
+  if (!repository.ref) return { ...state, action: 'skip', message: '未配置更新分支，保留当前提交', ok: true, warning: true }
+  if (state.branch && state.branch !== repository.ref) return { ...state, action: 'skip', message: `当前分支为 ${state.branch}，目标为 ${repository.ref}，未切换分支`, ok: true, warning: true }
   const sources = sourceRemotes(repository.path, repository)
   const preferred = sources[0]
   if (dryRun) return { ...state, url: preferred.url, remote: preferred.remote ?? undefined, action: 'would-pull', message: `将快进到 ${preferred.remote ?? preferred.url}/${repository.ref}`, ok: true }

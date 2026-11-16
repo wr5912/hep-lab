@@ -80,7 +80,7 @@ test('show 暴露控制仓和四个子仓的远程地址与当前提交', t => {
   assert.equal(JSON.parse(cli.stdout).length, 5)
 })
 
-test('pull 只快进 clean 目标分支，并保留 dirty 工作树和 detached HEAD', t => {
+test('pull 快进分支及初始化的 detached HEAD，保留 dirty 工作树', t => {
   const f = fixture(t)
   const source = join(f.temp, 'sources', names.business_agents)
   writeFileSync(join(source, 'new.txt'), 'new\n')
@@ -95,17 +95,44 @@ test('pull 只快进 clean 目标分支，并保留 dirty 工作树和 detached 
   writeFileSync(join(f.root, 'local-root.txt'), 'keep\n')
   const detached = join(f.root, repositoryPaths.platform)
   git(detached, 'checkout', '--detach', 'HEAD')
+  const platformSource = f.sources.platform.url
+  writeFileSync(join(platformSource, 'updated.txt'), 'current\n')
+  git(platformSource, 'add', '.')
+  git(platformSource, 'commit', '-qm', 'advance detached source')
+  const preview = pullRepositories(f.root, true)
+  assert.equal(preview.results.find(item => item.name === names.platform).action, 'would-pull')
+  assert.equal(commit(detached), f.sources.platform.commit)
   writeFileSync(join(source, 'latest.txt'), 'latest\n')
   git(source, 'add', '.')
   git(source, 'commit', '-qm', 'latest')
   const second = pullRepositories(f.root)
-  assert.equal(second.ok, false)
+  assert.equal(second.ok, true)
   assert.equal(second.results.find(item => item.name === names.data).action, 'fetched-not-applied')
-  assert.equal(second.results.find(item => item.name === names.platform).action, 'skip')
+  assert.equal(second.results.find(item => item.name === names.platform).action, 'pulled')
+  assert.equal(commit(detached), commit(platformSource))
+  assert.equal(git(detached, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
   assert.equal(second.results.find(item => item.name === names.business_agents).action, 'pulled')
   assert.equal(existsSync(dirtyPath), true)
   assert.equal(commit(join(f.root, repositoryPaths.data)), f.sources.data.commit)
   assert.equal(commit(join(f.root, repositoryPaths.business_agents)), commit(source))
+})
+
+test('detached HEAD 本地提交与远端分歧时保留双方历史和工作文件', t => {
+  const f = fixture(t), detached = join(f.root, repositoryPaths.platform), source = f.sources.platform.url
+  git(detached, 'checkout', '--detach', 'HEAD')
+  writeFileSync(join(detached, 'local.txt'), 'local\n')
+  git(detached, 'add', '.')
+  git(detached, 'commit', '-qm', 'local detached work')
+  const before = commit(detached)
+  writeFileSync(join(source, 'remote.txt'), 'remote\n')
+  git(source, 'add', '.')
+  git(source, 'commit', '-qm', 'remote work')
+  const result = pullRepositories(f.root).results.find(item => item.name === names.platform)
+  assert.equal(result.ok, false)
+  assert.equal(result.action, 'error')
+  assert.equal(commit(detached), before)
+  assert.equal(existsSync(join(detached, 'local.txt')), true)
+  assert.equal(existsSync(join(detached, 'remote.txt')), false)
 })
 
 test('status 展示每个仓库未提交文件的状态和路径', t => {

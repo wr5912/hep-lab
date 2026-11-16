@@ -140,7 +140,7 @@ export async function main(argv = process.argv.slice(2)) {
     root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
   } })
   if (values.help || !positionals.length) {
-    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output .hep-lab/releases/<ID>] [--dry-run]\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
+    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\n默认输出：.hep-lab/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
     return
   }
   const [command] = positionals
@@ -158,8 +158,6 @@ export async function main(argv = process.argv.slice(2)) {
   if (!['platform', 'agent', 'all'].includes(kind)) throw Error('--kind 只能是 platform、agent 或 all')
   const warnings = assertLocked(root, readWorkspaceLock(root), plan)
   const releases = join(root, '.hep-lab/releases'), out = resolve(root, values.output ?? join(releases, new Date().toISOString().replace(/[:.]/g, '-')))
-  const rel = relative(releases, out)
-  if (!rel || rel.startsWith('..') || resolve(releases, rel) !== out) throw Error('输出须为 .hep-lab/releases/<release-id> 子目录')
   const steps = commands(root, plan, out, kind, values.agent)
   if (values['dry-run']) { console.log(JSON.stringify({ out, steps }, null, 2)); return }
   if (existsSync(out)) throw Error(`发布目录已存在，请使用新的 release-id：${out}`)

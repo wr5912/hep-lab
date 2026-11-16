@@ -21,6 +21,31 @@ test('控制仓环境入口导出统一的解释器路径', () => {
   assert.equal(managerHome, resolve('platform-manager-dsh-home'))
 })
 
+test('统一环境的国内源默认值与显式选择实际传递给 pnpm，两个入口保持一致', () => {
+  const variables = ['HEP_NPM_REGISTRY', 'pnpm_config_registry', 'PNPM_CONFIG_REGISTRY', 'npm_config_registry', 'NPM_CONFIG_REGISTRY', 'COREPACK_NPM_REGISTRY']
+  const empty = Object.fromEntries(variables.map(name => [name, '']))
+  const probe = `
+    const { spawnSync } = require('node:child_process');
+    const result = spawnSync(process.env.HEP_PNPM, ['config', 'get', 'registry'], { encoding: 'utf8' });
+    if (result.status !== 0) { process.stderr.write(result.stderr || String(result.error)); process.exit(1); }
+    console.log(JSON.stringify({ registry: result.stdout.trim(), inherited: ${JSON.stringify(variables)}.map(name => process.env[name]) }));
+  `
+  const cases = [
+    [{}, 'https://registry.npmmirror.com'],
+    ...variables.map(name => [{ [name]: 'https://explicit-registry.example.test/' }, 'https://explicit-registry.example.test/']),
+    [{ HEP_NPM_REGISTRY: 'https://preferred.example.test/', pnpm_config_registry: 'https://pnpm.example.test/', npm_config_registry: 'https://npm.example.test/' }, 'https://preferred.example.test/'],
+  ]
+  for (const source of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh']) {
+    for (const [selected, expected] of cases) {
+      const result = run(['bash', '-c', 'set -e; source "$1" --inherit; "$HEP_NODE" -e "$2"', 'fixture', source, probe], { ...empty, ...selected })
+      assert.equal(result.status, 0, `${source}: ${result.stderr}`)
+      const value = JSON.parse(result.stdout)
+      assert.equal(value.registry, expected, `${source}: pnpm 必须实际采用配置，不能只核对环境变量`)
+      assert.deepEqual(value.inherited, variables.map(() => expected))
+    }
+  }
+})
+
 test('显式错误的 Node/Python 路径在入口处失败', () => {
   for (const variable of ['HEP_NODE', 'HEP_PYTHON']) {
     const result = run(['bash', '-c', `set -e; source tools/hep-env.sh`], { [variable]: '/__hep_missing_runtime__' })
