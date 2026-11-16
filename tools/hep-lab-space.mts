@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { StringDecoder } from 'node:string_decoder'
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, mkdirSync, writeFileSync, renameSync, rmSync, cpSync, symlinkSync } from 'node:fs'
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import os from 'node:os'
@@ -19,12 +20,39 @@ type Config = { schema_version: number, mode: 'symlink' | 'copy', repositories: 
 const exists = (path: string) => { try { lstatSync(path); return true } catch { return false } }
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-export function gitCommandArgs(path: string | undefined, args: string[], env: NodeJS.ProcessEnv = process.env): string[] {
+const publicGitText = (text: string) => text.replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, '$1[redacted]@')
+  .replace(/\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+/g, '[redacted]')
+  .replace(/([?&](?:access_token|token|password)=)[^&\s]+/gi, '$1[redacted]')
+async function gitTransfer(path: string | undefined, args: string[]) {
+  const operation = args[0], timeout = 30 * 60_000
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn('git', gitCommandArgs(path, [operation, '--progress', ...args.slice(1)], process.env, true),
+      { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new' } })
+    let stdout = '', stderr = '', pending = '', timedOut = false
+    const decoder = new StringDecoder('utf8')
+    child.stdout.on('data', chunk => { stdout += chunk })
+    const progress = (text: string) => {
+      pending += text
+      const rows = pending.split(/([\r\n]+)/); pending = rows.pop() || ''
+      for (let i = 0; i < rows.length; i += 2) process.stderr.write(publicGitText(rows[i]) + rows[i + 1])
+    }
+    child.stderr.on('data', chunk => { const text = decoder.write(chunk); stderr += text; progress(text) })
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM') }, timeout)
+    child.on('error', error => { clearTimeout(timer); reject(error) })
+    child.on('close', (code, signal) => {
+      clearTimeout(timer); progress(decoder.end()); if (pending) process.stderr.write(publicGitText(pending) + '\n')
+      if (code === 0) { resolve(stdout.trim()); return }
+      const stage = timedOut ? `Git ${operation} 阶段超时（${timeout}ms）` : `Git ${operation} 执行失败${code === null ? `（信号 ${signal}）` : `（退出码 ${code}）`}`
+      reject(new Error(`${stage}：${publicGitText(stderr).trimEnd()}`, { cause: Object.assign(new Error(stage), { code: timedOut ? 'ETIMEDOUT' : code, signal }) }))
+    })
+  })
+}
+export function gitCommandArgs(path: string | undefined, args: string[], env: NodeJS.ProcessEnv = process.env, preserveSsh = false): string[] {
   const proxy = env.HEP_DOWNLOAD_PROXY
   return ['-c', 'core.hooksPath=/dev/null', ...(proxy ? [
     '-c', `http.https://github.com/.proxy=${proxy}`,
-    '-c', 'url.https://github.com/.insteadOf=git@github.com:',
-    '-c', 'url.https://github.com/.insteadOf=ssh://git@github.com/',
+    ...(!preserveSsh ? ['-c', 'url.https://github.com/.insteadOf=git@github.com:',
+      '-c', 'url.https://github.com/.insteadOf=ssh://git@github.com/'] : []),
   ] : []), ...(path ? ['-C', path] : []), ...args]
 }
 function git(path: string | undefined, args: string[]) {
@@ -39,7 +67,7 @@ function git(path: string | undefined, args: string[]) {
   }
 }
 export function originIdentity(url: string) {
-  return url.replace(/^git@([^:]+):/, 'https://$1/').replace(/^ssh:\/\/git@/, 'https://').replace(/\.git\/?$/, '').replace(/\/$/, '')
+  return url.replace(/^git@([^:]+):/, 'https://$1/').replace(/^ssh:\/\/git@/, 'https://').replace(/^http:\/\//, 'https://').replace(/\.git\/?$/, '').replace(/\/$/, '')
 }
 export function isInternalNetwork(interfaces = os.networkInterfaces()) {
   return Object.entries(interfaces).some(([name, addresses]) =>
@@ -52,6 +80,22 @@ export function configureCommitIdentity(path: string) {
 export function sourceUrls(repo: Pick<Repo, 'url' | 'internal_url'>, interfaces = os.networkInterfaces()): string[] {
   if (!repo.internal_url) return [repo.url]
   return [...new Set(isInternalNetwork(interfaces) ? [repo.internal_url, repo.url] : [repo.url, repo.internal_url])]
+}
+export function cloneUrls(repo: Pick<Repo, 'url' | 'internal_url'>): string[] {
+  const configured = sourceUrls(repo)
+  const ssh = configured.flatMap(value => {
+    if (/^(?:git@|ssh:\/\/)/.test(value)) return [value]
+    try {
+      const url = new URL(value)
+      if (!['http:', 'https:'].includes(url.protocol) || url.port || url.username || url.password || url.search || url.hash) return []
+      return [`git@${url.hostname}:${url.pathname.replace(/^\//, '')}`]
+    } catch { return [] }
+  })
+  const httpsFallbacks = ssh.flatMap(value => {
+    const scp = /^git@([^:]+):(.+)$/.exec(value)
+    return scp ? [`https://${scp[1]}/${scp[2]}`] : []
+  })
+  return [...new Set([...ssh, ...configured, ...httpsFallbacks])]
 }
 export function sourceRemotes(path: string, repo: Pick<Repo, 'url' | 'internal_url'>) {
   const remotes = git(path, ['remote']).split('\n').filter(Boolean).map(remote => ({ remote, url: git(path, ['remote', 'get-url', remote]) }))
@@ -255,7 +299,7 @@ export function sync(root: string, mode?: 'symlink' | 'copy') {
   const runtime_changed = writeJson(runtimePath, runtime, 0o600)
   return { command: 'sync', changed: state.manifest_changed || runtime_changed || state.changes.length > 0, changes: state.changes, manager_workspace_root: join(root, managerWorkspaceName), repositories: state.desired.repositories }
 }
-export function initialize(root: string, allowFloating = false, mode?: 'symlink' | 'copy') {
+export async function initialize(root: string, allowFloating = false, mode?: 'symlink' | 'copy') {
   const config = load(root)
   const boundaries = boundaryIssues(root)
   if (boundaries.length) throw Error(boundaries.join('\n'))
@@ -272,29 +316,38 @@ export function initialize(root: string, allowFloating = false, mode?: 'symlink'
     }
   }
   configureCommitIdentity(root)
+  console.error(`hep-lab: 开始初始化工作区 ${root}，准备 ${Object.keys(repositoryPaths).length} 个子仓库`)
+  let index = 0
   for (const [key, name] of Object.entries(repositoryPaths)) {
     const repo = config.repositories[key], path = join(root, name)
-    if (exists(path)) { registerMirrors(path, repo); configureCommitIdentity(path); continue }
+    index++
+    if (exists(path)) { registerMirrors(path, repo); configureCommitIdentity(path); console.error(`hep-lab: [${index}/4] 复用已有仓库 ${name}，保留当前工作树`); continue }
     const temporary = join(root, `.hep-lab/clone-${key}-${randomUUID()}.tmp`)
     let lastError: unknown
-    for (const url of sourceUrls(repo)) {
+    const urls = cloneUrls(repo)
+    for (const [attempt, url] of urls.entries()) {
       try {
-        git(undefined, ['clone', '--no-checkout', '--', url, temporary])
+        console.error(`hep-lab: [${index}/4] 克隆 ${name}（来源 ${attempt + 1}/${urls.length}）：${publicGitText(url)}`)
+        await gitTransfer(undefined, ['clone', '--no-checkout', '--', url, temporary])
         const target = repo.commit ?? `origin/${repo.ref ?? 'main'}`
-        try { git(temporary, ['cat-file', '-e', `${target}^{commit}`]) } catch { git(temporary, ['fetch', '--no-tags', 'origin', target]) }
+        try { git(temporary, ['cat-file', '-e', `${target}^{commit}`]) } catch { console.error(`hep-lab: 补充获取 ${name} 目标提交 ${target}`); await gitTransfer(temporary, ['fetch', '--no-tags', 'origin', target]) }
+        console.error(`hep-lab: 检出 ${name}：${target}`)
         git(temporary, ['checkout', '--detach', target])
         registerMirrors(temporary, repo)
         configureCommitIdentity(temporary)
         mkdirSync(dirname(path), { recursive: true })
         renameSync(temporary, path)
+        console.error(`hep-lab: [${index}/4] 仓库已就绪 ${name}（${git(path, ['rev-parse', '--short', 'HEAD'])}）`)
         lastError = undefined
         break
-      } catch (error) { lastError = error }
+      } catch (error) { lastError = error; console.error(`hep-lab: ${name} 来源失败：${publicGitText((error as Error).message)}${attempt + 1 < urls.length ? '；正在尝试下一来源' : ''}`) }
       finally { rmSync(temporary, { recursive: true, force: true }) }
     }
     if (lastError) throw lastError
   }
+  console.error('hep-lab: 正在同步共享 Skill 与工作区上下文')
   const result = sync(root, mode)
+  console.error(`hep-lab: 工作区初始化完成，${Object.keys(repositoryPaths).length} 个子仓库已就绪`)
   return { ...result, command: 'init', warnings: Object.entries(result.repositories).filter(([, repo]) => repo.configured_commit && repo.commit !== repo.configured_commit).map(([key]) => `${key} 保留已有版本，与来源锁定不同；未切换工作树`) }
 }
 export function verify(root: string) {
@@ -350,7 +403,7 @@ async function main() {
   if (values.mode && !['symlink', 'copy'].includes(values.mode)) throw Error('--mode 只能是 symlink 或 copy')
   if (values.mode && !['init', 'sync', 'diff'].includes(command)) throw Error('当前命令不支持 --mode')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..')), mode = values.mode as 'symlink' | 'copy' | undefined
-  const result = command === 'status' ? status(root) : command === 'init' ? initialize(root, values['allow-floating-ref'], mode) : command === 'sync' ? sync(root, mode) : command === 'diff' ? plan(root, mode) : command === 'verify' ? verify(root) : doctor(root)
+  const result = command === 'status' ? status(root) : command === 'init' ? await initialize(root, values['allow-floating-ref'], mode) : command === 'sync' ? sync(root, mode) : command === 'diff' ? plan(root, mode) : command === 'verify' ? verify(root) : doctor(root)
   console.log(JSON.stringify(result, null, 2))
   if ('valid' in result && !result.valid) process.exitCode = 1
 }
