@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import os from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { names, repositoryPaths } from '../hep-lab-space.mts'
+import { names, repositoryPaths, gitCommandArgs } from '../hep-lab-space.mts'
 import { listRepositories, pullRepositories } from '../hep-lab-repos.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -16,6 +16,23 @@ const setupGit = path => {
   git(path, 'config', 'user.name', 'Repository Test')
   git(path, 'config', 'user.email', 'test@example.invalid')
 }
+
+test('下载代理经统一环境入口覆盖 GitHub SSH 下载，保持远端及内网地址', t => {
+  const path = mkdtempSync(join(tmpdir(), 'hep-git-proxy-'))
+  t.after(() => rmSync(path, { recursive: true, force: true }))
+  setupGit(path)
+  git(path, 'remote', 'add', 'origin', 'git@github.com:wr5912/hep-lab.git')
+  const proxyEnv = { HEP_DOWNLOAD_PROXY: 'http://127.0.0.1:17897' }
+  const run = args => execFileSync('git', gitCommandArgs(path, args, proxyEnv), { encoding: 'utf8' }).trim()
+  assert.equal(run(['remote', 'get-url', 'origin']), 'https://github.com/wr5912/hep-lab.git')
+  git(path, 'remote', 'add', 'alternate', 'ssh://git@github.com/wr5912/hep-lab.git')
+  assert.equal(run(['remote', 'get-url', 'alternate']), 'https://github.com/wr5912/hep-lab.git')
+  git(path, 'remote', 'add', 'gitlab', 'http://172.16.138.233/ai-soc/business-agents.git')
+  assert.equal(run(['remote', 'get-url', 'gitlab']), 'http://172.16.138.233/ai-soc/business-agents.git')
+  assert.equal(run(['config', '--get-urlmatch', 'http.proxy', 'https://github.com/wr5912/hep-lab.git']), proxyEnv.HEP_DOWNLOAD_PROXY)
+  assert.equal(git(path, 'remote', 'get-url', 'origin'), 'git@github.com:wr5912/hep-lab.git')
+  assert.deepEqual(gitCommandArgs(undefined, ['fetch'], {}), ['-c', 'core.hooksPath=/dev/null', 'fetch'])
+})
 
 function fixture(t) {
   const temp = mkdtempSync(join(tmpdir(), 'hep-repos-test-'))

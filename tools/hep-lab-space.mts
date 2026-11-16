@@ -19,8 +19,16 @@ type Config = { schema_version: number, mode: 'symlink' | 'copy', repositories: 
 const exists = (path: string) => { try { lstatSync(path); return true } catch { return false } }
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+export function gitCommandArgs(path: string | undefined, args: string[], env: NodeJS.ProcessEnv = process.env): string[] {
+  const proxy = env.HEP_DOWNLOAD_PROXY
+  return ['-c', 'core.hooksPath=/dev/null', ...(proxy ? [
+    '-c', `http.https://github.com/.proxy=${proxy}`,
+    '-c', 'url.https://github.com/.insteadOf=git@github.com:',
+    '-c', 'url.https://github.com/.insteadOf=ssh://git@github.com/',
+  ] : []), ...(path ? ['-C', path] : []), ...args]
+}
 function git(path: string | undefined, args: string[]) {
-  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...(path ? ['-C', path] : []), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim()
+  return execFileSync('git', gitCommandArgs(path, args), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim()
 }
 export function originIdentity(url: string) {
   return url.replace(/^git@([^:]+):/, 'https://$1/').replace(/^ssh:\/\/git@/, 'https://').replace(/\.git\/?$/, '').replace(/\/$/, '')
