@@ -92,16 +92,23 @@ if [ -n "${HARNESS_PROGRAM_ROOT:-}" ] && [ -f "$HARNESS_PROGRAM_ROOT/bin/hep-env
   # HEP_ROOT 只作为平台脚本内部变量存在，避免污染控制仓路径语义。
   HEP_ROOT="$HARNESS_PROGRAM_ROOT"
   export HEP_ROOT
-  . "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh" --inherit
+  . "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh" --inherit || return 2
 fi
 
 . "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/bootstrap-runtime.sh"
+if [ -f "$HARNESS_PROGRAM_ROOT/platform/interpreters.sh" ]; then
+  . "$HARNESS_PROGRAM_ROOT/platform/interpreters.sh"
+fi
 
 if [ -z "${HEP_NODE:-}" ] && [ -n "${HARNESS_NODE:-}" ]; then HEP_NODE=$HARNESS_NODE; fi
 if [ -n "${HEP_NODE:-}" ]; then
   [ -f "$HEP_NODE" ] && [ -x "$HEP_NODE" ] || { echo "hep-lab: HEP_NODE 指向的文件不可执行：$HEP_NODE" >&2; return 2 2>/dev/null || exit 2; }
 else
-  HEP_NODE=$(command -v node || true)
+  if command -v hep_find_interpreter >/dev/null 2>&1; then
+    HEP_NODE=$(hep_find_interpreter node || true)
+  else
+    HEP_NODE=$(command -v node || true)
+  fi
   if ! hep_runtime_node_compatible "$HEP_NODE"; then
     HEP_NODE=$(hep_bootstrap_runtime node) || { return 2 2>/dev/null || exit 2; }
   fi
@@ -123,6 +130,9 @@ if [ -n "${HARNESS_PYTHON:-}" ] && [ -z "${HEP_PYTHON:-}" ]; then HEP_PYTHON=$HA
 if [ -n "${HEP_PYTHON:-}" ]; then
   [ -f "$HEP_PYTHON" ] && [ -x "$HEP_PYTHON" ] || { echo "hep-lab: HEP_PYTHON 指向的文件不可执行：$HEP_PYTHON" >&2; return 2 2>/dev/null || exit 2; }
 else
+  if command -v hep_find_interpreter >/dev/null 2>&1; then
+    HEP_PYTHON=$(hep_find_interpreter python3 || true)
+  else
   case "$(uname -m)" in aarch64|arm64) hep_python_arch=arm64 ;; *) hep_python_arch=amd64 ;; esac
   for hep_python_command in \
     "$HARNESS_PROGRAM_ROOT/runtime/python/bin/python3" \
@@ -137,6 +147,7 @@ else
     fi
   done
   unset hep_python_command hep_python_candidate hep_python_arch
+  fi
   if [ -z "${HEP_PYTHON:-}" ]; then
     HEP_PYTHON=$(hep_bootstrap_runtime python) || { return 2 2>/dev/null || exit 2; }
   fi
@@ -172,6 +183,7 @@ export HEP_NODE HEP_PYTHON
 export HARNESS_NODE="$HEP_NODE"
 export HARNESS_PYTHON="$HEP_PYTHON"
 if [ -n "${HEP_PNPM:-}" ] && [ -x "$HEP_PNPM" ]; then export HEP_PNPM; fi
+hash -r 2>/dev/null || true
 export HEP_ENV_ACTIVE=1 HEP_ENV_VERSION=1
 export PATH="$(dirname "$HEP_NODE"):$(dirname "$HEP_PYTHON")${HEP_PNPM:+:$(dirname "$HEP_PNPM")}:$PATH"
 if [ -f "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" ]; then
