@@ -12,7 +12,7 @@
 Node/Python 命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸
 `node` 或 `python3`。
 
-测试结果使用 `pass`、`fail`、`blocked` 和 `inconclusive`。报告会写入 JSON、HTML 及逐步骤日志；`.hep-lab/evidence/` 只保存本地运行证据，不提交运行态数据或凭据。
+测试结果使用 `pass`、`fail`、`blocked` 和 `inconclusive`。报告会写入 JSON、HTML 及逐步骤日志；`.hep-lab/evidence/` 用于保存本地运行证据。报告和日志应避免记录凭据原值。
 
 可用参数：
 
