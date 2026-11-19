@@ -11,7 +11,7 @@
       "path": "harness-engineering-platform",
       "url": "https://github.com/wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "f73f2335efa7f874d8d9911518958ee9024a0fc6"
+      "commit": "5032039e0238d9a63047fa9ddc3b70707d005887"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -37,9 +37,9 @@
   "arch": "arm64",
   "warnings": [],
   "image": {
-    "id": "sha256:b1ba87975df2127181ac0c392ca2207de1286696a979cf2229d412898da0c552",
-    "tag": "hep_standard_image:ddac96760-arm64-85b4776b9199",
-    "fingerprint": "sha256:85b4776b91992ef9022dabfa009fe29f8cb33219000536529e176bf8dd40746e",
+    "id": "sha256:61befbe48e45579dca66147c12469f3db37239c0b6593441fcc6ad3e0f785794",
+    "tag": "hep_standard_image:ddac96760-arm64-183ff3d744a5",
+    "fingerprint": "sha256:183ff3d744a527c2d72bb60f9981dd129a08cf068c7899441eea7afa98553733",
     "arch": "arm64"
   },
   "runtime": {
