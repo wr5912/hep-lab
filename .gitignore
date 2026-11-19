@@ -6,6 +6,7 @@
 /.agents/skills/
 /.hep-lab/manifest.json
 /.hep-lab/evidence/
+/.hep-lab/operations/
 /.hep-lab/state/
 /.hep-lab/releases
 /.local/
