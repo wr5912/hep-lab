@@ -5,31 +5,31 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "4424df386d29633e8fc40aaf43ac9d8cb888b287"
+      "commit": "3ab579372f92c3f66b1433e86153a5fde9cf2247"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "9d838dd30a069d0a36f94c64e61f37b761ff98ef"
+      "commit": "49deef270e877611bef4fd88daf97b409920efae"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "e9017ba8a69073877db4a95bfe2ee917b5c5861d"
+      "commit": "05502e8c8b16ceca02b9e123d9e39d676be5d942"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "09b84828216374cf7e9de97b1dedd62f9b7cd3c9"
+      "commit": "ba41cbddef9f59bde56c09c44069fa171ddbd443"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "c2c1b6097d2a3f2f44a6893a190dbb32ac7b7797"
+      "commit": "c225b4ec1f08be55b689c95ad82f3f0f1ece4170"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
@@ -37,7 +37,7 @@
   "arch": "arm64",
   "warnings": [
     "镜像架构不符：期望 arm64，实际 amd64",
-    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:f5dacc6bb305d87cd911b7993e7b94a46a99a2aca709af75d2b39010ad87abfa，实际 sha256:3c354f270ffaf5c7562ebf5ee73624b6b19392897cd16d23fffc128e7064de08"
+    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:bf23c8006621b90344988ecd2b7600a64d9609c01fbcc13d590350937d4f927f，实际 sha256:3c354f270ffaf5c7562ebf5ee73624b6b19392897cd16d23fffc128e7064de08"
   ],
   "image": {
     "id": "sha256:cba3d76d31dbeb0243f1e56d07293c94d7adc7d66269d03d10612b73add7039a",
@@ -61,7 +61,7 @@
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "945787ca7f730193fb6bc872b3658aa6d748cc5ae2864f597b7a37d356242e8d"
+        "sha256": "3a0aa6253ed0d1d639341c0be7c913eccb83da97a259787758a420ded91ef2c8"
       },
       {
         "name": "repositories",
