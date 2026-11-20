@@ -5,13 +5,13 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "19f9b2f9665bc5d7281cc1561ba1e5f782dc325c"
+      "commit": "cb54f1c8014d331211f03d11461dcdfd296cd143"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "86ff14ab7bb7ca997ca2a79370d5ca0973403323"
+      "commit": "b5a7a5f7c96fd10e7784c3f6cb7076665f00d716"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -23,7 +23,7 @@
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "9636ad2363b3b4345df743ccf547d42b3289f235"
+      "commit": "4cebe80f5ed8ac9d535edea9cbed9e34866a1217"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
@@ -71,7 +71,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "d9b4a82ffee3b6fa693bb71849196028a101701b7d108145e4c726c5bb027402"
+        "sha256": "64453ad75f46d4fde85459b911a10579a652eebbf7c754f8b198b9e58bec40dc"
       }
     ]
   }
