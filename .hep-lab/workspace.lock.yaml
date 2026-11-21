@@ -5,19 +5,19 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "d57e456c958c376302c1b850ce0caa4c02f53598"
+      "commit": "781342a6d6c92afb33d301c3f640efa26de5e428"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "439294b66c7471c3a4c3477d388bb991111d52be"
+      "commit": "f8ab15c78a3f635e31ee52fed45a51e7b6124b48"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "9d58310e64274dc9c93eff7766840602b302a916"
+      "commit": "67ef48fd8bf34087ae5d7ecd582be63037301439"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
@@ -36,7 +36,7 @@
   "environment": "acceptance-amd64",
   "arch": "amd64",
   "warnings": [
-    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:6bf26a39e3e54c8e18a5f2f846c51ea2af43c0c913317e61fc8c4f9c04d9ff41，实际 sha256:d9974b6a9b62a3c874b698bdb242fb05451ef7141534c91d899863191dd61e4c"
+    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:4713d9c591b11b10f5f03d7ffce370d0673b48b03c52f578e2422e5de42c842d，实际 sha256:d9974b6a9b62a3c874b698bdb242fb05451ef7141534c91d899863191dd61e4c"
   ],
   "image": {
     "id": "sha256:910034013bd72e92ed34ccc828afb45d781b11ddb11f873bc259702215f31509",
