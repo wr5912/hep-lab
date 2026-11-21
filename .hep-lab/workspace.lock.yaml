@@ -5,7 +5,7 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "0396e06396fe119e4616c06cb19acc26c0921de9"
+      "commit": "b7a2ffbaebf87d274db4ddf6aa3cb050d7576ab4"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "196e4f0ac5327622ce5279bca6d01af1a00eb217"
+      "commit": "96c0719264436a867fef7b1cf60da3cc4a1c54b6"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
