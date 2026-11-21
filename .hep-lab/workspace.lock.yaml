@@ -5,19 +5,19 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "1eb8de788782e541afb2c78e36eaa9d14dd7d5a1"
+      "commit": "64fd53dc3c200bc255cf561996603e5f7245ef9a"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "743b8e1fa56127a113ee23910c20edf4ddc1e5e5"
+      "commit": "439294b66c7471c3a4c3477d388bb991111d52be"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "f91b1aced0bc9e12a723a9563fa7cb81f5342ada"
+      "commit": "568097d6ae008ea12196fd5a683c5f99f005df84"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
@@ -29,14 +29,14 @@
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "c3766f827cb0d7b34b0e68dcb276cbf2e42b4b6b"
+      "commit": "942d592a5019198746110a9558b7629b852d5aa9"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
   "environment": "acceptance-amd64",
   "arch": "amd64",
   "warnings": [
-    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:d22078c0bdb96a59cb32d4df79477668f7ec7c29b3e1675a4cf9344682c99b15，实际 sha256:d9974b6a9b62a3c874b698bdb242fb05451ef7141534c91d899863191dd61e4c"
+    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:6bf26a39e3e54c8e18a5f2f846c51ea2af43c0c913317e61fc8c4f9c04d9ff41，实际 sha256:d9974b6a9b62a3c874b698bdb242fb05451ef7141534c91d899863191dd61e4c"
   ],
   "image": {
     "id": "sha256:910034013bd72e92ed34ccc828afb45d781b11ddb11f873bc259702215f31509",
