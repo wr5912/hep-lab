@@ -17,7 +17,7 @@
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "4aea3c23ae6828f91a4a3e0c6e8f881d4d4b71eb"
+      "commit": "a5768fd748f8f4831c702c0375448a6e6c3c8e08"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "83cef019817b8e43929bf59efde3ef66c1b74289"
+      "commit": "771066516200c7cc6d630a2bffb88ce4d608434f"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
