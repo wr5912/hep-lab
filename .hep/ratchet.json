@@ -7,7 +7,15 @@
     "max-depth": 4,
     "max-lines": 0,
     "max-lines-per-function": 0,
-    "sonarjs/cognitive-complexity": 6
+    "sonarjs/cognitive-complexity": 6,
+    "floating-promise": 0,
+    "duplicate-blocks": 2,
+    "ruff-complexity": 0,
+    "python-file-lines": 0,
+    "unused-python": 0,
+    "unused-js-files": 0,
+    "unused-js-exports": 0,
+    "unused-js-dependencies": 0
   },
   "C-TEST-02": {
     "source-text-assertions": 0

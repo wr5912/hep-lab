@@ -177,6 +177,13 @@ function writeJson(path: string, value: unknown, mode = 0o644) {
   writeFileSync(temporary, content, { mode }); renameSync(temporary, path)
   return true
 }
+function projectionTargets(skill: Skill): SkillTarget[] {
+  const targets: SkillTarget[] = skill.targets === undefined ? ['workspace'] : skill.targets
+  if (!Array.isArray(targets) || !targets.length || new Set(targets).size !== targets.length
+    || targets.some(target => target !== 'workspace' && !Object.hasOwn(names, target))) throw Error(`Skill 投影目标无效或重复：${skill.name}`)
+  return targets
+}
+
 export function loadSources(root: string): Config {
   const config = applyWorkspaceLock(root, json(join(root, '.hep-lab/sources.json')) as Config)
   if (config.schema_version !== 1 || !['symlink', 'copy'].includes(config.mode) || !Array.isArray(config.skills)) throw Error('工作区来源清单版本或格式无效')
@@ -186,8 +193,7 @@ export function loadSources(root: string): Config {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skill.name) || seen.has(skill.name)) throw Error(`Skill 名称无效或重复：${skill.name}`)
     if (skill.repository !== 'workspace' && !(skill.repository in names)) throw Error(`Skill 来源仓库无效：${skill.repository}`)
     if (!skill.scope) throw Error(`Skill 缺少触发范围：${skill.name}`)
-    if (skill.targets && (!Array.isArray(skill.targets) || !skill.targets.length || new Set(skill.targets).size !== skill.targets.length
-      || skill.targets.some(target => target !== 'workspace' && !Object.hasOwn(names, target)))) throw Error(`Skill 投影目标无效或重复：${skill.name}`)
+    projectionTargets(skill)
     seen.add(skill.name)
   }
   return config
@@ -279,8 +285,7 @@ export function plan(root: string, mode?: 'symlink' | 'copy') {
     if (!new RegExp(`^name: ${skill.name}\\s*$`, 'm').test(text) || !/^description: .+/m.test(text)) throw Error(`Skill 元数据不匹配：${source}`)
     const source_hash = hashPackage(source)
     const owner = skill.repository === 'workspace' ? workspace : repositories[skill.repository]
-    const targets: SkillTarget[] = skill.targets ?? ['workspace']
-    return targets.map(targetRepo => {
+    return projectionTargets(skill).map(targetRepo => {
       const base = targetRepo === 'workspace' ? root : join(root, repositoryPaths[targetRepo])
       const directory = targetRepo === 'platform_manager_dsh_home' ? '.codex/skills' : '.agents/skills'
       const target = join(base, directory, skill.name), link_target = relative(dirname(target), source)
@@ -301,9 +306,10 @@ export function plan(root: string, mode?: 'symlink' | 'copy') {
   }
   const known = new Set((previous?.skills ?? []).filter((item: any) => item.target === `.agents/skills/${item.name}`).map((item: any) => item.name))
   const targetDir = join(root, '.agents/skills')
-  if (existsSync(targetDir)) for (const name of readdirSync(targetDir)) if (!known.has(name)) {
-    const message = `未管理的 Skill 目标：.agents/skills/${name}`
-    if (!conflicts.some(item => item.includes(`.agents/skills/${name}`))) conflicts.push(message)
+  for (const name of existsSync(targetDir) ? readdirSync(targetDir) : []) {
+    if (known.has(name)) continue
+    const location = `.agents/skills/${name}`
+    if (!conflicts.some(item => item.includes(location))) conflicts.push(`未管理的 Skill 目标：${location}`)
   }
   const desired = { schema_version: 1, generator: `hep-lab-space/${version}`, workspace, repositories, skills }
   const { generated_at: _time, ...previousContent } = previous ?? {}
