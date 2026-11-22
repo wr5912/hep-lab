@@ -157,6 +157,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   const platform = join(root, repositoryPaths.platform)
   const data = join(root, repositoryPaths.data)
   const business = join(root, repositoryPaths.business_agents)
+  const compositionFixtureLoader = join(platform, 'platform/mcp/security-operations/test-bootstrap.mjs')
   const python = pythonExecutable()
   const addNodeTests = (name: string, paths: string[], cwd = root, options: Pick<Partial<Step>, 'env' | 'timeoutMs'> = {}, imports: string[] = []) => {
     const files = nodeTests(root, paths)
@@ -172,11 +173,13 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))
   } else if (suite === 'unit') {
     steps.push(commandStep('platform-unit-tests', join(platform, 'platform/test.sh'), ['test-unit'], { cwd: platform, timeoutMs: 30_000 }))
+    steps.push(commandStep('platform-composition-tests', join(platform, 'platform/test.sh'), ['test-composition-contract'],
+      { cwd: platform, env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 30_000 }))
     addNodeTests('composition-contract-tests', registeredTestPaths(data, 'unit'), data,
-      { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 30_000 },
-      [join(platform, 'platform/mcp/security-operations/test-bootstrap.mjs')])
+      { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 30_000 }, [compositionFixtureLoader])
   } else if (suite === 'voice') {
-    addNodeTests('voice-local-tests', registeredTestPaths(business, 'voice'), business, { timeoutMs: 30_000 })
+    addNodeTests('voice-local-tests', registeredTestPaths(business, 'voice'), business,
+      { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 30_000 }, [compositionFixtureLoader])
   } else if (suite === 'store') {
     steps.push(commandStep('postgres-integration-tests', join(platform, 'platform/test.sh'), ['test-store'],
       { cwd: platform, timeoutMs: 600_000, blockedExitCode: 2 }))

@@ -87,7 +87,7 @@ test('本地单元套件执行工作区登记的组合合同并提供平台依�
   const data = join(root, 'manager-workspace/harness-engineering-platform-data')
   mkdirSync(bootstrap, { recursive: true })
   mkdirSync(join(data, '.hep'), { recursive: true })
-  writeFileSync(join(program, 'platform/test.sh'), '#!/bin/bash\n[[ "$1" == test-unit ]]\n', { mode: 0o755 })
+  writeFileSync(join(program, 'platform/test.sh'), '#!/bin/bash\n[[ "$1" == test-unit || "$1" == test-composition-contract ]]\n', { mode: 0o755 })
   writeFileSync(join(bootstrap, 'test-bootstrap.mjs'), 'globalThis.fixtureBootstrap = true')
   writeFileSync(join(data, '.hep/checks.json'), JSON.stringify({ test_suites: { unit: ['contract.test.mjs'] } }))
   writeFileSync(join(data, 'contract.test.mjs'), `
@@ -100,7 +100,7 @@ test('本地单元套件执行工作区登记的组合合同并提供平台依�
     })`)
   const result = await runTests({ root, suite: 'unit', report: 'report.json' })
   assert.equal(result.state, 'pass')
-  assert.deepEqual(result.results[0].steps.map(step => step.name), ['platform-unit-tests', 'composition-contract-tests'])
+  assert.deepEqual(result.results[0].steps.map(step => step.name), ['platform-unit-tests', 'platform-composition-tests', 'composition-contract-tests'])
 })
 
 for (const [code, expected] of [[2, 'blocked'], [1, 'fail']]) test(`安装驱动退出${code}保留${expected}边界`, async t => {
