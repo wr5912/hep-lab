@@ -146,7 +146,7 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
 
 function blockedStep(name: string, reason: string): StepResult { return { name, state: 'blocked', reason } }
 function commandStep(name: string, command: string, args: string[], options: Partial<Step> = {}): Step { return { name, command, args, ...options } }
-function suiteSteps(root: string, suite: SuiteName, options: { environment: string, agent?: string, release?: string, runtimeImage?: string, deploymentOutput?: string, includeMcp?: boolean }): { steps: Step[], blocked: StepResult[] } {
+function suiteSteps(root: string, suite: SuiteName, options: { environment: string, evidenceDir: string, agent?: string, release?: string, runtimeImage?: string, includeMcp?: boolean }): { steps: Step[], blocked: StepResult[] } {
   const steps: Step[] = [], blocked: StepResult[] = []
   const platform = join(root, 'harness-engineering-platform')
   const data = join(root, 'manager-workspace/harness-engineering-platform-data')
@@ -174,7 +174,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('research-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-research'], { timeoutMs: 600_000 }))
     steps.push(commandStep('business-tests', 'bash', [join(root, 'tools/test/python.sh'), '--run', join(root, 'manager-workspace/business-agents/tools/with-env.sh'), 'pnpm', 'test'], { cwd: join(root, 'manager-workspace/business-agents'), timeoutMs: 900_000 }))
   } else if (suite === 'deploy' || suite === 'mcp') {
-    steps.push(commandStep('offline-zip-install-e2e', 'node', ['tools/test/deploy.mts', ...(options.deploymentOutput ? ['--output', options.deploymentOutput] : []), ...(suite === 'mcp' || options.includeMcp ? ['--mcp'] : []), ...(options.release ? ['--release', options.release] : [])], { timeoutMs: 3_600_000, blockedExitCode: 2 }))
+    steps.push(commandStep('offline-zip-install-e2e', 'node', ['tools/test/deploy.mts', '--output', join(options.evidenceDir, 'offline-install'), ...(suite === 'mcp' || options.includeMcp ? ['--mcp'] : []), ...(options.release ? ['--release', options.release] : [])], { timeoutMs: 3_600_000, blockedExitCode: 2 }))
     const deploy = join(platform, 'platform/dsh-deploy')
     if (!existsSync(deploy)) blocked.push(blockedStep('release-plan', '平台 dsh-deploy 不存在'))
     else steps.push(commandStep('release-plan', deploy, ['release-plan', '--program-root', platform, '--data-root', data, '--environment', options.environment], { timeoutMs: 120_000 }))
@@ -211,6 +211,10 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   } else if (suite === 'agents') {
     steps.push(commandStep('business-agents-e2e', 'node', ['tools/test/agents.mts', ...(options.agent ? ['--agent', options.agent] : [])], { timeoutMs: 3_600_000 }))
   } else if (suite === 'resilience') {
+    steps.push(commandStep('platform-fault-matrix', join(platform, 'platform/hep'),
+      ['test', 'resilience', '--json', '--report', join(options.evidenceDir, 'platform-resilience.json')], {
+        cwd: platform, timeoutMs: 900_000, env: options.runtimeImage ? { HARNESS_TEST_DSH_IMAGE: options.runtimeImage } : undefined,
+      }))
     steps.push(commandStep('native-resilience-e2e', 'node', ['tools/test/harness.mts', '--mode', 'resilience'], { timeoutMs: 900_000 }))
     addNodeTests('resilience-tests', ['harness-engineering-platform/platform/deploy/test/agent-launcher.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-cleanup.test.mjs', 'harness-engineering-platform/platform/deploy/test/remote-update.test.mjs'], platform)
   }
@@ -236,7 +240,7 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
   const results: Array<{ suite: SuiteName, state: ResultState, steps: StepResult[] }> = []
   for (const suite of suites) {
     const agent = options.suite === 'core' && suite === 'agents' ? undefined : options.agent
-    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', agent, release: options.release, runtimeImage: options.runtimeImage, deploymentOutput: join(evidenceDir, 'offline-install'), includeMcp: options.suite === 'core' })
+    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', agent, release: options.release, runtimeImage: options.runtimeImage, evidenceDir, includeMcp: options.suite === 'core' })
     const stepResults: StepResult[] = [...plan.blocked]
     for (const step of plan.steps) stepResults.push(await runStep(root, options.timeoutMs === undefined ? step : { ...step, timeoutMs: options.timeoutMs }, evidenceDir, 180_000))
     results.push({ suite, state: stateFor(stepResults), steps: stepResults })

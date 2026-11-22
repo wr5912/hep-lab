@@ -102,6 +102,23 @@ test('MCP 套件复用离线安装驱动并传递实际发布目录', async t =>
   assert.deepEqual(args, ['--output', join(root, 'report.logs/offline-install'), '--mcp', '--release', 'chosen release'])
 })
 
+test('resilience 留存平台故障矩阵报告并传播未完成状态', async t => {
+  const root = workspace(t, '')
+  const platform = join(root, 'harness-engineering-platform/platform')
+  mkdirSync(platform, { recursive: true })
+  writeFileSync(join(platform, 'hep'), '#!/bin/bash\n' +
+    '[[ "$1 $2 $3 $4" == "test resilience --json --report" && "$HARNESS_TEST_DSH_IMAGE" == "fixture-image" ]] || exit 9\n' +
+    'printf \'%s\\n\' \'{"complete":false,"results":[{"id":"postgres-offline","status":"pending"}]}\' > "$5"\nexit 1\n', { mode: 0o755 })
+  writeFileSync(join(root, 'tools/test/harness.mts'), '')
+  const result = await runTests({ root, suite: 'resilience', runtimeImage: 'fixture-image', report: 'report.json' })
+  const matrix = result.results[0].steps.find(step => step.name === 'platform-fault-matrix')
+  assert.equal(matrix.state, 'fail')
+  assert.equal(matrix.exitCode, 1)
+  assert.equal(result.state, 'fail')
+  const evidence = JSON.parse(readFileSync(join(root, 'report.logs/platform-resilience.json'), 'utf8'))
+  assert.deepEqual(evidence, { complete: false, results: [{ id: 'postgres-offline', status: 'pending' }] })
+})
+
 test('组合缺少实际服务绑定保留blocked边界，其他测试退出2仍为失败', async t => {
   const root = workspace(t, 'process.exitCode=2')
   writeFileSync(join(root, 'tools/test/compositions.mts'), 'console.log("缺少已配置的实际接口");process.exitCode=2')
