@@ -11,6 +11,42 @@ import { readWorkspaceLock } from './workspace-lock.mts'
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const save = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
 const git = (root: string, args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
+const resilienceCases = ['module-start', 'async-reject', 'mcp-upstream', 'optional-plugin', 'model-429', 'supervisor-restart', 'evidence-disk', 'postgres-offline']
+const releaseReport = 'evidence/platform-resilience.json'
+type Resilience = { status: 'verified' | 'required' | 'risk-accepted'; commit: string; reason?: string; report?: string; sha256?: string }
+
+function platformSource(root: string) {
+  const path = join(root, 'harness-engineering-platform')
+  return { commit: git(path, ['rev-parse', 'HEAD']), dirty: Boolean(git(path, ['--no-optional-locks', 'status', '--porcelain'])) }
+}
+
+function reportIssue(report: any, commit: string) {
+  if (report?.schemaVersion !== 1) return '报告版本无效'
+  if (report.commit !== commit) return `报告提交与打包程序 ${commit} 不一致`
+  if (report.dirty !== false || report.complete !== true || !Array.isArray(report.results)) return '报告须来自干净工作树并完整通过'
+  const passed = report.results.filter((row: any) => row?.status === 'passed' && Number.isSafeInteger(row.passed) && row.passed > 0)
+  const ids = new Set(passed.map((row: any) => row.id))
+  if (report.results.length !== resilienceCases.length || !resilienceCases.every(id => ids.has(id))) return '报告须包含八个完整通过的故障场景'
+}
+
+function resilienceEvidence(root: string, file: string | undefined, acceptRisk = false): { result: Resilience; bytes?: Buffer } {
+  const { commit, dirty } = platformSource(root)
+  let reason = dirty ? '程序仓包含未提交改动' : file ? undefined : '缺少当前程序的 resilience 报告'
+  if (!reason && file) {
+    try {
+      const bytes = readFileSync(resolve(root, file))
+      reason = reportIssue(JSON.parse(bytes.toString('utf8')), commit)
+      if (!reason) return { result: { status: 'verified', commit, report: releaseReport, sha256: createHash('sha256').update(bytes).digest('hex') }, bytes }
+    } catch { reason = 'resilience 报告无法读取或不是有效 JSON' }
+  }
+  return { result: { status: acceptRisk ? 'risk-accepted' : 'required', commit, reason } }
+}
+
+function verifyPackageSource(root: string, result: Resilience) {
+  if (result.status !== 'verified') return
+  const current = platformSource(root)
+  if (current.dirty || current.commit !== result.commit) throw Error('C-ISO-03 打包期间程序提交或工作树发生变化，已有报告失效')
+}
 
 export function repositorySnapshot(root: string) {
   return Object.fromEntries(listRepositories(root).map(repo => {
@@ -138,14 +174,15 @@ export async function runPackageCommand(root: string, args: string[], options: {
 export async function main(argv = process.argv.slice(2)) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
-    'sources-only': { type: 'boolean' },
+    'sources-only': { type: 'boolean' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' },
   } })
   if (values.help || !positionals.length) {
-    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n默认输出：.hep-lab/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
+    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n打包需要 --resilience-report <通过的 JSON 报告>，可通过 --accept-risk 明确记录放行。\n默认输出：.hep-lab/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
     return
   }
   const [command] = positionals
   const root = resolve(values.root ?? defaultRoot)
+  if (command !== 'package' && (values['resilience-report'] !== undefined || values['accept-risk'])) throw Error('resilience 报告与风险参数仅用于 package')
   if (values['sources-only']) {
     if (positionals.length !== 1 || command !== 'lock' || values.environment || values.kind || values.agent || values.output) {
       throw Error('使用 lock --sources-only [--dry-run]')
@@ -158,6 +195,8 @@ export async function main(argv = process.argv.slice(2)) {
     return
   }
   if (positionals.length !== 1 || !['lock', 'package'].includes(command) || !values.environment) throw Error('使用 lock|package --environment <环境>')
+  const evidence = command === 'package' ? resilienceEvidence(root, values['resilience-report'], values['accept-risk']) : undefined
+  if (evidence?.result.status === 'required' && !values['dry-run']) throw Error(`C-ISO-03 ${evidence.result.reason}；请提供 --resilience-report <文件>，或显式 --accept-risk`)
   const plan = await platformPlan(root, values.environment)
   if (command === 'lock') {
     const lock = { schemaVersion: 1, repositories: repositorySnapshot(root), controlCommit: 'base; release snapshot records exact HEAD', ...plan }
@@ -169,22 +208,31 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
   if (!['platform', 'agent', 'all'].includes(kind)) throw Error('--kind 只能是 platform、agent 或 all')
+  const resilience = evidence!.result
   const warnings = assertLocked(root, readWorkspaceLock(root), plan)
+  if (resilience.status === 'risk-accepted') {
+    const warning = `C-ISO-03 已显式接受风险：${resilience.reason}`
+    warnings.push(warning)
+    console.error(`hep-lab warning: ${warning}`)
+  }
   const releases = join(root, '.hep-lab/releases'), out = resolve(root, values.output ?? join(releases, new Date().toISOString().replace(/[:.]/g, '-')))
   const steps = commands(root, plan, out, kind, values.agent)
-  if (values['dry-run']) { console.log(JSON.stringify({ out, steps }, null, 2)); return }
+  if (values['dry-run']) { console.log(JSON.stringify({ out, steps, resilience }, null, 2)); return }
   if (existsSync(out)) throw Error(`发布目录已存在，请使用新的 release-id：${out}`)
+  verifyPackageSource(root, resilience)
   mkdirSync(join(out, 'logs'), { recursive: true, mode: 0o700 })
   mkdirSync(join(out, 'evidence'), { mode: 0o700 })
   const repositories = repositorySnapshot(root)
   const snapshot = { schemaVersion: 1, environment: plan.environment, arch: plan.arch, config: plan.config, image: plan.image, runtime: plan.runtime }
   save(join(out, 'workspace.lock.yaml'), { ...readWorkspaceLock(root), repositories, controlCommit: 'exact' })
   save(join(out, 'config.snapshot.json'), snapshot)
-  const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, repositories, warnings, configSnapshotSha256: createHash('sha256').update(readFileSync(join(out, 'config.snapshot.json'))).digest('hex'), image: plan.image, artifacts: [] }
+  if (evidence?.bytes) writeFileSync(join(out, releaseReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
+  const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, repositories, resilience, warnings, configSnapshotSha256: createHash('sha256').update(readFileSync(join(out, 'config.snapshot.json'))).digest('hex'), image: plan.image, artifacts: [] }
   const manifestPath = join(out, 'release.manifest.yaml')
   save(manifestPath, manifest)
   try {
     for (const step of steps) {
+      verifyPackageSource(root, resilience)
       console.log(`正在打包 ${step.name}；日志 ${relative(root, join(out, 'logs', step.name + '.log'))}`)
       await runPackageCommand(root, step.args, { log: join(out, 'logs', step.name + '.log') })
       if (step.name === 'prepare') {
@@ -203,6 +251,7 @@ export async function main(argv = process.argv.slice(2)) {
       }
     }
     warnings.push(...assertLocked(root, readWorkspaceLock(root), await platformPlan(root, values.environment)))
+    verifyPackageSource(root, resilience)
     const repositoriesAtFinish = repositorySnapshot(root)
     if (JSON.stringify(repositoriesAtFinish) !== JSON.stringify(repositories)) {
       const warning = '打包期间仓库提交发生变化；各安装包保留其实际冻结来源，请核对包内来源清单'

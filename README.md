@@ -75,11 +75,16 @@ tools/hep-lab-repos pull --dry-run
 统一打包从控制仓发起；环境定义唯一位于数据仓 `config/deployment.yaml`，由程序仓解析。一个命令完成标准镜像准备、运行依赖收集与出包，准备期间可联网，目标机安装不联网：
 
 ```sh
+mkdir -p .hep-lab/evidence
+./tools/hep-lab platform test resilience --json --report "$PWD/.hep-lab/evidence/platform-resilience.json"
 ./tools/hep-lab package --environment acceptance-amd64 --agent security-operations-expert --kind all \
+  --resilience-report .hep-lab/evidence/platform-resilience.json \
   --output .hep-lab/releases/amd64-001
 ```
 
-`--kind platform|agent|all` 选择平台包、独立包或两者；仅指定 `--agent` 时默认为独立包，`--dry-run` 只展示准备及打包步骤。完整平台资源在目标架构的打包机准备；环境的 `platform.python` 可指定用于打包锁定 Python 依赖的解释器，省略时使用统一环境入口的 Python。`lab` 保留 ARM64 环境，`acceptance-amd64` 用于 AMD64 离线验收。工作树和来源锁差异只提醒，平台包包含当前已保存工作树。入口统一委托程序仓 `platform/dsh-deploy`，日志保存在发布目录。
+`--resilience-report` 需要对应当前程序提交的八场景通过报告，运行演练和打包时程序工作树须保持干净。通过的报告保存在发布目录 `evidence/`，文件摘要写入发布清单。显式 `--accept-risk` 会把放行原因记录在发布清单。`--dry-run` 展示准备步骤和门禁状态。
+
+`--kind platform|agent|all` 选择平台包、独立包或两者。仅指定 `--agent` 时默认为独立包。完整平台资源在目标架构的打包机准备，环境的 `platform.python` 可指定用于打包锁定 Python 依赖的解释器，省略时使用统一环境入口的 Python。`lab` 保留 ARM64 环境，`acceptance-amd64` 用于 AMD64 离线验收。来源锁差异会记录告警，平台包包含当前已保存的工作树。入口统一委托程序仓 `platform/dsh-deploy`，日志保存在发布目录。
 
 完整平台包和独立智能体包统一输出 ZIP64 与 `.zip.sha256`。将 ZIP 和同目录生成的 `install.sh` 放到目标机，执行 `./install.sh --archive <安装包.zip> [安装参数]`，一次解压、离线准备宿主依赖、安装并启动；平台安装参数可指定 `--prefix <五仓根>/harness-engineering-platform --data-root <五仓根>/manager-workspace/harness-engineering-platform-data --host <目标IPv4>`。入口复用系统已有的 Python 标准库或 ZIP 解压功能，包内自带后续运行的 Node、pnpm、Python 与 Runtime；缺少 Docker/Compose 时以 root 使用随包资源准备。
 
