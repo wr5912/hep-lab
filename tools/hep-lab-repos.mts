@@ -56,7 +56,7 @@ function matchingRemote(repository: Repository) {
   throw Error(`没有匹配来源的远端：${repository.url}`)
 }
 
-function inspect(repository: Repository): RepositoryState {
+function inspect(repository: Repository, untrackedFiles: 'all' | 'normal' = 'all'): RepositoryState {
   try {
     if (!existsSync(join(repository.path, '.git')) || lstatSync(repository.path).isSymbolicLink() || realpathSync(repository.path) !== repository.path || commandGit(repository.path, ['rev-parse', '--show-toplevel']) !== repository.path) throw Error(`目录不是独立真实仓库：${repository.path}`)
     const source = repository.remote ? { remote: repository.remote, url: commandGit(repository.path, ['remote', 'get-url', repository.remote]) } : matchingRemote(repository)
@@ -64,7 +64,7 @@ function inspect(repository: Repository): RepositoryState {
     try { branch = commandGit(repository.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']) || null } catch {}
     let upstreamCommit: string | null = null
     try { upstreamCommit = commandGit(repository.path, ['rev-parse', '--verify', `${source.remote}/${repository.ref ?? branch ?? 'main'}`]) || null } catch {}
-    const porcelain = commandGitRaw(repository.path, ['status', '--porcelain=v1', '--untracked-files=all'])
+    const porcelain = commandGitRaw(repository.path, ['status', '--porcelain=v1', `--untracked-files=${untrackedFiles}`])
     const changes = porcelain ? porcelain.split('\n').map(line => ({ status: line.slice(0, 2), path: line.slice(3) })) : []
     return { ...repository, ...source, branch, commit: commandGit(repository.path, ['rev-parse', 'HEAD']), dirty: changes.length > 0, changes, upstreamCommit }
   } catch (error) {
@@ -72,8 +72,8 @@ function inspect(repository: Repository): RepositoryState {
   }
 }
 
-export function listRepositories(root: string): RepositoryState[] {
-  return repositories(resolve(root)).map(inspect)
+export function listRepositories(root: string, untrackedFiles: 'all' | 'normal' = 'all'): RepositoryState[] {
+  return repositories(resolve(root)).map(repository => inspect(repository, untrackedFiles))
 }
 
 function pullOne(repository: Repository, dryRun: boolean) {

@@ -49,7 +49,7 @@ function verifyPackageSource(root: string, result: Resilience) {
 }
 
 export function repositorySnapshot(root: string) {
-  return Object.fromEntries(listRepositories(root).map(repo => {
+  return Object.fromEntries(listRepositories(root, 'normal').map(repo => {
     if (repo.error || !repo.commit) throw Error(repo.error ?? `${repo.name} 缺少提交`)
     return [repo.key, { path: relative(root, repo.path) || '.', url: repo.url, ref: repo.ref, commit: repo.commit }]
   }))
@@ -64,7 +64,7 @@ async function platformPlan(root: string, environment: string) {
 export function assertLocked(root: string, lock: any, plan: any) {
   const warnings: string[] = []
   if (lock?.schemaVersion !== 1) warnings.push('工作区锁缺失或版本未知；继续使用当前工作区并记录 warning')
-  for (const repo of listRepositories(root)) {
+  for (const repo of listRepositories(root, 'normal')) {
     if (repo.error) throw Error(`无法读取仓库 ${repo.name}（${repo.path}）：${repo.error}`)
     if (repo.dirty) warnings.push(`${repo.name} 尚有未提交改动（${repo.path}）；继续打包并记录 dirty`)
     const pinned = lock.repositories?.[repo.key]?.commit
