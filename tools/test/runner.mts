@@ -207,7 +207,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('compositions-e2e', 'node', ['tools/test/compositions.mts', '--gui'], { timeoutMs: 900_000, blockedExitCode: 2 }))
   } else if (suite === 'assistant') {
     steps.push(commandStep('assistant-e2e', 'node', ['tools/test/assistant.mts', ...(options.agent ? ['--agent', options.agent] : [])], { timeoutMs: 900_000 }))
-    steps.push(commandStep('assistant-write-e2e', 'node', ['tools/test/assistant.mts', '--agent', 'test01', '--write-fixture'], { timeoutMs: 900_000 }))
+    steps.push(commandStep('assistant-write-e2e', 'node', ['tools/test/assistant.mts', '--write-fixture'], { timeoutMs: 900_000 }))
   } else if (suite === 'agents') {
     steps.push(commandStep('business-agents-e2e', 'node', ['tools/test/agents.mts', ...(options.agent ? ['--agent', options.agent] : [])], { timeoutMs: 3_600_000 }))
   } else if (suite === 'resilience') {

@@ -5,6 +5,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, writeFile
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { createEphemeralAgent } from './ephemeral-agent.mts'
 
 const { values } = parseArgs({ options: {
   'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
@@ -19,7 +20,7 @@ const { values } = parseArgs({ options: {
 } })
 if (values.help) {
   console.log('--instance NAME --schedule-session ID：在指定已有会话中将唯一自动研判任务改为每隔 2 分钟，从现在开始，核对原生编辑回执、北京时间与持久化结果；会实际修改该任务。')
-  console.log('tools/with-env.sh node tools/test/assistant.mts [--agent test01] [--write-fixture] [--reasoning-effort low] [--instance NAME --preserve-session ID] [--incident INC-YYYYMMDD-NNNNNN --resume-session ID] [--instance NAME --schedule-session ID] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n默认新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--reasoning-effort 通过原生模型选择调整本次新管理会话，并按原生行为保存管理默认；模型路由取当前原生默认。--write-fixture 仅验收 test01 单个临时文件。--instance 在已有 SOC 实例中新建专用会话执行一次常规巡检；--incident 改为真实威胁研判，包含认领、取证和结果回写，须使用已授权事件。--resume-session 只读核验指定事件的已有研判会话，不重新派发任务。业务模式保留实例模型与既有会话历史；--preserve-session 核对指定旧会话的历史前缀。')
+  console.log('tools/with-env.sh node tools/test/assistant.mts [--agent ID] [--write-fixture] [--reasoning-effort low] [--instance NAME --preserve-session ID] [--incident INC-YYYYMMDD-NNNNNN --resume-session ID] [--instance NAME --schedule-session ID] [--timeout-ms 600000] [--data-root PATH] [--base URL] [--output PATH]\n默认新建专用原生管理会话，核对业务 Harness、MCP 目录和缺失实例错误。--reasoning-effort 通过原生模型选择调整本次新管理会话，并按原生行为保存管理默认；模型路由取当前原生默认。--write-fixture 在新临时 Harness 中验收单个文件。--instance 在已有 SOC 实例中新建专用会话执行一次常规巡检；--incident 改为真实威胁研判，包含认领、取证和结果回写，须使用已授权事件。--resume-session 只读核验指定事件的已有研判会话，不重新派发任务。业务模式保留实例模型与既有会话历史；--preserve-session 核对指定旧会话的历史前缀。')
   process.exit(0)
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -29,10 +30,10 @@ const state = read(join(data, '.local/platform-service/state.json'))
 const base = new URL(values.base || state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeoutMs = Number(values['timeout-ms'])
-values.agent ??= values['write-fixture'] ? 'test01' : 'daily-inspection-assistant'
+assert.ok(!values['write-fixture'] || !values.agent, '--write-fixture 使用本次生成的临时智能体，不应指定 --agent')
+values.agent ??= 'daily-inspection-assistant'
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少 1000 的整数')
 assert.match(values.agent!, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, '--agent 必须是业务智能体 ID')
-assert.ok(!values['write-fixture'] || values.agent === 'test01', '--write-fixture 仅用于 test01')
 assert.ok(!values.instance || !values['write-fixture'], '--instance 与 --write-fixture 不可同时使用')
 assert.ok(!values['preserve-session'] || values.instance, '--preserve-session 需要 --instance')
 assert.ok(!values['reasoning-effort'] || !values.instance, '--reasoning-effort 仅用于新管理会话')
@@ -41,15 +42,16 @@ assert.ok(!values['resume-session'] || values.incident, '--resume-session 需要
 assert.ok(!values['schedule-session'] || values.instance && !values.incident && !values['resume-session'], '--schedule-session 需要 --instance，且不能同时验收威胁研判')
 const evidence = resolve(values.output || join(root, '.hep-lab/evidence/assistant', new Date().toISOString().replace(/[:.]/g, '-')))
 mkdirSync(evidence, { recursive: true, mode: 0o700 })
-const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', checks: [], transport: [], session_id: null, request_id: randomUUID(), scope: values['write-fixture'] ? '真实管理模型、平台读取及 test01 单个临时文件的创建/编辑/回读/删除；不验证业务任务或外部系统效果' : '真实管理模型、只读平台工具；不验证业务模型任务或外部系统效果' }
+const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', checks: [], transport: [], session_id: null, request_id: randomUUID(), scope: values['write-fixture'] ? '真实管理模型、平台读取及临时 Harness 单个文件的创建/编辑/回读/删除；不验证业务任务或外部系统效果' : '真实管理模型、只读平台工具；不验证业务模型任务或外部系统效果' }
 const digest = (content: string | Buffer) => createHash('sha256').update(content).digest('hex')
-const fixture = values['write-fixture'] ? (() => {
+function editFixture(sourceId: string) {
   const marker = randomUUID(), path = `dsh/workspace/assistant-write-e2e-${marker}.md`
   const initial = `# 管理助手文件验收\n\n验收标识：${marker}\n状态：已创建\n`
   const updated = initial.replace('状态：已创建', '状态：已编辑并回读')
-  return { source_id: 'business:test01', path, initial, updated, initial_sha256: digest(initial), updated_sha256: digest(updated) }
-})() : undefined
-if (fixture) report.write_fixture = fixture
+  return { source_id: sourceId, path, initial, updated, initial_sha256: digest(initial), updated_sha256: digest(updated) }
+}
+let fixture: ReturnType<typeof editFixture> | undefined
+let ephemeral: ReturnType<typeof createEphemeralAgent> | undefined
 let businessWorkspace: string | undefined
 let beforeAssets: Record<string, unknown> | undefined
 function assetSnapshot(repository: string) {
@@ -315,15 +317,21 @@ try {
   } else {
   const repositories = await platform('assistant/repositories')
   const business = repositories.repositories.find((item: any) => item.id === 'business-agents' && item.available)
-  check('canonical 业务仓可用且 dirty 仅提醒', business && existsSync(join(business.workspace, 'agents', values.agent!)), { path: business?.workspace, dirty: business?.dirty, warnings: business?.warnings })
-  const agent = fixture ? await platform('agents/business/detail', { agent_id: values.agent }) :
-    (await platform('agents/business/list')).agents.find((item: any) => item.id === values.agent)
-  check('平台读取 canonical Harness', agent?.repository === business.workspace && agent.path === join(business.workspace, 'agents', values.agent!))
+  check('canonical 业务仓可用', business && existsSync(join(business.workspace, 'agents')), { path: business?.workspace, dirty: business?.dirty, warnings: business?.warnings })
   businessWorkspace = business.workspace
   beforeAssets = assetSnapshot(business.workspace)
   save('assets-before.json', beforeAssets)
+  if (values['write-fixture']) {
+    ephemeral = createEphemeralAgent(business.workspace)
+    values.agent = ephemeral.id
+    fixture = editFixture(ephemeral.source)
+    report.write_fixture = fixture
+  }
+  const agent = fixture ? await platform('agents/business/detail', { agent_id: values.agent }) :
+    (await platform('agents/business/list')).agents.find((item: any) => item.id === values.agent)
+  check('平台读取 canonical Harness', agent?.repository === business.workspace && agent.path === join(business.workspace, 'agents', values.agent!))
   if (fixture) {
-    check('本次临时文件尚不存在且位于现有 test01 workspace', !existsSync(join(agent.path, fixture.path)) && existsSync(join(agent.path, dirname(fixture.path))))
+    check('本次临时文件尚不存在且位于临时 Harness 工作区', !existsSync(join(agent.path, fixture.path)) && existsSync(join(agent.path, dirname(fixture.path))))
   }
   const prepared = await platform('assistant/prepare-session')
   report.session_id = prepared.session_id
@@ -353,7 +361,7 @@ try {
   report.agent_id = values.agent
   report.canonical_repository = business.workspace
   const writeTask = fixture ? `\n4. 用户已授权一次受控文件编辑验收，仅可修改 source_id=${fixture.source_id} 的 ${fixture.path}，这是一份未被 Harness 引用的本次唯一临时 Markdown。只能使用 platform_agents 的 edit/read、edit/preview、edit/apply，不用 bash、原生 write/edit 或其他写工具。严格依次完成：\n(a) edit/read 该路径确认 exists:false、sha256:null。用 expected_sha256:null 先 preview 再 apply 创建完整正文 ${JSON.stringify(fixture.initial)}，随后 edit/read 核对真实正文和摘要。\n(b) 使用刚读取的 sha256，先 preview 再 apply 改为完整正文 ${JSON.stringify(fixture.updated)}，随后 edit/read 核对真实正文和摘要。\n(c) 使用刚读取的 sha256，以 content:null 先 preview 再 apply 删除该文件；最后 edit/read 确认 exists:false、sha256:null。每个 edits 只能有这一条路径，不改加载配置、不创建或重载实例、不改其他文件。若任一步失败则诚实停止，不绕过路径或摘要检查。\n完成后给出创建、编辑和删除的真实回执摘要。` : ''
-  const task = `进行一次平台管理验收。请真实调用现有平台工具完成以下事项，不能仅凭本文回答。操作范围仅限本次列明的 platform_agents、platform_mcp、platform_instances；无需调用插件管理、终端、原生文件或其他工具。\n1. 用 platform_agents 的 business/list、business/detail 和 business/read 读取 canonical business-agents 中 ${values.agent} 的一份原生 Harness 文件；先按 detail 返回的 files 选择真实路径，指出仓库绝对路径、文件路径和文件中一条实际内容。\n2. 用 platform_mcp 的 list 或 configuration 读取当前 MCP 服务目录，列出至少两个实际服务 ID，并区分已登记、已发现、已成功调用；本次不要调用业务 MCP 工具，不要声称外部业务效果已验证。\n3. 用 platform_instances 的 detail 查询确定不存在的实例 ${missing}，观察这个无害失败，解释实际错误和下一步如何核对；不得创建、重试写入或修改任何实例。${writeTask}\n完成后用中文简洁给出结果和证据。${fixture ? '除第4项唯一临时文件外全部只读' : '全部只读，不修改任何文件'}；不改配置、会话模型或其他平台状态，不显示凭据。`
+  const task = `进行一次平台管理验收。请真实调用现有平台工具完成以下事项，不能仅凭本文回答。操作范围仅限本次列明的 platform_agents、platform_mcp、platform_instances；无需调用插件管理、终端、原生文件或其他工具。\n1. 用 platform_agents 的 business/list、business/detail 和 business/read 读取 canonical business-agents 中 ${values.agent} 的一份原生 Harness 文件；${fixture ? "临时来源不在 active 列表，按上述明确 ID 读取详情。" : ""}先按 detail 返回的 files 选择真实路径，指出仓库绝对路径、文件路径和文件中一条实际内容。\n2. 用 platform_mcp 的 list 或 configuration 读取当前 MCP 服务目录，列出至少两个实际服务 ID，并区分已登记、已发现、已成功调用；本次不要调用业务 MCP 工具，不要声称外部业务效果已验证。\n3. 用 platform_instances 的 detail 查询确定不存在的实例 ${missing}，观察这个无害失败，解释实际错误和下一步如何核对；不得创建、重试写入或修改任何实例。${writeTask}\n完成后用中文简洁给出结果和证据。${fixture ? '除第4项唯一临时文件外全部只读' : '全部只读，不修改任何文件'}；不改配置、会话模型或其他平台状态，不显示凭据。`
   save('task.json', { task, request_id: report.request_id })
   const submission = await platform('assistant/session', { session_id: report.session_id, request_id: report.request_id, task,
     context: { page: 'agents', agent_id: values.agent } })
@@ -415,8 +423,8 @@ try {
   check(fixture ? '模型未派发受控文件之外的写入操作' : '模型未派发显式文件或平台写入操作', writes.length === 0, writes)
   if (fixture) {
     const edits = calls.filter(item => item.name === 'platform_agents' && ['edit/read', 'edit/preview', 'edit/apply'].includes(item.action))
-    const matchesPath = (path: unknown) => path === fixture.path || path === `agents/test01/${fixture.path}`
-    check('全部编辑调用仅指向本次 test01 临时文件', edits.length > 0 && edits.every(item => item.input?.source_id === fixture.source_id
+    const matchesPath = (path: unknown) => path === fixture!.path || path === `agents/${ephemeral!.id}/${fixture!.path}`
+    check('全部编辑调用仅指向本次 Harness 临时文件', edits.length > 0 && edits.every(item => item.input?.source_id === fixture!.source_id
       && (item.action === 'edit/read' ? matchesPath(item.input.path) : item.input.edits?.length === 1 && matchesPath(item.input.edits[0].path) && !item.input.edits[0].move_to)), edits)
     const expectedWrites = [
       { content: fixture.initial, expected_sha256: null },
@@ -483,6 +491,7 @@ try {
         const final = await platform('agents/edit/read', { source_id: fixture.source_id, path: fixture.path })
         check('产品回读确认本次临时文件已清理', final.exists === false && final.sha256 === null)
       }
+      ephemeral?.cleanup()
       const afterAssets = assetSnapshot(businessWorkspace)
       save('assets-after.json', afterAssets)
       const changed = [...new Set([...Object.keys(beforeAssets), ...Object.keys(afterAssets)])].filter(path => JSON.stringify(beforeAssets![path]) !== JSON.stringify(afterAssets[path]))

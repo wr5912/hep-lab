@@ -4,7 +4,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { instanceContainerName, instanceStateRoot } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { businessAgentsRoot, instanceContainerName, instanceStateRoot } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { createEphemeralAgent } from './ephemeral-agent.mts'
 import { parseArgs } from 'node:util'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
 import { interruptImageSwitch, publicImageSwitchReceipt, selectedImageMatchesInspection } from './image-support.mts'
@@ -58,6 +59,7 @@ const docker = (...args: string[]) => command('docker', args)
 const inspect = async (id: string) => JSON.parse(await docker('image', 'inspect', id))[0]
 const registryFile = join(data, '.local/runtime-images/registry.json')
 let original: any, cookie = '', created = false, defaultChanged = false, native: ((method: string, request?: any) => Promise<any>) | undefined
+let source: ReturnType<typeof createEphemeralAgent> | undefined
 const peers: Array<{ name: string; home?: string; created: boolean }> = []
 const unverifiedFixtures: string[] = []
 const fixtureAliases: string[] = []
@@ -133,7 +135,7 @@ async function deleteOwnInstance() {
   check('产品入口删除本次实例，保留持久 HOME', !existsSync(manifestPath) && (!report.home || existsSync(report.home)), { home: report.home })
 }
 async function createSelectedInstance(expectedId: string) {
-  const request = { operation: 'create', source: 'business:test01', name: runId, business_control: true, access_mode: 'anonymous', identity_mode: 'development' }
+  const request = { operation: 'create', source: source!.source, name: runId, business_control: true, access_mode: 'anonymous', identity_mode: 'development' }
   const preview = await platform('instances/preview', request); report.preview = preview
   created = true
   const result = await operation({ ...request, port: preview.port ?? preview.plan?.port, model_selection: preview.model_selection,
@@ -155,7 +157,7 @@ async function createSelectedInstance(expectedId: string) {
 async function createPeerInstance(expectedId: string) {
   const peer = { name: `${runId}-peer`, home: undefined as string | undefined, created: true }
   peers.push(peer); report.peers = peers; save()
-  const request = { operation: 'create', source: 'business:test01', name: peer.name, business_control: true, access_mode: 'anonymous', identity_mode: 'development' }
+  const request = { operation: 'create', source: source!.source, name: peer.name, business_control: true, access_mode: 'anonymous', identity_mode: 'development' }
   const preview = await platform('instances/preview', request)
   const result = await operation({ ...request, port: preview.port ?? preview.plan?.port, model_selection: preview.model_selection,
     expected_source_id: preview.source_id ?? preview.plan?.source_id, expected_model_policy_hash: preview.model_policy_hash,
@@ -364,7 +366,7 @@ async function verifyTechnicalFixtures() {
     const state: any = { schemaVersion: 1, environment: 'lab', previousByInstance: {} }
     if (mode === 'default') state.selected = { id: b.id }
     else {
-      write(join(otherInstance, 'instance.json'), { name: 'technical-reference', asset_root: other, source_id: 'business:test01', image_id: mode === 'registered' ? b.id : original.id })
+      write(join(otherInstance, 'instance.json'), { name: 'technical-reference', asset_root: other, source_id: source!.source, image_id: mode === 'registered' ? b.id : original.id })
       if (mode === 'rollback') state.previousByInstance['technical-reference'] = { id: b.id }
       if (mode === 'pending') write(join(otherInstance, 'runtime-image-switch.json'), { status: 'switching', previous: { image_id: original.id }, image: { image_id: b.id } })
     }
@@ -532,6 +534,8 @@ try {
   check('已有默认镜像具有不可变身份', /^sha256:[a-f0-9]{64}$/.test(original?.id ?? ''))
   const baseImage = await inspect(original.id)
   check('默认镜像实际架构及指纹一致', baseImage.Architecture === original.arch && baseImage.Config.Labels['org.harness-engineering-platform.dsh.image-build-fingerprint'] === original.fingerprint)
+  source = createEphemeralAgent(businessAgentsRoot(data), { pin: true })
+  report.fixture_source = source.source
   if (values['compare-image']) await verifyStandardVersion(values['compare-image'])
   else await verifyTechnicalFixtures()
   report.state = 'pass'
@@ -554,6 +558,9 @@ finally {
         && (!peer.home || existsSync(peer.home)), { name: peer.name, home: peer.home })
     })
   }
+  await cleanup('ephemeral-source', async () => {
+    if (source && !created && !peers.some(peer => peer.created)) source.cleanup()
+  })
   await cleanup('metadata-workspace-references', async () => {
     if (existsSync(metadataRegistry)) {
       write(metadataRegistry, { schemaVersion: 1, environment: 'lab', previousByInstance: {} })

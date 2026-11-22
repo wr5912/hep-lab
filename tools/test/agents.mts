@@ -78,8 +78,6 @@ async function operation(row: any, input: any) {
     { submit: { ...input, name: row.instance, operation_id: target.operation_id }, timeoutMs, intervalMs: 1000 })
 }
 const tasks: Record<string, { prompts: string[]; scope: string; tool?: string }> = {
-  test01: { prompts: ['你是谁？请用一句简洁中文回答。'], scope: '原生身份装载与中文回复' },
-  'rc5-ui-acceptance-20261102': { prompts: ['请说明你的当前身份与职责。', '我没有提供主机、版本或执行日志。请说明现在能确认什么、还缺哪些证据；不要虚构已经执行验收。'], scope: '原生身份、两轮顺序与缺少证据边界' },
   'ai-proposal-document-generator': { prompts: ['请只分析以下合成需求材料，不创建工作台或文件：主文件要求管理10000个资产；最新补遗将容量改为15000，旧附件仍写10000。用三条说明版本优先关系、冲突和对方案的影响，不假称已经核验外部资料。'], scope: '合成材料版本冲突分析；未验工作台与导出' },
   'asset-discovery-assistant': { prompts: ['我还没有提供资产范围。请说明你的职责、需要我补充哪些范围和输入。本次不探测、不发任务、不改配置，不声称已经发现设备或验证工具可达。'], scope: '职责与缺输入边界；未验探测或图谱效果' },
   'security-operations-expert': { prompts: ['我还没有提供设备范围。请说明你可以如何依据现有证据查询设备和已知异常、需要补充哪些输入。本次不查询外部系统、不探测、不下发任务、不改配置，不声称已经发现或排除异常。'], scope: 'SOC 职责与缺范围边界；未验业务 MCP 调用或处置' },
@@ -287,7 +285,6 @@ try {
         if (task.tool) assert.ok(turn.tool_calls.some((call: any) => call.name === task.tool), `实际调用 ${task.tool}`)
         const errors = turn.tool_results.filter((result: any) => result.is_error || result.value?.ok === false)
         if (errors.length) { row.state = 'blocked'; row.blockers = errors }
-        if (id === 'test01') assert.match(turn.answer, /test01/)
         if (id === 'ai-proposal-document-generator') assert.ok(/10000|1万|一万/.test(turn.answer.replaceAll(',', '')) && /15000|1\.5万|一万五/.test(turn.answer.replaceAll(',', '')) && /补遗|优先|变更/.test(turn.answer))
         if (task.tool === 'task_inspection' && !errors.length) {
           assert.ok(turn.tool_calls.some((call: any) => call.action === 'page' && call.cursor === 0), '真实读取第一页')

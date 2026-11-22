@@ -6,7 +6,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
-import { instanceContainerName, instanceStateRoot, workspaceIdentity } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { businessAgentsRoot, instanceContainerName, instanceStateRoot, workspaceIdentity } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { createEphemeralAgent } from './ephemeral-agent.mts'
 import { runHarnessCommand } from './harness-support.mts'
 
 const { values } = parseArgs({ options: { output: { type: 'string' }, 'data-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '300000' }, help: { type: 'boolean' } } })
@@ -16,7 +17,7 @@ const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || jo
 const runId = 'ports-uat-' + Date.now().toString(36), a = runId, b = runId
 const directory = resolve(values.output || join(root, '.hep-lab/evidence/instance-ports', runId)), privateData = join(directory, 'data'), business = join(directory, 'business-agents')
 assert.ok(!existsSync(directory), '验收目录已经存在，请选择新目录以保留原始证据')
-const agentId = 'ports-probe', agent = join(business, 'agents', agentId), timeoutMs = Number(values['timeout-ms'])
+const agentId = 'zz-test-' + randomUUID().replaceAll('-', '').slice(0, 16), agent = join(business, 'agents', agentId), timeoutMs = Number(values['timeout-ms'])
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000)
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const write = (path: string, value: string | unknown) => { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value, null, 2) + '\n', { mode: 0o600 }) }
@@ -34,6 +35,7 @@ async function command(executable: string, args: string[], env = process.env) {
 const state = read(join(data, '.local/platform-service/state.json')), base = new URL(state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 let cookie = '', createdA = false, createdB = false
+let source: ReturnType<typeof createEphemeralAgent> | undefined
 async function rpc(url: URL, channel: string, endpoint: string, payload: unknown, authenticated = false): Promise<any> {
   const rpcId = randomUUID(), response = await fetch(new URL(channel + '/' + endpoint, url), { method: 'POST', headers: { origin: url.origin, 'content-type': 'application/json', ...(authenticated ? { cookie } : {}) },
     body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload }), signal: AbortSignal.timeout(90_000) })
@@ -61,7 +63,7 @@ async function configurePrivate() {
   write(join(privateData, 'config/sites.json'), { assistant: '/assistant/', platform: '/hep/' })
   write(join(privateData, 'config/business-model-default.json'), { schema_version: '1.2', default: defaults })
   write(join(business, 'manifest.yaml'), yaml.dump({ schema_version: 1, agents: [{ agent_id: agentId, path: 'agents/' + agentId, status: 'active', evaluation_path: 'agents/' + agentId + '/evaluation.md' }] }))
-  write(join(agent, 'harness.yaml'), yaml.dump({ schema_version: '1.0', agent: { id: agentId, name: '跨工作区端口验收' }, loadable_assets: { workspace: 'dsh/workspace', preset_root: 'dsh/presets', managed_root: 'dsh/managed', preset_id: agentId, preset_file: agentId + '/agent.cordis.yml', profile_patch: 'dsh/managed/main.patch.yml' }, credential_environment_keys: [] }))
+  write(join(agent, 'harness.yaml'), yaml.dump({ schema_version: '1.0', agent: { id: agentId, name: '跨工作区端口验收', retention: 'ephemeral' }, loadable_assets: { workspace: 'dsh/workspace', preset_root: 'dsh/presets', managed_root: 'dsh/managed', preset_id: agentId, preset_file: agentId + '/agent.cordis.yml', profile_patch: 'dsh/managed/main.patch.yml' }, credential_environment_keys: [] }))
   write(join(agent, 'evaluation.md'), '# 私有端口验收\n')
   write(join(agent, 'dsh/workspace/AGENTS.md'), '# 私有端口验收\n不调用模型或外部系统。\n')
   copyFileSync(join(program, 'runtime/adapters/dsh-container/verification-home-controls/locked-bootstrap.env'), join(agent, 'dsh/workspace/.env'))
@@ -80,7 +82,9 @@ try {
   const account = read(join(data, '.local/credentials/admin.json')), login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin }, body: new URLSearchParams(account) })
   assert.equal(login.status, 303)
   cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; '); assert.ok(cookie)
-  const request = { operation: 'create', source: 'business:test01', name: a, business_control: true, access_mode: 'anonymous', identity_mode: 'development' }
+  source = createEphemeralAgent(businessAgentsRoot(data), { pin: true })
+  report.fixture_source = source.source
+  const request = { operation: 'create', source: source.source, name: a, business_control: true, access_mode: 'anonymous', identity_mode: 'development' }
   const preview = await platform('preview', request); createdA = true
   const created = await operation({ ...request, port: preview.port ?? preview.plan?.port, model_selection: preview.model_selection, expected_source_id: preview.source_id ?? preview.plan?.source_id, expected_model_policy_hash: preview.model_policy_hash, expected_source_digest: preview.plan?.business_control?.source_digest })
   assert.ok(created.ok, created.error?.message); const before = read(pathA); report.a = { port: before.port, home: before.home_directory, image_id: before.image_id }
@@ -115,6 +119,7 @@ finally {
   try {
     if (createdB && existsSync(pathB)) { await instance(privateData, ['delete', b], privateEnvironment); check('仅删除本次私有B容器登记并保留HOME', !existsSync(pathB) && (!report.b?.home || existsSync(report.b.home))) }
     if (createdA && existsSync(pathA)) { const deleted = await operation({ operation: 'delete' }); assert.ok(deleted.ok); check('仅删除本次A容器网络登记并保留HOME', !existsSync(pathA) && (!report.a?.home || existsSync(report.a.home))) }
+    if (!existsSync(pathA)) source?.cleanup()
   } catch (error) { report.state = 'fail'; report.cleanup_error = redact((error as Error).stack || String(error)) }
   report.finished_at = new Date().toISOString(); save(); console.log(JSON.stringify({ state: report.state, evidence: directory, checks: report.checks.length, session_id: report.session_id, failure: report.failure, cleanup_error: report.cleanup_error })); process.exitCode = report.state === 'pass' ? 0 : 1
 }

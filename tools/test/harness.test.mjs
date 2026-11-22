@@ -1,10 +1,34 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
+import { createEphemeralAgent } from './ephemeral-agent.mts'
+import { businessSource } from '../../harness-engineering-platform/platform/plugin/src/agents/business-source.ts'
+
+test('临时业务源可固定到独立提交，原分支及索引保持', t => {
+  const root = mkdtempSync(join(tmpdir(), 'hep-ephemeral-agent-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const repo = join(root, 'business-agents'), git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
+  mkdirSync(join(repo, 'agents'), { recursive: true })
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'manifest.yaml'), 'schema_version: 1\nagents: []\n')
+  git('add', 'manifest.yaml')
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', '临时业务源测试')
+  const previous = git('rev-parse', 'HEAD')
+  const fixture = createEphemeralAgent(repo, { pin: true })
+  assert.match(fixture.id, /^zz-test-[0-9a-f]{16}$/)
+  assert.equal(git('rev-parse', 'HEAD'), previous)
+  assert.equal(git('diff', '--cached', '--name-only'), '')
+  assert.equal(businessSource(join(root, 'data'), fixture.source).agent_id, fixture.id)
+  assert.equal(JSON.parse(readFileSync(join(fixture.path, 'harness.yaml'), 'utf8')).agent.retention, 'ephemeral')
+  fixture.cleanup()
+  assert.equal(existsSync(fixture.path), false)
+  assert.equal(git('for-each-ref', 'refs/hep-test'), '')
+  assert.equal(git('status', '--porcelain'), '')
+})
 
 test('首次HOME、端口与镜像成为固定基线，后续变化失败且不覆盖原证据', async t => {
   const initial = { home_directory: '/private/first-home', port: 18502, image_id: 'sha256:fixture-image' }
