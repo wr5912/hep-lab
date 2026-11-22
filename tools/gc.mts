@@ -129,9 +129,9 @@ function evidenceCandidates(root: string, now: number, offer: Offer) {
   }
 }
 
-export function planGc(root: string, now = Date.now()): Candidate[] {
+export function planGc(root: string, now = Date.now(), externalReferences: string[] = []): Candidate[] {
   root = realpathSync(root)
-  const selected = new Map<string, Candidate>(), references = protectedReferences(root)
+  const selected = new Map<string, Candidate>(), references = [...externalReferences, ...protectedReferences(root)]
   const offer: Offer = (parent, path, reason, notAfter) => {
     if (!within(parent, path) || !existsSync(path) || realpathSync(path) !== path) return
     const stats = lstatSync(path)
@@ -146,9 +146,9 @@ export function planGc(root: string, now = Date.now()): Candidate[] {
   return [...selected.values()].sort((a, b) => a.path.localeCompare(b.path))
 }
 
-export function applyGc(root: string, offered?: Candidate[]) {
+export function applyGc(root: string, offered?: Candidate[], externalReferences: string[] = []) {
   root = realpathSync(root)
-  const selected = offered ?? planGc(root)
+  const selected = offered ?? planGc(root, Date.now(), externalReferences)
   const receiptDir = join(root, '.hep-lab/state/gc-runs')
   for (const path of [join(root, '.hep-lab'), dirname(receiptDir), receiptDir]) {
     if (existsSync(path) && realpathSync(path) !== path) throw new Error('清理回执目录不能通过符号链接访问')
@@ -162,7 +162,7 @@ export function applyGc(root: string, offered?: Candidate[]) {
   for (const candidate of selected) {
     const path = join(root, candidate.path)
     try {
-      if (!planGc(root).some(current => current.path === candidate.path)) throw new Error('归属、保留期或引用已经变化')
+      if (!planGc(root, Date.now(), externalReferences).some(current => current.path === candidate.path)) throw new Error('归属、保留期或引用已经变化')
       const stats = lstatSync(path)
       if (!stats.isFile() || realpathSync(path) !== path || stats.dev !== candidate.dev || stats.ino !== candidate.ino
         || stats.size !== candidate.bytes || stats.mtimeMs !== candidate.modifiedAt || stats.nlink !== 1) throw new Error('制品已变化')
@@ -178,18 +178,25 @@ export function applyGc(root: string, offered?: Candidate[]) {
   return { mode: 'apply', deleted, failed, removedBytes, receipt: relative(root, receiptPath) }
 }
 
-async function executeGc(root: string, apply: boolean) {
-  const candidates = planGc(root)
-  const execute = async () => apply ? applyGc(root, candidates) : {
+function preview(candidates: Candidate[]) {
+  return {
     mode: 'dry-run', candidates, candidateBytes: candidates.reduce((total, item) => total + item.bytes, 0), removedBytes: 0, failed: [],
   }
+}
+
+async function executeGc(root: string, apply: boolean) {
   const programRoot = join(root, repositoryPaths.platform), dataRoot = join(root, repositoryPaths.data)
   const module = join(programRoot, 'platform/store/gc-audit.mts')
-  if (!existsSync(module) || !existsSync(join(dataRoot, 'workspace.json'))) return execute()
+  if (!existsSync(module) || !existsSync(join(dataRoot, 'workspace.json'))) return apply ? applyGc(root) : preview(planGc(root))
   const { withGcAudit } = await import(pathToFileURL(module).href) as typeof import('../harness-engineering-platform/platform/store/gc-audit.mts')
   const workspace = document(join(dataRoot, 'workspace.json'))
   if (!/^workspace-[a-zA-Z0-9-]+$/.test(workspace?.id ?? '') || realpathSync(dataRoot) !== dataRoot) throw Error('工作区归属无法核对')
-  return withGcAudit({ programRoot, dataRoot, scope: `${workspace.id}:control-files`, apply, candidates }, execute)
+  const source = join(programRoot, 'platform/store/gc-references.mts')
+  const references = existsSync(source) ? (await import(pathToFileURL(source).href)).postgresRunReferences : undefined
+  const read = async (): Promise<string[]> => references ? references(programRoot, dataRoot) : []
+  const candidates = planGc(root, Date.now(), await read())
+  return withGcAudit({ programRoot, dataRoot, scope: `${workspace.id}:control-files`, apply, candidates },
+    async () => apply ? applyGc(root, candidates, await read()) : preview(candidates))
 }
 
 async function main() {
