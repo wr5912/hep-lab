@@ -258,7 +258,23 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
   const htmlPath = jsonPath.replace(/\.json$/i, '.html')
   const escaped = JSON.stringify(report).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   writeFileSync(htmlPath, `<!doctype html><meta charset="utf-8"><title>hep-lab test ${options.suite}</title><pre>${escaped}</pre>\n`, { mode: 0o600 })
-  return { ...report, report: { json: relative(root, jsonPath), html: relative(root, htmlPath), evidence: relative(root, evidenceDir) } }
+  const summaryPath = jsonPath.replace(/\.json$/i, '.summary.md')
+  const summary = [
+    '# 平台验收摘要', '',
+    `套件 \`${report.suite}\` 的结果为 \`${report.state}\`。`,
+    `本次运行从 \`${report.startedAt}\` 至 \`${report.finishedAt}\`。`,
+    `来源报告 SHA-256 为 \`${sha256(jsonPath)}\`。`, '',
+    '| 套件 | 结果 | 通过 | 失败 | 受阻 | 证据不足 |',
+    '|---|---|---:|---:|---:|---:|',
+    ...report.results.map(result => {
+      const counts = (['pass', 'fail', 'blocked', 'inconclusive'] as const)
+        .map(state => result.steps.filter(step => step.state === state).length)
+      return `| ${result.suite} | ${result.state} | ${counts.join(' | ')} |`
+    }),
+    '', '具体来源版本、前提及各步骤证据见同次 JSON 报告。', '',
+  ].join('\n')
+  writeFileSync(summaryPath, summary, { mode: 0o600 })
+  return { ...report, report: { json: relative(root, jsonPath), html: relative(root, htmlPath), summary: relative(root, summaryPath), evidence: relative(root, evidenceDir) } }
 }
 
 export function isSuite(value: string | undefined): value is SuiteName { return Boolean(value && (value === 'core' || suiteNames.includes(value as SuiteName))) }

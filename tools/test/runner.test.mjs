@@ -24,13 +24,18 @@ test('步骤日志完整保存开头与结尾，不因输出超过200KB截断', 
   assert.ok(log.length > 250000)
 })
 
-test('无JSON后缀的报告独立生成JSON和HTML，两种证据不会互相覆盖', async t => {
+test('无 JSON 后缀时独立生成 JSON、HTML 和 Markdown 摘要', async t => {
   const root = workspace(t, 'console.log("done")')
   const result = await runTests({ root, suite: 'assistant', report: 'plain-report' })
   assert.equal(result.report.json, 'plain-report.json')
   assert.equal(result.report.html, 'plain-report.html')
+  assert.equal(result.report.summary, 'plain-report.summary.md')
   assert.equal(JSON.parse(readFileSync(join(root, result.report.json), 'utf8')).state, 'pass')
   assert.ok(readFileSync(join(root, result.report.html), 'utf8').startsWith('<!doctype html>'))
+  const generated = readFileSync(join(root, result.report.summary), 'utf8')
+  assert.match(generated, /SHA-256 为 `[0-9a-f]{64}`/)
+  assert.match(generated, /\| assistant \| pass \| 2 \| 0 \| 0 \| 0 \|/)
+  assert.ok(Buffer.byteLength(generated) <= 20_000)
 })
 
 test('助手套件将用户指定的业务来源传给实际驱动', async t => {
