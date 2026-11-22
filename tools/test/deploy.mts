@@ -45,7 +45,7 @@ export function selectRelease(workspace: string, explicit?: string, hostArch = a
     try { return [candidate(join(releases, item.name))] } catch { return [] }
   }) : []
   candidates.sort((a, b) => String(b.manifest.finishedAt ?? b.manifest.createdAt).localeCompare(String(a.manifest.finishedAt ?? a.manifest.createdAt)))
-  if (!candidates.length) throw blocked(`没有本机 ${hostArch} 已完成的平台 ZIP；请先运行 tools/hep-lab package --environment <环境> --kind platform，或传 --release <已完成发布目录或ZIP>`)
+  if (!candidates.length) throw blocked(`没有本机 ${hostArch} 已完成的平台 ZIP；请先运行 tools/hep-lab package --environment <环境> --kind platform --resilience-report <报告>，或传 --release <已完成发布目录或ZIP>`)
   return candidates[0]
 }
 
