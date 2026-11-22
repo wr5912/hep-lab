@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { instanceContainerName, instanceStateRoot } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
 import { parseArgs } from 'node:util'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
 import { interruptImageSwitch, publicImageSwitchReceipt, selectedImageMatchesInspection } from './image-support.mts'
@@ -60,7 +61,8 @@ let original: any, cookie = '', created = false, defaultChanged = false, native:
 const peers: Array<{ name: string; home?: string; created: boolean }> = []
 const unverifiedFixtures: string[] = []
 const fixtureAliases: string[] = []
-const instanceDirectory = join(data, '.local/instances', runId), manifestPath = join(instanceDirectory, 'instance.json')
+const instances = instanceStateRoot(data)
+const instanceDirectory = join(instances, runId), manifestPath = join(instanceDirectory, 'instance.json')
 const serviceState = read(join(data, '.local/platform-service/state.json'))
 const base = new URL(values.base || serviceState.publicUrl || serviceState.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
@@ -90,7 +92,8 @@ const updateArgs = (image: any, name = runId) => ['--instance', name, '--image-i
 const update = (image: any, name = runId) => cli('update-instance', updateArgs(image, name))
 const receipt = () => publicImageSwitchReceipt(read(join(instanceDirectory, 'runtime-image-switch.json')))
 const nonce = () => read(join(instanceDirectory, 'asset-load/expected.json')).nonce
-const running = async () => JSON.parse(await docker('inspect', runId))[0]
+const inspectInstance = (name: string, record: Record<string, unknown>) => docker('container', 'inspect', instanceContainerName(record, name)).then(value => JSON.parse(value)[0])
+const running = () => inspectInstance(runId, read(manifestPath))
 async function preserveSession(stage: string) {
   const sessions = await native!('session/list', {})
   check(`${stage}保留原生 Session`, sessions.items.some((item: any) => item.sessionId === report.session_id), { session_id: report.session_id })
@@ -157,7 +160,7 @@ async function createPeerInstance(expectedId: string) {
   const result = await operation({ ...request, port: preview.port ?? preview.plan?.port, model_selection: preview.model_selection,
     expected_source_id: preview.source_id ?? preview.plan?.source_id, expected_model_policy_hash: preview.model_policy_hash,
     expected_source_digest: preview.plan?.business_control?.source_digest }, peer.name)
-  const manifest = read(join(data, '.local/instances', peer.name, 'instance.json'))
+  const manifest = read(join(instances, peer.name, 'instance.json'))
   peer.home = manifest.home_directory
   check('多实例验收的第二专用实例实际采用原默认镜像', result.ok && manifest.image_id === expectedId, { name: peer.name, image_id: manifest.image_id })
   return peer
@@ -217,21 +220,21 @@ async function verifyInterruptedSwitch(target: any) {
 }
 
 async function verifyMixedInstanceFailure(success: any, failure: any) {
-  const peer = await createPeerInstance(original.id), before = JSON.parse(await docker('inspect', peer.name))[0]
-  const peerManifest = read(join(data, '.local/instances', peer.name, 'instance.json'))
+  const peer = await createPeerInstance(original.id)
+  const peerManifestPath = join(instances, peer.name, 'instance.json')
+  const peerManifest = read(peerManifestPath), before = await inspectInstance(peer.name, peerManifest)
   const marker = join(peer.home!, `${runId}-peer.json`)
   write(marker, { run_id: runId, purpose: '启动失败自动恢复仍须保留的专用用户资产' })
   const retained = retainedFile(marker), failed: any = {}
   const [switched] = await Promise.all([update(success), command(process.execPath,
     cliArgs('update-instance', updateArgs(failure, peer.name)), { allowFailure: true, result: failed })])
-  const peerAfter = JSON.parse(await docker('inspect', peer.name))[0]
-  const saved = publicImageSwitchReceipt(read(join(data, '.local/instances', peer.name, 'runtime-image-switch.json')))
+  const afterManifest = read(peerManifestPath), peerAfter = await inspectInstance(peer.name, afterManifest)
+  const saved = publicImageSwitchReceipt(read(join(instances, peer.name, 'runtime-image-switch.json')))
   report.mixed_instances = { success: { name: runId, result: switched }, failure: { name: peer.name, command: failed, receipt: saved } }; save()
   check('多实例混合更新一项成功且实际目标ID一致', switched.result?.image_verified && (await running()).Image === success.id)
   check('第二实例实际启动失败并自动恢复旧镜像', failed.code !== 0 && saved.status === 'rolled_back'
     && saved.rollback?.verified === true && saved.image.image_id === failure.id && saved.previous.image_id === before.Image
     && peerAfter.Image === before.Image && peerAfter.State.Running === true, { command: failed, receipt: saved, image_id: peerAfter.Image })
-  const afterManifest = read(join(data, '.local/instances', peer.name, 'instance.json'))
   check('失败实例恢复保留其端口HOME来源及用户资产', JSON.stringify(manifestRetention(peerManifest)) === JSON.stringify(manifestRetention(afterManifest))
     && retainedFile(marker).sha256 === retained.sha256 && afterManifest.image_id === before.Image)
   await preserveSession('多实例混合更新后')
@@ -520,8 +523,10 @@ try {
   check('原生平台认证', auth.status === 303); cookie = auth.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
   report.protected_containers = {}
   for (const name of ['security-operations-expert-22', 'test01-1']) {
-    const raw = await command('docker', ['inspect', name], { allowFailure: true })
-    if (raw) { const item = JSON.parse(raw)[0]; report.protected_containers[name] = { id: item.Id, image: item.Image, status: item.State.Status } }
+    const manifestFile = join(instances, name, 'instance.json')
+    const container = instanceContainerName(existsSync(manifestFile) ? read(manifestFile) : {}, name)
+    const raw = await command('docker', ['container', 'inspect', container], { allowFailure: true })
+    if (raw) { const item = JSON.parse(raw)[0]; report.protected_containers[name] = { container, id: item.Id, image: item.Image, status: item.State.Status } }
   }
   original = read(registryFile).selected; report.original_default = original
   check('已有默认镜像具有不可变身份', /^sha256:[a-f0-9]{64}$/.test(original?.id ?? ''))
@@ -545,7 +550,7 @@ finally {
       const result = await operation({ operation: 'delete' }, peer.name)
       assert.ok(result.ok, result.error?.message || `第二专用实例 ${peer.name} 删除结果未知`)
       peer.created = false
-      check('产品入口仅删除本次第二实例并保留HOME', !existsSync(join(data, '.local/instances', peer.name, 'instance.json'))
+      check('产品入口仅删除本次第二实例并保留HOME', !existsSync(join(instances, peer.name, 'instance.json'))
         && (!peer.home || existsSync(peer.home)), { name: peer.name, home: peer.home })
     })
   }
@@ -579,7 +584,7 @@ finally {
   await cleanup('original-default', async () => { if (original) check('最终默认镜像保持原值', read(registryFile).selected?.id === original.id) })
   for (const [name, before] of Object.entries(report.protected_containers ?? {}) as [string, any][]) {
     await cleanup(name, async () => {
-      const after = JSON.parse(await docker('inspect', name))[0]
+      const after = JSON.parse(await docker('container', 'inspect', before.container))[0]
       check(`用户实例 ${name} 容器与状态保持原值`, before.id === after.Id && before.image === after.Image && before.status === after.State.Status)
     })
   }

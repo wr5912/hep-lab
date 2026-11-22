@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
+import { instanceContainerName } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
 
 const { values } = parseArgs({ options: {
   output: { type: 'string' }, mode: { type: 'string', default: 'all' },
@@ -205,6 +206,9 @@ async function launch(replace = false) {
   const response = JSON.parse((await instance([...launchArgs(), ...(replace ? ['--replace'] : [])])).stdout)
   const record = manifest()
   freezeInstanceBaseline(report, record)
+  const container = instanceContainerName(record, name)
+  if (report.container_name !== undefined) assert.equal(container, report.container_name, '实例重启保留容器标识')
+  report.container_name = container
   base = new URL(response.base_url || 'http://127.0.0.1:' + record.port + record.web_base_path)
   report.base = base.href
   save()
@@ -285,11 +289,17 @@ async function cleanup() {
   report.cleanup = { state: 'running', name, data_root: data }; save()
   if (existsSync(manifestPath)) {
     const value = manifest()
+    report.container_name = instanceContainerName(value, name)
     await instance(['delete', name])
     check('产品删除仅清理本次实例登记并保留HOME', !existsSync(manifestPath) && existsSync(value.home_directory))
   }
-  const remaining = await command('docker', ['ps', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}'])
+  const remaining = await command('docker', ['ps', '-a', '--filter', `label=io.hep.workspace=${report.workspace_id}`,
+    '--filter', `label=io.hep.instance=${name}`, '--format', '{{.ID}}'])
   assert.equal(remaining.stdout, '', '本次容器必须已移除')
+  if (report.container_name === name || !report.container_name) {
+    const legacy = await command('docker', ['ps', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}'])
+    assert.equal(legacy.stdout, '', '本次旧登记容器必须已移除')
+  }
   report.cleanup = { state: 'complete', name, home_preserved: !report.home || existsSync(report.home) }; save()
 }
 try {
@@ -311,7 +321,7 @@ try {
     report.stage = 'creating'; save(); await launch()
     check('实际加载V1并采用同一标准Runtime', (await status())?.asset_status?.status === 'current', { image_id: report.image_id })
     await version('V1')
-    await docker('exec', name, 'node', '/opt/dsh-adapter/test_home_submounts.mjs')
+    await docker('exec', report.container_name, 'node', '/opt/dsh-adapter/test_home_submounts.mjs')
     check('验证容器的HOME可写与控制资产只读挂载均生效', true)
     const workspace = await native('workspace/create', { request: { path: '/work/harness/workspace' } })
     const session = await native('session/create', { request: { workspaceId: workspace.workspace.workspaceId, agentPreset: report.agent_id } })
@@ -341,10 +351,13 @@ try {
       const unknown = JSON.parse((await instance(['ps', '--all'], { fault: true, allowFailure: true })).stdout)
       check('产品查询把端点故障标为未知', unknown.instances.some((entry: any) => entry.name === name && (entry.state === 'unknown' || entry.ps_query === 'unknown')))
       await version(stable); await retained('Docker端点恢复后')
-      const container = JSON.parse((await docker('inspect', name)).stdout)[0]
-      assert.equal(container.Config.Labels['com.docker.compose.project'], 'dsh-dev-' + name)
+      const record = manifest(), containerName = instanceContainerName(record, name)
+      const container = JSON.parse((await docker('container', 'inspect', containerName)).stdout)[0]
+      assert.equal(container.Config.Labels['com.docker.compose.project'], record.project)
+      assert.equal(container.Config.Labels['io.hep.workspace'], report.workspace_id)
+      assert.equal(container.Config.Labels['io.hep.instance'], name)
       assert.ok(container.Mounts.some((mount: any) => mount.Destination === '/var/lib/dsh' && mount.Source === report.home))
-      report.stage = 'own-container-exit'; save(); await docker('stop', name)
+      report.stage = 'own-container-exit'; save(); await docker('stop', container.Id)
       check('本次容器退出对产品可见', (await status())?.state !== 'running')
       await launch(true); await version(stable); await retained('容器退出恢复后')
       report.stage = 'own-load-failure'; save(); await edit(stable, true)

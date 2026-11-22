@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseEnv } from 'node:util'
 import { sample } from './mock.mts'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
+import { instanceContainerName } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
 import { bindPlatformGroupConnection } from '../../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
 
 type Command = (label: string, executable: string, args: string[], environment?: NodeJS.ProcessEnv, allowFailure?: boolean) => Promise<{ code: number | null; stdout: string }>
@@ -287,7 +288,8 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const managedDetail = (await platform('instances/detail', { name })).instance, entry = new URL((await platform('instances/url', { name })).url)
     report.managed = { name, source_id: managedDetail.source_id, home: managedDetail.home_directory, image_id: managedDetail.image_id, port: managedDetail.port, source_digest: managedDetail.source_digest, url: entry.href }
     const dockerFacts = '{"id":{{json .Id}},"image":{{json .Image}},"network":{{json .HostConfig.NetworkMode}},"running":{{json .State.Running}},"ports":{{json .NetworkSettings.Ports}}}'
-    const managedContainer = JSON.parse((await context.command('mcp-managed-container', 'docker', ['inspect', '--format', dockerFacts, name])).stdout)
+    const managedContainerName = instanceContainerName(managedDetail, name)
+    const managedContainer = JSON.parse((await context.command('mcp-managed-container', 'docker', ['container', 'inspect', '--format', dockerFacts, managedContainerName])).stdout)
     const managedBindings = Object.values(managedContainer.ports).flat().filter(Boolean)
     report.managed.container = managedContainer
     check('新建托管实例自动使用随包实际镜像', managedDetail.image_id === context.imageId && managedContainer.image === context.imageId)
@@ -354,7 +356,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const changed = await call(entry, { serverId: 'ai-soc-master' }, 'get_soc_asset_by_asset_id', { assetId: 9106 })
     check('同实例动态采用新地址端口凭据', !failed(changed.value) && ledger.filter(row => row.target === 'b' && row.path === '/uat/master/soc/asset/9106' && row.status === 200).length > beforeB)
     const afterDetail = (await platform('instances/detail', { name })).instance
-    const afterContainerId = JSON.parse((await context.command('mcp-managed-after-connection', 'docker', ['inspect', '--format', '{{json .Id}}', name])).stdout)
+    const afterContainerId = JSON.parse((await context.command('mcp-managed-after-connection', 'docker', ['container', 'inspect', '--format', '{{json .Id}}', instanceContainerName(afterDetail, name)])).stdout)
     check('动态连接不重建实际容器/HOME/端口', afterContainerId === managedContainer.id && digest(baselineIdentity) === digest({ image_id: afterDetail.image_id, home: afterDetail.home_directory, port: afterDetail.port }))
     check('动态连接后原生 Session 保持', (await native(entry, 'session/list')).items.some((item: any) => item.sessionId === managedSession))
     await modelRead(entry, 'managed-after-connection', managedSession)
@@ -433,7 +435,8 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const prefixResource = prefixTemplates.resourceTemplates[0].uriTemplate.replace(/\{\?[^}]+\}$/, '?assetId=9106')
     check('新平台前缀仍保留资源模板', prefixTemplates.resourceTemplates.length === 1 && simulated(JSON.parse((await prefixGroup.readResource({ uri: prefixResource })).contents[0].text)))
     check('新平台前缀原生Session保持', (await native(movedEntry, 'session/list')).items.some((item: any) => item.sessionId === managedSession))
-    check('平台前缀变更不重建业务容器', JSON.parse((await context.command('mcp-managed-after-prefix', 'docker', ['inspect', '--format', '{{json .Id}}', name])).stdout) === managedContainer.id)
+    const movedDetail = (await platform('instances/detail', { name })).instance
+    check('平台前缀变更不重建业务容器', JSON.parse((await context.command('mcp-managed-after-prefix', 'docker', ['container', 'inspect', '--format', '{{json .Id}}', instanceContainerName(movedDetail, name)])).stdout) === managedContainer.id)
     const beforeStandalone = await events(independent, independentSession)
     independentMcp = privateGroupConnections(independentMcp, base, current.value.sharedToken)
     independentMcp.servers = independentMcp.servers.map((server: any) => server.id === 'ai-soc-master' ? connection(server, b, keyB, true) : server)

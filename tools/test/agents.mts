@@ -8,6 +8,7 @@ import { parseArgs, promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
 import { businessSource } from '../../harness-engineering-platform/platform/plugin/src/agents/business-source.ts'
+import { instanceContainerName, instanceStateRoot } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
 
 const { values } = parseArgs({ options: { 'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
   agent: { type: 'string', multiple: true }, 'timeout-ms': { type: 'string', default: '300000' }, list: { type: 'boolean' }, help: { type: 'boolean' } } })
@@ -18,6 +19,7 @@ if (values.help) {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..'), program = process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform')
 const yaml = createRequire(join(program, 'platform/plugin/package.json'))('js-yaml')
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
+const instances = instanceStateRoot(data)
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const state = json(join(data, '.local/platform-service/state.json')), base = new URL(values.base || state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
@@ -133,7 +135,7 @@ async function verifyTaskDelivery(row: any, tool: string, gateway: URL) {
   }
   assert.match(delivered.run_id, /^task-[0-9a-f-]{36}$/)
   assert.ok(row.turns.at(-1).answer.includes(delivered.run_id), '最终回复包含实际交付运行或下载链接')
-  const home = json(join(data, '.local/instances', row.instance, 'instance.json')).home_directory
+  const home = json(join(instances, row.instance, 'instance.json')).home_directory
   const artifacts = join(home, 'task-example-artifacts', delivered.run_id)
   const actual = json(join(artifacts, 'state.json'))
   assert.equal(actual.session_id, row.session_id, '实际运行属于本次原生会话')
@@ -233,10 +235,10 @@ try {
       const detail = await platform('instances/detail', { name: row.instance }); row.runtime = detail.instance
       row.source_selection = { actual_source_id: detail.instance.source_id, actual_source_ref: detail.instance.source_ref ?? null, preview_source_id: preview.source_id ?? preview.plan?.source_id, preview_source_ref: preview.plan?.source_ref ?? null }
       row.load_receipt_scope = '所选来源装载回执；不把API current等同当前未提交工作树代码已纳入'
-      const manifest = json(join(data, '.local/instances', row.instance, 'instance.json'))
+      const manifest = json(join(instances, row.instance, 'instance.json'))
       row.home_directory = manifest.home_directory
       const environmentContract = businessSource(data, detail.instance.source_id)
-      const inspected = await promisify(execFile)('docker', ['inspect', '--format', '{{json .Config.Env}}', row.instance])
+      const inspected = await promisify(execFile)('docker', ['container', 'inspect', '--format', '{{json .Config.Env}}', instanceContainerName(manifest, row.instance)])
       const injected = new Set((JSON.parse(inspected.stdout) as string[]).map(entry => entry.split('=', 1)[0]))
       const expectedNames = [...new Set<string>([...Object.keys(environmentContract.environment_defaults ?? {}), ...(manifest.optional_env_names ?? [])])]
       row.environment_contract = { source_id: detail.instance.source_id, declared_names: environmentContract.optional_env_names,
@@ -307,7 +309,7 @@ try {
       }
       try {
         if (row.create_dispatched) {
-          const manifest = join(data, '.local/instances', row.instance, 'instance.json')
+          const manifest = join(instances, row.instance, 'instance.json')
           if (!row.home_directory && existsSync(manifest)) row.home_directory = json(manifest).home_directory
           const deleted = await operation(row, { operation: 'delete' }); row.cleanup = deleted
           if (!deleted.ok) throw new Error(deleted.error?.message || '临时实例删除结果未知')

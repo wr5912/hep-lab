@@ -6,13 +6,14 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
+import { instanceContainerName, instanceStateRoot, workspaceIdentity } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
 import { runHarnessCommand } from './harness-support.mts'
 
 const { values } = parseArgs({ options: { output: { type: 'string' }, 'data-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '300000' }, help: { type: 'boolean' } } })
 if (values.help) { console.log('tools/with-env.sh node tools/test/instance-ports.mts [--output PATH] [--data-root PATH]\n真实平台专用bridge实例停止后，私有数据根CLI自动选另一端口，再恢复原实例。只删本次两实例，保留HOME/空Session；不调用模型或更改默认镜像。'); process.exit(0) }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..'), program = resolve(process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform'))
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
-const runId = 'ports-uat-' + Date.now().toString(36), a = runId + '-a', b = runId + '-b'
+const runId = 'ports-uat-' + Date.now().toString(36), a = runId, b = runId
 const directory = resolve(values.output || join(root, '.hep-lab/evidence/instance-ports', runId)), privateData = join(directory, 'data'), business = join(directory, 'business-agents')
 assert.ok(!existsSync(directory), '验收目录已经存在，请选择新目录以保留原始证据')
 const agentId = 'ports-probe', agent = join(business, 'agents', agentId), timeoutMs = Number(values['timeout-ms'])
@@ -45,7 +46,7 @@ async function operation(input: any) {
   report.operation_ids ??= []; report.operation_ids.push(target); save()
   return instanceOperation<any>((endpoint, payload) => platform(endpoint, payload), target, { submit: { ...input, ...target }, timeoutMs, intervalMs: 1000 })
 }
-const pathA = join(data, '.local/instances', a, 'instance.json'), pathB = join(privateData, '.local/instances', b, 'instance.json')
+const pathA = join(instanceStateRoot(data), a, 'instance.json'), pathB = join(privateData, '.local/instances', b, 'instance.json')
 const privateEnvironment: NodeJS.ProcessEnv = { ...process.env }
 for (const key of Object.keys(privateEnvironment)) if (/^(?:HARNESS_|DSH_|XDG_)/.test(key) || /(?:_API_KEY|_TOKEN)$/.test(key)) delete privateEnvironment[key]
 Object.assign(privateEnvironment, { HOME: join(directory, 'host-home'), HARNESS_PROGRAM_ROOT: program, HARNESS_ASSET_ROOT: privateData,
@@ -87,17 +88,23 @@ try {
   const session = await rpc(gateway, 'api', 'session/create', { args: { request: {} } }); report.session_id = session.sessionId
   await rpc(gateway, 'api', 'session/rename', { args: { request: { sessionId: session.sessionId, title: a + ' 保留空Session' } } })
   const stopped = JSON.parse(await instance(data, ['stop', a])); report.stop = stopped
-  const stoppedDocker = JSON.parse(await command('docker', ['inspect', a]))[0]
+  const stoppedDocker = JSON.parse(await command('docker', ['container', 'inspect', instanceContainerName(before, a)]))[0]
   check('普通stop保留原生停止容器及其TCP端口', stopped.stopped && !stopped.containers_removed && !stoppedDocker.State.Running && Object.values(stoppedDocker.HostConfig.PortBindings).flat().some((binding: any) => binding.HostPort === String(before.port)))
   await configurePrivate(); createdB = true
   const launched = JSON.parse(await instance(privateData, ['up', '--source', 'business:' + agentId, '--mode', 'eval', '--name', b, '--image-id', before.image_id, '--image-tag', before.image_tag, '--image-fingerprint', before.image_build_fingerprint, '--image-platform', before.image_platform], privateEnvironment))
-  report.b = { port: read(pathB).port, home: read(pathB).home_directory, response: launched }
+  const recordB = read(pathB)
+  report.b = { port: recordB.port, home: recordB.home_directory, response: launched }
   check('其它私有dataRoot自动分配跳过停止实例的保留端口', report.b.port !== before.port, { stopped_a: before.port, running_b: report.b.port })
   const restartPreview = await platform('preview', { operation: 'start', name: a })
   const restarted = await operation({ operation: 'start', model_selection: restartPreview.model_selection, expected_source_id: restartPreview.source_id ?? restartPreview.plan?.source_id,
     expected_model_policy_hash: restartPreview.model_policy_hash, expected_source_digest: restartPreview.plan?.business_control?.source_digest })
   assert.ok(restarted.ok, restarted.error?.message)
-  const after = read(pathA), runningDocker = JSON.parse(await command('docker', ['inspect', a, b]))
+  const after = read(pathA), nameA = instanceContainerName(after, a), nameB = instanceContainerName(recordB, b)
+  assert.notEqual(nameA, nameB, '不同工作区的同名实例必须获得不同容器标识')
+  const runningDocker = JSON.parse(await command('docker', ['container', 'inspect', nameA, nameB]))
+  check('两个工作区的同名实例由准确标签区分', runningDocker.length === 2 && runningDocker.every((item: any, i: number) =>
+    item.Config.Labels['io.hep.workspace'] === workspaceIdentity(i === 0 ? data : privateData).id
+      && item.Config.Labels['io.hep.instance'] === runId))
   check('原实例在另一工作区运行时仍按原端口恢复', after.port === before.port && runningDocker.every((item: any) => item.State.Running))
   const sessions = await rpc(gateway, 'api', 'session/list', { args: { _request: {} } })
   check('恢复保持HOME、镜像和原生空Session', after.home_directory === before.home_directory && after.image_id === before.image_id && sessions.items.some((item: any) => item.sessionId === session.sessionId))
