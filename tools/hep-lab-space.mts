@@ -15,7 +15,8 @@ const managerWorkspaceMarkerContent = '平台管理助手业务工作区：harne
 export const repositoryPaths = { ...names, data: `${managerWorkspaceName}/${names.data}`, business_agents: `${managerWorkspaceName}/${names.business_agents}` }
 const version = '1.0.0'
 export type Repo = { url: string, internal_url?: string, ref?: string, commit?: string }
-type Skill = { name: string, repository: string, path: string, scope: string }
+type SkillTarget = 'workspace' | keyof typeof repositoryPaths
+type Skill = { name: string, repository: string, path: string, scope: string, targets?: SkillTarget[] }
 type Config = { schema_version: number, mode: 'symlink' | 'copy', repositories: Record<string, Repo>, skills: Skill[] }
 const exists = (path: string) => { try { lstatSync(path); return true } catch { return false } }
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
@@ -185,6 +186,8 @@ export function loadSources(root: string): Config {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skill.name) || seen.has(skill.name)) throw Error(`Skill 名称无效或重复：${skill.name}`)
     if (skill.repository !== 'workspace' && !(skill.repository in names)) throw Error(`Skill 来源仓库无效：${skill.repository}`)
     if (!skill.scope) throw Error(`Skill 缺少触发范围：${skill.name}`)
+    if (skill.targets && (!Array.isArray(skill.targets) || !skill.targets.length || new Set(skill.targets).size !== skill.targets.length
+      || skill.targets.some(target => target !== 'workspace' && !Object.hasOwn(names, target)))) throw Error(`Skill 投影目标无效或重复：${skill.name}`)
     seen.add(skill.name)
   }
   return config
@@ -267,30 +270,36 @@ export function plan(root: string, mode?: 'symlink' | 'copy') {
   const selectedMode = mode ?? (previousModes.length === 1 ? previousModes[0] as 'copy' | 'symlink' : config.mode)
   let workspace = { commit: null as string | null, dirty: true }
   try { workspace = { commit: git(root, ['rev-parse', 'HEAD']), dirty: Boolean(git(root, ['status', '--porcelain'])) } } catch {}
-  const skills = config.skills.map(skill => {
+  const skills = config.skills.flatMap(skill => {
     const sourceRoot = skill.repository === 'workspace' ? root : join(root, repositoryPaths[skill.repository as keyof typeof repositoryPaths])
-    const source = inside(sourceRoot, skill.path), target = join(root, '.agents/skills', skill.name)
+    const source = inside(sourceRoot, skill.path)
     if (!existsSync(join(source, 'SKILL.md'))) throw Error(`Skill 源包缺失：${source}`)
     if (lstatSync(source).isSymbolicLink()) throw Error(`Skill 来源必须是唯一源目录：${source}`)
     const text = readFileSync(join(source, 'SKILL.md'), 'utf8')
     if (!new RegExp(`^name: ${skill.name}\\s*$`, 'm').test(text) || !/^description: .+/m.test(text)) throw Error(`Skill 元数据不匹配：${source}`)
-    const source_hash = hashPackage(source), link_target = relative(dirname(target), source)
+    const source_hash = hashPackage(source)
     const owner = skill.repository === 'workspace' ? workspace : repositories[skill.repository]
-    return { ...skill, source: relative(root, source), source_commit: owner.commit, source_dirty: owner.dirty, source_hash, target: relative(root, target), mode: selectedMode, target_hash: selectedMode === 'symlink' ? `link:${link_target}` : source_hash, link_target: selectedMode === 'symlink' ? link_target : null }
+    const targets: SkillTarget[] = skill.targets ?? ['workspace']
+    return targets.map(targetRepo => {
+      const base = targetRepo === 'workspace' ? root : join(root, repositoryPaths[targetRepo])
+      const directory = targetRepo === 'platform_manager_dsh_home' ? '.codex/skills' : '.agents/skills'
+      const target = join(base, directory, skill.name), link_target = relative(dirname(target), source)
+      return { ...skill, source: relative(root, source), source_commit: owner.commit, source_dirty: owner.dirty, source_hash, target: relative(root, target), mode: selectedMode, target_hash: selectedMode === 'symlink' ? `link:${link_target}` : source_hash, link_target: selectedMode === 'symlink' ? link_target : null }
+    })
   })
   const conflicts: string[] = [], changes: any[] = []
   // 先检查所有目标归属和改动，再执行任何覆盖。
   for (const old of previous?.skills ?? []) {
     const path = inside(root, old.target), actual = targetHash(path)
     if (actual !== null && actual !== old.target_hash) conflicts.push(`投影已被手工修改：${old.target}`)
-    if (!skills.some(item => item.name === old.name)) changes.push({ name: old.name, action: 'remove', old })
+    if (!skills.some(item => item.target === old.target)) changes.push({ name: old.name, action: 'remove', old })
   }
   for (const item of skills) {
-    const old = previous?.skills?.find((entry: any) => entry.name === item.name), actual = targetHash(join(root, item.target))
+    const old = previous?.skills?.find((entry: any) => entry.target === item.target), actual = targetHash(join(root, item.target))
     if (!old && actual !== null) conflicts.push(`目标不属于同步器，保留现有文件：${item.target}`)
     if (!equal(old, item) || actual !== item.target_hash || (item.mode === 'symlink' && !existsSync(join(root, item.target)))) changes.push({ name: item.name, action: old ? 'update' : 'add', old: old ?? null, next: item })
   }
-  const known = new Set((previous?.skills ?? []).map((item: any) => item.name))
+  const known = new Set((previous?.skills ?? []).filter((item: any) => item.target === `.agents/skills/${item.name}`).map((item: any) => item.name))
   const targetDir = join(root, '.agents/skills')
   if (existsSync(targetDir)) for (const name of readdirSync(targetDir)) if (!known.has(name)) {
     const message = `未管理的 Skill 目标：.agents/skills/${name}`
@@ -404,7 +413,7 @@ export function verify(root: string) {
     }
   }
   if (state.manifest_changed) warnings.push('来源记录需要同步；继续使用当前工作区来源')
-  return { command: 'verify', valid: issues.length === 0, issues, warnings, manager_workspace_root: join(root, managerWorkspaceName), repositories: actual, skills: state.desired.skills.map(item => item.name) }
+  return { command: 'verify', valid: issues.length === 0, issues, warnings, manager_workspace_root: join(root, managerWorkspaceName), repositories: actual, skills: [...new Set(state.desired.skills.map(item => item.name))] }
 }
 function doctor(root: string) {
   const issues: string[] = []

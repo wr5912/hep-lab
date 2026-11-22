@@ -53,6 +53,25 @@ function fixture(t) {
   const configPath = join(root, '.hep-lab/sources.json'); save(configPath, config)
   return { temp, root, pack, target, config, configPath }
 }
+
+test('显式共享研发 Skill 投影五仓，管理 HOME 的运行目录不增加入口', async t => {
+  const f = fixture(t)
+  f.config.skills[0].targets = ['workspace', ...Object.keys(repositoryPaths)]
+  save(f.configPath, f.config)
+  await initialize(f.root)
+  const manager = join(f.root, repositoryPaths.platform_manager_dsh_home)
+  const dataTarget = join(f.root, repositoryPaths.data, '.agents/skills/demo')
+  const targets = [f.target, dataTarget, join(manager, '.codex/skills/demo'),
+    join(f.root, repositoryPaths.platform, '.agents/skills/demo'), join(f.root, repositoryPaths.business_agents, '.agents/skills/demo')]
+  assert.ok(targets.every(path => lstatSync(path).isSymbolicLink() && realpathSync(path) === f.pack))
+  assert.equal(existsSync(join(manager, '.agents/skills/demo')), false)
+  assert.deepEqual(verify(f.root).skills, ['demo'])
+  f.config.skills[0].targets = f.config.skills[0].targets.filter(item => item !== 'data')
+  save(f.configPath, f.config)
+  sync(f.root)
+  assert.equal(existsSync(dataTarget), false)
+  assert.ok(targets.filter(path => path !== dataTarget).every(existsSync))
+})
 test('完整仓库 clone/fetch 实时传输，短 Git 查询仍有界且保留失败原文', async t => {
   const f = fixture(t), originalExec = childProcess.execFileSync, originalSpawn = childProcess.spawn, originalTimer = globalThis.setTimeout
   const calls = [], budgets = []
