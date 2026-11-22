@@ -7,10 +7,10 @@ import test from 'node:test'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
 import { businessSource } from '../../harness-engineering-platform/platform/plugin/src/agents/business-source.ts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 test('临时业务源可固定到独立提交，原分支及索引保持', t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-ephemeral-agent-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-ephemeral-agent-')
   const repo = join(root, 'business-agents'), git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
   mkdirSync(join(repo, 'agents'), { recursive: true })
   git('init', '-q', '-b', 'main')

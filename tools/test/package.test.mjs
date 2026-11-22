@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { assertLocked, main, repositorySnapshot } from '../package.mts'
 import { loadSources, repositoryPaths } from '../hep-lab-space.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
@@ -21,8 +21,7 @@ async function until(check, ms = 5000) {
 }
 
 test('计划准备实时输出且保留 JSON，静默有心跳，分块凭据在终端与日志中均脱敏', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-release-progress-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-release-progress-')
   const cli = join(root, 'harness-engineering-platform/platform/dsh-deploy')
   write(cli, '#!' + process.execPath + '\n' + `
 const fs=require('node:fs'),path=require('node:path');
@@ -57,8 +56,7 @@ const wait=setInterval(()=>{
 })
 
 test('取消打包终止其下载子进程组并及时返回', { skip: process.platform === 'win32' }, async t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-release-cancel-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-release-cancel-')
   const cli = join(root, 'harness-engineering-platform/platform/dsh-deploy')
   write(cli, '#!' + process.execPath + '\n' + `
 const {spawn}=require('node:child_process');
@@ -88,8 +86,7 @@ setInterval(()=>{},1000);
 })
 
 test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台打包；失败留证且不回写资产仓', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-release-test-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-release-test-')
   const repositories = {}
   for (const [key, path] of Object.entries({ workspace: '.', ...repositoryPaths })) {
     const dir = join(root, path)
@@ -146,8 +143,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.doesNotThrow(() => assertLocked(root, lock, plan))
   rmSync(join(program, 'dirty'))
   assert.doesNotThrow(() => assertLocked(root, lock, { ...plan, config: { sha256: 'changed' } }))
-  const external = mkdtempSync(join(tmpdir(), 'hep-release-output-'))
-  t.after(() => rmSync(external, { recursive: true, force: true }))
+  const external = temporaryDirectory(t, 'hep-release-output-')
   const externalOutput = join(external, 'release with spaces')
   const packageArgs = ['package', '--root', root, '--environment', 'lab']
   const needsEvidence = [...packageArgs, '--output', externalOutput]

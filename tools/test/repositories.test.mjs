@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { names, repositoryPaths, gitCommandArgs } from '../hep-lab-space.mts'
 import { listRepositories, pullRepositories } from '../hep-lab-repos.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const commit = path => git(path, 'rev-parse', 'HEAD')
@@ -18,8 +18,7 @@ const setupGit = path => {
 }
 
 test('下载代理经统一环境入口覆盖 GitHub SSH 下载，保持远端及内网地址', t => {
-  const path = mkdtempSync(join(tmpdir(), 'hep-git-proxy-'))
-  t.after(() => rmSync(path, { recursive: true, force: true }))
+  const path = temporaryDirectory(t, 'hep-git-proxy-')
   setupGit(path)
   git(path, 'remote', 'add', 'origin', 'git@github.com:wr5912/hep-lab.git')
   const proxyEnv = { HEP_DOWNLOAD_PROXY: 'http://127.0.0.1:17897' }
@@ -35,10 +34,9 @@ test('下载代理经统一环境入口覆盖 GitHub SSH 下载，保持远端�
 })
 
 function fixture(t) {
-  const temp = mkdtempSync(join(tmpdir(), 'hep-repos-test-'))
+  const temp = temporaryDirectory(t, 'hep-repos-test-')
   const sourceRoot = join(temp, 'sources'), rootSource = join(sourceRoot, 'hep-lab')
   mkdirSync(sourceRoot)
-  t.after(() => rmSync(temp, { recursive: true, force: true }))
 
   const repositorySources = {}
   for (const [key, name] of Object.entries(names)) {

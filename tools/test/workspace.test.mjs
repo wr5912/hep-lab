@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { join, resolve } from 'node:path'
 import { EventEmitter } from 'node:events'
@@ -9,6 +8,7 @@ import { PassThrough } from 'node:stream'
 import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
 import { initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls, configureCommitIdentity } from '../hep-lab-space.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const save = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n')
@@ -33,8 +33,7 @@ test('业务来源只在本机非回环 IPv4 属于 172.16.*.* 时优先内网',
   assert.deepEqual(sourceUrls({ url: repo.url }, addresses(['172.16.1.2'])), [repo.url])
 })
 function fixture(t) {
-  const temp = mkdtempSync(join(tmpdir(), 'hep-context-test-')), root = join(temp, 'lab')
-  t.after(() => rmSync(temp, { recursive: true, force: true }))
+  const temp = temporaryDirectory(t, 'hep-context-test-'), root = join(temp, 'lab')
   mkdirSync(join(root, '.hep-lab'), { recursive: true }); writeFileSync(join(root, 'AGENTS.md'), 'development\n')
   const repositories = {}
   for (const [key, name] of Object.entries(names)) {
@@ -436,8 +435,7 @@ test('verify 在子仓 HEAD 与工作区锁不匹配时列出期望与实际提�
   assert.equal(git(platform, 'rev-parse', 'HEAD'), head)
 })
 test('平台 Bootstrap 从控制仓入口装载来源锁并接受已有控制工作树', t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-control-bootstrap-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-control-bootstrap-')
   const source = join(root, 'control-source'), destination = join(root, 'lab with spaces')
   mkdirSync(join(source, '.hep-lab'), { recursive: true })
   mkdirSync(join(source, 'tools'))

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInstanceOperationStore } from '../../harness-engineering-platform/platform/plugin/src/instances/operations.ts'
 import { catalogIdentity, mcpInstallationHost, mcpInstanceOperation, privateGroupConnections, resourceIdentity } from './mcp.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 test('目录比较保留真实Schema差异，顺序和部署地址不造成差异', () => {
   const catalog = { tools: [{ name: 'b', inputSchema: { type: 'object', properties: { id: { type: 'integer' } } } }, { name: 'a', inputSchema: { type: 'object' } }],
@@ -33,8 +32,7 @@ test('MCP私有安装只选择已有Docker bridge IPv4，不退回容器不可�
 
 for (const succeed of [true, false]) {
   test(`MCP驱动消费当前真实文件回执${succeed ? 'responded.result' : 'unknown'}且只派发一次`, async t => {
-    const root = mkdtempSync(join(tmpdir(), 'hep-mcp-operation-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const root = temporaryDirectory(t, 'hep-mcp-operation-')
     const store = createInstanceOperationStore(root), states = []
     let submissions = 0, executions = 0
     const invoke = async (endpoint, payload) => {

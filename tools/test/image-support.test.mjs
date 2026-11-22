@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { interruptImageSwitch, selectedImageMatchesInspection } from './image-support.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 test('元数据选择合同只核对真实选中ID和实际架构，提醒不会被当成拒绝或候选回执', () => {
   const actual = { Id: 'sha256:' + 'a'.repeat(64), Architecture: 'arm64' }
@@ -16,8 +16,7 @@ test('元数据选择合同只核对真实选中ID和实际架构，提醒不会
 })
 
 function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'hep-image-interruption-'))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const directory = temporaryDirectory(t, 'hep-image-interruption-')
   return { directory, receipt: join(directory, 'runtime-image-switch.json'), marker: join(directory, 'marker'),
     image: 'sha256:' + 'a'.repeat(64) }
 }

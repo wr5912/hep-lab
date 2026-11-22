@@ -3,8 +3,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import test from 'node:test'
 import { resolve, join, relative, isAbsolute } from 'node:path'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 const root = resolve(import.meta.dirname, '../..')
 const run = (args, env = {}) => spawnSync(args[0], args.slice(1), { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8' })
@@ -87,8 +87,7 @@ test('platform tool-env 同时提供源码工作区的程序根和数据根', ()
   ])
 })
 test('默认优先项目已准备的 Python，两入口与子进程使用其依赖，显式选择仍优先', t => {
-  const temporary = mkdtempSync(join(tmpdir(), 'hep-prepared-python-'))
-  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  const temporary = temporaryDirectory(t, 'hep-prepared-python-')
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64', program = join(temporary, 'program')
   const prepared = join(program, '.local/deploy-platform-assets', arch, 'python')
   mkdirSync(join(program, 'platform'), { recursive: true })
@@ -111,8 +110,7 @@ test('默认优先项目已准备的 Python，两入口与子进程使用其依�
   }
 })
 test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 PATH 转发器及同名工具', t => {
-  const temporary = mkdtempSync(join(tmpdir(), 'hep prepared pnpm ')), program = join(temporary, 'program')
-  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  const temporary = temporaryDirectory(t, 'hep prepared pnpm '), program = join(temporary, 'program')
   const write = (file, value, mode = 0o755) => { mkdirSync(resolve(file, '..'), { recursive: true }); writeFileSync(file, value, { mode }) }
   for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'paths-cli.mts', 'paths.mts', 'build-env.mts']) {
     mkdirSync(join(program, 'platform'), { recursive: true })
@@ -173,16 +171,14 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
   }
 })
 test('程序仓尚未初始化时环境不依赖构建模块或创建 pnpm 缓存', t => {
-  const temporary = mkdtempSync(join(tmpdir(), 'hep no program ')), program = join(temporary, 'missing-program')
-  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  const temporary = temporaryDirectory(t, 'hep no program '), program = join(temporary, 'missing-program')
   const result = run(['bash', '-c', 'set -e; source tools/hep-env.sh --inherit; printf "%s" "$HEP_NODE"'], { HARNESS_PROGRAM_ROOT: program, HEP_NODE: process.execPath, HEP_PNPM: '', HEP_DSH: '', HARNESS_DSH_ENTRY: '', HEP_LFX_PYTHON: '' })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout, process.execPath)
   assert.equal(existsSync(program), false)
 })
 test('已有程序仓缺少可选 pnpm 发现 getter 时仍可加载环境并进入 workspace init', t => {
-  const temporary = mkdtempSync(join(tmpdir(), 'hep old build env ')), program = join(temporary, 'program')
-  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  const temporary = temporaryDirectory(t, 'hep old build env '), program = join(temporary, 'program')
   mkdirSync(join(program, 'platform/bin'), { recursive: true })
   for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'paths-cli.mts', 'paths.mts']) copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
   writeFileSync(join(program, 'platform/build-env.mts'), 'export async function prepareBuildEnvironment() { throw new Error("环境发现不应准备依赖") }\n')
@@ -200,8 +196,7 @@ test('已有程序仓缺少可选 pnpm 发现 getter 时仍可加载环境并进
   assert.equal(existsSync(join(program, '.local')), false, '非构建入口不下载或创建私有缓存')
 })
 test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相同安装', t => {
-  const temporary = mkdtempSync(join(tmpdir(), 'hep-env-dsh-'))
-  t.after(() => rmSync(temporary, { recursive: true, force: true }))
+  const temporary = temporaryDirectory(t, 'hep-env-dsh-')
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
   mkdirSync(join(temporary, 'platform'), { recursive: true })
   for (const file of ['runtime-env.sh', 'paths-cli.mts', 'paths.mts']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(temporary, 'platform', file))
@@ -286,8 +281,7 @@ test('代理缺参和不支持的协议明确失败，状态不输出代理凭�
 })
 
 test('选定工具使用异名文件时，裸命令和env shebang仍使用同一解释器', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'hep-command-selection-'))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const directory = temporaryDirectory(t, 'hep-command-selection-')
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
   const script = (name, content) => {
     const file = join(directory, name)
@@ -313,8 +307,7 @@ test('选定工具使用异名文件时，裸命令和env shebang仍使用同一
 })
 
 test('相对工具路径生效后换cwd仍支持真实venv与env shebang，业务独立fallback保持同一选择', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'hep relative tools '))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const directory = temporaryDirectory(t, 'hep relative tools ')
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
   const scripts = join(directory, 'runtimes'), nested = join(directory, 'nested'), fallback = join(directory, 'standalone-business/tools')
   for (const path of [scripts, nested, fallback]) mkdirSync(path, { recursive: true })
@@ -366,8 +359,7 @@ test('相对工具路径生效后换cwd仍支持真实venv与env shebang，业�
 })
 
 test('当前用户的~根目录生效后不被子进程cwd重新解释', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'hep roots ')), data = join(directory, 'data'), manager = join(directory, 'manager'), nested = join(directory, 'nested')
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const directory = temporaryDirectory(t, 'hep roots '), data = join(directory, 'data'), manager = join(directory, 'manager'), nested = join(directory, 'nested')
   for (const path of [data, manager, nested]) mkdirSync(path)
   const program = join(root, 'harness-engineering-platform'), homePath = path => '~/' + relative(process.env.HOME, path)
   for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh', 'manager-workspace/business-agents/tools/hep-env.sh']) {
@@ -382,8 +374,7 @@ test('当前用户的~根目录生效后不被子进程cwd重新解释', t => {
 })
 
 test('标准镜像构建与装载验证入口先加载共同环境，不启动Docker也能核对解释器', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'hep adapter entry ')), log = join(directory, 'python-calls')
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const directory = temporaryDirectory(t, 'hep adapter entry '), log = join(directory, 'python-calls')
   const selected = run(['./tools/with-env.sh', 'python3', '-c', 'import sys; print(sys.executable)'])
   assert.equal(selected.status, 0, selected.stderr)
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"

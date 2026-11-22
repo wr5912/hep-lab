@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 const root = resolve(import.meta.dirname, '../..')
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
@@ -33,10 +33,9 @@ function snapshot(path) {
 }
 
 function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'hep bootstrap '))
+  const directory = temporaryDirectory(t, 'hep bootstrap ')
   const lab = join(directory, 'fresh lab'), home = join(directory, 'home'), systemBin = join(directory, 'system/bin')
   for (const path of [lab, home, systemBin]) mkdirSync(path, { recursive: true })
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
   // 使用实际控制入口及其模块，子仓刻意保持不存在。
   cpSync(join(root, 'tools'), join(lab, 'tools'), { recursive: true, filter: path => path !== join(root, 'tools/test') })
   writeFileSync(join(lab, 'AGENTS.md'), 'bootstrap fixture\n')

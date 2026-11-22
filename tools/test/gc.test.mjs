@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { applyGc, planGc } from '../gc.mts'
 import { repositoryPaths } from '../hep-lab-space.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品', t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-gc-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-gc-')
   const ago = days => new Date(Date.now() - days * 86_400_000)
   function put(path, content, time = ago(5)) {
     const file = join(root, path)
@@ -59,8 +58,7 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
 })
 
 test('已预览的结果在删除时重新验证 Run 引用和 pin', t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-gc-recheck-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-gc-recheck-')
   const old = join(root, '.hep-lab/evidence/old.json')
   mkdirSync(dirname(old), { recursive: true })
   writeFileSync(old, '{"suite":"smoke","results":[]}')

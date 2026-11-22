@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { inspectZip, selectRelease } from './deploy.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 function workspace(t) {
-  const root = mkdtempSync(join(tmpdir(), 'hep-deploy-selection-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-deploy-selection-')
   const release = (name, { arch = 'amd64', status = 'completed', at = name, paths = ['platform-bundle/platform.zip'] } = {}) => {
     const directory = join(root, '.hep-lab/releases', name)
     mkdirSync(directory, { recursive: true })
@@ -49,8 +48,7 @@ test('发布内路径越界属于失败，不能降为资源缺失或接受包�
 })
 
 function inspectFixture(t, changes = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'hep-zip-layout-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-zip-layout-')
   const paths = [
     'install/install.sh', 'tools/hep-lab',
     'harness-engineering-platform/platform/hep', 'harness-engineering-platform/platform/dsh-platform', 'harness-engineering-platform/platform/deploy/cli.mts',
