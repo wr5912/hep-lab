@@ -127,6 +127,8 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
   write(join(pathBin, 'node'), '#!/bin/sh\necho "不能使用 PATH 中的旧 Node" >&2\nexit 97\n')
   const lock = join(program, 'runtime/adapters/dsh-container/source.lock.json')
   write(lock, JSON.stringify({ package_manager: 'pnpm@11.28.5' }), 0o644)
+  const lockReader = 'runtime/adapters/dsh-container/source-lock.mts'
+  copyFileSync(join(root, 'harness-engineering-platform', lockReader), join(program, lockReader))
   const cache = join(program, '.local/toolchain/pnpm/11.28.5/node_modules/pnpm/bin/pnpm.cjs')
   const wrongCache = join(program, '.local/toolchain/pnpm/12.0.0/node_modules/pnpm/bin/pnpm.cjs')
   write(wrongCache, script('unlocked'))
