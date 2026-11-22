@@ -11,7 +11,7 @@
 
 进入子仓先读其研发指引；Git 仓库边界会影响 Codex 的上下文发现，不能假设从子仓启动时自动继承本文件。管理助手 HOME 若提供 `AGENTS.override.md`，它用于研发协作；全新检出没有该本地覆盖文件时，以该仓库的 `README.md` 和本文件的工作区边界为准。阅读业务指令不代表切换开发身份。
 
-先定位唯一事实源，再修改实现和直接消费者。业务设计、需求、验收标准和当前 Harness 统一位于 `manager-workspace/business-agents/agents/<id>/`；数据仓只保存来源登记、当前评测运行数据、实例状态和运行配置。旧 Experiment/Candidate 资产不作为当前输入。所有资产保持文件形式，不存数据库；不添加多余包装层或逐智能体研发说明。复用 DSH 原生装载与执行能力。
+先定位唯一事实源，再修改实现和直接消费者。业务设计、需求、验收标准和当前 Harness 统一位于 `manager-workspace/business-agents/agents/<id>/`；期望状态（Harness、业务设计与验收、代码、组合编排、部署定义）以文件形式入 Git。实例、端口、Run 与评测、MCP 服务登记与凭据、审计按各域切换顺序迁入 PostgreSQL，由其唯一保存。DSH 原生 Session 和 HOME 保持原生，旧 Experiment/Candidate 资产不作为当前输入。归属见[ADR-0001](harness-engineering-platform/docs/adr/0001-data-ownership.md)。不添加多余包装层或逐智能体研发说明。复用 DSH 原生装载与执行能力。
 平台管理助手只绑定 `manager-workspace/` 一个原生工作区，普通新建管理会话的初始 cwd 使用该目录；其中 `harness-engineering-platform-data/` 和 `business-agents/` 是真实、独立的 Git 工作树，不使用目录链接。业务范围由数据仓 `config/assistant-workspace.json` 定义；harness-engineering-platform 仅作工具实现来源，platform-manager-dsh-home 仅作运行身份与 Skill/Profile 来源。`manager-workspace/.manager-workspace` 用于 DSH 原生项目根发现，管理身份仍从 HOME 装载。
 
 工作区入口为 `tools/hep-lab workspace`：`init` 准备四个子仓，`sync` 物化允许的共享 Skill，`diff` 查看漂移，`verify --fast` 核对五仓锁和上下文，`doctor` 定位环境问题。共享 Skill 源码位于 `skills/`，清单位于 `.hep-lab/sources.json`；生成的 `.agents/skills/` 不直接编辑。平台完整运行检查使用程序仓的 `platform/hep platform status` 与 `platform/hep test ...`。
@@ -20,8 +20,10 @@
 
 五仓提交、镜像和配置摘要统一锁在 `.hep-lab/workspace.lock.yaml`；来源地址与 Skill 清单仍在 `sources.json`。统一打包使用 `tools/hep-lab package`，只委托程序仓 `platform/dsh-deploy`；环境配置唯一来源为数据仓 `config/deployment.yaml`，发布产物写入忽略的 `.hep-lab/releases/<id>/`。
 
-已授权的工作连续完成。验证受影响的实际路径，区分静态检查、模拟、真实模型和外部系统结果；不把临时测试副本称为真实仓库修复。只在当前功能需要时增加检查，不引入审批或生产治理框架。提交前核对各仓 diff；推送按用户授权执行。
+已授权的工作连续完成。验证受影响的实际路径，区分静态检查、模拟、真实模型和外部系统结果；不把临时测试副本称为真实仓库修复。约束以 `hep check` 实现，按[ADR-0002](harness-engineering-platform/docs/adr/0002-checks.md)的六个执行点分层执行。豁免须写明理由和期限，无需审批流程。运行镜像、业务插件和平台工具的依赖边界见[ADR-0003](harness-engineering-platform/docs/adr/0003-images-mcp.md)。提交前核对各仓 diff；推送按用户授权执行。
 
-五仓允许按任务需要将密码、Token、API Key（包括 LLM API Key）、证书和私钥随所属配置提交、推送到 Git，不按凭据类型、文件名或扩展名设置禁令。文档、共享 Skill、忽略规则和仓库检查均遵循此约定；历史记录中的凭据提交禁令不再生效。日志、研究证据和运行状态仍按各自用途管理，不因允许凭据入仓而自动纳入提交。
+五仓允许按任务需要将密码、Token、API Key（包括 LLM API Key）、证书和私钥随所属配置提交、推送到 Git，不按凭据类型、文件名或扩展名设置禁令。文档、共享 Skill、忽略规则和仓库检查均遵循此约定；历史记录中的凭据提交禁令不再生效。日志、研究证据和运行状态仍按各自用途管理，不因允许凭据入仓而自动纳入提交。每份凭据只有一个所有者，数据库口令、网关共享 Token 等平台内部密钥不注入业务实例。
 
 五仓提交说明遵循同一合同：标题写明动作和对象，正文简要说明新增特性或修复的问题表现、根因、影响范围及关键验证结果；跨仓变更还要注明各仓职责、提交依赖和未验证边界。禁止只写“更新代码”“修复问题”等无法说明内容的泛化备注。提交前逐仓检查暂存 diff，推送后核对各仓 `main` 的远端 SHA。
+
+测试智能体和临时数据不进入 `main`，使用 `zz-test-` 前缀和 `ephemeral` 保留类。完成任务前运行 `hep check`，失败时先修复或登记附理由、期限的豁免。
