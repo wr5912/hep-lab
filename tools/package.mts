@@ -138,14 +138,27 @@ export async function runPackageCommand(root: string, args: string[], options: {
 export async function main(argv = process.argv.slice(2)) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
+    'sources-only': { type: 'boolean' },
   } })
   if (values.help || !positionals.length) {
-    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\n默认输出：.hep-lab/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
+    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n默认输出：.hep-lab/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
     return
   }
   const [command] = positionals
+  const root = resolve(values.root ?? defaultRoot)
+  if (values['sources-only']) {
+    if (positionals.length !== 1 || command !== 'lock' || values.environment || values.kind || values.agent || values.output) {
+      throw Error('使用 lock --sources-only [--dry-run]')
+    }
+    const existing = readWorkspaceLock(root)
+    if (existing?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep-lab/workspace.lock.yaml')
+    const lock = { ...existing, repositories: repositorySnapshot(root), controlCommit: 'base; release snapshot records exact HEAD' }
+    if (values['dry-run']) console.log(JSON.stringify(lock, null, 2))
+    else { save(join(root, '.hep-lab/workspace.lock.yaml'), lock); console.log('.hep-lab/workspace.lock.yaml') }
+    return
+  }
   if (positionals.length !== 1 || !['lock', 'package'].includes(command) || !values.environment) throw Error('使用 lock|package --environment <环境>')
-  const root = resolve(values.root ?? defaultRoot), plan = await platformPlan(root, values.environment)
+  const plan = await platformPlan(root, values.environment)
   if (command === 'lock') {
     const lock = { schemaVersion: 1, repositories: repositorySnapshot(root), controlCommit: 'base; release snapshot records exact HEAD', ...plan }
     // 绝对资源路径属于本地计划，不写进可移植的来源锁。

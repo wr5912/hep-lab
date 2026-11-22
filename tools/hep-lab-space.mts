@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { applyWorkspaceLock } from './workspace-lock.mts'
+import { applyWorkspaceLock, readWorkspaceLock } from './workspace-lock.mts'
 
 export const names = { platform: 'harness-engineering-platform', data: 'harness-engineering-platform-data', platform_manager_dsh_home: 'platform-manager-dsh-home', business_agents: 'business-agents' }
 const managerWorkspaceName = 'manager-workspace'
@@ -380,17 +380,27 @@ export async function initialize(root: string, allowFloating = false, mode?: 'sy
   return { ...result, command: 'init', warnings: Object.entries(result.repositories).filter(([, repo]) => repo.configured_commit && repo.commit !== repo.configured_commit).map(([key]) => `${key} 保留已有版本，与来源锁定不同；未切换工作树`) }
 }
 export function verify(root: string) {
-  const config = load(root)
   const state = plan(root)
   const projectionChanges = state.changes.filter(item => item.action === 'remove' || !item.next
     || targetHash(join(root, item.next.target)) !== item.next.target_hash
     || item.next.mode === 'symlink' && !existsSync(join(root, item.next.target)))
   const issues = [...state.conflicts, ...state.context_issues, ...projectionChanges.map(item => `Skill 投影需要同步：${item.name}`)]
   const warnings: string[] = []
-  const actual = repositoryStates(root, config)
-  for (const [key, repository] of Object.entries(actual) as [string, any][]) {
+  const actual = state.desired.repositories
+  const controlLock = readWorkspaceLock(root)
+  const controlHead = state.desired.workspace.commit
+  const controlPin = controlLock?.repositories?.workspace?.commit
+  if (controlPin && controlHead !== controlPin) {
+    const report = `控制仓当前提交 ${controlHead} 与来源锁 ${controlPin} 不一致`
+    if (controlLock.controlCommit === 'exact') issues.push(report)
+    else {
+      try { git(root, ['merge-base', '--is-ancestor', controlPin, 'HEAD']) }
+      catch { issues.push(report + '，锁定提交非当前历史的基线') }
+    }
+  }
+  for (const [key, repository] of Object.entries(actual)) {
     if (repository.configured_commit && repository.commit !== repository.configured_commit) {
-      warnings.push(`${key} 当前提交 ${repository.commit} 与来源锁 ${repository.configured_commit} 不一致；继续使用当前工作树`)
+      issues.push(`${key} 当前提交 ${repository.commit} 与来源锁 ${repository.configured_commit} 不一致`)
     }
   }
   if (state.manifest_changed) warnings.push('来源记录需要同步；继续使用当前工作区来源')

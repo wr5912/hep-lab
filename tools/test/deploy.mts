@@ -286,8 +286,9 @@ export async function main(argv = process.argv.slice(2)) {
     check('正式外部安装器完整离线准备且未配置自启动', report.install.status === 'installed' && report.install.prefix === program && report.install.dataRoot === data
       && report.install.prepare === 'ok' && report.install.autostart === 'skipped' && report.install.image?.id === packageManifest.image.id, { status: report.install.status, prepare: report.install.prepare, autostart: report.install.autostart, image: report.install.image })
     check('安装器路径迁移无旧引用', report.install.oldReferences?.length === 0, report.install.oldReferences)
-    const unit = join(home, '.config/systemd/user/harness-engineering-platform.service')
-    check('私有HOME未产生自启动单元', !existsSync(unit))
+    const units = join(home, '.config/systemd/user')
+    check('私有HOME未产生自启动单元', !existsSync(units) || !readdirSync(units).some(unit =>
+      unit === 'harness-engineering-platform.service' || /^hep-platform-.*\.service$/.test(unit)))
     await releasePorts()
     const startArguments = ['--host', host, '--port', String(port)]
     started = true
