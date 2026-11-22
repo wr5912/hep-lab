@@ -87,15 +87,15 @@ HARNESS_ASSET_ROOT=$(hep_env_absolute "${HARNESS_ASSET_ROOT:-}")
 HARNESS_MANAGER_DSH_HOME=$(hep_env_absolute "${HARNESS_MANAGER_DSH_HOME:-}")
 export HARNESS_PROGRAM_ROOT HARNESS_ASSET_ROOT HARNESS_MANAGER_DSH_HOME HEP_PROGRAM_ROOT="$HARNESS_PROGRAM_ROOT" HEP_ASSET_ROOT="${HARNESS_ASSET_ROOT:-}"
 
-if [ -n "${HARNESS_PROGRAM_ROOT:-}" ] && [ -f "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh" ]; then
-  # 安装包生成的环境文件拥有目标机内的 Node/Python/PYTHONHOME 等路径。
-  # HEP_ROOT 只作为平台脚本内部变量存在，避免污染控制仓路径语义。
-  HEP_ROOT="$HARNESS_PROGRAM_ROOT"
-  export HEP_ROOT
-  . "$HARNESS_PROGRAM_ROOT/bin/hep-env.sh" --inherit || return 2
+. "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/bootstrap-runtime.sh"
+if [ -f "$HARNESS_PROGRAM_ROOT/platform/tool-env.sh" ] && [ -f "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" ]; then
+  # 程序仓就绪后，共用与平台和业务相同的解释器、DSH 及下载源选择。
+  . "$HARNESS_PROGRAM_ROOT/platform/tool-env.sh" || return 2
+  hep_env_proxy "$@" || return 2
+  return 0
 fi
 
-. "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/bootstrap-runtime.sh"
+# 工作区首次初始化前仅准备控制仓所需的解释器。
 if [ -f "$HARNESS_PROGRAM_ROOT/platform/interpreters.sh" ]; then
   . "$HARNESS_PROGRAM_ROOT/platform/interpreters.sh"
 fi
