@@ -5,13 +5,13 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../hep-lab-space.mts'
 
-type SuiteName = 'smoke' | 'python' | 'node' | 'deploy' | 'image' | 'instance' | 'harness' | 'export' | 'gui' | 'browser' | 'mock' | 'mcp' | 'compositions' | 'assistant' | 'agents' | 'resilience' | 'core'
+export const suiteNames = ['smoke', 'unit', 'voice', 'store', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'assistant', 'agents', 'resilience'] as const
+type SuiteName = (typeof suiteNames)[number] | 'core'
 type ResultState = 'pass' | 'fail' | 'blocked' | 'inconclusive'
 type Step = { name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, blockedExitCode?: number, validateJson?: { field: string, expected: unknown } }
 type StepResult = { name: string, state: ResultState, command?: string, exitCode?: number | null, signal?: string | null, durationMs?: number, timeoutMs?: number, log?: string, reason?: string }
 
 const rootFromModule = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const suiteNames: SuiteName[] = ['smoke', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'assistant', 'agents', 'resilience']
 const now = () => new Date().toISOString()
 const nodeExecutable = () => process.env.HEP_NODE || process.execPath
 const pythonExecutable = () => process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || '/usr/bin/python3.10'
@@ -146,24 +146,40 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
 
 function blockedStep(name: string, reason: string): StepResult { return { name, state: 'blocked', reason } }
 function commandStep(name: string, command: string, args: string[], options: Partial<Step> = {}): Step { return { name, command, args, ...options } }
+function registeredTestPaths(repository: string, suite: string) {
+  const registryPath = join(repository, '.hep/checks.json')
+  if (!existsSync(registryPath)) return []
+  const patterns: string[] = JSON.parse(readFileSync(registryPath, 'utf8')).test_suites?.[suite] ?? []
+  return globSync(patterns, { cwd: repository }).sort().map(path => join(repository, path))
+}
 function suiteSteps(root: string, suite: SuiteName, options: { environment: string, evidenceDir: string, agent?: string, release?: string, runtimeImage?: string, includeMcp?: boolean }): { steps: Step[], blocked: StepResult[] } {
   const steps: Step[] = [], blocked: StepResult[] = []
-  const platform = join(root, 'harness-engineering-platform')
-  const data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  const platform = join(root, repositoryPaths.platform)
+  const data = join(root, repositoryPaths.data)
+  const business = join(root, repositoryPaths.business_agents)
   const python = pythonExecutable()
-  const addNodeTests = (name: string, paths: string[], cwd = root, timeoutMs?: number) => {
+  const addNodeTests = (name: string, paths: string[], cwd = root, options: Pick<Partial<Step>, 'env' | 'timeoutMs'> = {}, imports: string[] = []) => {
     const files = nodeTests(root, paths)
     if (!files.length) { blocked.push(blockedStep(name, `未找到可执行测试文件：${paths.join(', ')}`)); return }
-    steps.push(commandStep(name, 'node', ['--test', '--test-concurrency=1', ...files], { cwd, timeoutMs }))
+    steps.push(commandStep(name, 'node', [...imports.flatMap(path => ['--import', path]), '--test', '--test-concurrency=1', ...files], { cwd, ...options }))
   }
   if (suite === 'smoke') {
     steps.push(commandStep('workspace-verify', 'node', ['tools/hep-lab-space.mts', 'verify', '--fast'], { validateJson: { field: 'valid', expected: true } }))
     const registryPath = join(rootFromModule, '.hep/checks.json')
     const patterns: string[] = JSON.parse(readFileSync(registryPath, 'utf8')).test_suites.smoke
-    addNodeTests('control-tests', globSync(patterns, { cwd: root }).sort(), root, 900_000)
-    const business = join(root, 'manager-workspace/business-agents')
+    addNodeTests('control-tests', globSync(patterns, { cwd: root }).sort(), root, { timeoutMs: 900_000 })
     if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', 'bash', [join(root, 'tools/test/python.sh'), '--run', 'python3', 'tools/check_agents.py', '--active-only'], { cwd: business }))
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))
+  } else if (suite === 'unit') {
+    steps.push(commandStep('platform-unit-tests', join(platform, 'platform/test.sh'), ['test-unit'], { cwd: platform, timeoutMs: 30_000 }))
+    addNodeTests('composition-contract-tests', registeredTestPaths(data, 'unit'), data,
+      { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 30_000 },
+      [join(platform, 'platform/mcp/security-operations/test-bootstrap.mjs')])
+  } else if (suite === 'voice') {
+    addNodeTests('voice-local-tests', registeredTestPaths(business, 'voice'), business, { timeoutMs: 30_000 })
+  } else if (suite === 'store') {
+    steps.push(commandStep('postgres-integration-tests', join(platform, 'platform/test.sh'), ['test-store'],
+      { cwd: platform, timeoutMs: 600_000, blockedExitCode: 2 }))
   } else if (suite === 'python') {
     steps.push(commandStep('python-tests', 'bash', ['tools/test/python.sh'], { timeoutMs: 3_600_000 }))
   } else if (suite === 'node') {
@@ -236,7 +252,9 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
   const jsonPath = /\.json$/i.test(reportPath) ? reportPath : `${reportPath}.json`
   const evidenceDir = `${jsonPath.replace(/\.json$/i, '')}.logs`
   mkdirSync(evidenceDir, { recursive: true, mode: 0o700 })
-  const suites = options.suite === 'core' ? suiteNames.filter(suite => suite !== 'mcp') : [options.suite]
+  const suites = options.suite === 'core'
+    ? suiteNames.filter(suite => suite !== 'mcp' && (suite !== 'store' || Boolean(process.env.HEP_TEST_POSTGRES_IMAGE)))
+    : [options.suite]
   const results: Array<{ suite: SuiteName, state: ResultState, steps: StepResult[] }> = []
   for (const suite of suites) {
     const agent = options.suite === 'core' && suite === 'agents' ? undefined : options.agent
@@ -281,7 +299,7 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
   return { ...report, report: { json: relative(root, jsonPath), html: relative(root, htmlPath), summary: relative(root, summaryPath), evidence: relative(root, evidenceDir) } }
 }
 
-export function isSuite(value: string | undefined): value is SuiteName { return Boolean(value && (value === 'core' || suiteNames.includes(value as SuiteName))) }
+export function isSuite(value: string | undefined): value is SuiteName { return value === 'core' || suiteNames.some(suite => suite === value) }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const suite = process.argv[2]

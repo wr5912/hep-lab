@@ -80,6 +80,29 @@ test('core 的导出来源不会缩窄全部 active Agent 验收', async t => {
   assert.deepEqual(installArgs, ['--output', join(root, 'report.logs/offline-install'), '--mcp'])
 })
 
+test('本地单元套件执行工作区登记的组合合同并提供平台依赖', async t => {
+  const root = workspace(t, '')
+  const program = join(root, 'harness-engineering-platform')
+  const bootstrap = join(program, 'platform/mcp/security-operations')
+  const data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  mkdirSync(bootstrap, { recursive: true })
+  mkdirSync(join(data, '.hep'), { recursive: true })
+  writeFileSync(join(program, 'platform/test.sh'), '#!/bin/bash\n[[ "$1" == test-unit ]]\n', { mode: 0o755 })
+  writeFileSync(join(bootstrap, 'test-bootstrap.mjs'), 'globalThis.fixtureBootstrap = true')
+  writeFileSync(join(data, '.hep/checks.json'), JSON.stringify({ test_suites: { unit: ['contract.test.mjs'] } }))
+  writeFileSync(join(data, 'contract.test.mjs'), `
+    import assert from 'node:assert/strict'
+    import test from 'node:test'
+    test('receives local context', () => {
+      assert.equal(globalThis.fixtureBootstrap, true)
+      assert.equal(process.env.HARNESS_PROGRAM_ROOT, ${JSON.stringify(program)})
+      assert.equal(process.env.HARNESS_ASSET_ROOT, process.cwd())
+    })`)
+  const result = await runTests({ root, suite: 'unit', report: 'report.json' })
+  assert.equal(result.state, 'pass')
+  assert.deepEqual(result.results[0].steps.map(step => step.name), ['platform-unit-tests', 'composition-contract-tests'])
+})
+
 for (const [code, expected] of [[2, 'blocked'], [1, 'fail']]) test(`安装驱动退出${code}保留${expected}边界`, async t => {
   const root = workspace(t, '')
   writeFileSync(join(root, 'tools/test/deploy.mts'), `console.log('fixture installation outcome');process.exitCode=${code}`)

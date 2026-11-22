@@ -100,6 +100,8 @@ mkdir -p .hep-lab/evidence
 
 全量验证使用 `tools/hep-lab workspace test core --environment <环境> [--agent <ID>] [--release <发布目录>]`；也可选择 `python`、`node`、`gui`、`browser`、`mock`、`mcp`、`compositions`、`assistant`、`agents`、`image`、`instance`、`harness`、`resilience`、`deploy`、`export` 套件。`deploy` 使用指定发布目录或最新完成的本机架构平台 ZIP，在独立目录离线安装并验证；`mcp` 在同一次私有安装中继续验证托管与独立连接，没有安装包时明确报告阻塞。`node`、`browser`、`core` 可用 `--runtime-image <ImageID或tag>` 选择已有 Runtime。`browser` 在标准 Runtime 内验证原生浏览器工具、登录、操作和中文截图；单独运行 `agents` 时可用 `--agent` 限定对象，`core` 始终验证全部 active 智能体。`--agent` 同时选择 GUI、助手只读验收和独立导出的业务来源；助手写入验收使用唯一命名的 test01 临时文件并还原，未指定时导出网络安全运营专家。报告及完整步骤日志默认写入 `.hep-lab/evidence/`，`--report` 可指定其他磁盘，安装测试也在该报告的证据目录中执行。真实驱动保留会话证据，经产品入口删除自身测试实例。
 
+本地快速回归使用 `tools/hep-lab workspace test unit` 验证平台单元及数据仓组合合同，`tools/hep-lab workspace test voice` 使用本地语音夹具。配置 `HEP_TEST_POSTGRES_IMAGE` 指定本机已有的 PostgreSQL 17 镜像后，`tools/hep-lab workspace test store` 使用临时工作区验证存储迁移、备份及资源归属。`core` 包含 `unit`、`voice`，配置上述镜像时也包含 `store`。
+
 锁文件记录五仓、标准镜像 ID 与构建指纹、Runtime 锁摘要及配置文件摘要。控制仓自身记录生成锁时的基线提交，发布目录的锁记录实际五仓 HEAD，避免提交哈希自引用。生成锁使用 JSON 兼容 YAML，工作区引导不额外安装解析器。发布目录包含 `release.manifest.yaml`、`workspace.lock.yaml`、`config.snapshot.json`、`platform-bundle/`、`agent-bundles/`、`evidence/` 和 `logs/`；配置快照仅记录来源引用和摘要，原生配置由平台打包器装配。失败记录也保留在该发布目录。全部发布产物本地忽略，不能提交或公开含现场配置的安装包。
 
 开发 Skill 使用 Codex 的 [AGENTS.md 发现规则](https://learn.chatgpt.com/docs/agent-configuration/agents-md)和[原生 Skill 发现规则](https://learn.chatgpt.com/docs/build-skills)。管理助手的运行技能由 DSH HOME 原生发现，不投影到开发工作区。完整平台运行检查和业务效果验收见程序仓 [README.md](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md) 与项目验收矩阵。

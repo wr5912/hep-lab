@@ -439,7 +439,11 @@ async function main() {
     report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' },
   } })
   const command = positionals[0]
-  if (values.help || !command) { console.log('hep-lab-space init|sync|diff|status|verify --fast|doctor|test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|mcp|compositions|assistant|agents|resilience|core> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag；deploy/core 实际离线安装，可选 --release 已完成发布目录或ZIP'); return }
+  if (values.help || !command) {
+    const { suiteNames } = await import('./test/runner.mts')
+    console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core'].join('|')}> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag；deploy/core 实际离线安装，可选 --release 已完成发布目录或ZIP`)
+    return
+  }
   if (command === 'test') {
     if (positionals.length !== 2) throw Error('使用 test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|mcp|compositions|assistant|agents|resilience|core>')
     const { isSuite, runTests } = await import('./test/runner.mts')
