@@ -168,7 +168,7 @@ function repositories(f) {
     writeFileSync(join(path, 'README.md'), 'fixture source\n')
     if (key === 'platform') {
       mkdirSync(join(path, 'platform'), { recursive: true })
-      cpSync(join(root, 'harness-engineering-platform/platform/runtime-env.sh'), join(path, 'platform/runtime-env.sh'))
+      for (const file of ['runtime-env.sh', 'paths-cli.mts', 'paths.mts']) cpSync(join(root, 'harness-engineering-platform/platform', file), join(path, 'platform', file))
       cpSync(join(root, 'harness-engineering-platform/platform/bin'), join(path, 'platform/bin'), { recursive: true })
     }
     git(path, 'add', '.')

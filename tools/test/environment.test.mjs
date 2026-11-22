@@ -92,7 +92,7 @@ test('默认优先项目已准备的 Python，两入口与子进程使用其依�
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64', program = join(temporary, 'program')
   const prepared = join(program, '.local/deploy-platform-assets', arch, 'python')
   mkdirSync(join(program, 'platform'), { recursive: true })
-  for (const file of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(program, 'platform', file))
+  for (const file of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'paths-cli.mts', 'paths.mts']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(program, 'platform', file))
   const base = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
   assert.ok(base, '请通过统一入口运行环境测试')
   const created = run([base, '-m', 'venv', '--without-pip', prepared])
@@ -114,7 +114,7 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
   const temporary = mkdtempSync(join(tmpdir(), 'hep prepared pnpm ')), program = join(temporary, 'program')
   t.after(() => rmSync(temporary, { recursive: true, force: true }))
   const write = (file, value, mode = 0o755) => { mkdirSync(resolve(file, '..'), { recursive: true }); writeFileSync(file, value, { mode }) }
-  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'build-env.mts']) {
+  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'paths-cli.mts', 'paths.mts', 'build-env.mts']) {
     mkdirSync(join(program, 'platform'), { recursive: true })
     copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
   }
@@ -184,7 +184,7 @@ test('已有程序仓缺少可选 pnpm 发现 getter 时仍可加载环境并进
   const temporary = mkdtempSync(join(tmpdir(), 'hep old build env ')), program = join(temporary, 'program')
   t.after(() => rmSync(temporary, { recursive: true, force: true }))
   mkdirSync(join(program, 'platform/bin'), { recursive: true })
-  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
+  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'paths-cli.mts', 'paths.mts']) copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
   writeFileSync(join(program, 'platform/build-env.mts'), 'export async function prepareBuildEnvironment() { throw new Error("环境发现不应准备依赖") }\n')
   const shim = join(program, 'platform/bin/pnpm')
   copyFileSync(join(root, 'harness-engineering-platform/platform/bin/pnpm'), shim); chmodSync(shim, 0o755)
@@ -204,7 +204,7 @@ test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相
   t.after(() => rmSync(temporary, { recursive: true, force: true }))
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
   mkdirSync(join(temporary, 'platform'), { recursive: true })
-  copyFileSync(join(root, 'harness-engineering-platform/platform/runtime-env.sh'), join(temporary, 'platform/runtime-env.sh'))
+  for (const file of ['runtime-env.sh', 'paths-cli.mts', 'paths.mts']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(temporary, 'platform', file))
   mkdirSync(join(temporary, 'platform/bin'), { recursive: true })
   const wrapper = join(temporary, 'platform/bin/dsh')
   copyFileSync(join(root, 'harness-engineering-platform/platform/bin/dsh'), wrapper); chmodSync(wrapper, 0o755)
