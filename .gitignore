@@ -10,3 +10,12 @@
 /.hep-lab/releases
 /.local/
 *.tmp
+
+# 准生产生成产物和本地证据
+dist/
+lib/
+artifacts/
+evidence/
+screenshots/
+*.log
+*.tsbuildinfo

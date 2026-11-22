@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, globSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../hep-lab-space.mts'
@@ -158,7 +158,9 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   }
   if (suite === 'smoke') {
     steps.push(commandStep('workspace-verify', 'node', ['tools/hep-lab-space.mts', 'verify', '--fast'], { validateJson: { field: 'valid', expected: true } }))
-    addNodeTests('control-tests', ['tools/test/environment.test.mjs', 'tools/test/bootstrap.test.mjs', 'tools/test/package.test.mjs', 'tools/test/repositories.test.mjs', 'tools/test/workspace.test.mjs', 'tools/test/runner.test.mjs', 'tools/test/mock-schema.test.mjs', 'tools/test/harness.test.mjs', 'tools/test/image-support.test.mjs', 'tools/test/deploy.test.mjs'], root, 900_000)
+    const registryPath = join(rootFromModule, '.hep/checks.json')
+    const patterns: string[] = JSON.parse(readFileSync(registryPath, 'utf8')).test_suites.smoke
+    addNodeTests('control-tests', globSync(patterns, { cwd: root }).sort(), root, 900_000)
     const business = join(root, 'manager-workspace/business-agents')
     if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', 'bash', [join(root, 'tools/test/python.sh'), '--run', 'python3', 'tools/check_agents.py', '--active-only'], { cwd: business }))
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))

@@ -99,6 +99,9 @@ export function isInternalNetwork(interfaces = os.networkInterfaces()) {
 export function configureCommitIdentity(path: string) {
   if (isInternalNetwork() && exists(join(path, '.git'))) git(path, ['config', '--local', 'user.email', 'luopeng@123.com'])
 }
+export function configureCheckHooks(path: string) {
+  if (exists(join(path, '.hep/hooks/hep-check'))) git(path, ['config', '--local', 'core.hooksPath', '.hep/hooks'])
+}
 export function sourceUrls(repo: Pick<Repo, 'url' | 'internal_url'>, interfaces = os.networkInterfaces()): string[] {
   if (!repo.internal_url) return [repo.url]
   return [...new Set(isInternalNetwork(interfaces) ? [repo.internal_url, repo.url] : [repo.url, repo.internal_url])]
@@ -370,6 +373,7 @@ export async function initialize(root: string, allowFloating = false, mode?: 'sy
     }
     if (lastError) throw lastError
   }
+  for (const path of [root, ...Object.values(repositoryPaths).map(name => join(root, name))]) configureCheckHooks(path)
   console.error('hep-lab: 正在同步共享 Skill 与工作区上下文')
   const result = sync(root, mode)
   console.error(`hep-lab: 工作区初始化完成，${Object.keys(repositoryPaths).length} 个子仓库已就绪`)

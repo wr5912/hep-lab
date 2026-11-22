@@ -1,0 +1,8 @@
+{
+  "C-REV-01": {
+    "max-depth": 4,
+    "max-lines": 0,
+    "max-lines-per-function": 0,
+    "sonarjs/cognitive-complexity": 6
+  }
+}
