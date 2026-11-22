@@ -94,7 +94,9 @@ mkdir -p .hep-lab/evidence
 
 `./tools/hep-lab lock --sources-only` 更新五个工作树的来源提交。环境、镜像和配置记录随对应的打包批次更新。
 
-`./tools/hep-lab gc --dry-run` 列出逾期发布制品和测试回执。用 `./tools/hep-lab gc --apply` 执行，回执写入 `.hep-lab/state/gc-runs/`。
+`./tools/hep-lab gc` 预览逾期发布制品和测试回执，每个环境保留最近三份已完成发布、锁定和 Run 引用。显式传 `--apply` 执行文件回收，并在 `.hep-lab/state/gc-runs/` 留下文件回执。
+
+`./tools/hep-lab platform gc` 预览当前工作区带标签的过期 Docker 资源，显式传 `--apply` 执行。配置 PostgreSQL 后，两种入口均登记 GC 审计。`./tools/hep-lab platform doctor storage` 按保留类统计文件逻辑容量，使用 `HEP_STORAGE_WARN_BYTES` 或 `--warn-bytes` 设置告警阈值。
 
 全量验证使用 `tools/hep-lab workspace test core --environment <环境> [--agent <ID>] [--release <发布目录>]`；也可选择 `python`、`node`、`gui`、`browser`、`mock`、`mcp`、`compositions`、`assistant`、`agents`、`image`、`instance`、`harness`、`resilience`、`deploy`、`export` 套件。`deploy` 使用指定发布目录或最新完成的本机架构平台 ZIP，在独立目录离线安装并验证；`mcp` 在同一次私有安装中继续验证托管与独立连接，没有安装包时明确报告阻塞。`node`、`browser`、`core` 可用 `--runtime-image <ImageID或tag>` 选择已有 Runtime。`browser` 在标准 Runtime 内验证原生浏览器工具、登录、操作和中文截图；单独运行 `agents` 时可用 `--agent` 限定对象，`core` 始终验证全部 active 智能体。`--agent` 同时选择 GUI、助手只读验收和独立导出的业务来源；助手写入验收使用唯一命名的 test01 临时文件并还原，未指定时导出网络安全运营专家。报告及完整步骤日志默认写入 `.hep-lab/evidence/`，`--report` 可指定其他磁盘，安装测试也在该报告的证据目录中执行。真实驱动保留会话证据，经产品入口删除自身测试实例。
 
