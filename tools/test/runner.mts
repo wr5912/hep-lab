@@ -179,7 +179,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
       { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 30_000 }, [compositionFixtureLoader])
   } else if (suite === 'voice') {
     addNodeTests('voice-local-tests', registeredTestPaths(business, 'voice'), business,
-      { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 30_000 }, [compositionFixtureLoader])
+      { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data, HEP_TEST_STANDARD_NODE: '1' }, timeoutMs: 30_000 }, [compositionFixtureLoader])
   } else if (suite === 'store') {
     steps.push(commandStep('postgres-integration-tests', join(platform, 'platform/test.sh'), ['test-store'],
       { cwd: platform, timeoutMs: 600_000, blockedExitCode: 2 }))
