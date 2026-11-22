@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 import test from 'node:test'
 import { runTests } from './runner.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 function workspace(t, source) {
-  const root = mkdtempSync(join(tmpdir(), 'hep-runner-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = temporaryDirectory(t, 'hep-runner-')
   mkdirSync(join(root, 'tools/test'), { recursive: true })
   writeFileSync(join(root, 'tools/test/assistant.mts'), source)
   return root
