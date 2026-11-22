@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 const { values } = parseArgs({ options: {
   'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
-  'timeout-ms': { type: 'string', default: '600000' }, agent: { type: 'string', default: 'test01' },
+  'timeout-ms': { type: 'string', default: '600000' }, agent: { type: 'string' },
   'write-fixture': { type: 'boolean', default: false },
   'reasoning-effort': { type: 'string' },
   instance: { type: 'string' }, 'preserve-session': { type: 'string' },
@@ -29,6 +29,7 @@ const state = read(join(data, '.local/platform-service/state.json'))
 const base = new URL(values.base || state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeoutMs = Number(values['timeout-ms'])
+values.agent ??= values['write-fixture'] ? 'test01' : 'daily-inspection-assistant'
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少 1000 的整数')
 assert.match(values.agent!, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, '--agent 必须是业务智能体 ID')
 assert.ok(!values['write-fixture'] || values.agent === 'test01', '--write-fixture 仅用于 test01')
@@ -315,9 +316,9 @@ try {
   const repositories = await platform('assistant/repositories')
   const business = repositories.repositories.find((item: any) => item.id === 'business-agents' && item.available)
   check('canonical 业务仓可用且 dirty 仅提醒', business && existsSync(join(business.workspace, 'agents', values.agent!)), { path: business?.workspace, dirty: business?.dirty, warnings: business?.warnings })
-  const catalogue = await platform('agents/business/list')
-  const agent = catalogue.agents.find((item: any) => item.id === values.agent)
-  check('平台清单读取 canonical Harness', agent?.repository === business.workspace && agent.path === join(business.workspace, 'agents', values.agent!))
+  const agent = fixture ? await platform('agents/business/detail', { agent_id: values.agent }) :
+    (await platform('agents/business/list')).agents.find((item: any) => item.id === values.agent)
+  check('平台读取 canonical Harness', agent?.repository === business.workspace && agent.path === join(business.workspace, 'agents', values.agent!))
   businessWorkspace = business.workspace
   beforeAssets = assetSnapshot(business.workspace)
   save('assets-before.json', beforeAssets)
