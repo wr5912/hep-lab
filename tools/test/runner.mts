@@ -167,9 +167,10 @@ function reportBrowserStep(platform: string, data: string, business: string, arc
     '--network', 'none', '--read-only', '--shm-size', '256m', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
     '--env', 'HOME=/tmp', '--env', 'HARNESS_BROWSER_EXECUTABLE=/usr/bin/chromium',
     '--env', 'HARNESS_BROWSER_MODULE=/opt/dsh/apps/web/node_modules/playwright/index.mjs',
-    '--env', 'NODE_OPTIONS=--import=/reports/tests/fixtures/report-advice-loader.mjs',
+    '--env', 'NODE_OPTIONS=--import=/report-advice-loader.mjs',
     '--env', `HEP_REPORT_ADVICE_SHA256=${advice.sha256}`,
     '--mount', `type=bind,src=${advice.file},dst=/report-advice.mjs,readonly`,
+    '--mount', `type=bind,src=${join(platform, 'platform/testkit/report-advice-loader.mjs')},dst=/report-advice-loader.mjs,readonly`,
     '--mount', `type=bind,src=${project},dst=/reports,readonly`, image.id, '--test', ...files.map(file => join('/reports', file))],
   { timeoutMs: 120_000 })
 }
