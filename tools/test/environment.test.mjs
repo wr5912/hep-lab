@@ -46,6 +46,32 @@ test('统一环境的国内源默认值与显式选择实际传递给 pnpm，两
   }
 })
 
+test('pnpm 委托的 npm 来自已选工具目录，保留显式 Python', t => {
+  const directory = temporaryDirectory(t, 'hep-npm-delegation-')
+  const python = process.env.HEP_PYTHON
+  const write = (tool, name, body) => {
+    const toolDirectory = join(directory, tool)
+    mkdirSync(toolDirectory, { recursive: true })
+    const file = join(toolDirectory, name)
+    writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    return file
+  }
+  const selectedNode = write('node', 'node', 'exec "$HEP_TEST_NPM_DELEGATION_NODE" "$@"')
+  const selectedPython = write('python', 'python3.10', 'exec "$HEP_TEST_NPM_DELEGATION_PYTHON" "$@"')
+  write('python', 'npm', 'exit 90')
+  const pnpm = write('pnpm', 'pnpm', 'exec npm "$@"')
+  write('pnpm', 'npm', 'printf "%s\\n" "$npm_config_registry"')
+  write('pnpm', 'python3', 'exit 91')
+  const registry = 'https://explicit-registry.example.test/'
+  for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh']) {
+    const result = run(['bash', '-ec', 'source "$1" --inherit; "$HEP_PNPM" config get registry; python3 -c "import sys; print(sys.executable)"', 'fixture', entry],
+      { HEP_NODE: selectedNode, HEP_PYTHON: selectedPython, HEP_PNPM: pnpm, HEP_NPM_REGISTRY: registry,
+        HEP_TEST_NPM_DELEGATION_NODE: process.execPath, HEP_TEST_NPM_DELEGATION_PYTHON: python })
+    assert.equal(result.status, 0, `${entry}: ${result.stderr}`)
+    assert.deepEqual(result.stdout.trim().split('\n'), [registry, python])
+  }
+})
+
 test('显式错误的 Node/Python 路径在入口处失败', () => {
   for (const variable of ['HEP_NODE', 'HEP_PYTHON']) {
     const result = run(['bash', '-c', `set -e; source tools/hep-env.sh`], { [variable]: '/__hep_missing_runtime__' })
