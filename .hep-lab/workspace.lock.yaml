@@ -5,13 +5,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "2f412498e1192d37161eb399d4e3b86ffd5e4b28"
+      "commit": "e94edd2adce2e0ecdffd81f6c99cc8c5c4e9723d"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "97d7ff17c1345497246e2fa6d747dfbcf55b4975"
+      "commit": "de7223da1a3e29e7d5deff5fcd3230b4742ddafb"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "main",
-      "commit": "78466c9123d72e9a149f5ba25dce0b27c08cdcfd"
+      "commit": "2d6ce7ab857d165d5f0529e74ade510199652151"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
@@ -75,8 +75,8 @@
   },
   "assetContract": {
     "range": "^1.0.0",
-    "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/1.0.0/schema.json",
-    "sha256": "5176db5a44e4c57a3131fd22f69f2623c27db16494669978d5f78ec4683ebe0b",
+    "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/1.1.0/schema.json",
+    "sha256": "5bca1ce4a7e772a91ce0ead86efc56ba82f3c96f6b6b6bc86661dfc3be52a1b6",
     "path": "contract/asset-contract.v1.schema.json"
   }
 }
