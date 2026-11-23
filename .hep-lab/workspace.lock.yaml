@@ -37,10 +37,11 @@
   "arch": "arm64",
   "warnings": [],
   "image": {
-    "id": "sha256:b1ba87975df2127181ac0c392ca2207de1286696a979cf2229d412898da0c552",
-    "tag": "hep_standard_image:ddac96760-arm64-85b4776b9199",
-    "fingerprint": "sha256:85b4776b91992ef9022dabfa009fe29f8cb33219000536529e176bf8dd40746e",
-    "arch": "arm64"
+    "id": "sha256:eddd86fb6af9e1e337a7d8f81e0fffe1617f22c0d9d1105a508815f6aa6d03db",
+    "tag": "hep_standard_image:ddac96760-managed-arm64-b37d11c6f989",
+    "fingerprint": "sha256:b37d11c6f989aba8e66c53e5d413834c9f210afafd2e48c41ce94909432b464a",
+    "arch": "arm64",
+    "role": "managed"
   },
   "runtime": {
     "ref": "program:runtime/adapters/dsh-container/source.lock.json",
@@ -63,12 +64,12 @@
       {
         "name": "repositories",
         "ref": "data:config/repositories.json",
-        "sha256": "d4f48106207b22a15182568e5a7d1c68db86a617a85daf6aef8ee4a185574a24"
+        "sha256": "cc5e951d7712ed96337e7f18f6aeb2fc1321b900586652b7be9a3ffc252ce3e4"
       },
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "91f1a05569ebd83e412cf3839df013af70e624b998b9ee7de54725f2530c8cdd"
+        "sha256": "3c7ce18626319353fe112a16dcb56608eedaa86b0e59804ee25bc26660d3cbae"
       }
     ]
   }
