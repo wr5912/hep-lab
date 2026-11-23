@@ -189,7 +189,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   } else if (suite === 'unit') {
     steps.push(commandStep('platform-unit-tests', join(platform, 'platform/test.sh'), ['test-unit'], { cwd: platform, timeoutMs: 30_000 }))
     steps.push(commandStep('platform-composition-tests', join(platform, 'platform/test.sh'), ['test-composition-contract'],
-      { cwd: platform, env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 30_000 }))
+      { cwd: platform, env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data } }))
     addNodeTests('composition-contract-tests', registeredTestPaths(data, 'unit'), data,
       { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 30_000 }, [compositionFixtureLoader])
   } else if (suite === 'voice') {
