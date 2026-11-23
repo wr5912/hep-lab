@@ -88,7 +88,7 @@ test('本地单元套件执行工作区登记的组合合同并提供平台依�
   mkdirSync(bootstrap, { recursive: true })
   mkdirSync(join(data, '.hep'), { recursive: true })
   writeFileSync(join(program, 'platform/test.sh'), '#!/bin/bash\n[[ "$1" == test-unit || "$1" == test-composition-contract ]]\n', { mode: 0o755 })
-  writeFileSync(join(bootstrap, 'test-bootstrap.mjs'), 'globalThis.fixtureBootstrap = true')
+  writeFileSync(join(bootstrap, 'composition-fixtures.mjs'), 'globalThis.fixtureBootstrap = true')
   writeFileSync(join(data, '.hep/checks.json'), JSON.stringify({ test_suites: { unit: ['contract.test.mjs'] } }))
   writeFileSync(join(data, 'contract.test.mjs'), `
     import assert from 'node:assert/strict'
@@ -101,6 +101,20 @@ test('本地单元套件执行工作区登记的组合合同并提供平台依�
   const result = await runTests({ root, suite: 'unit', report: 'report.json' })
   assert.equal(result.state, 'pass')
   assert.deepEqual(result.results[0].steps.map(step => step.name), ['platform-unit-tests', 'platform-composition-tests', 'composition-contract-tests'])
+})
+
+test('编排运行套件使用登记的程序和数据根', async t => {
+  const root = workspace(t, '')
+  const program = join(root, 'harness-engineering-platform')
+  const data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  mkdirSync(join(program, 'platform'), { recursive: true })
+  writeFileSync(join(program, 'platform/test.sh'), '#!/bin/bash\nprintf "%s\\n" "$1" "$HARNESS_PROGRAM_ROOT" "$HARNESS_ASSET_ROOT"\n', { mode: 0o755 })
+  const result = await runTests({ root, suite: 'composition-runtime', report: 'report.json' })
+  assert.equal(result.state, 'pass')
+  const [step] = result.results[0].steps
+  assert.equal(step.name, 'composition-runtime-tests')
+  assert.equal(step.timeoutMs, 600_000)
+  assert.ok(readFileSync(join(root, step.log), 'utf8').endsWith(`test-composition-runtime\n${program}\n${data}\n`))
 })
 
 for (const [code, expected] of [[2, 'blocked'], [1, 'fail']]) test(`安装驱动退出${code}保留${expected}边界`, async t => {

@@ -4,7 +4,7 @@ import { join, matchesGlob, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { repositoryPaths } from '../hep-lab-space.mts'
-import { sourceAssertionFindings } from '../../harness-engineering-platform/platform/check/test-assertions.mts'
+import { sourceAssertionFindings } from '../../harness-engineering-platform/platform/check/source-assertions.mts'
 
 const testFile = /(?:^|\/)(?:test|test[-_][^/]*)\.(?:[cm]?[tj]sx?|py)$|\.(?:test|spec)\.[cm]?[tj]sx?$|_test\.py$/
 const excluded = /(?:^|\/)(?:node_modules|fixtures|lib|dist|archive|artifacts|evidence|screenshots)\//

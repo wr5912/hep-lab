@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../hep-lab-space.mts'
 
-export const suiteNames = ['smoke', 'unit', 'voice', 'store', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'assistant', 'agents', 'resilience'] as const
+export const suiteNames = ['smoke', 'unit', 'voice', 'store', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'composition-runtime', 'assistant', 'agents', 'resilience'] as const
 type SuiteName = (typeof suiteNames)[number] | 'core'
 type ResultState = 'pass' | 'fail' | 'blocked' | 'inconclusive'
 type Step = { name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, blockedExitCode?: number, validateJson?: { field: string, expected: unknown } }
@@ -157,7 +157,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   const platform = join(root, repositoryPaths.platform)
   const data = join(root, repositoryPaths.data)
   const business = join(root, repositoryPaths.business_agents)
-  const compositionFixtureLoader = join(platform, 'platform/mcp/security-operations/test-bootstrap.mjs')
+  const compositionFixtureLoader = join(platform, 'platform/mcp/security-operations/composition-fixtures.mjs')
   const python = pythonExecutable()
   const addNodeTests = (name: string, paths: string[], cwd = root, options: Pick<Partial<Step>, 'env' | 'timeoutMs'> = {}, imports: string[] = []) => {
     const files = nodeTests(root, paths)
@@ -224,6 +224,9 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('mock-service-e2e', 'node', ['tools/test/mock.mts'], { timeoutMs: 600_000 }))
   } else if (suite === 'compositions') {
     steps.push(commandStep('compositions-e2e', 'node', ['tools/test/compositions.mts', '--gui'], { timeoutMs: 900_000, blockedExitCode: 2 }))
+  } else if (suite === 'composition-runtime') {
+    steps.push(commandStep('composition-runtime-tests', join(platform, 'platform/test.sh'), ['test-composition-runtime'],
+      { cwd: platform, env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 600_000, blockedExitCode: 2 }))
   } else if (suite === 'assistant') {
     steps.push(commandStep('assistant-e2e', 'node', ['tools/test/assistant.mts', ...(options.agent ? ['--agent', options.agent] : [])], { timeoutMs: 900_000 }))
     steps.push(commandStep('assistant-write-e2e', 'node', ['tools/test/assistant.mts', '--write-fixture'], { timeoutMs: 900_000 }))

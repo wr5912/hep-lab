@@ -445,8 +445,8 @@ async function main() {
     return
   }
   if (command === 'test') {
-    if (positionals.length !== 2) throw Error('使用 test <smoke|python|node|deploy|image|instance|harness|export|gui|browser|mock|mcp|compositions|assistant|agents|resilience|core>')
-    const { isSuite, runTests } = await import('./test/runner.mts')
+    const { isSuite, runTests, suiteNames } = await import('./test/runner.mts')
+    if (positionals.length !== 2) throw Error(`使用 test <${[...suiteNames, 'core'].join('|')}>`)
     if (!isSuite(positionals[1])) throw Error(`未知测试套件：${positionals[1]}`)
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
     const timeoutMs = values['timeout-ms'] === undefined ? undefined : Number(values['timeout-ms'])
