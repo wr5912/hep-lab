@@ -321,7 +321,7 @@ try {
     report.stage = 'creating'; save(); await launch()
     check('实际加载V1并采用同一标准Runtime', (await status())?.asset_status?.status === 'current', { image_id: report.image_id })
     await version('V1')
-    await docker('exec', report.container_name, 'node', '/opt/dsh-adapter/test_home_submounts.mjs')
+    await docker('exec', report.container_name, 'node', '--test', '/opt/dsh-adapter/test_home_submounts.mjs')
     check('验证容器的HOME可写与控制资产只读挂载均生效', true)
     const workspace = await native('workspace/create', { request: { path: '/work/harness/workspace' } })
     const session = await native('session/create', { request: { workspaceId: workspace.workspace.workspaceId, agentPreset: report.agent_id } })
