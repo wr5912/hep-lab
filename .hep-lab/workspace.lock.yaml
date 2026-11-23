@@ -11,7 +11,7 @@
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "eb50025453851b2ecf75b5c2adb0558667d9b3dc"
+      "commit": "12f845fb647781c236db17c53ddb0fc7646afb9d"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "main",
-      "commit": "13c091f6c10f5bc79ad90de14c6c29bdaa7789a9"
+      "commit": "c959036b84ae3023233ccce9401145d770d05818"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
