@@ -55,6 +55,19 @@ export function repositorySnapshot(root: string) {
   }))
 }
 
+function assetContractLock(root: string, repositories: ReturnType<typeof repositorySnapshot>) {
+  const platform = repositories.platform, business = repositories.business_agents
+  const program = join(root, platform.path)
+  const metadata = 'platform/plugin/package.json'
+  if (!existsSync(join(program, metadata))) return undefined
+  const { hepAssetContract: range } = JSON.parse(git(program, ['show', `${platform.commit}:${metadata}`]))
+  if (!range) return undefined
+  const path = 'contract/asset-contract.v1.schema.json'
+  const schema = execFileSync('git', ['-C', join(root, business.path), 'show', `${business.commit}:${path}`])
+  const { $id: schemaId } = JSON.parse(schema.toString())
+  return { range, schemaId, sha256: createHash('sha256').update(schema).digest('hex'), path }
+}
+
 async function platformPlan(root: string, environment: string) {
   const program = join(root, 'harness-engineering-platform'), data = join(root, 'manager-workspace/harness-engineering-platform-data')
   console.error('hep-lab: 正在解析打包计划并准备构建环境')
@@ -189,7 +202,8 @@ export async function main(argv = process.argv.slice(2)) {
     }
     const existing = readWorkspaceLock(root)
     if (existing?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep-lab/workspace.lock.yaml')
-    const lock = { ...existing, repositories: repositorySnapshot(root), controlCommit: 'base; release snapshot records exact HEAD' }
+    const repositories = repositorySnapshot(root)
+    const lock = { ...existing, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD' }
     if (values['dry-run']) console.log(JSON.stringify(lock, null, 2))
     else { save(join(root, '.hep-lab/workspace.lock.yaml'), lock); console.log('.hep-lab/workspace.lock.yaml') }
     return
@@ -199,7 +213,8 @@ export async function main(argv = process.argv.slice(2)) {
   if (evidence?.result.status === 'required' && !values['dry-run']) throw Error(`C-ISO-03 ${evidence.result.reason}；请提供 --resilience-report <文件>，或显式 --accept-risk`)
   const plan = await platformPlan(root, values.environment)
   if (command === 'lock') {
-    const lock = { schemaVersion: 1, repositories: repositorySnapshot(root), controlCommit: 'base; release snapshot records exact HEAD', ...plan }
+    const repositories = repositorySnapshot(root)
+    const lock = { schemaVersion: 1, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD', ...plan }
     // 绝对资源路径属于本地计划，不写进可移植的来源锁。
     delete lock.platform; delete lock.agent
     if (values['dry-run']) console.log(JSON.stringify(lock, null, 2))
