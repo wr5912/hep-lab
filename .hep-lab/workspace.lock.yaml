@@ -5,7 +5,7 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "fa9d634ba3791c56072785029c6b4252b3bf2cda"
+      "commit": "6f649f9887dac08549188b75c5912ff2e326eb51"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -17,19 +17,19 @@
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "34d17d0a614d45d9db45b2d07c01e0816d4f8eac"
+      "commit": "5f90056e08ff93309f1729796f56526c118e51ce"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "a848a6108cd15c0ad8383b50184e9f54b7a36a5e"
+      "commit": "c9047c7a871b4abd7af0fe77e6d031e193e1389f"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "https://github.com/wr5912/business-agents.git",
       "ref": "main",
-      "commit": "80d70c6c896c0d7d6a831ba45b940d2ace139f29"
+      "commit": "a8a00ee2ad940c092dbe22032266746c68255127"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
@@ -60,7 +60,7 @@
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "69c15e952b1e7e48a65b7acd52e22c29355774f240d66afa4985c8366d2488c8"
+        "sha256": "7cfc96c670c73a375051a5d65f0f9d7d9dd69157387e9f6868e65294ad71f9e0"
       },
       {
         "name": "repositories",
@@ -70,7 +70,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "58e0da565a47970af7722dc880b8f59b9b1571e28e78f5e4272676fe7e9aafb9"
+        "sha256": "14f3e984cccc8e7658ef48f030b351f05a992b30c3c029d5e0b3401e6c39707f"
       }
     ]
   }
