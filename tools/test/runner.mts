@@ -164,6 +164,7 @@ function reportBrowserStep(platform: string, data: string, business: string, arc
     ['@hep-extension/report-advice', 'HEP_REPORT_ADVICE_SHA256', 'advice.mjs'],
     ['@hep-extension/inspection-report', 'HEP_INSPECTION_REPORT_SHA256', 'inspection-report.mjs'],
     ['@hep-extension/inspection-operations', 'HEP_INSPECTION_OPERATIONS_SHA256', 'inspection-operations.mjs'],
+    ['@hep-extension/report-document', 'HEP_REPORT_DOCUMENT_SHA256', 'report-document.mjs'],
   ].flatMap(([name, key, file]) => {
     const leaf = JSON.parse(execFileSync(nodeExecutable(), [join(platform, 'platform/extensions/business-module.mts'), data, name], {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HARNESS_BUSINESS_AGENTS_ROOT: business },
