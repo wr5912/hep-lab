@@ -465,3 +465,27 @@ test('已生效的 Skill 链接只因来源 dirty 或提交记录变化时提醒
   assert.ok(result.warnings.some(item => item.includes('来源记录需要同步')))
   assert.equal(readFileSync(join(f.target, 'references/detail.md'), 'utf8'), '当前已保存的内容\n')
 })
+
+test('workspace sync 物化并复用已登记来源的业务检查版本包', async t => {
+  const f = fixture(t)
+  await initialize(f.root)
+  const program = join(f.root, repositoryPaths.platform)
+  const checks = join(program, 'platform/check')
+  mkdirSync(join(checks, 'node_modules'), { recursive: true })
+  mkdirSync(join(program, 'platform/plugin/node_modules/esbuild'), { recursive: true })
+  const sourceCommit = git(program, 'rev-parse', 'HEAD')
+  writeFileSync(join(checks, 'distribute.mts'), `
+    import {mkdirSync,writeFileSync} from 'node:fs';
+    import {join} from 'node:path';
+    const target=process.argv[3];
+    mkdirSync(join(target,'bin'), {recursive:true});
+    writeFileSync(join(target,'bin/hep-check'),'#!/bin/sh\\nprintf "hep-check 1.2.3\\\\n"\\n',{mode:0o755});
+    writeFileSync(join(target,'release.json'),JSON.stringify({kind:'hep-check',schemaVersion:1,version:'1.2.3',sourceCommit:${JSON.stringify(sourceCommit)}}));
+  `)
+  const first = sync(f.root)
+  assert.deepEqual(first.business_check_package, { version: '1.2.3', source_commit: sourceCommit, changed: true })
+  const current = join(f.root, repositoryPaths.business_agents, '.local/hep-check/current')
+  assert.equal(readlinkSync(current), sourceCommit)
+  assert.equal(execFileSync(join(current, 'bin/hep-check'), ['--version'], { encoding: 'utf8' }).trim(), 'hep-check 1.2.3')
+  assert.equal(sync(f.root).business_check_package.changed, false)
+})

@@ -103,6 +103,29 @@ export function configureCommitIdentity(path: string) {
 export function configureCheckHooks(path: string) {
   if (exists(join(path, '.hep/hooks/hep-check'))) git(path, ['config', '--local', 'core.hooksPath', '.hep/hooks'])
 }
+function cacheBusinessCheck(root: string) {
+  const program = join(root, repositoryPaths.platform)
+  const publisher = join(program, 'platform/check/distribute.mts')
+  if (![publisher, join(program, 'platform/check/node_modules'), join(program, 'platform/plugin/node_modules/esbuild')].every(exists)) return
+  const commit = git(program, ['rev-parse', 'HEAD'])
+  const cache = join(root, repositoryPaths.business_agents, '.local/hep-check')
+  const destination = join(cache, commit)
+  if (!exists(join(destination, 'release.json'))) {
+    execFileSync(process.execPath, [publisher, '--out-dir', destination], { encoding: 'utf8', timeout: 120_000 })
+  }
+  const receipt = json(join(destination, 'release.json'))
+  if (receipt.kind !== 'hep-check' || receipt.schemaVersion !== 1 || receipt.sourceCommit !== commit) throw Error('业务查验包的版本来源与平台检出不一致')
+  const current = join(cache, 'current')
+  const alreadyCurrent = exists(current) && lstatSync(current).isSymbolicLink() && readlinkSync(current) === commit
+  if (!alreadyCurrent) {
+    const temporary = join(cache, `current.${randomUUID()}`)
+    try {
+      symlinkSync(commit, temporary, 'dir')
+      renameSync(temporary, current)
+    } finally { rmSync(temporary, { force: true }) }
+  }
+  return { version: receipt.version, source_commit: commit, changed: !alreadyCurrent }
+}
 export function sourceUrls(repo: Pick<Repo, 'url' | 'internal_url'>, interfaces = os.networkInterfaces()): string[] {
   if (!repo.internal_url) return [repo.url]
   return [...new Set(isInternalNetwork(interfaces) ? [repo.internal_url, repo.url] : [repo.url, repo.internal_url])]
@@ -337,7 +360,10 @@ export function sync(root: string, mode?: 'symlink' | 'copy') {
   try { previousRuntime = json(runtimePath) } catch { previousRuntime = null }
   const runtime = { schema_version: 1, initializer_version: 2, created_at: previousRuntime?.created_at ?? new Date().toISOString(), repositories, paths: { dsh_home: join(root, names.platform_manager_dsh_home), business_agents_root: join(root, repositoryPaths.business_agents), manager_workspace_root: join(root, managerWorkspaceName) } }
   const runtime_changed = writeJson(runtimePath, runtime, 0o600)
-  return { command: 'sync', changed: state.manifest_changed || runtime_changed || state.changes.length > 0, changes: state.changes, manager_workspace_root: join(root, managerWorkspaceName), repositories: state.desired.repositories }
+  const checkPackage = cacheBusinessCheck(root)
+  return { command: 'sync', changed: state.manifest_changed || runtime_changed || state.changes.length > 0 || checkPackage?.changed === true,
+    changes: state.changes, manager_workspace_root: join(root, managerWorkspaceName), repositories: state.desired.repositories,
+    ...(checkPackage ? { business_check_package: checkPackage } : {}) }
 }
 export async function initialize(root: string, allowFloating = false, mode?: 'symlink' | 'copy') {
   const config = load(root)
