@@ -152,7 +152,7 @@ function registeredTestPaths(repository: string, suite: string) {
   const patterns: string[] = JSON.parse(readFileSync(registryPath, 'utf8')).test_suites?.[suite] ?? []
   return globSync(patterns, { cwd: repository }).sort().map(path => join(repository, path))
 }
-function reportBrowserStep(platform: string, arch: string) {
+function reportBrowserStep(platform: string, data: string, business: string, arch: string) {
   const tools = join(platform, 'runtime/adapters/dsh-container/browser-tools.mts')
   const image = JSON.parse(execFileSync(nodeExecutable(), [tools, 'inspect-tools', '--arch', arch, '--json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
@@ -160,10 +160,16 @@ function reportBrowserStep(platform: string, arch: string) {
   const project = join(platform, 'platform/mcp/security-operations')
   const files = registeredTestPaths(platform, 'test-report-browser').map(path => relative(project, path))
   if (!files.length || files.some(path => path.startsWith('..'))) throw new Error('没有位于报告源码目录的浏览器测试')
+  const advice = JSON.parse(execFileSync(nodeExecutable(), [join(platform, 'platform/extensions/business-module.mts'), data, '@hep-extension/report-advice'], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HARNESS_BUSINESS_AGENTS_ROOT: business },
+  }))
   return commandStep('report-browser-fixtures', 'docker', ['run', '--rm', '--pull', 'never', '--platform', `linux/${arch}`,
     '--network', 'none', '--read-only', '--shm-size', '256m', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
     '--env', 'HOME=/tmp', '--env', 'HARNESS_BROWSER_EXECUTABLE=/usr/bin/chromium',
     '--env', 'HARNESS_BROWSER_MODULE=/opt/dsh/apps/web/node_modules/playwright/index.mjs',
+    '--env', 'NODE_OPTIONS=--import=/reports/tests/fixtures/report-advice-loader.mjs',
+    '--env', `HEP_REPORT_ADVICE_SHA256=${advice.sha256}`,
+    '--mount', `type=bind,src=${advice.file},dst=/report-advice.mjs,readonly`,
     '--mount', `type=bind,src=${project},dst=/reports,readonly`, image.id, '--test', ...files.map(file => join('/reports', file))],
   { timeoutMs: 120_000 })
 }
@@ -228,7 +234,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('gui-browser-e2e', 'node', ['tools/test/gui.mts', ...(options.agent ? [options.agent] : [])], { timeoutMs: 900_000 }))
   } else if (suite === 'browser') {
     const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
-    try { steps.push(reportBrowserStep(platform, arch)) }
+    try { steps.push(reportBrowserStep(platform, data, business, arch)) }
     catch (error) { blocked.push(blockedStep('report-browser-fixtures', `无法准备报告浏览器夹具：${(error as Error).message}`)) }
     try {
       const identity = options.runtimeImage ? { tag: options.runtimeImage } : JSON.parse(execFileSync(python, [join(platform, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
