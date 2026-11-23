@@ -206,9 +206,15 @@ export async function main(argv = process.argv.slice(2)) {
     else { save(join(root, '.hep-lab/workspace.lock.yaml'), lock); console.log('.hep-lab/workspace.lock.yaml') }
     return
   }
+  await packageWithPlan(root, { ...values, environment: values.environment }, plan, evidence!)
+}
+
+type PackageOptions = { environment: string; agent?: string; kind?: string; output?: string; 'dry-run'?: boolean }
+
+async function packageWithPlan(root: string, values: PackageOptions, plan: any, evidence: ReturnType<typeof resilienceEvidence>) {
   const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
   if (!['platform', 'agent', 'all'].includes(kind)) throw Error('--kind 只能是 platform、agent 或 all')
-  const resilience = evidence!.result
+  const resilience = evidence.result
   const warnings = assertLocked(root, readWorkspaceLock(root), plan)
   if (resilience.status === 'risk-accepted') {
     const warning = `C-ISO-03 已显式接受风险：${resilience.reason}`
@@ -226,7 +232,7 @@ export async function main(argv = process.argv.slice(2)) {
   const snapshot = { schemaVersion: 1, environment: plan.environment, arch: plan.arch, config: plan.config, image: plan.image, runtime: plan.runtime }
   save(join(out, 'workspace.lock.yaml'), { ...readWorkspaceLock(root), repositories, controlCommit: 'exact' })
   save(join(out, 'config.snapshot.json'), snapshot)
-  if (evidence?.bytes) writeFileSync(join(out, releaseReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
+  if (evidence.bytes) writeFileSync(join(out, releaseReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
   const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, repositories, resilience, warnings, configSnapshotSha256: createHash('sha256').update(readFileSync(join(out, 'config.snapshot.json'))).digest('hex'), image: plan.image, artifacts: [] }
   const manifestPath = join(out, 'release.manifest.yaml')
   save(manifestPath, manifest)
