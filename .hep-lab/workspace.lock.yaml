@@ -5,7 +5,7 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "6f649f9887dac08549188b75c5912ff2e326eb51"
+      "commit": "33cf4cb777f7c2839a969cec21957bf9e06274f8"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -17,19 +17,19 @@
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "5f90056e08ff93309f1729796f56526c118e51ce"
+      "commit": "9cf1af3d75e050f8cb52ac5e1cb5d536d131786d"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "c9047c7a871b4abd7af0fe77e6d031e193e1389f"
+      "commit": "36b5f710da21277b072995d9fcfa5ee189773fac"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "https://github.com/wr5912/business-agents.git",
       "ref": "main",
-      "commit": "a8a00ee2ad940c092dbe22032266746c68255127"
+      "commit": "bbc9467f3c63446662a965414ccd59dce15a126d"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
@@ -60,7 +60,7 @@
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "7cfc96c670c73a375051a5d65f0f9d7d9dd69157387e9f6868e65294ad71f9e0"
+        "sha256": "b6207d25ac37ebc7f9f0455b867ed59af1fec80561fdc812675c189f8367b27d"
       },
       {
         "name": "repositories",
