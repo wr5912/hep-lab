@@ -14,6 +14,8 @@
 先定位唯一事实源，再修改实现和直接消费者。业务设计、需求、验收标准和当前 Harness 统一位于 `manager-workspace/business-agents/agents/<id>/`；期望状态（Harness、业务设计与验收、代码、组合编排、部署定义）以文件形式入 Git。实例、端口、Run 与评测、MCP 服务登记与凭据、审计按各域切换顺序迁入 PostgreSQL，由其唯一保存。DSH 原生 Session 和 HOME 保持原生，旧 Experiment/Candidate 资产不作为当前输入。归属见[ADR-0001](harness-engineering-platform/docs/adr/0001-data-ownership.md)。不添加多余包装层或逐智能体研发说明。复用 DSH 原生装载与执行能力。
 平台管理助手只绑定 `manager-workspace/` 一个原生工作区，普通新建管理会话的初始 cwd 使用该目录；其中 `harness-engineering-platform-data/` 和 `business-agents/` 是真实、独立的 Git 工作树，不使用目录链接。业务范围由数据仓 `config/assistant-workspace.json` 定义；harness-engineering-platform 仅作工具实现来源，platform-manager-dsh-home 仅作运行身份与 Skill/Profile 来源。`manager-workspace/.manager-workspace` 用于 DSH 原生项目根发现，管理身份仍从 HOME 装载。
 
+平台通过业务仓的版本化资产合同消费 Harness。Schema、业务专属实现和行为测试由业务仓维护，通用装载、调度和发布由平台仓维护。业务仓的提交检查从可查版本的工具或本仓入口执行。见 [ADR-0006](harness-engineering-platform/docs/adr/0006-business-asset-contract.md)。
+
 工作区入口为 `tools/hep-lab workspace`：`init` 准备四个子仓，`sync` 物化允许的共享 Skill，`diff` 查看漂移，`verify --fast` 核对五仓锁和上下文，`doctor` 定位环境问题。共享 Skill 源码位于 `skills/`，清单位于 `.hep-lab/sources.json`；生成的 `.agents/skills/` 不直接编辑。平台完整运行检查使用程序仓的 `platform/hep platform status` 与 `platform/hep test ...`。
 
 `./tools/hep-lab-repos status` 一次查看控制仓和四个子仓的本地 Git 状态；`--json` 输出结构化结果。`pull` 更新五仓，`pull --dry-run` 预览更新。
