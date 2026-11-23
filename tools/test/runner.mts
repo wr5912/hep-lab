@@ -160,16 +160,21 @@ function reportBrowserStep(platform: string, data: string, business: string, arc
   const project = join(platform, 'platform/mcp/security-operations')
   const files = registeredTestPaths(platform, 'test-report-browser').map(path => relative(project, path))
   if (!files.length || files.some(path => path.startsWith('..'))) throw new Error('没有位于报告源码目录的浏览器测试')
-  const advice = JSON.parse(execFileSync(nodeExecutable(), [join(platform, 'platform/extensions/business-module.mts'), data, '@hep-extension/report-advice'], {
-    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HARNESS_BUSINESS_AGENTS_ROOT: business },
-  }))
+  const reportMounts = [
+    ['@hep-extension/report-advice', 'HEP_REPORT_ADVICE_SHA256', 'advice.mjs'],
+    ['@hep-extension/inspection-report', 'HEP_INSPECTION_REPORT_SHA256', 'inspection-report.mjs'],
+  ].flatMap(([name, key, file]) => {
+    const leaf = JSON.parse(execFileSync(nodeExecutable(), [join(platform, 'platform/extensions/business-module.mts'), data, name], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HARNESS_BUSINESS_AGENTS_ROOT: business },
+    }))
+    return ['--env', `${key}=${leaf.sha256}`, '--mount', `type=bind,src=${leaf.file},dst=/business-report/${file},readonly`]
+  })
   return commandStep('report-browser-fixtures', 'docker', ['run', '--rm', '--pull', 'never', '--platform', `linux/${arch}`,
     '--network', 'none', '--read-only', '--shm-size', '256m', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
     '--env', 'HOME=/tmp', '--env', 'HARNESS_BROWSER_EXECUTABLE=/usr/bin/chromium',
     '--env', 'HARNESS_BROWSER_MODULE=/opt/dsh/apps/web/node_modules/playwright/index.mjs',
     '--env', 'NODE_OPTIONS=--import=/report-advice-loader.mjs',
-    '--env', `HEP_REPORT_ADVICE_SHA256=${advice.sha256}`,
-    '--mount', `type=bind,src=${advice.file},dst=/report-advice.mjs,readonly`,
+    ...reportMounts,
     '--mount', `type=bind,src=${join(platform, 'platform/testkit/report-advice-loader.mjs')},dst=/report-advice-loader.mjs,readonly`,
     '--mount', `type=bind,src=${project},dst=/reports,readonly`, image.id, '--test', ...files.map(file => join('/reports', file))],
   { timeoutMs: 120_000 })
