@@ -45,6 +45,30 @@ test('助手套件将用户指定的业务来源传给实际驱动', async t => 
   assert.ok(log.endsWith('["--agent","security-operations-expert"]\n'))
 })
 
+test('评测研究入口缺少隔离目标时受阻，子驱动证据不足如实传递', async t => {
+  const root = workspace(t, '')
+  const absent = await runTests({ root, suite: 'research-journeys', report: 'missing-target.json' })
+  assert.equal(absent.state, 'blocked')
+  writeFileSync(join(root, 'tools/test/research-journeys.mts'), 'console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 3')
+  const observed = await runTests({ root, suite: 'research-journeys', journeyTarget: 'target.json', report: 'observed.json' })
+  assert.equal(observed.state, 'inconclusive')
+  assert.match(observed.results[0].steps[0].command, /--target.*target\.json/)
+})
+
+test('七条旅程缺少隔离平台时不会启动在线驱动', async t => {
+  const root = workspace(t, 'process.exit(99)')
+  const result = await runTests({ root, suite: 'journeys', report: 'journeys.json' })
+  assert.deepEqual(Object.keys(result.journeys), ['A', 'B', 'C', 'D', 'E', 'F', 'G'])
+  for (const suite of ['agents', 'assistant', 'compositions', 'export', 'gui', 'image', 'research-journeys']) {
+    const entry = result.results.find(item => item.suite === suite)
+    assert.equal(entry.state, 'blocked')
+    assert.deepEqual(entry.steps.map(step => step.name), [`${suite}-target`])
+    assert.match(entry.steps[0].reason, /--journey-target/)
+    assert.equal(entry.steps[0].command, undefined)
+  }
+  assert.notEqual(result.state, 'pass')
+})
+
 test('Node 套件的跨语言测试统一经过现有 Python 测试环境入口', async t => {
   const root = workspace(t, '')
   mkdirSync(join(root, 'harness-engineering-platform/platform'), { recursive: true })

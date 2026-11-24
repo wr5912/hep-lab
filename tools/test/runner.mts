@@ -1,14 +1,24 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, globSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { closeSync, existsSync, globSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { networkInterfaces } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../hep-lab-space.mts'
 
-export const suiteNames = ['smoke', 'unit', 'voice', 'store', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'composition-runtime', 'assistant', 'agents', 'resilience'] as const
-type SuiteName = (typeof suiteNames)[number] | 'core'
+export const suiteNames = ['smoke', 'unit', 'voice', 'store', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'composition-runtime', 'assistant', 'agents', 'resilience', 'research-journeys'] as const
+type SuiteName = (typeof suiteNames)[number] | 'core' | 'journeys'
+const userJourneys = {
+  A: ['smoke', 'deploy', 'store', 'resilience'],
+  B: ['instance', 'gui', 'image', 'agents'],
+  C: ['harness', 'assistant'],
+  D: ['deploy', 'compositions', 'composition-runtime', 'assistant'],
+  E: ['research-journeys', 'browser'],
+  F: ['research-journeys', 'harness'],
+  G: ['research-journeys', 'export'],
+} as const satisfies Record<string, readonly (typeof suiteNames)[number][]>
 type ResultState = 'pass' | 'fail' | 'blocked' | 'inconclusive'
-type Step = { name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, blockedExitCode?: number, validateJson?: { field: string, expected: unknown } }
+type Step = { name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, blockedExitCode?: number, inconclusiveExitCode?: number, validateJson?: { field: string, expected: unknown } }
 type StepResult = { name: string, state: ResultState, command?: string, exitCode?: number | null, signal?: string | null, durationMs?: number, timeoutMs?: number, log?: string, reason?: string }
 
 const rootFromModule = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -139,7 +149,7 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
         }
       }
       const reason = timedOut ? `超时（${timeoutMs}ms）` : spawnError?.message ?? validationReason ?? (code === 0 ? undefined : `退出码 ${code ?? 'null'}${signal ? `，信号 ${signal}` : ''}`)
-      resolveResult({ name: step.name, state: timedOut || validationFailed ? 'fail' : code === 0 ? 'pass' : code === step.blockedExitCode || step.optional ? 'blocked' : 'fail', command, exitCode: code, signal, durationMs: Date.now() - started, timeoutMs, log: relative(root, logPath), reason })
+      resolveResult({ name: step.name, state: timedOut || validationFailed ? 'fail' : code === 0 ? 'pass' : code === step.blockedExitCode || step.optional ? 'blocked' : code === step.inconclusiveExitCode ? 'inconclusive' : 'fail', command, exitCode: code, signal, durationMs: Date.now() - started, timeoutMs, log: relative(root, logPath), reason })
     })
   })
 }
@@ -181,7 +191,7 @@ function reportBrowserStep(platform: string, data: string, business: string, arc
     '--mount', `type=bind,src=${project},dst=/reports,readonly`, image.id, '--test', ...files.map(file => join('/reports', file))],
   { timeoutMs: 120_000 })
 }
-function suiteSteps(root: string, suite: SuiteName, options: { environment: string, evidenceDir: string, agent?: string, release?: string, runtimeImage?: string, includeMcp?: boolean }): { steps: Step[], blocked: StepResult[] } {
+function suiteSteps(root: string, suite: SuiteName, options: { environment: string, evidenceDir: string, agent?: string, release?: string, runtimeImage?: string, includeMcp?: boolean, journeyTarget?: string, exactBatch?: boolean }): { steps: Step[], blocked: StepResult[] } {
   const steps: Step[] = [], blocked: StepResult[] = []
   const platform = join(root, repositoryPaths.platform)
   const data = join(root, repositoryPaths.data)
@@ -222,7 +232,10 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('research-node-tests', 'bash', ['tools/test/python.sh', '--run', join(platform, 'platform/test.sh'), 'test-research'], { timeoutMs: 600_000 }))
     steps.push(commandStep('business-tests', 'bash', [join(root, 'tools/test/python.sh'), '--run', join(root, 'manager-workspace/business-agents/tools/with-env.sh'), 'pnpm', 'test'], { cwd: join(root, 'manager-workspace/business-agents'), timeoutMs: 900_000 }))
   } else if (suite === 'deploy' || suite === 'mcp') {
-    steps.push(commandStep('offline-zip-install-e2e', 'node', ['tools/test/deploy.mts', '--output', join(options.evidenceDir, 'offline-install'), ...(suite === 'mcp' || options.includeMcp ? ['--mcp'] : []), ...(options.release ? ['--release', options.release] : [])], { timeoutMs: 3_600_000, blockedExitCode: 2 }))
+    if (options.exactBatch && !options.release) return { steps, blocked: [blockedStep('offline-zip-install-e2e', '七条旅程验收须指定当批 --release')] }
+    steps.push(commandStep('offline-zip-install-e2e', 'node', ['tools/test/deploy.mts', '--output', join(options.evidenceDir, 'offline-install'),
+      ...(suite === 'mcp' || options.includeMcp ? ['--mcp'] : []), ...(options.release ? ['--release', options.release] : []),
+      ...(options.exactBatch ? ['--match-environment', options.environment] : [])], { timeoutMs: 3_600_000, blockedExitCode: 2 }))
     const deploy = join(platform, 'platform/dsh-deploy')
     if (!existsSync(deploy)) blocked.push(blockedStep('release-plan', '平台 dsh-deploy 不存在'))
     else steps.push(commandStep('release-plan', deploy, ['release-plan', '--program-root', platform, '--data-root', data, '--environment', options.environment], { timeoutMs: 120_000 }))
@@ -233,7 +246,8 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('cross-workspace-instance-ports-e2e', 'node', ['tools/test/instance-ports.mts'], { timeoutMs: 600_000 }))
     addNodeTests('instance-tests', ['harness-engineering-platform/platform/test_lifecycle.mjs', 'harness-engineering-platform/platform/test_dsh_platform.mjs', 'harness-engineering-platform/platform/plugin/test/instances-client.test.mjs'], platform)
   } else if (suite === 'harness') {
-    steps.push(commandStep('harness-native-reload-e2e', 'node', ['tools/test/harness.mts', '--mode', 'harness'], { timeoutMs: 900_000 }))
+    steps.push(commandStep('harness-native-reload-e2e', 'node', ['tools/test/harness.mts', '--mode', 'harness',
+      ...(options.runtimeImage ? ['--image', options.runtimeImage] : [])], { timeoutMs: 900_000 }))
     addNodeTests('asset-tests', ['harness-engineering-platform/runtime/adapters/dsh-container/test_instance_assets.mjs', 'harness-engineering-platform/runtime/adapters/dsh-container/test_mcp_fixture.mjs', 'harness-engineering-platform/platform/deploy/test/agent-assets-update.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-linked-assets.test.mjs'], platform)
   } else if (suite === 'export') {
     steps.push(commandStep('agent-export-browser-e2e', 'node', ['tools/test/gui.mts', options.agent ?? 'security-operations-expert', '--export'], { timeoutMs: 900_000 }))
@@ -263,54 +277,122 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     steps.push(commandStep('assistant-write-e2e', 'node', ['tools/test/assistant.mts', '--write-fixture'], { timeoutMs: 900_000 }))
   } else if (suite === 'agents') {
     steps.push(commandStep('business-agents-e2e', 'node', ['tools/test/agents.mts', ...(options.agent ? ['--agent', options.agent] : [])], { timeoutMs: 3_600_000 }))
+  } else if (suite === 'research-journeys') {
+    if (!options.journeyTarget) blocked.push(blockedStep('research-journeys-e2e', '缺少 --journey-target 指定的本机隔离平台与固定研究输入'))
+    else steps.push(commandStep('research-journeys-e2e', 'node', ['tools/test/research-journeys.mts', '--target', resolve(root, options.journeyTarget),
+      '--output', join(options.evidenceDir, 'research-journeys')], { timeoutMs: 7_200_000, blockedExitCode: 2, inconclusiveExitCode: 3 }))
   } else if (suite === 'resilience') {
     steps.push(commandStep('platform-fault-matrix', join(platform, 'platform/hep'),
       ['test', 'resilience', '--json', '--report', join(options.evidenceDir, 'platform-resilience.json')], {
         cwd: platform, timeoutMs: 900_000, env: options.runtimeImage ? { HARNESS_TEST_DSH_IMAGE: options.runtimeImage } : undefined,
       }))
-    steps.push(commandStep('native-resilience-e2e', 'node', ['tools/test/harness.mts', '--mode', 'resilience'], { timeoutMs: 900_000 }))
+    steps.push(commandStep('native-resilience-e2e', 'node', ['tools/test/harness.mts', '--mode', 'resilience',
+      ...(options.runtimeImage ? ['--image', options.runtimeImage] : [])], { timeoutMs: 900_000 }))
     addNodeTests('resilience-tests', ['harness-engineering-platform/platform/deploy/test/agent-launcher.test.mjs', 'harness-engineering-platform/platform/deploy/test/agent-cleanup.test.mjs', 'harness-engineering-platform/platform/deploy/test/remote-update.test.mjs'], platform)
   }
   return { steps, blocked }
 }
 
-function stateFor(results: StepResult[]): ResultState {
+function stateFor(results: readonly { state: ResultState }[]): ResultState {
   if (results.some(result => result.state === 'fail')) return 'fail'
   if (results.some(result => result.state === 'blocked')) return 'blocked'
   if (results.some(result => result.state === 'inconclusive')) return 'inconclusive'
   return 'pass'
 }
 
-export async function runTests(options: { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string, runtimeImage?: string }) {
-  if (options.release && !['core', 'deploy', 'mcp'].includes(options.suite)) throw new Error('--release 仅用于 deploy、mcp 或 core 套件')
+const onlineJourneySuites = new Set<SuiteName>(['agents', 'assistant', 'compositions', 'export', 'gui', 'image', 'research-journeys'])
+
+async function journeyEnvironment(root: string, input: string | undefined): Promise<Record<string, string>> {
+  if (!input) throw new Error('线上旅程步骤缺少 --journey-target 指定的本机隔离平台')
+  const target = JSON.parse(readFileSync(resolve(root, input), 'utf8'))
+  if (!isAbsolute(target.program || '') || !isAbsolute(target.data || '')) throw new Error('隔离程序根和数据根需使用绝对路径')
+  const program = realpathSync(target.program), data = realpathSync(target.data)
+  const managerWorkspace = dirname(data), business = realpathSync(join(managerWorkspace, 'business-agents'))
+  const workspace = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8')).id
+  const defaultData = join(root, repositoryPaths.data)
+  const defaultWorkspace = join(defaultData, 'workspace.json')
+  if (!workspace || workspace !== target.workspace || existsSync(defaultData) && data === realpathSync(defaultData)
+    || existsSync(defaultWorkspace) && workspace === JSON.parse(readFileSync(defaultWorkspace, 'utf8')).id) {
+    throw new Error('运行目标需要与验收登记一致的独立数据根')
+  }
+  const { managedState, ownsPort } = await import('../../harness-engineering-platform/platform/lifecycle.mts')
+  const state = managedState(data, program)
+  const base = new URL(target.base)
+  const bridge = networkInterfaces().docker0?.find(item => item.family === 'IPv4' && !item.internal)?.address
+  if (!state || state.phase !== 'running' || !['127.0.0.1', bridge].includes(base.hostname) || base.protocol !== 'http:'
+    || base.href !== new URL(state.publicUrl ?? state.url).href || !ownsPort(state.pid, state.host, state.port)) {
+    throw new Error('隔离平台地址、启动状态或监听进程与目标不符')
+  }
+  const head = (path: string) => execFileSync('git', ['-C', path, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 }).trim()
+  if (head(program) !== head(join(root, repositoryPaths.platform)) || head(business) !== head(join(root, repositoryPaths.business_agents))) {
+    throw new Error('隔离平台的程序或业务基线与本次验收工作区提交不符')
+  }
+  return { HARNESS_PROGRAM_ROOT: program, HARNESS_ASSET_ROOT: data, HEP_DATA_ROOT: data,
+    HARNESS_BUSINESS_AGENTS_ROOT: business, HARNESS_MANAGER_WORKSPACE_ROOT: managerWorkspace }
+}
+
+export async function runTests(options: { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string, runtimeImage?: string, journeyTarget?: string }) {
+  if (options.release && !['core', 'deploy', 'mcp', 'journeys'].includes(options.suite)) throw new Error('--release 仅用于 deploy、mcp、core 或 journeys 套件')
   const root = resolve(options.root ?? rootFromModule)
   const startedAt = now()
   const reportPath = resolve(root, options.report ?? join('.hep-lab/evidence', `test-${Date.now()}.json`))
   const jsonPath = /\.json$/i.test(reportPath) ? reportPath : `${reportPath}.json`
   const evidenceDir = `${jsonPath.replace(/\.json$/i, '')}.logs`
   mkdirSync(evidenceDir, { recursive: true, mode: 0o700 })
-  const suites = options.suite === 'core'
+  const exactBatch = options.suite === 'journeys'
+  const suites = exactBatch ? [...new Set(Object.values(userJourneys).flat())] : options.suite === 'core'
     ? suiteNames.filter(suite => suite !== 'mcp' && (suite !== 'store' || Boolean(process.env.HEP_TEST_POSTGRES_IMAGE)))
     : [options.suite]
   const results: Array<{ suite: SuiteName, state: ResultState, steps: StepResult[] }> = []
   for (const suite of suites) {
-    const agent = options.suite === 'core' && suite === 'agents' ? undefined : options.agent
-    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', agent, release: options.release, runtimeImage: options.runtimeImage, evidenceDir, includeMcp: options.suite === 'core' })
+    let isolatedEnvironment: Record<string, string> | undefined
+    if (exactBatch && onlineJourneySuites.has(suite)) {
+      try { isolatedEnvironment = await journeyEnvironment(root, options.journeyTarget) }
+      catch (error) {
+        results.push({ suite, state: 'blocked', steps: [blockedStep(`${suite}-target`, (error as Error).message)] })
+        continue
+      }
+    }
+    const agent = (exactBatch || options.suite === 'core') && suite === 'agents' ? undefined : options.agent
+    const plan = suiteSteps(root, suite, { environment: options.environment ?? 'lab', agent, release: options.release, runtimeImage: options.runtimeImage,
+      evidenceDir, includeMcp: exactBatch || options.suite === 'core', journeyTarget: options.journeyTarget, exactBatch })
     const stepResults: StepResult[] = [...plan.blocked]
-    for (const step of plan.steps) stepResults.push(await runStep(root, options.timeoutMs === undefined ? step : { ...step, timeoutMs: options.timeoutMs }, evidenceDir, 180_000))
+    for (const step of plan.steps) stepResults.push(await runStep(root, { ...step,
+      ...(isolatedEnvironment ? { env: { ...step.env, ...isolatedEnvironment } } : {}),
+      timeoutMs: options.timeoutMs ?? step.timeoutMs }, evidenceDir, 180_000))
     results.push({ suite, state: stateFor(stepResults), steps: stepResults })
   }
+  let research: Record<string, { state: ResultState }> = {}
+  if (exactBatch) {
+    const file = join(evidenceDir, 'research-journeys', 'result.json')
+    try {
+      const evidence = JSON.parse(readFileSync(file, 'utf8'))
+      if (evidence.finishedAt) research = evidence.journeys ?? {}
+    } catch { /* 保留进程的失败或受阻状态。 */ }
+  }
+  const journeys = exactBatch ? Object.fromEntries(Object.entries(userJourneys).map(([id, suites]) => {
+    const steps = results.filter(result => (suites as readonly string[]).includes(result.suite)).flatMap(result => result.steps)
+    if (research[id] && ['pass', 'fail', 'blocked', 'inconclusive'].includes(research[id].state)) {
+      const index = steps.findIndex(step => step.name === 'research-journeys-e2e')
+      if (index >= 0) steps[index] = { ...steps[index], state: research[id].state }
+    }
+    const missing = id === 'F' ? '缺少 I0/I1 同起点、等预算和独立封存集的实际运行证据'
+      : id === 'G' ? '缺少逐请求选路与反事实对照、资源实测和选定版本发布的联合证据' : undefined
+    return [id, { suites, state: stateFor(missing ? [...steps, blockedStep('research-acceptance-gap', missing)] : steps),
+      ...(missing ? { reason: missing } : {}) }]
+  })) : undefined
   const report = {
     schemaVersion: 1,
     command: 'hep-lab-space test',
     suite: options.suite,
-    state: stateFor(results.flatMap(result => result.steps)),
+    state: stateFor(journeys ? Object.values(journeys) : results.flatMap(result => result.steps)),
     startedAt,
     finishedAt: now(),
-    options: { offlineInstall: ['core', 'deploy', 'mcp'].includes(options.suite), environment: options.environment ?? 'lab', agent: options.agent ?? null, release: options.release ?? null, runtimeImage: options.runtimeImage ?? null },
+    options: { offlineInstall: ['core', 'deploy', 'mcp', 'journeys'].includes(options.suite), environment: options.environment ?? 'lab', agent: options.agent ?? null, release: options.release ?? null, runtimeImage: options.runtimeImage ?? null },
     environment: environmentSnapshot(root),
     cleanup: { policy: 'driver-owned', note: '真实驱动经产品入口清理自己的实例并记录 HOME、会话与未清理对象，远端安装保留。超时终止步骤进程组及继承该步骤标识的本 UID 本地进程；容器、远端和主动清空环境的服务由驱动按回执清理。' },
     results,
+    ...(journeys ? { journeys } : {}),
   }
   mkdirSync(dirname(jsonPath), { recursive: true, mode: 0o700 })
   writeFileSync(jsonPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 })
@@ -330,16 +412,18 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
         .map(state => result.steps.filter(step => step.state === state).length)
       return `| ${result.suite} | ${result.state} | ${counts.join(' | ')} |`
     }),
+    ...('journeys' in report && report.journeys ? ['', '| 旅程 | 实际结果 | 套件 |', '|---|---|---|',
+      ...Object.entries(report.journeys).map(([id, row]) => `| ${id} | ${row.state} | ${row.suites.join('、')} |`)] : []),
     '', '具体来源版本、前提及各步骤证据见同次 JSON 报告。', '',
   ].join('\n')
   writeFileSync(summaryPath, summary, { mode: 0o600 })
   return { ...report, report: { json: relative(root, jsonPath), html: relative(root, htmlPath), summary: relative(root, summaryPath), evidence: relative(root, evidenceDir) } }
 }
 
-export function isSuite(value: string | undefined): value is SuiteName { return value === 'core' || suiteNames.some(suite => suite === value) }
+export function isSuite(value: string | undefined): value is SuiteName { return value === 'core' || value === 'journeys' || suiteNames.some(suite => suite === value) }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const suite = process.argv[2]
-  if (!isSuite(suite)) { console.error(`用法：runner.mts <${['core', ...suiteNames].join('|')}>`); process.exitCode = 2 }
+  if (!isSuite(suite)) { console.error(`用法：runner.mts <${['core', 'journeys', ...suiteNames].join('|')}>`); process.exitCode = 2 }
   else runTests({ suite }).then(result => { console.log(JSON.stringify(result, null, 2)); if (result.state === 'fail') process.exitCode = 1; else if (result.state === 'blocked' || result.state === 'inconclusive') process.exitCode = 2 }).catch(error => { console.error(error); process.exitCode = 1 })
 }

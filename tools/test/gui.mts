@@ -11,13 +11,21 @@ const state = read(join(data, '.local/platform-service/state.json'))
 const base = state.publicUrl || state.url
 if (!base || state.status === 'stopped') throw new Error('GUI 验收需要已启动的平台；使用 platform/hep platform start')
 const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
-const identity = JSON.parse(execFileSync(process.env.HEP_PYTHON || 'python3', [join(program, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8' }))
 const imageIndex = process.argv.indexOf('--image')
-const imageTarget = imageIndex < 0 ? identity.tag : process.argv[imageIndex + 1]
-if (!imageTarget || imageTarget.startsWith('--')) throw new Error('--image 需要标准 Runtime 镜像标签或 ID')
-const { inspectRuntimeImage } = await import(pathToFileURL(join(program, 'platform/deploy/runtime-image.mts')).href)
-const { image } = inspectRuntimeImage(program, data, imageTarget, 'lab', arch)
-if (!image.standard) throw new Error(`GUI 浏览器 Runtime 校验失败：${image.warnings.join('；')}`)
+const browserTools = join(program, 'runtime/adapters/dsh-container/browser-tools.mts')
+const tools = imageIndex < 0 && existsSync(browserTools) ? JSON.parse(execFileSync(process.execPath, [browserTools,
+  'inspect-tools', '--arch', arch, '--json'], { encoding: 'utf8' })) : null
+const image = tools?.id ? tools : await browserRuntime()
+async function browserRuntime() {
+  const identity = JSON.parse(execFileSync(process.env.HEP_PYTHON || 'python3', [join(program, 'runtime/adapters/dsh-container/source_contract.py'),
+    '--image-identity-for', `linux/${arch}`], { encoding: 'utf8' }))
+  const imageTarget = imageIndex < 0 ? identity.tag : process.argv[imageIndex + 1]
+  if (!imageTarget || imageTarget.startsWith('--')) throw new Error('--image 需要标准 Runtime 镜像标签或 ID')
+  const { inspectRuntimeImage } = await import(pathToFileURL(join(program, 'platform/deploy/runtime-image.mts')).href)
+  const { image } = inspectRuntimeImage(program, data, imageTarget, 'lab', arch)
+  if (!image.standard) throw new Error(`GUI 浏览器 Runtime 校验失败：${image.warnings.join('；')}`)
+  return image
+}
 const exporting = process.argv.includes('--export')
 const workspaceFiles = process.argv.includes('--workspace-files')
 const connection = process.argv.includes('--connection')
@@ -32,8 +40,8 @@ if (businessReport && (exporting || businessReport.state !== 'pass' || !business
 const evidence = join(root, connection ? '.hep-lab/evidence/connection-gui' : workspaceFiles ? '.hep-lab/evidence/workspace-files-gui' : businessReport ? '.hep-lab/evidence/business-report-gui' : exporting ? '.hep-lab/evidence/export' : '.hep-lab/evidence/gui', new Date().toISOString().replace(/[:.]/g, '-'))
 mkdirSync(evidence, { recursive: true, mode: 0o700 })
 const driver = fileURLToPath(new URL(connection ? './connection-driver.mjs' : workspaceFiles ? './workspace-files-driver.mjs' : exporting ? './export-driver.mjs' : './gui-driver.mjs', import.meta.url))
-// 浏览器、Playwright 和 Node 统一由标准 Runtime 提供，宿主不安装浏览器测试依赖。
-const child = spawn('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-size', '256m', '--workdir', '/opt/dsh/apps/web',
+// 浏览器来自锁定工具镜像或显式选择的标准 Runtime。
+const child = spawn('docker', ['run', '--rm', '--pull', 'never', '-i', '--network', 'host', '--shm-size', '256m', '--workdir', '/opt/dsh/apps/web',
   '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
   ...(!businessReport ? ['--mount', `type=bind,src=${driver},dst=/opt/dsh/apps/web/hep-gui-acceptance.mjs,readonly`] : []),
   '--mount', `type=bind,src=${evidence},dst=/evidence`,

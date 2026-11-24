@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
 import { instanceContainerName } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
 
@@ -60,7 +60,7 @@ if (values.cleanup) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   report = { at: new Date().toISOString(), run_id: runId, instance: runId, state: 'running', mode,
     data_root: join(directory, 'fixture/data'), business_root: join(directory, 'fixture/business-agents'),
-    workspace_id: 'workspace-' + randomUUID(), agent_id: 'harness-probe-' + randomUUID().slice(0, 8),
+    workspace_id: 'workspace-' + randomUUID(), agent_id: 'zz-test-' + randomUUID().replaceAll('-', '').slice(0, 16),
     scope: '真实标准Runtime、公开CLI编辑/重载、原生HTTP插件执行及空Session；不证明模型输出或外部业务效果',
     assistant_write: '真实管理模型受控写入另行验收；本次不启动第二个平台', checks: [], commands: [], cleanup: null }
 }
@@ -148,7 +148,7 @@ async function configure() {
   assert.ok(defaults?.provider && defaults?.model, '标准Runtime必须声明默认路由')
   write(join(data, 'config/business-model-default.json'), JSON.stringify({ schema_version: '1.2', default: defaults }))
   write(join(business, 'manifest.yaml'), 'schema_version: 1\nagents:\n- {agent_id: ' + report.agent_id + ', path: agents/' + report.agent_id + ', status: active, evaluation_path: agents/' + report.agent_id + '/evaluation.md}\n')
-  write(join(agent, 'harness.yaml'), yaml.dump({ schema_version: '1.0', agent: { id: report.agent_id, name: '私有重载验收' },
+  write(join(agent, 'harness.yaml'), yaml.dump({ schema_version: '1.0', agent: { id: report.agent_id, name: '私有重载验收', retention: 'ephemeral' },
     loadable_assets: { workspace: 'dsh/workspace', preset_root: 'dsh/presets', managed_root: 'dsh/managed',
       preset_id: report.agent_id, preset_file: report.agent_id + '/agent.cordis.yml', profile_patch: 'dsh/managed/main.patch.yml' },
     credential_environment_keys: [] }))
@@ -311,9 +311,13 @@ try {
       join(program, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', 'linux/' + arch])).stdout)
     const selected = JSON.parse((await docker('image', 'inspect', values.image || expected.tag)).stdout)[0]
     const fingerprint = selected.Config.Labels['org.harness-engineering-platform.dsh.image-build-fingerprint']
-    assert.equal(fingerprint, expected.fingerprint, '明确选择与当前构建输入一致的标准Runtime')
+    if (values.image) {
+      const { inspectRuntimeImage } = await import(pathToFileURL(join(program, 'platform/deploy/runtime-image.mts')).href)
+      const { image } = inspectRuntimeImage(program, process.env.HARNESS_ASSET_ROOT || data, selected.Id, 'lab', arch)
+      assert.ok(image.standard && image.fingerprint === fingerprint, '显式选择的镜像须有对应的标准 Runtime 身份')
+    } else assert.equal(fingerprint, expected.fingerprint, '默认镜像须匹配当前构建输入')
     assert.equal(selected.Architecture, arch); assert.equal(selected.Os, 'linux')
-    report.selected_image = { tag: expected.tag, id: selected.Id, fingerprint, platform: 'linux/' + arch }
+    report.selected_image = { tag: values.image || expected.tag, id: selected.Id, fingerprint, platform: 'linux/' + arch }
     save()
     await configure()
     const existing = await command('docker', ['ps', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}'])

@@ -79,7 +79,7 @@ with zipfile.ZipFile(archive) as bundle:
 `
 
 export async function main(argv = process.argv.slice(2)) {
-  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
+  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
   if (values.help) {
     console.log('node tools/test/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--mcp] [--timeout-ms 1800000]\n默认取 .hep-lab/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用DeepSeek Flash low会话。默认不调用模型、不配置自启动、不管理既有平台；结束停止自己的服务，保留安装与证据。没有合适发布返回 blocked/退出2。')
     return
@@ -247,12 +247,18 @@ export async function main(argv = process.argv.slice(2)) {
   }
   try {
     const release = selectRelease(root, values.release)
+    if (values['match-environment'] && (!values.release || release.snapshot.environment !== values['match-environment'])) {
+      throw blocked('验收环境须与显式选择的发布批次一致')
+    }
     report.release = { path: release.directory, archive: release.archive, id: release.manifest.id, finishedAt: release.manifest.finishedAt, repositories: release.manifest.repositories, explicit: Boolean(values.release) }
     report.current_repositories = listRepositories(root).map(item => ({ key: item.key, path: item.path, commit: item.commit, dirty: item.dirty, error: item.error }))
     for (const current of report.current_repositories) {
       const bundled = release.manifest.repositories?.[current.key]
       if (current.dirty) warn(`${current.key} 当前工作树 dirty；本次仅验收所选冻结ZIP`)
       if (current.commit !== bundled?.commit) warn(`${current.key} 当前HEAD ${current.commit ?? '未知'} 与发布记录 ${bundled?.commit ?? '未知'} 不同`)
+      if (values['match-environment'] && (!current.commit || current.error || current.commit !== bundled?.commit)) {
+        throw blocked(`${current.key} 当前提交与选定发布记录不一致`)
+      }
     }
     check('已完成发布与本机架构匹配', release.manifest.status === 'completed' && release.snapshot.arch === arch)
     check('平台ZIP及随包外部安装器存在', existsSync(release.archive) && existsSync(release.installer) && existsSync(release.archive + '.sha256'))
@@ -264,6 +270,12 @@ export async function main(argv = process.argv.slice(2)) {
     const inspectionEnv = { ...environment, ...(process.env.PYTHONHOME ? { PYTHONHOME: process.env.PYTHONHOME } : {}), ...(process.env.PYTHONPATH ? { PYTHONPATH: process.env.PYTHONPATH } : {}), ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) }
     report.zip = parse((await command('zip-content', hostPython, ['-c', inspectZip, release.archive, join(evidence, 'bundle.manifest.json')], inspectionEnv)).stdout)
     packageManifest = read(join(evidence, 'bundle.manifest.json'))
+    if (values['match-environment']) {
+      const included = (name: string) => packageManifest.workspace?.repositories?.find((item: any) => item.name === name)?.commit
+      const frozen = { workspace: included('control'), platform: packageManifest.package?.actual_commit, data: packageManifest.data?.commit,
+        platform_manager_dsh_home: included('manager-home'), business_agents: included('business') }
+      for (const [name, actual] of Object.entries(frozen)) check(`ZIP内 ${name} 与选定发布批次匹配`, Boolean(actual && actual === release.manifest.repositories?.[name]?.commit))
+    }
     check('ZIP内是完整本架构五仓平台与离线镜像', packageManifest.schemaVersion === 1 && packageManifest.package.arch === arch && packageManifest.workspace && packageManifest.image?.id && packageManifest.image?.archive)
     report.package_source = { package: packageManifest.package, source: packageManifest.source, workspace: packageManifest.workspace, data: packageManifest.data }
     if (packageManifest.package.dirty) warn('包内程序快照记录dirty，保留其实际冻结来源；不将工作树差异变成安装拒绝')

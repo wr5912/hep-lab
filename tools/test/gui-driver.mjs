@@ -103,6 +103,7 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' })
   report.storageAfterReload = await page.evaluate(() => Object.fromEntries(Object.entries(sessionStorage).filter(([key]) => key.startsWith('harness-instance-operations:'))))
   await page.screenshot({ path: '/evidence/reloaded.png' })
+  await page.getByRole('button', { name: '查看历史操作回执', exact: true }).click()
   await successful('丢失受理响应并刷新页面后恢复原创建结果')
   let instance = await current()
   check('容器、来源和实际加载一致', instance?.state === 'running' && instance.asset_status?.status === 'current', { port: instance?.port, source: instance?.source_id, image: instance?.image_id })
