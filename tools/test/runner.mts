@@ -168,9 +168,10 @@ function reportBrowserStep(platform: string, data: string, business: string, arc
   const image = JSON.parse(execFileSync(nodeExecutable(), [tools, 'inspect-tools', '--arch', arch, '--json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
   if (!image.id) throw new Error('缺少锁定的 L2 浏览器镜像')
-  const project = join(platform, 'platform/mcp/security-operations')
-  const files = registeredTestPaths(platform, 'test-report-browser').map(path => relative(project, path))
-  if (!files.length || files.some(path => path.startsWith('..'))) throw new Error('没有位于报告源码目录的浏览器测试')
+  const files = registeredTestPaths(platform, 'test-report-browser').map(path => realpathSync(path))
+  const dataRoot = realpathSync(data)
+  if (!files.length || files.some(path => !path.startsWith(dataRoot + '/'))) throw new Error('浏览器报告测试须来自登记所在的数据仓')
+  const targets = files.map((_, index) => `/reports/${index}.test.mjs`)
   const reportMounts = [
     ['@hep-extension/report-advice', 'HEP_REPORT_ADVICE_SHA256', 'advice.mjs'],
     ['@hep-extension/inspection-report', 'HEP_INSPECTION_REPORT_SHA256', 'inspection-report.mjs'],
@@ -189,7 +190,8 @@ function reportBrowserStep(platform: string, data: string, business: string, arc
     '--env', 'NODE_OPTIONS=--import=/report-advice-loader.mjs',
     ...reportMounts,
     '--mount', `type=bind,src=${join(platform, 'platform/testkit/report-advice-loader.mjs')},dst=/report-advice-loader.mjs,readonly`,
-    '--mount', `type=bind,src=${project},dst=/reports,readonly`, image.id, '--test', ...files.map(file => join('/reports', file))],
+    ...files.flatMap((file, index) => ['--mount', `type=bind,src=${file},dst=${targets[index]},readonly`]),
+    image.id, '--test', ...targets],
   { timeoutMs: 120_000 })
 }
 function suiteSteps(root: string, suite: SuiteName, options: { environment: string, evidenceDir: string, agent?: string, release?: string, runtimeImage?: string, includeMcp?: boolean, journeyTarget?: string, exactBatch?: boolean }): { steps: Step[], blocked: StepResult[] } {
@@ -197,7 +199,7 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
   const platform = join(root, repositoryPaths.platform)
   const data = join(root, repositoryPaths.data)
   const business = join(root, repositoryPaths.business_agents)
-  const compositionFixtureLoader = join(platform, 'platform/mcp/security-operations/composition-fixtures.mjs')
+  const compositionFixtureLoader = join(platform, 'platform/plugin/src/mcp/composition-fixtures.mjs')
   const python = pythonExecutable()
   const addNodeTests = (name: string, paths: string[], cwd = root, options: Pick<Partial<Step>, 'env' | 'timeoutMs'> = {}, imports: string[] = []) => {
     const files = nodeTests(root, paths)
