@@ -70,6 +70,8 @@ tools/hep-lab-repos pull --dry-run
 
 `.hep-lab/manifest.json` 记录来源提交、工作树状态、包摘要和物化方式。`hep-lab.yaml` 保持平台运行入口兼容；这些本地结果均不提交。重复同步无变化时不改写文件。`--root <目录>` 可指定已包含本仓上下文源码与配置的工作区；命令从任意 cwd 启动都默认使用脚本所属工作区。
 
+`.hep-lab/operations/` 保存单次发布与验收的本地工作文件，包括日志、回执、传输 bundle 和临时检出副本，与 `evidence/`、`state/`、`releases/` 一并忽略。`.hep-lab/sources.json`、`workspace.lock.yaml`、`PLAN.md` 和 `VALIDATION.md` 继续纳入版本管理。
+
 根仓只管理工作区入口、来源清单和共享开发 Skill。四个子仓目录是独立克隆，均由根仓 `.gitignore` 排除；根仓不记录子仓文件、gitlink 或 `.gitmodules`。根仓 `git status` 只显示控制文件，聚合状态使用 `status`。`verify` 校验五仓来源锁、工作树和索引边界，不读取业务运行数据。
 
 统一打包从控制仓发起；环境定义唯一位于数据仓 `config/deployment.yaml`，由程序仓解析。一个命令完成标准镜像准备、运行依赖收集与出包，准备期间可联网，目标机安装不联网：

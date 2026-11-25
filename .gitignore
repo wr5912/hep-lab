@@ -6,9 +6,16 @@
 /.agents/skills/
 /.hep-lab/manifest.json
 /.hep-lab/evidence/
+/.hep-lab/operations/
 /.hep-lab/state/
 /.hep-lab/releases
 /.local/
+# Manager sessions, probes, user attachments and one-off exports stay local.
+/manager-workspace/.local/
+/manager-workspace/.soc-probe/
+/manager-workspace/*.csv
+/manager-workspace/威胁研判输出格式示例.json
+/manager-workspace/threat-finetune-export.py
 *.tmp
 
 # 准生产生成产物和本地证据
