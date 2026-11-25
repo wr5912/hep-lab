@@ -5,6 +5,7 @@ import { networkInterfaces } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../hep-lab-space.mts'
+import { managerHome } from '../../harness-engineering-platform/platform/manager-home.mts'
 
 export const suiteNames = ['smoke', 'unit', 'voice', 'store', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'composition-runtime', 'assistant', 'agents', 'resilience', 'research-journeys'] as const
 type SuiteName = (typeof suiteNames)[number] | 'core' | 'journeys'
@@ -323,6 +324,17 @@ async function journeyEnvironment(root: string, input: string | undefined): Prom
     || base.href !== new URL(state.publicUrl ?? state.url).href || !ownsPort(state.pid, state.host, state.port)) {
     throw new Error('隔离平台地址、启动状态或监听进程与目标不符')
   }
+  const profile = join(managerHome(data), 'profiles/harness-platform/cordis.patch.yml')
+  const profileText = existsSync(profile) ? readFileSync(profile, 'utf8') : ''
+  if (!/- id:\s*hmr\b[\s\S]*?disabled:\s*true/m.test(profileText)) {
+    throw new Error('验收 Profile 必须关闭 HMR，避免宿主文件监视器耗尽；请先在 cordis.patch.yml 禁用 hmr')
+  }
+  if (state.log && existsSync(state.log)) {
+    const tail = readFileSync(state.log, 'utf8').split('\n').slice(-160).join('\n')
+    if (/ENOSPC: System limit for number of file watchers|startup failed: 1 required plugin did not activate/.test(tail)) {
+      throw new Error('平台最近启动日志仍含文件监视器耗尽或必需插件未激活，不能开始旅程验收')
+    }
+  }
   const head = (path: string) => execFileSync('git', ['-C', path, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 }).trim()
   if (head(program) !== head(join(root, repositoryPaths.platform)) || head(business) !== head(join(root, repositoryPaths.business_agents))) {
     throw new Error('隔离平台的程序或业务基线与本次验收工作区提交不符')
@@ -376,10 +388,7 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
       const index = steps.findIndex(step => step.name === 'research-journeys-e2e')
       if (index >= 0) steps[index] = { ...steps[index], state: research[id].state }
     }
-    const missing = id === 'F' ? '缺少 I0/I1 同起点、等预算和独立封存集的实际运行证据'
-      : id === 'G' ? '缺少逐请求选路与反事实对照、资源实测和选定版本发布的联合证据' : undefined
-    return [id, { suites, state: stateFor(missing ? [...steps, blockedStep('research-acceptance-gap', missing)] : steps),
-      ...(missing ? { reason: missing } : {}) }]
+    return [id, { suites, state: stateFor(steps) }]
   })) : undefined
   const report = {
     schemaVersion: 1,

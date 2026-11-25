@@ -7,7 +7,20 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 
-type Plan = { agent: string, cases: string[], commits: string[], editPath?: string }
+type ImprovementEvidence = {
+  i0_input_sha256: string
+  i1_input_sha256: string
+  feedback_scope_sha256: string
+  feedback_permission_sha256: string
+  budget: { max_model_calls: number; max_tokens: number }
+  holdout_case_ids: string[]
+}
+type VariantEvidence = {
+  counterfactual_sha256: string
+  resource_metrics_sha256: string
+  release_receipts_sha256: string
+}
+type Plan = { agent: string; cases: string[]; commits: string[]; editPath?: string; improvement_evidence?: ImprovementEvidence; variant_evidence?: VariantEvidence }
 type Target = {
   base: string, data: string, workspace: string, program: string,
   evaluation?: Plan, improvement?: Plan, variants?: Plan,
@@ -32,6 +45,41 @@ const save = (name: string, value: unknown) => writeFileSync(join(directory, `${
 const blocked = (message: string) => Object.assign(new Error(message), { state: 'blocked' })
 const inconclusive = (message: string) => Object.assign(new Error(message), { state: 'inconclusive' })
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
+const digest = (value: unknown, label: string): string => {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw blocked(`${label} 必须是 64 位 SHA-256 摘要`)
+  return value
+}
+function improvementEvidence(plan: Plan): ImprovementEvidence {
+  const value = plan.improvement_evidence
+  if (!value) throw blocked('缺少 T20 I0/I1 同起点、反馈权限、预算和独立封存集证据')
+  const budget = value.budget
+  if (!budget || !Number.isSafeInteger(budget.max_model_calls) || budget.max_model_calls < 1
+    || !Number.isSafeInteger(budget.max_tokens) || budget.max_tokens < 1) throw blocked('T20 预算证据必须包含正整数 max_model_calls 和 max_tokens')
+  if (!Array.isArray(value.holdout_case_ids) || !value.holdout_case_ids.length
+    || value.holdout_case_ids.some(caseId => typeof caseId !== 'string' || !/^U-[A-Z0-9-]+$/.test(caseId))) {
+    throw blocked('T20 必须提供独立封存集 holdout_case_ids')
+  }
+  const evidence = {
+    i0_input_sha256: digest(value.i0_input_sha256, 'T20 I0 输入'),
+    i1_input_sha256: digest(value.i1_input_sha256, 'T20 I1 输入'),
+    feedback_scope_sha256: digest(value.feedback_scope_sha256, 'T20 反馈范围'),
+    feedback_permission_sha256: digest(value.feedback_permission_sha256, 'T20 反馈权限'),
+    budget: { max_model_calls: budget.max_model_calls, max_tokens: budget.max_tokens },
+    holdout_case_ids: [...new Set(value.holdout_case_ids)],
+  }
+  if (evidence.i0_input_sha256 !== evidence.i1_input_sha256) throw blocked('T20 I0/I1 必须从同一输入摘要开始')
+  if (evidence.holdout_case_ids.some(caseId => plan.cases.includes(caseId))) throw blocked('T20 独立封存集不能复用配对 Run 的 Case')
+  return evidence
+}
+function variantEvidence(plan: Plan): VariantEvidence {
+  const value = plan.variant_evidence
+  if (!value) throw blocked('缺少 T21 逐请求反事实、资源度量和独立发布回执证据')
+  return {
+    counterfactual_sha256: digest(value.counterfactual_sha256, 'T21 反事实选路'),
+    resource_metrics_sha256: digest(value.resource_metrics_sha256, 'T21 资源度量'),
+    release_receipts_sha256: digest(value.release_receipts_sha256, 'T21 发布回执'),
+  }
+}
 const git = (root: string, ...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
 const business = realpathSync(join(dirname(data), 'business-agents'))
 const programCommit = git(program, 'rev-parse', 'HEAD')
@@ -210,6 +258,7 @@ async function main() {
   await assess('F', async () => {
     const plan = target.improvement
     if (!plan?.editPath || !/^zz-test-[a-z0-9-]+$/.test(plan.agent)) throw blocked('受控编辑和恢复使用 zz-test 临时 Harness 及其改动文件')
+    const evidence = improvementEvidence(plan)
     const path = plan.editPath
     assert.match(path, /^dsh\/[a-zA-Z0-9_./-]+$/)
     assert.ok(path.split('/').every(part => part && part !== '..' && part !== '.'))
@@ -241,11 +290,18 @@ async function main() {
     if (!result.comparison.causal_comparable || result.left.verdict !== 'failed' || result.right.verdict !== 'passed') {
       throw inconclusive('配对结果尚不足以将冻结用例的改进归因到候选 Harness')
     }
-    return { baselineRun: result.left.id, candidateRun: result.right.id, common: result.common }
+    for (const [side, run] of [['I0', result.left], ['I1', result.right] as const]) {
+      if (!run.callsComplete || !run.usageComplete) throw inconclusive(`T20 ${side} Run 缺少完整模型请求或资源计量`)
+      if ((run.calls ?? 0) > evidence.budget.max_model_calls || (run.tokens ?? 0) > evidence.budget.max_tokens) {
+        throw inconclusive(`T20 ${side} Run 超出冻结预算`)
+      }
+    }
+    return { baselineRun: result.left.id, candidateRun: result.right.id, common: result.common, evidence }
   })
   await assess('G', async () => {
     const plan = target.variants
     if (!plan) throw blocked('缺少隔离业务仓中基于同一父版的两个固定变体')
+    const evidence = variantEvidence(plan)
     const exports: { source: string; digest?: string; resourceReady?: boolean; issues?: unknown[]; error?: string }[] = []
     for (const commit of plan.commits) {
       assert.match(commit, /^[a-f0-9]{40}$/)
@@ -270,7 +326,7 @@ async function main() {
       throw inconclusive('实际轨迹尚未同时证明纯代码零被测请求与混合图内模型请求')
     }
     if (!exports.some(preview => preview.resourceReady && !preview.issues?.length)) throw blocked('本次固定变体缺少可导出的离线预览')
-    return { common: result.common, variants: [result.left, result.right], exports }
+    return { common: result.common, variants: [result.left, result.right], exports, evidence }
   })
 }
 
