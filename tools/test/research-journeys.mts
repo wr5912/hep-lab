@@ -290,7 +290,7 @@ async function main() {
     if (!result.comparison.causal_comparable || result.left.verdict !== 'failed' || result.right.verdict !== 'passed') {
       throw inconclusive('配对结果尚不足以将冻结用例的改进归因到候选 Harness')
     }
-    for (const [side, run] of [['I0', result.left], ['I1', result.right] as const]) {
+    for (const [side, run] of [['I0', result.left], ['I1', result.right]] as const) {
       if (!run.callsComplete || !run.usageComplete) throw inconclusive(`T20 ${side} Run 缺少完整模型请求或资源计量`)
       if ((run.calls ?? 0) > evidence.budget.max_model_calls || (run.tokens ?? 0) > evidence.budget.max_tokens) {
         throw inconclusive(`T20 ${side} Run 超出冻结预算`)
