@@ -26,6 +26,8 @@
 
 【判断】项目正式发布必须使用 `tools/hep-lab release` 核对同批 01 至 12 核心用户旅程和全部必验检查通过。签发所需的验收证据见 [旅程合同](tools/test/journey-contract.mts)。
 
+【判断】旅程验收由验收助手承担业务复核，按已确认的条件和原始证据独立判定。独立留出由未参与该轮优化的复核上下文编制并冻结，优化流程只接收编号和摘要，阶段 08 独立读取和执行。
+
 已授权的工作连续完成。验证受影响的实际路径，区分静态检查、模拟、真实模型和外部系统结果；不把临时测试副本称为真实仓库修复。约束以 `hep check` 实现，按[ADR-0002](harness-engineering-platform/docs/adr/0002-checks.md)的六个执行点分层执行。豁免须写明理由和期限，无需审批流程。运行镜像、业务插件和平台工具的依赖边界见[ADR-0003](harness-engineering-platform/docs/adr/0003-images-mcp.md)。提交前核对各仓 diff；推送按用户授权执行。
 
 平台、DSH 和服务启停命令统一先执行 `source ./tools/hep-env.sh --inherit` 使工作区环境合同生效。命令行不临时 `export` HEP、HARNESS 或 DSH 环境变量，启动脚本也复用该入口。
