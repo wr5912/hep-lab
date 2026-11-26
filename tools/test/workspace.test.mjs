@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
-import { initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls, configureCommitIdentity } from '../hep-lab-space.mts'
+import { doctor, initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls, configureCommitIdentity } from '../hep-lab-space.mts'
 import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -422,6 +422,40 @@ test('工作区标记由同步恢复，已有正文保持且链接拒绝', async
   symlinkSync(join(f.root, 'AGENTS.md'), marker)
   assert.throws(() => sync(f.root), /标记无效/)
   assert.equal(lstatSync(marker).isSymbolicLink(), true)
+})
+
+test('doctor 盘点管理工作区根与 Git 元数据，保留任务目录并发现被忽略的异常项', async t => {
+  const f = fixture(t)
+  git(f.root, 'init', '-b', 'main')
+  git(f.root, 'config', 'user.name', 'Context Test')
+  git(f.root, 'config', 'user.email', 'test@example.invalid')
+  writeFileSync(join(f.root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/manager-workspace/.local/\n/manager-workspace/*.csv\n')
+  git(f.root, 'add', '.')
+  git(f.root, 'commit', '-qm', 'workspace baseline')
+  await initialize(f.root)
+  const manager = join(f.root, 'manager-workspace')
+  const tasks = join(manager, '.local/tasks')
+  mkdirSync(join(tasks, '00000000-0000-4000-8000-000000000000/out'), { recursive: true })
+  writeFileSync(join(tasks, '00000000-0000-4000-8000-000000000000/out/result.txt'), 'task data')
+  const original = readFileSync(join(f.root, '.hep-lab/manifest.json'))
+  const ready = await doctor(f.root)
+  assert.equal(ready.valid, true, JSON.stringify(ready.issues))
+  assert.equal(Object.keys(ready.repository_inventory).length, 5)
+  assert.equal(ready.repository_inventory.workspace.branch, 'main')
+  assert.ok(ready.manager_workspace.entries.some(item => item.path === '.local/tasks' && item.type === 'directory'))
+  assert.ok(ready.manager_workspace.entries.every(item => !item.path.includes('00000000-')))
+
+  writeFileSync(join(manager, 'ignored.csv'), 'local export')
+  assert.equal(git(f.root, 'check-ignore', 'manager-workspace/ignored.csv'), 'manager-workspace/ignored.csv')
+  mkdirSync(join(manager, '.local/unowned'))
+  const result = await doctor(f.root)
+  assert.equal(result.valid, false)
+  assert.deepEqual(result.manager_workspace.unexpected.map(item => item.path).sort(), ['.local/unowned', 'ignored.csv'])
+  assert.deepEqual(readFileSync(join(f.root, '.hep-lab/manifest.json')), original)
+  assert.equal(readFileSync(join(manager, 'ignored.csv'), 'utf8'), 'local export')
+  rmSync(tasks, { recursive: true })
+  symlinkSync(f.temp, tasks)
+  assert.ok((await doctor(f.root)).issues.some(issue => issue.includes('.local/tasks') && issue.includes('symlink')))
 })
 test('verify 在子仓 HEAD 与工作区锁不匹配时列出期望与实际提交', async t => {
   const f = fixture(t); (await initialize(f.root))

@@ -64,7 +64,7 @@ function inspect(repository: Repository, untrackedFiles: 'all' | 'normal' = 'all
     try { branch = commandGit(repository.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']) || null } catch {}
     let upstreamCommit: string | null = null
     try { upstreamCommit = commandGit(repository.path, ['rev-parse', '--verify', `${source.remote}/${repository.ref ?? branch ?? 'main'}`]) || null } catch {}
-    const porcelain = commandGitRaw(repository.path, ['status', '--porcelain=v1', `--untracked-files=${untrackedFiles}`])
+    const porcelain = commandGitRaw(repository.path, ['--no-optional-locks', 'status', '--porcelain=v1', `--untracked-files=${untrackedFiles}`])
     const changes = porcelain ? porcelain.split('\n').map(line => ({ status: line.slice(0, 2), path: line.slice(3) })) : []
     return { ...repository, ...source, branch, commit: commandGit(repository.path, ['rev-parse', 'HEAD']), dirty: changes.length > 0, changes, upstreamCommit }
   } catch (error) {

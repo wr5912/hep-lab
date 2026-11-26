@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { assertLocked, main, repositorySnapshot } from '../package.mts'
+import { assertLocked, frozenSourceDigest, inspectPackageInputs, main, repositorySnapshot } from '../package.mts'
 import { loadSources, repositoryPaths } from '../hep-lab-space.mts'
 import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
@@ -100,10 +100,35 @@ test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台�
   }
   write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep-lab/releases/\n')
   write(join(root, '.hep-lab/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
-  const plan = { environment: 'lab', arch: 'arm64', image: { id: 'sha256:fixture' }, runtime: { sha256: 'runtime' }, config: { sha256: 'config' }, platform: { assetsDir: '/prepared', imageArchive: '/image.tar' }, agent: { resourcesDir: '/prepared-agent', mode: 'online' } }
+  const plan = { environment: 'lab', arch: 'arm64', image: { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), arch: 'arm64' },
+    runtime: { sha256: '3'.repeat(64) }, config: { sha256: '4'.repeat(64), references: [] }, platform: { assetsDir: '/prepared', imageArchive: '/image.tar' },
+    agent: { resourcesDir: '/prepared-agent', mode: 'online' } }
   const program = join(root, repositoryPaths.platform)
-  write(join(program, '.gitignore'), '/prepared\n')
+  const candidateDrift = join(program, 'candidate-drift')
+  const changedConfig = join(program, 'changed-config')
+  write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/checks-run\n')
   write(join(program, 'plan.json'), JSON.stringify(plan))
+  write(join(program, 'platform/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0' }))
+  write(join(root, repositoryPaths.business_agents, 'contract/asset-contract.v1.schema.json'), JSON.stringify({ $id: 'https://example.invalid/business-contract' }))
+  write(join(program, 'platform/deploy/release-config.mts'), `
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+export function releasePlan(program, data, environment) {
+  const plan = JSON.parse(readFileSync(join(program, 'plan.json'), 'utf8'))
+  if (existsSync(join(program, 'changed-config'))) plan.config.sha256 = '5'.repeat(64)
+  return { ...plan, environment }
+}
+`)
+  write(join(program, 'platform/check/runner.mts'), `
+import assert from 'node:assert/strict'
+import { appendFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+const [rootFlag, root, pointFlag, point, idFlag, id] = process.argv.slice(2)
+assert.deepEqual([rootFlag, pointFlag, point, idFlag], ['--root', '--point', 'B', '--id'])
+assert.match(id, /^C-CFG-0[234]$/)
+appendFileSync(join(root, 'checks-run'), id + '\\n')
+if (existsSync(join(root, 'block-check')) && id === 'C-CFG-03') process.exitCode = 1
+`)
   // 单元替身只检查进程边界，不代表真实 ARM 部署验收。
   const cli = join(program, 'platform/dsh-deploy')
   write(cli, '#!' + process.execPath + '\n' + `
@@ -114,6 +139,7 @@ if (fs.existsSync(path.join(__dirname, '../fail'))) process.exit(7);
 if (args[0] === 'release-prepare') {
   fs.writeFileSync(path.join(__dirname, '../prepared'), JSON.stringify(args));
   if (fs.existsSync(path.join(__dirname, '../advance-head'))) require('node:child_process').execFileSync('git', ['-C', path.join(__dirname, '..'), 'commit', '--allow-empty', '-qm', 'source advanced']);
+  if (fs.existsSync(path.join(__dirname, '../candidate-drift'))) fs.writeFileSync(path.join(__dirname, '../changed-config'), '');
   process.exit(0);
 }
 if (!fs.existsSync(path.join(__dirname, '../prepared'))) process.exit(8);
@@ -169,6 +195,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   const verified = json(join(externalOutput, 'release.manifest.yaml'))
   assert.equal(verified.status, 'completed')
   assert.equal(verified.resilience.status, 'verified')
+  assert.equal(verified.sourceMode, 'working-tree')
   assert.equal(verified.resilience.commit, lock.repositories.platform.commit)
   assert.match(verified.resilience.sha256, /^[a-f0-9]{64}$/)
   assert.deepEqual(readFileSync(join(externalOutput, verified.resilience.report)), readFileSync(report))
@@ -186,6 +213,48 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.ok(json(join(out, 'agent-bundles/arguments.json')).includes('business:alpha'))
   assert.equal(existsSync(join(root, repositoryPaths.data, '.local')), false)
   assert.equal(existsSync(join(out, 'evidence/export.json')), true)
+  const candidate = join(root, '.hep-lab/releases/official')
+  const candidateArgs = [...packageArgs, '--release-candidate', '--kind', 'all', '--agent', 'alpha', '--output', candidate, ...verifyArgs]
+  await assert.rejects(main(candidateArgs), /正式候选要求五仓工作树干净/)
+  git(root, 'add', '.hep-lab/workspace.lock.yaml'); git(root, 'commit', '-qm', 'lock refreshed')
+  assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, [])
+  const assetRoot = join(root, repositoryPaths.data)
+  write(join(assetRoot, 'dirty'), 'deployed config')
+  await assert.rejects(main(candidateArgs), /正式候选要求五仓工作树干净/)
+  rmSync(join(assetRoot, 'dirty'))
+  await assert.rejects(main([...candidateArgs, '--environment', 'different']), /打包输入与工作区锁不同：environment/)
+  await assert.rejects(main([...candidateArgs, '--accept-risk']), /正式候选要求通过 resilience/)
+  await main([...candidateArgs, '--dry-run'])
+  assert.equal(existsSync(candidate), false)
+  assert.equal(existsSync(join(program, 'checks-run')), false)
+  const blockedCandidate = join(root, '.hep-lab/releases/official-blocked')
+  write(join(program, 'block-check'), '')
+  await assert.rejects(main([...candidateArgs, '--output', blockedCandidate]), /构建前检查 C-CFG-03 未通过/)
+  assert.equal(json(join(blockedCandidate, 'release.manifest.yaml')).status, 'failed')
+  assert.equal(existsSync(join(blockedCandidate, 'logs/prepare.log')), false)
+  rmSync(join(program, 'block-check'))
+  rmSync(join(program, 'checks-run'))
+  await main(candidateArgs)
+  assert.deepEqual(readFileSync(join(program, 'checks-run'), 'utf8').trim().split('\n'), ['C-CFG-02', 'C-CFG-03', 'C-CFG-04'])
+  const official = json(join(candidate, 'release.manifest.yaml'))
+  const officialConfig = json(join(candidate, 'config.snapshot.json'))
+  const platformArgs = json(join(candidate, 'platform-bundle/arguments.json'))
+  assert.equal(official.status, 'completed')
+  assert.equal(official.sourceMode, 'committed')
+  assert.equal(officialConfig.sourceMode, 'committed')
+  assert.deepEqual(officialConfig.assetContract, lock.assetContract)
+  assert.equal(official.sourceSha256, frozenSourceDigest(official.repositories, official.configSnapshotSha256))
+  assert.ok(!platformArgs.includes('--include-working-tree'))
+  assert.equal(platformArgs[platformArgs.indexOf('--image-id') + 1], official.image.id)
+  assert.ok(json(join(candidate, 'agent-bundles/arguments.json')).includes(`business:alpha@${official.repositories.business_agents.commit}`))
+  const configDrift = join(root, '.hep-lab/releases/official-config-drift')
+  write(candidateDrift, '')
+  await assert.rejects(main([...candidateArgs, '--output', configDrift]), /打包输入与工作区锁不同：config/)
+  assert.equal(json(join(configDrift, 'release.manifest.yaml')).status, 'failed')
+  assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, ['config'])
+  assert.equal(existsSync(join(configDrift, 'platform-bundle')), false)
+  rmSync(candidateDrift)
+  rmSync(changedConfig)
   await assert.rejects(main(['package', '--root', root, '--environment', 'lab', '--output', out, ...verifyArgs]), /已存在/)
   const driftOut = join(root, '.hep-lab/releases/drift')
   await main(['package', '--root', root, '--environment', 'lab', '--output', driftOut, '--accept-risk'])
@@ -196,6 +265,14 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(existsSync(join(driftOut, 'evidence/platform-resilience.json')), false)
   write(join(program, 'advance-head'), 'fixture')
   git(program, 'add', 'advance-head'); git(program, 'commit', '-qm', 'fixture advance switch')
+  write(report, JSON.stringify({ ...evidence, commit: git(program, 'rev-parse', 'HEAD') }))
+  const candidateHeadDrift = join(root, '.hep-lab/releases/official-head-drift')
+  await assert.rejects(main([...candidateArgs, '--output', candidateHeadDrift]), /来源提交与工作区锁不同/)
+  await main(['lock', '--root', root, '--sources-only'])
+  git(root, 'add', '.hep-lab/workspace.lock.yaml'); git(root, 'commit', '-qm', 'locked fixture source')
+  await assert.rejects(main([...candidateArgs, '--output', candidateHeadDrift]), /正式候选打包期间五仓来源提交发生变化/)
+  assert.equal(json(join(candidateHeadDrift, 'release.manifest.yaml')).status, 'failed')
+  assert.equal(existsSync(join(candidateHeadDrift, 'platform-bundle')), false)
   write(report, JSON.stringify({ ...evidence, commit: git(program, 'rev-parse', 'HEAD') }))
   const verifiedDrift = join(root, '.hep-lab/releases/verified-drift')
   await assert.rejects(main([...packageArgs, '--output', verifiedDrift, ...verifyArgs]), /C-ISO-03.*打包期间/)

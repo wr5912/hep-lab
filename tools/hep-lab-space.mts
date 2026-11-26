@@ -228,7 +228,7 @@ function repositoryStates(root: string, config: Config) {
     if (!exists(join(path, '.git'))) throw Error(`仓库尚未准备：${path}，先运行 init`)
     if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isDirectory() || realpathSync(path) !== path || resolve(git(path, ['rev-parse', '--show-toplevel'])) !== path) throw Error(`目录不是独立仓库：${path}`)
     const source = sourceRemote(path, config.repositories[key])
-    return [key, { path: name, ...source, ref: config.repositories[key].ref ?? null, configured_commit: config.repositories[key].commit ?? null, commit: git(path, ['rev-parse', 'HEAD']), dirty: Boolean(git(path, ['status', '--porcelain'])) }]
+    return [key, { path: name, ...source, ref: config.repositories[key].ref ?? null, configured_commit: config.repositories[key].commit ?? null, commit: git(path, ['rev-parse', 'HEAD']), dirty: Boolean(git(path, ['--no-optional-locks', 'status', '--porcelain'])) }]
   }))
 }
 function contextIssues(root: string) {
@@ -280,14 +280,13 @@ export function status(root: string) {
     const path = resolve(root, name)
     if (!exists(join(path, '.git'))) return [key, { path, missing: true }]
     try {
+      if (realpathSync(path) !== path || git(path, ['rev-parse', '--show-toplevel']) !== path) throw Error(`目录不是独立仓库：${path}`)
       let commit: string | null = null
+      let branch: string | null = null
       try { commit = git(path, ['rev-parse', '--verify', 'HEAD']) } catch {}
-      return [key, { path, branch: git(path, ['symbolic-ref', '--quiet', '--short', 'HEAD']).trim() || null, commit, dirty: Boolean(git(path, ['status', '--porcelain'])) }]
-    } catch (error) {
-      // 固定提交初始化的子仓处于 detached HEAD，仍然正常显示版本和状态。
-      try { return [key, { path, branch: null, commit: git(path, ['rev-parse', 'HEAD']), dirty: Boolean(git(path, ['status', '--porcelain'])) }] }
-      catch { return [key, { path, error: (error as Error).message }] }
-    }
+      try { branch = git(path, ['symbolic-ref', '--quiet', '--short', 'HEAD']) || null } catch {}
+      return [key, { path, branch, commit, dirty: Boolean(git(path, ['--no-optional-locks', 'status', '--porcelain'])) }]
+    } catch (error) { return [key, { path, error: (error as Error).message }] }
   }))
   return { command: 'status', repositories, boundary_issues: boundaryIssues(root) }
 }
@@ -298,7 +297,7 @@ export function plan(root: string, mode?: 'symlink' | 'copy') {
   const previousModes = [...new Set((previous?.skills ?? []).map((item: any) => item.mode))]
   const selectedMode = mode ?? (previousModes.length === 1 ? previousModes[0] as 'copy' | 'symlink' : config.mode)
   let workspace = { commit: null as string | null, dirty: true }
-  try { workspace = { commit: git(root, ['rev-parse', 'HEAD']), dirty: Boolean(git(root, ['status', '--porcelain'])) } } catch {}
+  try { workspace = { commit: git(root, ['rev-parse', 'HEAD']), dirty: Boolean(git(root, ['--no-optional-locks', 'status', '--porcelain'])) } } catch {}
   const skills = config.skills.flatMap(skill => {
     const sourceRoot = skill.repository === 'workspace' ? root : join(root, repositoryPaths[skill.repository as keyof typeof repositoryPaths])
     const source = inside(sourceRoot, skill.path)
@@ -447,17 +446,59 @@ export function verify(root: string) {
   if (state.manifest_changed) warnings.push('来源记录需要同步；继续使用当前工作区来源')
   return { command: 'verify', valid: issues.length === 0, issues, warnings, manager_workspace_root: join(root, managerWorkspaceName), repositories: actual, skills: [...new Set(state.desired.skills.map(item => item.name))] }
 }
-function doctor(root: string) {
+function managerInventory(root: string) {
+  const workspace = join(root, managerWorkspaceName)
+  const baseline = {
+    [managerWorkspaceMarker]: 'file',
+    [names.data]: 'directory',
+    [names.business_agents]: 'directory',
+    '.local': 'directory',
+    '.local/tasks': 'directory',
+  } as Record<string, string>
+  const entries: Array<{ path: string; type: string; expected: string | null }> = []
+  const collect = (directory: string) => {
+    if (!lstatSync(join(workspace, directory), { throwIfNoEntry: false })?.isDirectory()) return
+    for (const item of readdirSync(join(workspace, directory), { withFileTypes: true })) {
+      const path = join(directory, item.name)
+      const type = item.isDirectory() ? 'directory' : item.isFile() ? 'file' : item.isSymbolicLink() ? 'symlink' : 'other'
+      entries.push({ path, type, expected: baseline[path] ?? null })
+    }
+  }
+  if (lstatSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
+    collect('')
+    collect('.local')
+  }
+  const unexpected = entries.filter(item => item.expected !== item.type)
+  return { path: workspace, baseline, entries, unexpected }
+}
+export async function doctor(root: string, environment?: string) {
   const issues: string[] = []
+  const warnings: string[] = []
   for (const [name, command] of [['git', 'git'], ['Node.js', process.env.HEP_NODE || process.execPath] as const]) {
     try { execFileSync(command, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }
     catch { issues.push(`缺少运行依赖：${name}`) }
   }
-  let verification: ReturnType<typeof verify>
-  try { verification = verify(root); issues.push(...verification.issues) }
-  catch (error) { return { command: 'doctor', valid: false, issues: [...issues, (error as Error).message] } }
-  return { command: 'doctor', valid: issues.length === 0, issues, warnings: verification.warnings, repositories: verification.repositories,
-    manager_workspace_root: verification.manager_workspace_root }
+  let verification: ReturnType<typeof verify> | undefined
+  try { verification = verify(root); issues.push(...verification.issues); warnings.push(...verification.warnings) }
+  catch (error) { issues.push((error as Error).message) }
+  const manager_workspace = managerInventory(root)
+  for (const item of manager_workspace.unexpected) {
+    issues.push(`${managerWorkspaceName}/${item.path} 类型为 ${item.type}，${item.expected ? `应为 ${item.expected}` : '超出工作区根布局'}`)
+  }
+  const repository_inventory = status(root).repositories
+  for (const [name, item] of Object.entries(repository_inventory)) {
+    if (item.error || item.missing || !item.commit) issues.push(`无法核对 ${name} 的 Git 元数据：${item.error ?? item.path}`)
+  }
+  let package_inputs
+  if (environment) {
+    try {
+      const { inspectPackageInputs } = await import('./package.mts')
+      package_inputs = await inspectPackageInputs(root, environment)
+      warnings.push(...package_inputs.warnings, ...package_inputs.drift.map(key => `打包输入与工作区锁不同：${key}`))
+    } catch (error) { issues.push(`无法核对打包输入：${(error as Error).message}`) }
+  }
+  return { command: 'doctor', valid: issues.length === 0, issues, warnings, repositories: verification?.repositories,
+    manager_workspace_root: manager_workspace.path, manager_workspace, repository_inventory, package_inputs }
 }
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -488,7 +529,7 @@ async function main() {
   if (values.mode && !['symlink', 'copy'].includes(values.mode)) throw Error('--mode 只能是 symlink 或 copy')
   if (values.mode && !['init', 'sync', 'diff'].includes(command)) throw Error('当前命令不支持 --mode')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..')), mode = values.mode as 'symlink' | 'copy' | undefined
-  const result = command === 'status' ? status(root) : command === 'init' ? await initialize(root, values['allow-floating-ref'], mode) : command === 'sync' ? sync(root, mode) : command === 'diff' ? plan(root, mode) : command === 'verify' ? verify(root) : doctor(root)
+  const result = command === 'status' ? status(root) : command === 'init' ? await initialize(root, values['allow-floating-ref'], mode) : command === 'sync' ? sync(root, mode) : command === 'diff' ? plan(root, mode) : command === 'verify' ? verify(root) : await doctor(root, values.environment)
   console.log(JSON.stringify(result, null, 2))
   if ('valid' in result && !result.valid) process.exitCode = 1
 }

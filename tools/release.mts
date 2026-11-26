@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, linkSync, lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync, type Stats } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { selectRelease } from './test/deploy.mts'
+import { journeyContract, journeyContractVersion } from './test/journey-contract.mts'
+import { assertCandidateIdentity, frozenSourceDigest } from './package.mts'
+
+const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const repositories = ['business_agents', 'data', 'platform', 'platform_manager_dsh_home', 'workspace']
+const digestPattern = /^[a-f0-9]{64}$/
+const commitPattern = /^[a-f0-9]{40}$/
+const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+
+function regularFile(path: string) {
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  assert.ok(info?.isFile() && realpathSync(path) === path, `需要现有普通文件，且路径不得经过符号链接 ${path}`)
+  return info
+}
+
+function isWithin(root: string, path: string) {
+  const name = relative(root, path)
+  return name !== '' && name !== '..' && !name.startsWith('../') && !isAbsolute(name)
+}
+
+function fileIdentity(info: Stats) {
+  return [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]
+}
+
+async function fileDigest(path: string) {
+  const identity = fileIdentity(regularFile(path))
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  assert.deepEqual(fileIdentity(regularFile(path)), identity, `核对期间文件发生变化 ${path}`)
+  return { sha256: hash.digest('hex'), identity }
+}
+
+function readReport(path: string) {
+  const info = regularFile(path)
+  assert.equal(info.mode & 0o022, 0, `验收报告不得由其他用户写入 ${path}`)
+  return readFileSync(path)
+}
+
+function verifiedCheckpoints(report: any) {
+  assert.ok(Array.isArray(report.journeys) && report.journeys.length === journeyContract.length, '验收报告须具备 01 至 12 的全部旅程')
+  const files = new Set<string>()
+  for (const [index, expected] of journeyContract.entries()) {
+    const actual = report.journeys[index]
+    assert.ok(actual?.id === expected.id && actual.title === expected.title && actual.required === true,
+      `验收报告的必验旅程须按顺序匹配 ${expected.id} ${expected.title}`)
+    assert.equal(actual.state, 'pass', `旅程 ${expected.id} 尚未通过`)
+    assert.ok(Array.isArray(actual.checkpoints) && actual.checkpoints.length === expected.checkpoints.length,
+      `旅程 ${expected.id} 缺少必验检查项`)
+    for (const [position, check] of expected.checkpoints.entries()) {
+      const result = actual.checkpoints[position]
+      assert.ok(result?.id === check.id && result.description === check.description && result.state === 'pass',
+        `旅程 ${expected.id} 的必验检查项 ${check.id} 尚未通过当前合同`)
+      assert.ok(Array.isArray(result.evidence) && result.evidence.length > 0 && result.evidence.every((entry: unknown) => typeof entry === 'string'),
+        `必验检查项 ${check.id} 缺少同次执行证据`)
+      for (const file of result.evidence) files.add(file)
+    }
+  }
+  return [...files].sort()
+}
+
+function existingReceipt(path: string, expected: Record<string, unknown>, verifiedAfter: number) {
+  if (!lstatSync(path, { throwIfNoEntry: false })) return undefined
+  const actual = JSON.parse(readReport(path).toString('utf8'))
+  const { acceptedAt, ...binding } = actual
+  assert.ok(isDeepStrictEqual(binding, expected), '候选批次已有不同的正式发布回执')
+  const time = Date.parse(acceptedAt)
+  assert.ok(time >= verifiedAfter && time <= Date.now(), '现有正式发布回执的时间无效')
+  return actual
+}
+
+function readReleaseCandidate(root: string, directory: string) {
+  const manifestPath = join(directory, 'release.manifest.yaml')
+  const snapshotPath = join(directory, 'config.snapshot.json')
+  regularFile(manifestPath)
+  regularFile(snapshotPath)
+  const manifestBytes = readFileSync(manifestPath)
+  const snapshotBytes = readFileSync(snapshotPath)
+  const snapshot = JSON.parse(snapshotBytes.toString('utf8'))
+  assert.ok(['amd64', 'arm64'].includes(snapshot.arch) && typeof snapshot.environment === 'string' && snapshot.environment.length > 0,
+    '候选批次缺少架构或验收环境')
+  const release = selectRelease(root, directory, snapshot.arch)
+  assert.equal(release.directory, directory, '须指定精确的候选批次目录')
+  const manifest = release.manifest
+  assert.deepEqual(manifest, JSON.parse(manifestBytes.toString('utf8')), '候选发布清单读取期间发生变化')
+  assert.equal(manifest.id, basename(directory), '候选发布 ID 与目录不一致')
+  assert.equal(manifest.configSnapshotSha256, digest(snapshotBytes), '候选配置快照摘要不一致')
+  assert.ok(manifest.sourceMode === 'committed' && snapshot.sourceMode === 'committed',
+    '正式发布需要 package --release-candidate 生成的提交快照')
+  assert.deepEqual(manifest.image, snapshot.image, '候选清单和配置快照的 Runtime 镜像不一致')
+  assertCandidateIdentity(snapshot)
+  assert.equal(dirname(release.archive), join(directory, 'platform-bundle'), '平台 ZIP 须位于候选的 platform-bundle 目录')
+  assert.equal(release.artifact.path, relative(directory, release.archive), '候选清单的平台 ZIP 路径无效')
+  assert.deepEqual(Object.keys(manifest.repositories ?? {}).sort(), repositories, '候选清单须固定五仓提交')
+  const commits = Object.fromEntries(repositories.map(key => [key, manifest.repositories[key]?.commit]))
+  assert.ok(Object.values(commits).every(value => typeof value === 'string' && commitPattern.test(value)), '候选五仓提交无效')
+  assert.equal(manifest.resilience?.status, 'verified', '候选缺少已验证的程序 resilience 回执')
+  assert.equal(manifest.resilience.commit, commits.platform, '候选 resilience 回执与程序提交不符')
+  assert.equal(manifest.sourceSha256, frozenSourceDigest(manifest.repositories, manifest.configSnapshotSha256), '候选五仓来源及打包输入摘要不一致')
+  return { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits }
+}
+
+function readJourneyReport(reportPath: string, candidate: ReturnType<typeof readReleaseCandidate>) {
+  const { release, manifest, manifestBytes, snapshot, commits } = candidate
+  assert.match(reportPath, /\.json$/i, '须传入 journeys 的 JSON 报告路径')
+  const reportBytes = readReport(reportPath)
+  const report = JSON.parse(reportBytes.toString('utf8'))
+  assert.ok(report?.schemaVersion === 3 && report.journeyContractVersion === journeyContractVersion && report.suite === 'journeys',
+    '须使用当前 01 至 12 必验合同的 journeys 报告')
+  assert.equal(report.state, 'pass', '核心用户旅程尚未全部通过')
+  assert.ok(uuidPattern.test(report.runId ?? '') && digestPattern.test(report.inputSha256 ?? ''), '报告运行 ID 或输入摘要无效')
+  const started = Date.parse(report.startedAt), finished = Date.parse(report.finishedAt)
+  assert.ok(started >= Date.parse(manifest.finishedAt) && finished >= started && finished <= Date.now(), '验收须在候选打包完成后运行')
+  const manifestSha256 = digest(manifestBytes), archiveSha256 = release.artifact.sha256
+  assert.ok(digestPattern.test(archiveSha256 ?? ''), '候选平台 ZIP 摘要无效')
+  assert.equal(report.batch?.release?.id, manifest.id, '验收报告对应不同候选批次')
+  assert.equal(report.batch.release.manifestSha256, manifestSha256, '验收报告对应不同发布清单摘要')
+  assert.equal(report.batch.release.archiveSha256, archiveSha256, '验收报告对应不同平台 ZIP 摘要')
+  assert.deepEqual(report.batch.release.repositories, manifest.repositories, '验收报告的五仓来源与候选不符')
+  assert.deepEqual(report.batch.release.image, manifest.image, '验收报告的 Runtime 镜像与候选不符')
+  assert.equal(report.batch.release.environment, snapshot.environment, '验收报告批次环境与候选不符')
+  assert.equal(report.batch.release.arch, snapshot.arch, '验收报告批次架构与候选不符')
+  assert.equal(report.options?.environment, snapshot.environment, '验收目标环境与候选不符')
+  const testedArch = report.environment?.arch === 'x64' ? 'amd64' : report.environment?.arch
+  assert.equal(testedArch, snapshot.arch, '验收目标架构与候选不符')
+  assert.ok(typeof report.online?.workspace === 'string' && report.online.workspace, '验收报告缺少实际隔离工作区')
+  assert.deepEqual(report.online.revisions, commits, '实际验收环境五仓提交与候选不符')
+  return { report, reportBytes, finished, manifestSha256, archiveSha256 }
+}
+
+export async function acceptRelease(options: { root: string; release: string; report: string; dryRun?: boolean; progress?: (message: string) => void }) {
+  options.progress?.('正在核对候选批次和完整旅程报告')
+  const root = realpathSync(options.root)
+  const directory = resolve(root, options.release)
+  const candidate = readReleaseCandidate(root, directory)
+  const { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits } = candidate
+  const reportPath = resolve(root, options.report)
+  const { report, reportBytes, finished, manifestSha256, archiveSha256 } = readJourneyReport(reportPath, candidate)
+
+  const evidenceDirectory = join(reportPath.replace(/\.json$/i, '.logs'), report.runId)
+  assert.ok(typeof report.evidence === 'string' && resolve(root, report.evidence) === evidenceDirectory,
+    '验收报告的运行证据目录与报告路径或运行 ID 不一致')
+  const archivedReport = join(evidenceDirectory, 'report.json')
+  assert.ok(reportBytes.equals(readReport(archivedReport)), '验收报告与同次运行的原始报告不一致')
+  const checkpointFiles = verifiedCheckpoints(report)
+  assert.deepEqual(Object.keys(report.evidenceSha256 ?? {}).sort(), checkpointFiles, '报告须固定所有必验检查项的证据摘要')
+  options.progress?.(`正在校验 ${checkpointFiles.length} 份同批验收证据的 SHA-256 摘要`)
+  const evidence: Array<[string, string]> = []
+  const fileIdentities: Array<[string, number[]]> = []
+  for (const file of checkpointFiles) {
+    const path = resolve(evidenceDirectory, file)
+    assert.ok(isWithin(evidenceDirectory, path) && relative(evidenceDirectory, path) === file && file !== 'report.json',
+      `检查项证据须引用本次运行目录内的独立文件 ${file}`)
+    assert.ok(regularFile(path).size > 0, `检查项证据为空 ${file}`)
+    const { sha256, identity } = await fileDigest(path)
+    assert.equal(report.evidenceSha256[file], sha256, `必验检查项证据与报告摘要不一致 ${file}`)
+    evidence.push([file, sha256])
+    fileIdentities.push([path, identity])
+  }
+  const sidecar = `${release.archive}.sha256`
+  regularFile(sidecar)
+  const sidecarBytes = readFileSync(sidecar)
+  assert.equal(sidecarBytes.toString('utf8').trim().split(/\s+/)[0], archiveSha256, '平台 ZIP 随包摘要不一致')
+  assert.equal(regularFile(release.archive).size, release.artifact.size, '平台 ZIP 大小与候选清单不一致')
+  options.progress?.('正在流式校验平台 ZIP 的 SHA-256 摘要')
+  const media = await fileDigest(release.archive)
+  assert.equal(media.sha256, archiveSha256, '平台 ZIP 实际摘要与候选清单不一致')
+  fileIdentities.push([release.archive, media.identity])
+  options.progress?.('正在复核包与验收证据的发布绑定')
+  assert.ok(sidecarBytes.equals(readFileSync(sidecar)), '签发过程中平台 ZIP 随包摘要发生变化')
+  assert.ok(manifestBytes.equals(readFileSync(manifestPath)) && snapshotBytes.equals(readFileSync(snapshotPath)),
+    '签发过程中候选发布清单或配置快照发生变化')
+  assert.ok(reportBytes.equals(readReport(reportPath)) && reportBytes.equals(readReport(archivedReport)),
+    '签发过程中验收报告发生变化')
+  for (const [path, identity] of fileIdentities) {
+    assert.deepEqual(fileIdentity(regularFile(path)), identity, `签发过程中验证过的文件发生变化 ${path}`)
+  }
+
+  const binding = { schemaVersion: 1, journeyContractVersion, releaseId: manifest.id, runId: report.runId,
+    inputSha256: report.inputSha256, reportSha256: digest(reportBytes), manifestSha256, archiveSha256, sourceSha256: manifest.sourceSha256,
+    archive: release.artifact.path, environment: snapshot.environment, arch: snapshot.arch, runtimeImage: manifest.image.id,
+    workspace: report.online.workspace, repositories: commits, evidence: Object.fromEntries(evidence) }
+  const receipt = join(directory, 'evidence', 'journey-acceptance.json')
+  assert.ok(lstatSync(dirname(receipt), { throwIfNoEntry: false })?.isDirectory() && realpathSync(dirname(receipt)) === dirname(receipt),
+    '候选批次缺少本地证据目录')
+  const existing = existingReceipt(receipt, binding, finished)
+  if (existing || options.dryRun) return { receipt, dryRun: Boolean(options.dryRun), accepted: existing ?? null }
+
+  // 同一次运行可重复签发，其他回执不能被并发写入覆盖。
+  const temporary = `${receipt}.${randomUUID()}.tmp`
+  const accepted = { ...binding, acceptedAt: new Date().toISOString() }
+  writeFileSync(temporary, JSON.stringify(accepted, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+  try { linkSync(temporary, receipt) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    const current = existingReceipt(receipt, binding, finished)
+    assert.ok(current, '并发签发期间正式发布回执消失，请重新核对')
+    return { receipt, dryRun: false, accepted: current }
+  } finally { unlinkSync(temporary) }
+  return { receipt, dryRun: false, accepted }
+}
+
+async function main() {
+  const { values } = parseArgs({ options: { release: { type: 'string' }, report: { type: 'string' },
+    'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })
+  if (values.help) {
+    console.log('tools/hep-lab release --release <候选批次目录> --report <journeys报告.json> [--dry-run]')
+    return
+  }
+  assert.ok(values.release && values.report, '须同时指定 --release 候选批次目录和 --report journeys 报告')
+  let stage = '', started = performance.now()
+  const progress = (message: string) => {
+    stage = message
+    started = performance.now()
+    console.error(`hep-lab release ${stage}`)
+  }
+  const heartbeat = setInterval(() => {
+    const seconds = Math.floor((performance.now() - started) / 1000)
+    if (stage && seconds >= 15) console.error(`hep-lab release ${stage}，已用时 ${seconds} 秒`)
+  }, 15_000)
+  try {
+    const result = await acceptRelease({ root: workspaceRoot, release: values.release, report: values.report, dryRun: values['dry-run'], progress })
+    progress(result.dryRun ? '已完成发布预检' : '正式发布回执已就绪')
+    console.log(JSON.stringify(result, null, 2))
+  } finally { clearInterval(heartbeat) }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => { console.error(`hep-lab: ${error.message}`); process.exitCode = 1 })
+}
