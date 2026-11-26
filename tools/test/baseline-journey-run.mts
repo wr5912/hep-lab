@@ -13,6 +13,7 @@ type BaselineSource = {
   source: string; sourceRef: string; evaluationSha256: string; imageId: string; cases: readonly string[]; model: Model
   candidateDigest?: string; programCommit?: string; imageFingerprint?: string
   mcpFixture?: Fixture; mockEndpoint?: string
+  sourceDiagnosis?: 'always' | 'on-failure'
 }
 type ExecutionOptions = {
   onProgress?: (message: string) => void
@@ -74,6 +75,7 @@ export async function freezeBaselineRun(platform: PlatformCall, input: BaselineS
   checkFixture(input)
   const request = { source: input.source, source_ref: input.sourceRef, evaluation_source: 'source',
     cases: [...input.cases], executor: 'api', mode: 'full', review: 'ai', concurrency: 1, model_selection: { ...input.model },
+    ...(input.sourceDiagnosis ? { source_diagnosis: input.sourceDiagnosis } : {}),
     ...(input.mcpFixture ? { mcp_fixture: structuredClone(input.mcpFixture) } : {}) }
   const response = await platform('agents/eval/preview', request)
   const result = response.result
@@ -85,6 +87,7 @@ export async function freezeBaselineRun(platform: PlatformCall, input: BaselineS
   assert.equal(result.executor, request.executor)
   assert.equal(result.requested_mode, request.mode)
   assert.equal(result.review_mode, request.review)
+  if (input.sourceDiagnosis) assert.equal(result.source_diagnosis, input.sourceDiagnosis, '评测预览未绑定本次源码诊断策略')
   assert.equal(result.selection_mode, 'explicit')
   assertCaseSet(result.case_ids, request.cases, '预览用例与已核对的完整适用集不一致')
   assert.deepEqual(result.case_schedule, { concurrency: request.concurrency, parallel_cases: [] })
@@ -102,6 +105,7 @@ export async function freezeBaselineRun(platform: PlatformCall, input: BaselineS
     inputsSha256: result.inputs_sha256 as string, caseIds: result.case_ids as string[], model: request.model_selection,
     selectionMode: result.selection_mode, evaluationDocumentSha256: input.evaluationSha256,
     imageFingerprint: result.image_build_fingerprint as string, imageId: input.imageId,
+    ...(input.sourceDiagnosis ? { sourceDiagnosis: input.sourceDiagnosis } : {}),
     fixtureSha256: result.mcp_fixture?.sha256 as string | undefined, missingEnvironment: result.missing_env_names as string[] }
   save('baseline-preview.json', preview)
   if (preview.missingEnvironment.length) throw blocked('评测预览缺少运行环境输入：' + preview.missingEnvironment.join('、'))
@@ -243,6 +247,7 @@ export async function executeBaselineRun(platform: PlatformCall, frozen: Frozen,
   assert.equal(view.source.source_id, frozen.request.source)
   assert.equal(view.source.source_ref, frozen.request.source_ref)
   assert.equal(view.source.evaluation_source, frozen.request.evaluation_source)
+  if (frozen.preview.sourceDiagnosis) assert.equal(view.source.source_diagnosis_mode, frozen.preview.sourceDiagnosis, '封存 Run 的源码诊断策略与预览不同')
   assert.equal(view.source.candidate_sha256, first.receipt.candidateSha256)
   assert.equal(view.source.evaluation_sha256, first.receipt.evaluationCasesSha256)
   assertCaseSet(view.cases.map((item: any) => item.case_id), frozen.caseIds, '封存实际用例与冻结适用集不一致')
@@ -268,6 +273,7 @@ export async function executeBaselineRun(platform: PlatformCall, frozen: Frozen,
     candidateSha256: first.receipt.candidateSha256, evaluationDocumentSha256: frozen.preview.evaluationDocumentSha256,
     evaluationCasesSha256: first.receipt.evaluationCasesSha256, source: frozen.request.source,
     sourceRef: frozen.request.source_ref, caseIds: frozen.caseIds, uncoveredCaseIds: view.uncovered_case_ids,
+    ...(frozen.preview.sourceDiagnosis ? { sourceDiagnosis: frozen.preview.sourceDiagnosis } : {}),
     image: view.image?.local_image_id, imageFingerprint: view.image?.image_build_fingerprint,
     inputsSha256: frozen.preview.inputsSha256, inputsPath: view.source.inputs_lock_path,
     review: view.summary.review_status, verdict: view.summary.effective_verdict,
