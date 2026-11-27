@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import { createRequire } from 'node:module'
 import { networkInterfaces } from 'node:os'
@@ -9,10 +9,13 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseEnv } from 'node:util'
+import { privateAccountEnvironment } from './account-home.mts'
 import { sample } from './mock.mts'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
 import { instanceContainerName } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
 import { bindPlatformGroupConnection } from '../../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
+import { collectEntries, sha256File } from '../../harness-engineering-platform/platform/deploy/manifest.mts'
+import { standaloneInstallRoot } from '../../harness-engineering-platform/runtime/adapters/dsh-container/install-location.mts'
 
 type Command = (label: string, executable: string, args: string[], environment?: NodeJS.ProcessEnv, allowFailure?: boolean) => Promise<{ code: number | null; stdout: string }>
 export type McpAcceptanceContext = {
@@ -74,7 +77,8 @@ const connectionProof = (mcp: any) => mcp.servers.map((server: any) => {
 
 /** 在既有 ZIP 安装的生命周期内验收；所有连接修改仅作用本次私有数据根。 */
 export async function runMcpAcceptance(context: McpAcceptanceContext) {
-  assert.equal(context.installation, join(context.evidence, 'installation'), 'MCP验收只接受本次证据目录中的私有安装')
+  const accountHome = join(context.evidence, 'home')
+  assert.equal(context.installation, join(accountHome, 'hep-lab'), 'MCP验收只接受本次私有账户主目录中的平台安装')
   assert.equal(context.program, join(context.installation, 'harness-engineering-platform'))
   assert.equal(context.data, join(context.installation, 'manager-workspace/harness-engineering-platform-data'))
   const directory = join(context.evidence, 'mcp'), upstreamRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../mock_service')
@@ -88,7 +92,8 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
   let base = new URL(context.base), cookie = context.cookie, current: any, original: any, managed = false, standalone = false
   const sessionEntries = new Map<string, URL>()
   let originalSites: string | undefined, originalAccess: string | undefined
-  const name = `mcp-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`, groupId = name.slice(0, 32), installed = join(directory, 'standalone')
+  const name = `mcp-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`, groupId = name.slice(0, 32)
+  const installed = standaloneInstallRoot('security-operations-expert', accountHome)
   const launcher = join(installed, 'standalone_agent_launcher'), children: { child: ChildProcess; fd: number; closed: Promise<void> }[] = [], fronts: Server[] = []
   const clients: any[] = [], ledger: Ledger[] = report.ledger
   const rpc = async (entry: URL, channel: string, method: string, payload: unknown, authenticated = true): Promise<any> => {
@@ -303,19 +308,23 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const artifact = context.release.manifest.artifacts?.filter((item: any) => item.path?.startsWith('agent-bundles/security-operations-expert-') && item.path.endsWith('.zip'))
     assert.equal(artifact?.length, 1, '同发布必须包含唯一SOC独立ZIP')
     const archive = resolve(context.release.directory, artifact[0].path), installer = join(dirname(archive), 'install.sh'), standalonePort = await port()
+    assert.ok(!lstatSync(installed, { throwIfNoEntry: false }), '本次验收的独立安装目录已存在')
     standalone = true
-    await context.command('mcp-standalone-install', '/bin/bash', [installer, '--archive', archive, '--prefix', installed, '--port', String(standalonePort), '--host', '127.0.0.1'])
+    await context.command('mcp-standalone-install', '/bin/bash', [installer, '--archive', archive, '--prefix', installed, '--port', String(standalonePort), '--host', '127.0.0.1'],
+      privateAccountEnvironment(directory, accountHome, context.environment, true))
+    check('独立安装在私有账户的约定目录', realpathSync(installed) === installed && lstatSync(launcher).isFile())
     const configFile = join(installed, 'state/home/standalone/config.json'), stored = read(configFile)
     check('托管与独立包冻结同一业务来源', stored.agentId === 'security-operations-expert' && stored.experimentId?.split('@')[0] === managedDetail.source_id?.split('@')[0])
     const sourceRoot = join(context.installation, 'manager-workspace/business-agents/agents/security-operations-expert')
-    const packageFiles = read(join(installed, 'manifest.json')).files.filter((item: any) => item.path.startsWith('harness/'))
+    const manifest = read(join(installed, 'manifest.json')), packageFiles = collectEntries(join(installed, 'harness'))
+    check('独立安装实际 Harness 与包清单摘要一致', digest(packageFiles) === manifest.source.harnessSha256)
     const compared: any[] = [], generated: string[] = []
     for (const item of packageFiles) {
-      const relative = item.path.slice('harness/'.length), source = join(sourceRoot, relative), frozen = join(installed, item.path)
+      const relative = item.path, source = join(sourceRoot, relative)
       if (!existsSync(source)) { generated.push(relative); continue }
-      const a = lstatSync(source), b = lstatSync(frozen)
-      const same = a.isSymbolicLink() || b.isSymbolicLink() ? a.isSymbolicLink() && b.isSymbolicLink() && readlinkSync(source) === readlinkSync(frozen)
-        : a.isFile() && b.isFile() && createHash('sha256').update(readFileSync(source)).digest('hex') === createHash('sha256').update(readFileSync(frozen)).digest('hex')
+      const original = lstatSync(source)
+      const same = item.type === 'symlink' ? original.isSymbolicLink() && readlinkSync(source) === item.target
+        : original.isFile() && sha256File(source) === item.sha256
       compared.push({ path: relative, same })
     }
     save('same-harness-files.json', { compared, package_generated_files: generated })
@@ -332,7 +341,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const independentId = (await context.command('mcp-standalone-container-id', 'docker', ['ps', '--filter', `label=com.docker.compose.project=${deployment.COMPOSE_PROJECT_NAME}`, '--filter', 'label=com.docker.compose.service=dsh', '--format', '{{.ID}}'])).stdout.trim()
     assert.match(independentId, /^[a-f0-9]{12,64}$/, '本次独立安装只有一个运行中dsh服务')
     const independentContainer = JSON.parse((await context.command('mcp-standalone-container', 'docker', ['inspect', '--format', dockerFacts, independentId])).stdout)
-    report.standalone = { container: independentContainer, port: standalonePort }
+    report.standalone = { installation: installed, project: deployment.COMPOSE_PROJECT_NAME, container: independentContainer, port: standalonePort }
     check('同发布独立包实际使用同一随包镜像', independentContainer.running && independentContainer.image === context.imageId)
     save('standalone-connections-configured.json', connectionProof(read(configFile).mcp))
     check('现场连接参数不改变Harness的工具和资源选择', digest(stored.mcp.groups) === digest(read(configFile).mcp.groups) && digest(stored.mcp.servers.map((server: any) => [server.id, server.tools])) === digest(read(configFile).mcp.servers.map((server: any) => [server.id, server.tools])))
@@ -421,6 +430,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const movedBase = new URL(sites.platform, base)
     access.gateway.managementUrl = movedBase.href; access.gateway.managementUrlMode = 'explicit'
     writeFileSync(sitesPath, JSON.stringify(sites, null, 2) + '\n'); writeFileSync(accessPath, JSON.stringify(access, null, 2) + '\n')
+    await context.command('mcp-platform-prefix-prepare', join(context.program, 'platform/hep'), ['platform', 'prepare', '--offline', '--use-prebuilt'])
     await context.command('mcp-platform-prefix-restart', join(context.program, 'platform/hep'), ['platform', 'restart', '--host', base.hostname, '--port', base.port, '--public-url', movedBase.href])
     base = movedBase
     const account = read(join(context.data, '.local/credentials/admin.json'))
@@ -459,7 +469,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const cleanupErrors: string[] = []
     for (const [sessionId, entry] of sessionEntries) { try { await native(entry, 'session/cancel', { sessionId }) } catch (error) { cleanupErrors.push((error as Error).message) } }
     for (const client of clients) await client.close().catch((error: Error) => cleanupErrors.push(error.message))
-    if (standalone) {
+    if (standalone && lstatSync(launcher, { throwIfNoEntry: false })?.isFile()) {
       try { await context.cleanupCommand('mcp-standalone-stop', launcher, ['stop']); await context.cleanupCommand('mcp-standalone-cleanup', launcher, ['cleanup']) } catch (error) { cleanupErrors.push((error as Error).message) }
     }
     if (managed) { try { await operation({ operation: 'delete' }); check('只删除专用托管容器登记并保留 HOME', !existsSync(join(context.data, '.local/instances', name, 'instance.json')) && (!report.managed?.home || existsSync(report.managed.home))) } catch (error) { cleanupErrors.push((error as Error).message) } }
@@ -467,6 +477,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     if (originalSites !== undefined && originalAccess !== undefined) {
       try {
         writeFileSync(join(context.data, 'config/sites.json'), originalSites); writeFileSync(join(context.data, 'config/business-access.json'), originalAccess)
+        await context.cleanupCommand('mcp-platform-prefix-restore-prepare', join(context.program, 'platform/hep'), ['platform', 'prepare', '--offline', '--use-prebuilt'])
         await context.cleanupCommand('mcp-platform-prefix-restore', join(context.program, 'platform/hep'), ['platform', 'restart', '--host', context.base.hostname, '--port', context.base.port, '--public-url', context.base.href])
         check('只恢复私有平台原站点与管理入口', readFileSync(join(context.data, 'config/sites.json'), 'utf8') === originalSites && read(join(context.data, 'config/business-access.json')).gateway.managementUrl === JSON.parse(originalAccess).gateway.managementUrl)
       } catch (error) { cleanupErrors.push((error as Error).message) }

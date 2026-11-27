@@ -90,9 +90,9 @@ mkdir -p .hep-lab/evidence
 
 `--kind platform|agent|all` 选择平台包、独立包或两者。仅指定 `--agent` 时默认为独立包。完整平台资源在目标架构的打包机准备，环境的 `platform.python` 可指定用于打包锁定 Python 依赖的解释器，省略时使用统一环境入口的 Python。`lab` 保留 ARM64 环境，`acceptance-amd64` 用于 AMD64 离线验收。来源锁差异会记录告警，平台包包含当前已保存的工作树。入口统一委托程序仓 `platform/dsh-deploy`，日志保存在发布目录。
 
-完整平台包和独立智能体包统一输出 ZIP64 与 `.zip.sha256`。将 ZIP 和同目录生成的 `install.sh` 放到目标机，执行 `./install.sh --archive <安装包.zip> [安装参数]`，一次解压、离线准备宿主依赖、安装并启动；平台安装参数可指定 `--prefix <五仓根>/harness-engineering-platform --data-root <五仓根>/manager-workspace/harness-engineering-platform-data --host <目标IPv4>`。入口复用系统已有的 Python 标准库或 ZIP 解压功能，包内自带后续运行的 Node、pnpm、Python 与 Runtime；缺少 Docker/Compose 时以 root 使用随包资源准备。
+完整平台包和独立智能体包统一输出 ZIP64 与 `.zip.sha256`。将 ZIP 和同目录生成的 `install.sh` 放到目标机，执行 `./install.sh --archive <安装包.zip> --host <目标IPv4>`，离线解包、准备依赖并安装。完整平台固定安装在目标账户的 `~/hep-lab`，独立智能体固定安装在 `~/standalone/<agent_id>`；旧独立实例继续从原安装目录维护。入口使用支持 ZIP64 的 unzip 或 bsdtar 提取随包 Node，再由同一 Node.js 程序完成解包。独立包通过包内 `./standalone_agent_launcher` 运行，完整平台包另附 pnpm 和 Python。
 
-平台 ZIP 解压根直接保持上方五仓相对目录；安装材料集中于 `install/`（`install.sh`、`manifest.json`、`offline/`、`images/`、`host-resources/`、`repositories/`）。手工解包后从该根执行 `./install/install.sh [安装参数]`。默认安装五仓根为 `~/hep-lab/`，外层 `install.sh` 负责解压并调用同一个包内安装入口。
+平台 ZIP 解压根保持上方五仓相对目录，安装材料集中在 `install/`。手工解包后执行 `./install/install.sh [安装参数]`。已安装平台可使用 `platform/dsh-deploy update --component <仓库名> --bundle <更新包.zip>` 分别更新业务仓或数据仓。完整升级、旧目录迁移和单仓更新步骤见[离线一键打包与安装](harness-engineering-platform/docs/platform-design/23_离线一键打包与安装.md)。
 
 平台程序的统一子命令可从同一入口透传：`./tools/hep-lab platform test env-check`、`./tools/hep-lab platform platform status`、`./tools/hep-lab platform deploy --help`。工作区控制仍由本仓 `tools/hep-lab*` 负责，平台仓只维护平台和部署实现。
 

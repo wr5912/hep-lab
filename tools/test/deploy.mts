@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
+import { createReadStream, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { listRepositories } from '../hep-lab-repos.mts'
+import { privateAccountEnvironment } from './account-home.mts'
 import { mcpInstallationHost, runMcpAcceptance } from './mcp.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -79,9 +80,9 @@ with zipfile.ZipFile(archive) as bundle:
 `
 
 export async function main(argv = process.argv.slice(2)) {
-  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
+  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'scratch-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('node tools/test/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--mcp] [--timeout-ms 1800000]\n默认取 .hep-lab/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用DeepSeek Flash low会话。默认不调用模型、不配置自启动、不管理既有平台；结束停止自己的服务，保留安装与证据。没有合适发布返回 blocked/退出2。')
+    console.log('node tools/test/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--timeout-ms 1800000]\n默认取 .hep-lab/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用DeepSeek Flash low会话。默认不调用模型、不配置自启动、不管理既有平台；结束停止自己的服务，保留安装与证据。没有合适发布返回 blocked/退出2。')
     return
   }
   const timeoutMs = Number(values['timeout-ms'])
@@ -108,7 +109,8 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const onInterrupt = () => interrupt('SIGINT'), onTerminate = () => interrupt('SIGTERM')
   process.on('SIGINT', onInterrupt); process.on('SIGTERM', onTerminate)
-  const home = join(evidence, 'home'), temporary = join(evidence, 'tmp'), installation = join(evidence, 'installation')
+  const home = join(evidence, 'home'), installation = join(home, 'hep-lab')
+  const temporary = values['scratch-root'] ? mkdtempSync(join(realpathSync(values['scratch-root']), 'hep-offline-install-')) : join(evidence, 'tmp')
   const program = join(installation, 'harness-engineering-platform'), data = join(installation, 'manager-workspace/harness-engineering-platform-data')
   const manager = join(installation, 'platform-manager-dsh-home')
   for (const path of [home, temporary, join(home, '.config'), join(home, '.cache'), join(home, '.local/share'), join(home, '.runtime'), join(evidence, 'commands')]) mkdirSync(path, { recursive: true, mode: 0o700 })
@@ -120,7 +122,8 @@ export async function main(argv = process.argv.slice(2)) {
     HEP_OFFLINE: '1', PYTHONDONTWRITEBYTECODE: '1', GIT_TERMINAL_PROMPT: '0', NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1' }
   if (process.env.DOCKER_HOST) environment.DOCKER_HOST = process.env.DOCKER_HOST
   if (process.env.HEP_TEST_PROCESS_SCOPE) environment.HEP_TEST_PROCESS_SCOPE = process.env.HEP_TEST_PROCESS_SCOPE
-  report.paths = { evidence, home, installation, program, data, manager }
+  const accountEnvironment = privateAccountEnvironment(evidence, home, environment)
+  report.paths = { evidence, home, temporary, installation, program, data, manager }
   const command = async (label: string, executable: string, args: string[], env = environment, allowFailure = false): Promise<{ code: number | null; stdout: string }> => {
     if (!cleaning) cancellation.signal.throwIfAborted()
     const log = join(evidence, 'commands', `${String(report.commands.length + 1).padStart(3, '0')}-${label}.log`)
@@ -245,6 +248,56 @@ export async function main(argv = process.argv.slice(2)) {
       && eventsBefore.every(before => events.some((after: any) => before.seq === after.seq && JSON.stringify(before) === JSON.stringify(after))), { events: events.length })
     for (const [path, expected] of Object.entries(configurations)) check(`${stage}配置保持：${path}`, await sha256(join(data, path)) === expected)
   }
+  async function verifyComponent(component: 'business-agents' | 'harness-engineering-platform-data', archive: string) {
+    const stage = `${component}独立更新`
+    const roots = [program, manager, data, join(dirname(data), 'business-agents')]
+    const heads = () => Promise.all(roots.map(async (path, index) =>
+      (await command(`component-${component}-git-${index}`, 'git', ['-C', path, 'rev-parse', 'HEAD'])).stdout.trim()))
+    const componentIndex = component === 'business-agents' ? 3 : 2
+    const initial = await heads()
+    const before = parse((await cli('status', ['--json'])).stdout)
+    const boot = await sha256(join(program, '.local/applied-platform.json'))
+    const update = (args: string[], allowFailure = false) => command(`component-${component}`, join(program, 'platform/dsh-deploy'),
+      ['update', '--component', component, '--json', ...args], accountEnvironment, allowFailure)
+    const bad = join(evidence, `invalid-${component}.zip`)
+    writeFileSync(bad, 'invalid update media\n', { flag: 'wx', mode: 0o600 })
+    check(`${stage}拒绝损坏介质`, (await update(['--bundle', bad], true)).code !== 0)
+    const bundle = resolve(archive)
+    const preview = parse((await update(['--bundle', bundle, '--dry-run'])).stdout)
+    assert.deepEqual(await heads(), initial, `${stage}预检保持原 Git 提交`)
+    const applied = parse((await update(['--bundle', bundle])).stdout)
+    const after = await heads()
+    check(`${stage}仅推进目标资产仓`, initial.every((commit, index) => index === componentIndex ? after[index] !== commit : after[index] === commit), { initial, after })
+    const online = await loginAndInventory(stage + '在线')
+    check(`${stage}保留原平台进程`, online.pid === before.pid && online.birth === before.birth)
+    check(`${stage}保留原核心启动绑定`, await sha256(join(program, '.local/applied-platform.json')) === boot)
+    await verifyRetention(stage + '在线')
+    await cli('stop')
+    await cli('start')
+    const cold = await loginAndInventory(stage + '冷启动')
+    await verifyRetention(stage + '冷启动')
+    if (component === 'harness-engineering-platform-data') {
+      check(`${stage}冷启动沿用上次扩展`, cold.dataExtensionGeneration === before.dataExtensionGeneration)
+      await cli('stop')
+      await cli('prepare', ['--offline', '--use-prebuilt'])
+      await cli('start')
+      const activated = await loginAndInventory(stage + '扩展激活后')
+      check(`${stage}新进程绑定已核验的数据扩展代次`, /^[a-f0-9]{64}$/.test(applied.generation)
+        && activated.dataExtensionGeneration === applied.generation)
+      await verifyRetention(stage + '扩展激活后')
+    }
+    const rolledBack = parse((await update(['--rollback'])).stdout)
+    assert.deepEqual(await heads(), initial, `${stage}回滚恢复原 Git 提交`)
+    await cli('stop')
+    if (component === 'harness-engineering-platform-data') await cli('prepare', ['--offline', '--use-prebuilt'])
+    await cli('start')
+    const recovered = await loginAndInventory(stage + '回滚冷启动')
+    check(`${stage}回滚恢复原扩展代次`, recovered.dataExtensionGeneration === before.dataExtensionGeneration)
+    await verifyRetention(stage + '回滚冷启动')
+    report.component_updates ??= {}
+    report.component_updates[component] = { bundle_sha256: await sha256(bundle), before: initial[componentIndex], after: after[componentIndex], preview, applied, rolledBack }
+    persist()
+  }
   try {
     const release = selectRelease(root, values.release)
     if (values['match-environment'] && (!values.release || release.snapshot.environment !== values['match-environment'])) {
@@ -292,11 +345,16 @@ export async function main(argv = process.argv.slice(2)) {
     report.ports = { platform: port, gateway: gatewayPort, host }
     const sitesEntry = packageManifest.files.find((item: any) => item.path === 'manager-workspace/harness-engineering-platform-data/config/sites.json')
     check('包内包含实际平台站点配置', sitesEntry)
-    const installed = await command('offline-install', '/bin/bash', [release.installer, '--archive', release.archive, '--prefix', program, '--data-root', data,
-      '--host', host, '--port', String(port), '--gateway-port', String(gatewayPort), '--start=false', '--json'], { ...environment, HEP_PYTHON: hostPython })
+    const installed = await command('offline-install', '/bin/bash', [release.installer, '--archive', release.archive,
+      '--host', host, '--port', String(port), '--gateway-port', String(gatewayPort), '--start=false', '--json'], { ...accountEnvironment, HEP_PYTHON: hostPython })
     report.install = parse(installed.stdout)
     check('正式外部安装器完整离线准备且未配置自启动', report.install.status === 'installed' && report.install.prefix === program && report.install.dataRoot === data
       && report.install.prepare === 'ok' && report.install.autostart === 'skipped' && report.install.image?.id === packageManifest.image.id, { status: report.install.status, prepare: report.install.prepare, autostart: report.install.autostart, image: report.install.image })
+    if (values['data-component'] || values['business-component']) {
+      const boot = join(program, '.local/applied-platform.json')
+      check('规范安装目录包含已准备的核心启动绑定', report.install.installationRoot === installation
+        && existsSync(boot) && read(boot).dataRoot === data && read(boot).managerWorkspaceRoot === dirname(data))
+    }
     check('安装器路径迁移无旧引用', report.install.oldReferences?.length === 0, report.install.oldReferences)
     const units = join(home, '.config/systemd/user')
     check('私有HOME未产生自启动单元', !existsSync(units) || !readdirSync(units).some(unit =>
@@ -324,6 +382,8 @@ export async function main(argv = process.argv.slice(2)) {
     await cli('restart')
     await loginAndInventory('原生restart后')
     await verifyRetention('原生restart后')
+    if (values['business-component']) await verifyComponent('business-agents', values['business-component'])
+    if (values['data-component']) await verifyComponent('harness-engineering-platform-data', values['data-component'])
     if (values.mcp) {
       assert.ok(base)
       report.mcp = await runMcpAcceptance({ evidence, installation, program, data, manager, base, cookie,

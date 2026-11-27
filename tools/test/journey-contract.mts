@@ -14,7 +14,7 @@ export const journeyContract = [
     title: '平台装配与安装',
     suites: ['smoke', 'deploy', 'store', 'resilience'],
     checkpoints: [
-      { id: 'artifact-install', description: '用当前五仓源码构建并冻结候选包，复用校验通过的缓存。在目标环境离线安装，记录批次、安装包 SHA-256、目标架构和依赖身份。' },
+      { id: 'artifact-install', description: '用当前五仓源码冻结候选包，离线安装到目标账户的 ~/hep-lab，记录批次、安装包 SHA-256、目标架构和依赖身份。' },
       { id: 'startup-and-access', description: '启动实际安装的平台，完成真实登录、数据读取和关键功能访问，核对进程所装载的五仓版本与安装包一致。' },
       { id: 'process-recovery', description: '在同一安装环境中触发并恢复平台进程故障，复核登录、数据与关键功能恢复。' },
       { id: 'database-recovery', description: '在同一安装环境中触发并恢复数据库故障，复核原有数据和关键读写恢复。' },
@@ -121,7 +121,7 @@ export const journeyContract = [
     checkpoints: [
       { id: 'release-identity', description: '从阶段 08 或 09 已通过充分评测的目标版本冻结 Harness、程序、依赖、镜像、配置、用例和交付版本标识。' },
       { id: 'hosted-delivery', description: '将目标版本实际部署为平台托管实例，核对实际装载与评测及交付版本，并完成真实业务任务。' },
-      { id: 'standalone-offline', description: '对同一目标版本精简导出独立运行包，实际完成离线安装、统一配置、启动和真实业务任务，并核对装载及制品身份。' },
+      { id: 'standalone-offline', description: '对同一目标版本导出独立运行包，在 ~/standalone/<agent_id> 实际完成离线安装、配置、启动和真实业务任务，核对装载及制品身份。' },
       { id: 'model-and-mcp', description: '在托管和独立两种交付方式下分别核对真实模型、MCP 工具调用和业务回执。' },
       { id: 'rollback-and-handoff', description: '验证两种方式可重复部署且能回退到已核对版本，将装载、业务和回退回执交接给运行运维。' },
     ],
@@ -135,6 +135,7 @@ export const journeyContract = [
       { id: 'lifecycle-and-sessions', description: '实际执行启停、重启、重载、删除和重新创建，回查操作结果以及已有会话保持和恢复。' },
       { id: 'configuration-isolation', description: '变更模型和 MCP 配置，核对实际生效作用域及变更前后的会话、在途请求和业务结果。' },
       { id: 'recover-and-offline-image', description: '验证运行、数据库、依赖和资源故障的恢复，实际演练离线只更新标准镜像并指定 Docker 镜像运行。' },
+      { id: 'offline-component-updates', description: '分别应用业务仓和数据仓离线更新包，核对程序及其他仓库身份、既有进程与会话、目标资产的实际装载以及失败和回滚后的冷启动、登录和核心 RPC。' },
       { id: 'operations-feedback', description: '将业务场景、轨迹、运行问题、新需求与用户反馈关联到正式运行版本，交接给阶段 12。' },
     ],
   },
