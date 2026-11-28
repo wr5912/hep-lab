@@ -6,6 +6,11 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   echo '请使用 source ./tools/hep-env.sh [--proxy <http://代理地址:端口>]，使设置对当前 shell 生效' >&2
   exit 2
 fi
+hep_env_tool_scope=
+if [ "${1:-}" = --node-only ]; then
+  hep_env_tool_scope=--node-only
+  shift
+fi
 hep_env_absolute() {
   case "$1" in
     ''|/*) printf '%s\n' "$1" ;;
@@ -90,7 +95,8 @@ export HARNESS_PROGRAM_ROOT HARNESS_ASSET_ROOT HARNESS_MANAGER_DSH_HOME HEP_PROG
 . "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/bootstrap-runtime.sh"
 if [ -f "$HARNESS_PROGRAM_ROOT/platform/tool-env.sh" ] && [ -f "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" ]; then
   # 程序仓就绪后，共用与平台和业务相同的解释器、DSH 及下载源选择。
-  . "$HARNESS_PROGRAM_ROOT/platform/tool-env.sh" || return 2
+  . "$HARNESS_PROGRAM_ROOT/platform/tool-env.sh" "${hep_env_tool_scope:-all}" || return 2
+  unset hep_env_tool_scope
   hep_env_proxy "$@" || return 2
   return 0
 fi
@@ -126,38 +132,40 @@ if [ -n "${HEP_DOWNLOAD_PROXY:-}" ]; then
   "$HEP_NODE" -e 'try { const u=new URL(process.env.HEP_DOWNLOAD_PROXY); if (!["http:","https:"].includes(u.protocol)||!u.hostname) throw Error(); } catch { console.error("hep-env: 代理地址必须是完整的 HTTP/HTTPS 代理 URL"); process.exit(2); }' || return 2
 fi
 
-if [ -n "${HARNESS_PYTHON:-}" ] && [ -z "${HEP_PYTHON:-}" ]; then HEP_PYTHON=$HARNESS_PYTHON; fi
-if [ -n "${HEP_PYTHON:-}" ]; then
-  [ -f "$HEP_PYTHON" ] && [ -x "$HEP_PYTHON" ] || { echo "hep-lab: HEP_PYTHON 指向的文件不可执行：$HEP_PYTHON" >&2; return 2 2>/dev/null || exit 2; }
-else
-  if command -v hep_find_interpreter >/dev/null 2>&1; then
-    HEP_PYTHON=$(hep_find_interpreter python3 || true)
+if [ -z "$hep_env_tool_scope" ]; then
+  if [ -n "${HARNESS_PYTHON:-}" ] && [ -z "${HEP_PYTHON:-}" ]; then HEP_PYTHON=$HARNESS_PYTHON; fi
+  if [ -n "${HEP_PYTHON:-}" ]; then
+    [ -f "$HEP_PYTHON" ] && [ -x "$HEP_PYTHON" ] || { echo "hep-lab: HEP_PYTHON 指向的文件不可执行：$HEP_PYTHON" >&2; return 2 2>/dev/null || exit 2; }
   else
-  case "$(uname -m)" in aarch64|arm64) hep_python_arch=arm64 ;; *) hep_python_arch=amd64 ;; esac
-  for hep_python_command in \
-    "$HARNESS_PROGRAM_ROOT/runtime/python/bin/python3" \
-    "$HARNESS_PROGRAM_ROOT/.local/lfx-runtime/$hep_python_arch/python/bin/python3" \
-    "$HARNESS_PROGRAM_ROOT/.local/deploy-platform-assets/$hep_python_arch/python/bin/python3" \
-    python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
-    case "$hep_python_command" in /*) hep_python_candidate=$hep_python_command ;; *) hep_python_candidate=$(command -v "$hep_python_command" || true) ;; esac
-    if hep_runtime_python_compatible "$hep_python_candidate"; then
-      # 基础解释器的跨目录别名会让 venv 记录错误的 home；原生 venv 保留自身路径。
-      HEP_PYTHON=$(unset PYTHONHOME PYTHONPATH; "$hep_python_candidate" -c 'import os, sys; print(sys.executable if sys.prefix != sys.base_prefix else os.path.realpath(sys.executable))')
-      break
+    if command -v hep_find_interpreter >/dev/null 2>&1; then
+      HEP_PYTHON=$(hep_find_interpreter python3 || true)
+    else
+    case "$(uname -m)" in aarch64|arm64) hep_python_arch=arm64 ;; *) hep_python_arch=amd64 ;; esac
+    for hep_python_command in \
+      "$HARNESS_PROGRAM_ROOT/runtime/python/bin/python3" \
+      "$HARNESS_PROGRAM_ROOT/.local/lfx-runtime/$hep_python_arch/python/bin/python3" \
+      "$HARNESS_PROGRAM_ROOT/.local/deploy-platform-assets/$hep_python_arch/python/bin/python3" \
+      python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
+      case "$hep_python_command" in /*) hep_python_candidate=$hep_python_command ;; *) hep_python_candidate=$(command -v "$hep_python_command" || true) ;; esac
+      if hep_runtime_python_compatible "$hep_python_candidate"; then
+        # 基础解释器的跨目录别名会让 venv 记录错误的 home；原生 venv 保留自身路径。
+        HEP_PYTHON=$(unset PYTHONHOME PYTHONPATH; "$hep_python_candidate" -c 'import os, sys; print(sys.executable if sys.prefix != sys.base_prefix else os.path.realpath(sys.executable))')
+        break
+      fi
+    done
+    unset hep_python_command hep_python_candidate hep_python_arch
     fi
-  done
-  unset hep_python_command hep_python_candidate hep_python_arch
+    if [ -z "${HEP_PYTHON:-}" ]; then
+      HEP_PYTHON=$(hep_bootstrap_runtime python) || { return 2 2>/dev/null || exit 2; }
+    fi
   fi
-  if [ -z "${HEP_PYTHON:-}" ]; then
-    HEP_PYTHON=$(hep_bootstrap_runtime python) || { return 2 2>/dev/null || exit 2; }
+  if [ -z "${HEP_PYTHON:-}" ] || [ ! -x "$HEP_PYTHON" ]; then
+    echo "hep-lab: 找不到可执行 Python；请设置 HEP_PYTHON/HARNESS_PYTHON 指向 Python 3.10 或更新版本" >&2
+    return 2 2>/dev/null || exit 2
   fi
-fi
-if [ -z "${HEP_PYTHON:-}" ] || [ ! -x "$HEP_PYTHON" ]; then
-  echo "hep-lab: 找不到可执行 Python；请设置 HEP_PYTHON/HARNESS_PYTHON 指向 Python 3.10 或更新版本" >&2
-  return 2 2>/dev/null || exit 2
-fi
-if ! hep_env_use_python "$HEP_PYTHON"; then
-  return 2 2>/dev/null || exit 2
+  if ! hep_env_use_python "$HEP_PYTHON"; then
+    return 2 2>/dev/null || exit 2
+  fi
 fi
 
 if [ -n "${HEP_PNPM:-}" ] && [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; then
@@ -179,13 +187,13 @@ else
 fi
 HEP_PNPM=$(hep_env_absolute "${HEP_PNPM:-}")
 
-export HEP_NODE HEP_PYTHON
-export HARNESS_NODE="$HEP_NODE"
-export HARNESS_PYTHON="$HEP_PYTHON"
+export HEP_NODE HARNESS_NODE="$HEP_NODE"
+if [ -z "$hep_env_tool_scope" ]; then export HEP_PYTHON HARNESS_PYTHON="$HEP_PYTHON"; fi
+unset hep_env_tool_scope
 if [ -n "${HEP_PNPM:-}" ] && [ -x "$HEP_PNPM" ]; then export HEP_PNPM; fi
 hash -r 2>/dev/null || true
 export HEP_ENV_ACTIVE=1 HEP_ENV_VERSION=1
-export PATH="$(dirname "$HEP_NODE"):$(dirname "$HEP_PYTHON")${HEP_PNPM:+:$(dirname "$HEP_PNPM")}:$PATH"
+export PATH="$(dirname "$HEP_NODE")${HEP_PYTHON:+:$(dirname "$HEP_PYTHON")}${HEP_PNPM:+:$(dirname "$HEP_PNPM")}:$PATH"
 if [ -f "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" ]; then
   . "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" || return 2
   hep_env_proxy "$@" || return 2

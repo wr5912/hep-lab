@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chromium } from 'playwright'
 import { writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const chunks = []
 for await (const chunk of process.stdin) chunks.push(chunk)
@@ -62,6 +63,103 @@ const successful = async label => {
   await page.screenshot({ path: `/evidence/${report.checks.length}.png` })
   await action().getByRole('button', { name: '关闭', exact: true }).click()
 }
+async function verifyHome() {
+  const started = performance.now(), elapsed = () => Math.round(performance.now() - started)
+  const observation = { requests: [], alerts: [] }
+  report.home = observation
+  const platformPath = new URL('harness-platform/', base).pathname
+  const sessionPath = new URL('api/session/', base).pathname
+  const validators = new Map([
+    ['workspace', value => typeof value?.root === 'string' && value.root.length > 0],
+    ['session/list', value => Array.isArray(value?.items)],
+    ['agents/identity', value => Array.isArray(value?.agents)],
+    ['agents/eval/list', value => Array.isArray(value?.runs) && !value.errors?.length],
+    ['home/runs', value => Array.isArray(value)],
+    ['instances/overview', value => Array.isArray(value?.instances)],
+    ['mcp/list', value => Array.isArray(value?.connections)],
+    ['mcp/control/status', value => Array.isArray(value?.riskFacts)],
+  ])
+  const pending = new WeakMap()
+  const track = request => {
+    const path = new URL(request.url()).pathname
+    const method = path.startsWith(platformPath) ? path.slice(platformPath.length)
+      : path.startsWith(sessionPath) ? 'session/' + path.slice(sessionPath.length) : null
+    if (request.method() !== 'POST' || !method) return
+    const entry = { method, started_ms: elapsed() }
+    pending.set(request, entry)
+    observation.requests.push(entry)
+  }
+  const finish = async response => {
+    const entry = pending.get(response.request())
+    if (!entry) return
+    entry.http = response.status()
+    try {
+      const { result } = await response.json()
+      entry.ok = response.ok() && result?.ok === true
+      if (result?.error?.code) entry.code = result.error.code
+      const validate = validators.get(entry.method)
+      if (entry.ok && validate) entry.payload_ok = validate(result.value)
+    } catch { entry.ok = false }
+    finally { entry.settled_ms = elapsed() }
+  }
+  const failed = request => {
+    const entry = pending.get(request)
+    if (entry) Object.assign(entry, { settled_ms: elapsed(), ok: false, failure: request.failure()?.errorText })
+  }
+  page.on('request', track)
+  page.on('response', finish)
+  page.on('requestfailed', failed)
+  try {
+    await page.goto(base + '#/home', { waitUntil: 'domcontentloaded' })
+    observation.document_ms = elapsed()
+    const home = page.locator('main.harness-home')
+    await home.getByRole('heading', { name: '用 AI 构建和管理智能体', exact: true }).waitFor()
+    observation.shell_ms = elapsed()
+    let readySince
+    while (elapsed() < 30_000) {
+      const status = await home.evaluate(element => {
+        const section = name => element.querySelector(`[aria-label="${name}"]`)
+        const continuations = section('继续处理')
+        const evaluations = section('最近评测')
+        const summary = section('工作区概况')
+        const visible = item => item.getClientRects().length > 0
+        const counts = new Set(Array.from(summary?.querySelectorAll('[data-value-kind="number"]') ?? [])
+          .filter(visible).map(item => item.firstElementChild?.textContent))
+        return {
+          continuations: continuations?.getAttribute('aria-busy') === 'false'
+            && Boolean(continuations.querySelector('article') || continuations.textContent.includes('暂无需要继续的任务')),
+          evaluations: evaluations?.getAttribute('aria-busy') === 'false'
+            && Boolean(evaluations.querySelector('.harness-home-run-overview') || evaluations.textContent.includes('尚无 Run')),
+          jobs: counts.has('正在运行的评测'),
+          instances: counts.has('平台托管实例运行中'),
+          mcp: counts.has('MCP 已登记连接'),
+          loading: Array.from(element.querySelectorAll('.hep-loading')).some(visible),
+          alerts: Array.from(element.querySelectorAll('[role="alert"]')).filter(visible)
+            .map(alert => alert.closest('section')?.getAttribute('aria-label') ?? '首页'),
+        }
+      })
+      observation.last = status
+      observation.alerts = [...new Set([...observation.alerts, ...status.alerts])]
+      const latest = new Map(observation.requests.map(entry => [entry.method, entry]))
+      observation.waiting_for = [...validators.keys()].filter(method => latest.get(method)?.payload_ok !== true)
+      const ready = status.continuations && status.evaluations && status.jobs && status.instances && status.mcp
+        && !status.loading && !status.alerts.length && !observation.waiting_for.length
+      // 给首屏后续刷新一次观测窗口，防止一瞬间可见就判为通过。
+      readySince = ready ? readySince ?? elapsed() : undefined
+      if (readySince !== undefined && elapsed() - readySince >= 1000) {
+        observation.ready_ms = readySince
+        break
+      }
+      await delay(150)
+    }
+    check('站点首页无数据读取告警', observation.alerts.length === 0, observation.alerts)
+    check('首页实例、会话、评测对象、最近评测和网关数据已真实加载', observation.ready_ms !== undefined, observation)
+  } finally {
+    page.off('request', track)
+    page.off('response', finish)
+    page.off('requestfailed', failed)
+  }
+}
 async function openCreate() {
   await page.getByRole('button', { name: '新建实例', exact: true }).click()
   const dialog = page.locator('#instance-create')
@@ -69,6 +167,22 @@ async function openCreate() {
   const popup = page.locator('.hep-search-popup')
   await popup.getByRole('textbox').fill(config.agent)
   await popup.getByRole('option').filter({ hasText: config.agent }).first().click()
+  const version = dialog.getByRole('combobox', { name: '选择来源版本', exact: true })
+  await version.getByText('当前工作树', { exact: true }).waitFor()
+  const catalog = await rpc('sources')
+  const worktree = `business:${config.agent}`
+  const tags = catalog.sources.filter(entry => entry.selectable && entry.source_id.startsWith(worktree + '@')).slice(0, 2)
+  if (tags.length) {
+    await version.click()
+    for (const tag of tags) await popup.getByText(`Git 标签 ${decodeURIComponent(tag.source_id.slice(worktree.length + 1))}`, { exact: true }).waitFor()
+    const tagLabel = `Git 标签 ${decodeURIComponent(tags[0].source_id.slice(worktree.length + 1))}`
+    await popup.getByText(tagLabel, { exact: true }).click()
+    await version.getByText(tagLabel, { exact: true }).waitFor()
+    await version.click()
+    await popup.getByText('当前工作树', { exact: true }).click()
+    await version.getByText('当前工作树', { exact: true }).waitFor()
+  }
+  check('新建实例默认当前工作树，目录内已有标签可明确选择', true, { source_id: worktree, verified_tags: tags.map(tag => tag.source_id) })
   await dialog.getByRole('textbox', { name: '实例名', exact: true }).fill(name)
   await dialog.getByRole('button', { name: '查看创建预览', exact: true }).click()
   await action().getByRole('button', { name: '确认创建', exact: true }).waitFor()
@@ -89,14 +203,14 @@ async function lifecycle(button, confirmation, operation) {
     check(`${button}保持来源、端口、HOME、镜像与模型配置`, JSON.stringify(identity) === JSON.stringify(originalIdentity), { expected: originalIdentity, actual: identity })
   }
 }
-try {
-  const response = await context.request.post(base + 'login', { form: config.account, headers: { origin }, maxRedirects: 0 })
-  check('真实平台认证', response.status() === 303)
+let createSubmitted = false
+async function verifyInstances() {
   await page.goto(base + '#/instances', { waitUntil: 'domcontentloaded' })
   await page.getByRole('heading', { name: '实例管理', exact: true }).waitFor()
   await openCreate()
   dropAck = true; dropQueries = 2
   const ack = new Promise(resolve => { accepted = resolve })
+  createSubmitted = true
   await action().getByRole('button', { name: '确认创建', exact: true }).click()
   await ack
   report.storageBeforeReload = await page.evaluate(() => Object.fromEntries(Object.entries(sessionStorage).filter(([key]) => key.startsWith('harness-instance-operations:'))))
@@ -146,6 +260,12 @@ try {
   await lifecycle('删除', '确认删除 1 项', 'delete')
   check('同名重建验收后无残留实例登记', !await current())
   report.cleanup = { complete: true, home_preserved: true }
+}
+try {
+  const response = await context.request.post(base + 'login', { form: config.account, headers: { origin }, maxRedirects: 0 })
+  check('真实平台认证', response.status() === 303)
+  await verifyHome()
+  if (!config.homeOnly) await verifyInstances()
   check('页面无脚本异常', report.errors.length === 0, report.errors)
 } catch (error) {
   report.failure = error.stack?.replace(/^(\s*-\s*(?:cookie|authorization|proxy-authorization):).*$/gim, '$1 [redacted]')
@@ -153,6 +273,7 @@ try {
   process.exitCode = 1
 } finally {
   // 验收只清理自己唯一命名的实例；失败证据、HOME 和会话继续保留。
+  if (!createSubmitted) report.cleanup = { complete: true }
   if (!report.cleanup) {
     try {
       const row = await current()

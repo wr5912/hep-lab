@@ -90,7 +90,7 @@ mkdir -p .hep-lab/evidence
 
 `--kind platform|agent|all` 选择平台包、独立包或两者。仅指定 `--agent` 时默认为独立包。完整平台资源在目标架构的打包机准备，环境的 `platform.python` 可指定用于打包锁定 Python 依赖的解释器，省略时使用统一环境入口的 Python。`lab` 保留 ARM64 环境，`acceptance-amd64` 用于 AMD64 离线验收。来源锁差异会记录告警，平台包包含当前已保存的工作树。入口统一委托程序仓 `platform/dsh-deploy`，日志保存在发布目录。
 
-完整平台包和独立智能体包统一输出 ZIP64 与 `.zip.sha256`。将 ZIP 和同目录生成的 `install.sh` 放到目标机，执行 `./install.sh --archive <安装包.zip> --host <目标IPv4>`，离线解包、准备依赖并安装。完整平台固定安装在目标账户的 `~/hep-lab`，独立智能体固定安装在 `~/standalone/<agent_id>`；旧独立实例继续从原安装目录维护。入口使用支持 ZIP64 的 unzip 或 bsdtar 提取随包 Node，再由同一 Node.js 程序完成解包。独立包通过包内 `./standalone_agent_launcher` 运行，完整平台包另附 pnpm 和 Python。
+完整平台包和独立智能体包统一输出 ZIP64 与 `.zip.sha256`。将 ZIP 和同目录生成的 `install.sh` 放到目标机，执行 `./install.sh --archive <安装包.zip> --host <目标IPv4>`，离线解包、准备依赖并安装。完整平台固定安装在目标账户的 `~/hep-lab`，独立智能体固定安装在 `~/standalone/<agent_id>`；旧独立实例继续从原安装目录维护。入口使用支持 ZIP64 的 unzip 或 bsdtar 提取随包 Node，再由同一 Node.js 程序完成解包。独立包通过包内 `./dsh-dev` 运行，完整平台包另附 pnpm 和 Python。
 
 平台 ZIP 解压根保持上方五仓相对目录，安装材料集中在 `install/`。手工解包后执行 `./install/install.sh [安装参数]`。已安装平台可使用 `platform/dsh-deploy update --component <仓库名> --bundle <更新包.zip>` 分别更新业务仓或数据仓。完整升级、旧目录迁移和单仓更新步骤见[离线一键打包与安装](harness-engineering-platform/docs/platform-design/23_离线一键打包与安装.md)。
 
@@ -102,9 +102,11 @@ mkdir -p .hep-lab/evidence
 
 `./tools/hep-lab platform gc` 预览当前工作区带标签的过期 Docker 资源，显式传 `--apply` 执行。配置 PostgreSQL 后，两种入口均登记 GC 审计。`./tools/hep-lab platform doctor storage` 按保留类统计文件逻辑容量，使用 `HEP_STORAGE_WARN_BYTES` 或 `--warn-bytes` 设置告警阈值。
 
+端到端验收使用 `tools/hep-lab workspace test journeys --chain --release <发布目录>`，从批次私有安装开始，逐项核对完成条件和阶段交接。[01～12 核心用户旅程](tests/README.md)
+
 `tools/hep-lab package --release-candidate --environment <环境> --resilience-report <通过的报告.json>` 从与目标环境工作区锁一致的干净五仓构建正式候选。候选记录实际五仓提交、配置、业务资产合同和 Runtime 身份的绑定摘要。项目正式发布使用 `tools/hep-lab release --release <候选批次目录> --report <journeys报告.json>`，要求正式候选的 01 至 12 全部必验检查在同批通过。普通打包可继续使用当前工作树进行开发验收。
 
-全量验证使用 `tools/hep-lab workspace test core --environment <环境> [--agent <ID>] [--release <发布目录>]`；也可选择 `python`、`node`、`gui`、`browser`、`mock`、`mcp`、`compositions`、`assistant`、`agents`、`image`、`instance`、`harness`、`resilience`、`deploy`、`export` 套件。`deploy` 使用指定发布目录或最新完成的本机架构平台 ZIP，在独立目录离线安装并验证；`mcp` 在同一次私有安装中继续验证托管与独立连接，没有安装包时明确报告阻塞。`node`、`browser`、`core` 可用 `--runtime-image <ImageID或tag>` 选择已有 Runtime。`browser` 在标准 Runtime 内验证原生浏览器工具、登录、操作和中文截图；单独运行 `agents` 时可用 `--agent` 限定对象，`core` 始终验证全部 active 智能体。`--agent` 同时选择 GUI、助手只读验收和独立导出的业务来源；助手写入验收使用唯一命名的 test01 临时文件并还原，未指定时导出网络安全运营专家。报告及完整步骤日志默认写入 `.hep-lab/evidence/`，`--report` 可指定其他磁盘，安装测试也在该报告的证据目录中执行。真实驱动保留会话证据，经产品入口删除自身测试实例。
+公共回归使用 `tools/hep-lab workspace test core --environment <环境> [--agent <ID>] [--release <发布目录>]`；也可选择 `python`、`node`、`gui`、`browser`、`mock`、`mcp`、`compositions`、`assistant`、`agents`、`image`、`instance`、`harness`、`resilience`、`deploy`、`export` 套件。`deploy` 使用指定发布目录或最新完成的本机架构平台 ZIP，在独立目录离线安装并验证；`mcp` 在同一次私有安装中继续验证托管与独立连接，没有安装包时明确报告阻塞。`node`、`browser`、`core` 可用 `--runtime-image <ImageID或tag>` 选择已有 Runtime。`browser` 在标准 Runtime 内验证原生浏览器工具、登录、操作和中文截图；单独运行 `agents` 时可用 `--agent` 限定对象，`core` 始终验证全部 active 智能体。`--agent` 同时选择 GUI、助手只读验收和独立导出的业务来源；助手写入验收使用唯一命名的 test01 临时文件并还原，未指定时导出网络安全运营专家。报告及完整步骤日志默认写入 `.hep-lab/evidence/`，`--report` 可指定其他磁盘，安装测试也在该报告的证据目录中执行。真实驱动保留会话证据，经产品入口删除自身测试实例。
 
 本地快速回归使用 `tools/hep-lab workspace test unit` 验证平台单元及数据仓组合合同，`tools/hep-lab workspace test voice` 使用本地语音夹具。配置 `HEP_TEST_POSTGRES_IMAGE` 指定本机已有的 PostgreSQL 17 镜像后，`tools/hep-lab workspace test store` 使用临时工作区验证存储迁移、备份及资源归属。`core` 包含 `unit`、`voice`，配置上述镜像时也包含 `store`。
 

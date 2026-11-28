@@ -61,7 +61,7 @@ export const journeyContract = [
     suites: ['research-journeys', 'browser'],
     checkpoints: [
       { id: 'coverage-and-freeze', description: '关联阶段 04 的候选版本、业务能力和验收标准，核对用例覆盖，冻结候选、用例、模型、配置和执行条件。' },
-      { id: 'full-baseline', description: '执行冻结来源的全部适用用例，逐项核对已封存 Run 和预览的输入及用例集合一致。' },
+      { id: 'full-baseline', description: '通过浏览器发起冻结来源的全部适用用例，服务端受理后丢失回执，验证刷新后找回同一 Run。逐项核对封存输入与预览一致。' },
       { id: 'repeated-submit', description: '重复提交同一评测请求时找回原 Run，核对运行标识和冻结输入均不变。' },
       { id: 'evidence-and-review', description: '逐用例核对真实轨迹、决策过程、工具调用、业务判定、资源消耗和独立复核记录。' },
       { id: 'baseline-handoff', description: '将完整基线 Run、质量与资源基线、已知问题和逐能力覆盖缺口交接给阶段 06。' },
@@ -108,7 +108,7 @@ export const journeyContract = [
     suites: ['research-journeys'],
     checkpoints: [
       { id: 'confirmed-parent-and-budget', description: '核对父版本对应阶段 08 已独立复核的版本、全量 Run、真实轨迹与资源基线，并预先确定算力路线和预算。' },
-      { id: 'variant-generation', description: '从父版分析业务能力、执行路径、决策点及依赖，测试代码化、决策模型化和混合执行等受验路线的增量生成，保留局部验证、集成和实际转换记录。' },
+      { id: 'variant-generation', description: '从父版分析业务能力、执行路径、决策点及依赖，按选定的代码化、决策模型化或混合执行路线增量生成，保留局部验证、集成和实际转换记录。' },
       { id: 'full-paired-equivalence', description: '执行父版和最终变体全部适用用例的配对评测，补测因执行机制变化新增的业务场景。' },
       { id: 'independent-robustness', description: '执行未参与变体生成和调优的独立留出、异常和稳定性测试，核对核心业务能力与关键安全能力。' },
       { id: 'budget-and-freeze', description: '实测资源开销，核对业务效果近似等效、无关键退化且满足算力与预算要求，冻结选定变体并交接给阶段 10。验证未达标时能够调整复测或保留父版。' },

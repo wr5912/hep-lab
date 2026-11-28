@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -27,19 +27,40 @@ async function browserRuntime() {
   return image
 }
 const exporting = process.argv.includes('--export')
+const homeOnly = process.argv.includes('--home')
 const workspaceFiles = process.argv.includes('--workspace-files')
 const connection = process.argv.includes('--connection')
+const evaluationFeedback = process.argv.includes('--evaluation-feedback')
+const feedbackJourneyIndex = process.argv.indexOf('--feedback-journey')
+const feedbackJourneyFile = feedbackJourneyIndex < 0 ? undefined : resolve(root, process.argv[feedbackJourneyIndex + 1] || '')
+const feedbackJourney = feedbackJourneyFile ? read(feedbackJourneyFile) : undefined
 const instanceIndex = process.argv.indexOf('--instance')
 const instance = instanceIndex < 0 ? undefined : process.argv[instanceIndex + 1]
+const outputIndex = process.argv.indexOf('--output')
+const output = outputIndex < 0 ? undefined : process.argv[outputIndex + 1]
+if (outputIndex >= 0 && (!output || output.startsWith('--'))) throw new Error('--output 须指定同次运行的证据目录')
 if (instanceIndex >= 0 && (!connection || !instance || instance.startsWith('--'))) throw new Error('--instance 需要与 --connection 同用并指定实例名称')
 const businessReportIndex = process.argv.indexOf('--business-report')
 const businessReport = businessReportIndex < 0 ? null : read(resolve(root, process.argv[businessReportIndex + 1] || ''))
 if (workspaceFiles && (exporting || businessReport)) throw new Error('--workspace-files 不可与 --export 或 --business-report 同用')
 if (connection && (workspaceFiles || exporting || businessReport)) throw new Error('--connection 不可与其他 GUI 验收模式同用')
 if (businessReport && (exporting || businessReport.state !== 'pass' || !businessReport.session_id || !businessReport.run_id || !businessReport.business_url)) throw new Error('--business-report 需要已通过的已有实例巡检回执，且不能与 --export 同用')
-const evidence = join(root, connection ? '.hep-lab/evidence/connection-gui' : workspaceFiles ? '.hep-lab/evidence/workspace-files-gui' : businessReport ? '.hep-lab/evidence/business-report-gui' : exporting ? '.hep-lab/evidence/export' : '.hep-lab/evidence/gui', new Date().toISOString().replace(/[:.]/g, '-'))
-mkdirSync(evidence, { recursive: true, mode: 0o700 })
-const driver = fileURLToPath(new URL(connection ? './connection-driver.mjs' : workspaceFiles ? './workspace-files-driver.mjs' : exporting ? './export-driver.mjs' : './gui-driver.mjs', import.meta.url))
+if (evaluationFeedback && (connection || workspaceFiles || exporting || businessReport)) throw new Error('--evaluation-feedback 需单独执行')
+if (homeOnly && (connection || workspaceFiles || exporting || businessReport || evaluationFeedback)) throw new Error('--home 需单独执行')
+if (feedbackJourney && (!evaluationFeedback || !/^zz-test-[a-z0-9-]+$/.test(process.argv[2]) || !/^zz-test-[a-z0-9-]+$/.test(feedbackJourney.instance))) {
+  throw new Error('反馈写入旅程需要专用 zz-test- 智能体和实例')
+}
+const [evidenceScope, driverName] = connection ? ['connection-gui', 'connection-driver.mjs']
+  : workspaceFiles ? ['workspace-files-gui', 'workspace-files-driver.mjs']
+  : businessReport ? ['business-report-gui', 'gui-driver.mjs']
+  : exporting ? ['export', 'export-driver.mjs']
+  : evaluationFeedback ? ['evaluation-feedback-gui', 'evaluation-feedback-driver.mjs']
+  : homeOnly ? ['home-gui', 'gui-driver.mjs']
+  : ['gui', 'gui-driver.mjs']
+const evidence = output ? resolve(root, output) : feedbackJourneyFile ? join(dirname(feedbackJourneyFile), '06-browser')
+  : join(root, '.hep-lab/evidence', evidenceScope, new Date().toISOString().replace(/[:.]/g, '-'))
+mkdirSync(evidence, { recursive: !feedbackJourneyFile, mode: 0o700 })
+const driver = fileURLToPath(new URL(`./${driverName}`, import.meta.url))
 // 浏览器来自锁定工具镜像或显式选择的标准 Runtime。
 const child = spawn('docker', ['run', '--rm', '--pull', 'never', '-i', '--network', 'host', '--shm-size', '256m', '--workdir', '/opt/dsh/apps/web',
   '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
@@ -47,7 +68,9 @@ const child = spawn('docker', ['run', '--rm', '--pull', 'never', '-i', '--networ
   '--mount', `type=bind,src=${evidence},dst=/evidence`,
   '--entrypoint', 'node', image.id, ...(businessReport ? ['--input-type=module', '-e', businessReportSource()] : ['/opt/dsh/apps/web/hep-gui-acceptance.mjs'])], { stdio: ['pipe', 'pipe', 'pipe'] })
 const config = businessReport ? { base: businessReport.business_url, session_id: businessReport.session_id, run_id: businessReport.run_id,
-  artifact: businessReport.artifacts.find((item: any) => item.id === 'report') } : { base, account: read(join(data, '.local/credentials/admin.json')), agent: process.argv[2] || 'security-operations-expert', ...(instance ? { instance } : {}) }
+  artifact: businessReport.artifacts.find((item: any) => item.id === 'report') } : { base, account: read(join(data, '.local/credentials/admin.json')),
+  ...(homeOnly ? { homeOnly } : { agent: process.argv[2] || 'security-operations-expert' }),
+  ...(instance ? { instance } : {}), ...(feedbackJourney ? { journey: feedbackJourney } : {}) }
 child.stdin.end(JSON.stringify(config))
 child.stdout.pipe(process.stdout)
 child.stderr.pipe(process.stderr)

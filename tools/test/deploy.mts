@@ -1,20 +1,44 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
+import { createReadStream, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
+import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
 import { listRepositories } from '../hep-lab-repos.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { mcpInstallationHost, runMcpAcceptance } from './mcp.mts'
+import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { checkpointEvidence, readConfigurationHandoff } from './journey-checks.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
+const installerStages = new Map([
+  ['install: 正在解压ZIP安装介质', 'install-extract'],
+  ['install: 正在核对安装包文件与目标架构', 'install-verify'],
+  ['install: 正在安装程序、工作区和配置', 'install-files'],
+  ['install: 正在安装随包 Node、Python、Git 和 DSH', 'install-runtime'],
+  ['install: 正在导入或复用随包标准 Runtime 镜像', 'install-image'],
+  ['install: 正在使用随包制品离线配置平台', 'install-prepare'],
+  ['install: 正在启动和迁移工作区 PostgreSQL', 'install-database'],
+])
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
 const blocked = (message: string) => Object.assign(new Error(message), { blocked: true })
 const contained = (base: string, target: string) => { const path = relative(base, target); return !path.startsWith('..' + '/') && path !== '..' && !isAbsolute(path) }
+type RecoveryCheck = 'process-recovery' | 'database-recovery' | 'installation-handoff'
+type RecoveryReceipt = { id: RecoveryCheck; state: 'pass' | 'blocked' | 'fail'; evidence: string[]; reason?: string }
+type PrivatePostgres = { container: string; workspaceId: string; project: string; appUrlFile: string; image: string; volume: string }
+
+function processEnvironment(pid: number) {
+  return Object.fromEntries(readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').filter(line => line.includes('=')).map(line => {
+    const split = line.indexOf('=')
+    return [line.slice(0, split), line.slice(split + 1)] as const
+  }))
+}
 
 /** 只选择完整发布中的本机平台 ZIP；默认选择不等于宣称其包含当前工作树。 */
 export function selectRelease(workspace: string, explicit?: string, hostArch = arch) {
@@ -55,6 +79,70 @@ async function sha256(file: string, signal?: AbortSignal) {
   for await (const chunk of createReadStream(file, { signal })) hash.update(chunk)
   return hash.digest('hex')
 }
+function parseReceipt(value: string) {
+  try { return JSON.parse(value) } catch {
+    for (let index = value.lastIndexOf('\n{'); index >= 0; index = index > 0 ? value.lastIndexOf('\n{', index - 1) : -1) {
+      try { return JSON.parse(value.slice(index + 1)) } catch { /* 最终回执前可以有原生进度。 */ }
+    }
+    throw new Error('正式入口未返回可读取的最终 JSON，详见对应阶段日志')
+  }
+}
+
+/** 核对原始安装证据和当前目录的归属。运行身份在首条业务操作前复查。 */
+export function readComponentResume(workspace: string, file: string, hostArch = arch) {
+  const source = readConfigurationHandoff(workspace, file)
+  const original = source.installation
+  const target = original.journey01Details['installation-handoff']
+  const directory = dirname(source.installationEvidence)
+  const home = join(directory, 'home'), installation = join(home, 'hep-lab')
+  const program = join(installation, 'harness-engineering-platform')
+  const data = join(installation, 'manager-workspace/harness-engineering-platform-data')
+  const manager = join(installation, 'platform-manager-dsh-home')
+  const paths = { home, installation, program, data, manager }
+  assert.ok(original.paths?.evidence === directory && Object.entries(paths).every(([key, value]) =>
+    original.paths[key] === value && realpathSync(value) === value)
+    && original.install?.status === 'installed' && original.install?.prepare === 'ok'
+    && original.install?.installationRoot === installation && original.install?.prefix === program
+    && original.install?.dataRoot === data && target.program === program && target.data === data,
+  '复用组件更新需要原 01 私有安装目录和回执')
+  const release = selectRelease(workspace, original.release.archive, hostArch)
+  const repositoryKeys = ['workspace', 'platform', 'data', 'platform_manager_dsh_home', 'business_agents']
+  assert.ok(original.release.explicit === true && release.manifest.id === source.releaseId
+    && release.artifact.sha256 === source.archiveSha256 && release.snapshot.environment === source.environment
+    && original.arch === hostArch && original.release.path === release.directory && original.release.archive === release.archive
+    && repositoryKeys.every(key => /^[a-f0-9]{40}$/.test(release.manifest.repositories?.[key]?.commit))
+    && isDeepStrictEqual(original.release.repositories, release.manifest.repositories), '原 01 安装发布或五仓身份已变化')
+  const { host, platform, gateway } = original.ports
+  assert.ok(typeof host === 'string' && Number.isSafeInteger(platform) && Number.isSafeInteger(gateway)
+    && platform >= 1024 && gateway >= 1024 && platform <= 65535 && gateway <= 65535
+    && platform !== 18120 && gateway !== 18120 && platform !== gateway
+    && target.base === `http://${host}:${platform}/hep/` && target.businessOrigin === `http://${host}:${gateway}`,
+  '原 01 报告没有本次专用平台和业务网关地址')
+  const commands = original.commands
+  const install = commands.find((command: { label: string }) => command.label === 'offline-install')
+  const log = `commands/${String(commands.indexOf(install) + 1).padStart(3, '0')}-offline-install.log`
+  assert.ok(install?.code === 0 && install.executable === '/bin/bash' && install.log === log
+    && isDeepStrictEqual(install.args, [release.installer, '--archive', release.archive, '--host', host, '--port', String(platform),
+      '--gateway-port', String(gateway), '--start=false', '--json']), '原 01 安装命令与冻结的介质和目标不符')
+  const installCommandLog = checkpointEvidence(directory, log)
+  const logBytes = readFileSync(installCommandLog)
+  assert.deepEqual(parseReceipt(logBytes.toString('utf8')), original.install, '原 01 安装器命令回执已变化')
+  const originalManifest = read(checkpointEvidence(directory, 'bundle.manifest.json'))
+  const installedManifest = read(checkpointEvidence(program, '.local/installation.json'))
+  assert.ok(['package', 'source', 'workspace', 'data'].every(key => isDeepStrictEqual(original.package_source[key], originalManifest[key]))
+    && isDeepStrictEqual(originalManifest.package, installedManifest.package)
+    && original.install.image?.id === originalManifest.image?.id && installedManifest.image?.id === originalManifest.image?.id
+    && installedManifest.postgres?.id === originalManifest.postgres?.id
+    && original.install.database?.workspace_id === source.workspaceId && target.postgresProject === original.install.database?.project
+    && originalManifest.postgres?.id === original.journey01Details['database-recovery']?.image,
+  '原 01 介质清单和已安装程序、运行镜像或数据库未对应')
+  assert.ok(typeof original.session_id === 'string' && original.session_id && original.session_id === target.sessionId
+    && typeof original.session_title === 'string' && original.session_title, '原 01 未登记持久验收会话')
+  const receipt = { report: source.path, reportSha256: source.sha256, runId: source.runId, workspaceId: source.workspaceId,
+    installationEvidence: source.installationEvidence, installationSha256: createHash('sha256').update(readFileSync(source.installationEvidence)).digest('hex'),
+    installCommandLog, installCommandLogSha256: createHash('sha256').update(logBytes).digest('hex') }
+  return { source, release, original, originalManifest, paths, target, receipt }
+}
 export const inspectZip = String.raw`
 import json, os, sys, zipfile
 archive, target = sys.argv[1:]
@@ -76,40 +164,59 @@ with zipfile.ZipFile(archive) as bundle:
         if not any(path.startswith(prefix) for path in actual): raise ValueError("ZIP 缺少离线资源：" + prefix)
     with open(target, "wb") as output: output.write(raw)
     os.chmod(target, 0o600)
-    print(json.dumps({"zip_entries":len(entries), "manifest_files":len(manifest["files"]), "uncompressed_bytes":sum(item.file_size for item in entries), "package":manifest["package"], "image":manifest.get("image")}))
+    environment = "harness-engineering-platform/config/hep-platform.env"
+    preconfigured_database = (environment in actual and any(
+        line.startswith(b"HEP_DATABASE_URL_FILE=") for line in bundle.read(environment).splitlines()
+    )) or any(name.startswith("manager-workspace/harness-engineering-platform-data/.local/postgres/") for name in actual)
+    print(json.dumps({"zip_entries":len(entries), "manifest_files":len(manifest["files"]), "uncompressed_bytes":sum(item.file_size for item in entries), "package":manifest["package"], "image":manifest.get("image"), "preconfigured_database":preconfigured_database}))
 `
 
 export async function main(argv = process.argv.slice(2)) {
-  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'scratch-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
+  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'journey-install': { type: 'boolean' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'resume-components': { type: 'string' }, 'component-asset-plan': { type: 'string' }, 'scratch-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('node tools/test/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--timeout-ms 1800000]\n默认取 .hep-lab/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用DeepSeek Flash low会话。默认不调用模型、不配置自启动、不管理既有平台；结束停止自己的服务，保留安装与证据。没有合适发布返回 blocked/退出2。')
+    console.log('node tools/test/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--journey-install --match-environment <环境>] [--timeout-ms 1800000]\n默认取 .hep-lab/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--journey-install 对显式批次的本次私有安装注入平台进程与 PostgreSQL 故障，验证恢复与数据保留。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用 DeepSeek Flash 1017 会话，推理关闭。默认不调用模型、不配置自启动、不管理既有平台。没有合适发布返回 blocked/退出2。')
+    console.log('--resume-components <01通过报告> 同时需要 --business-component ZIP 与 --data-component ZIP。接续原私有隔离平台，逐一更新并回退，保留平台和 PostgreSQL；独立记录本次命令与原安装证据。')
+    console.log('--component-asset-plan JSON 用于接续组件验收，在实际装载及回退时核对同批标记资产。')
     return
   }
   const timeoutMs = Number(values['timeout-ms'])
   assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少1000的整数')
+  const resume = values['resume-components']
+  if (resume !== undefined) {
+    assert.ok(resume && values['business-component'] && values['data-component'] && !values.release && !values.mcp
+      && !values['journey-install'], '复用 01 组件更新须同时提供两份组件 ZIP，不指定另一个发布或安装验证')
+  }
+  if (values['component-asset-plan'] !== undefined) {
+    assert.ok(resume && values['component-asset-plan'], '--component-asset-plan 仅用于同批 --resume-components')
+  }
+  const resumed = resume ? readComponentResume(root, resume) : undefined
   const id = `deploy-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
   const evidence = resolve(values.output || join(root, '.hep-lab/evidence/deploy', id))
   assert.ok(!existsSync(evidence), `证据目录必须是新的：${evidence}`)
   mkdirSync(evidence, { recursive: true, mode: 0o700 })
   const report: any = { at: new Date().toISOString(), id, state: 'running', arch, checks: [], commands: [], warnings: [],
-    scope: '已完成 ZIP 的本机离线安装、原生平台生命周期/认证/RPC/空会话持久化；不运行模型，不验自启动，不代表当前工作树已被打包' }
+    scope: resumed ? '接续 01 的同批私有平台，核对两仓离线更新、冷启动、扩展激活和回退' :
+      '已完成 ZIP 的本机离线安装、原生平台生命周期/认证/RPC/空会话持久化；不运行模型，不验自启动，不代表当前工作树已被打包' }
+  if (resumed) report.resume_components = { ...resumed.receipt, platform: {} }
+  const journey01: RecoveryReceipt[] = []
+  if (values['journey-install']) report.journey01 = journey01
   const save = (name: string, value: unknown) => writeFileSync(join(evidence, name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
   const persist = () => save('result.json', report)
-  const check = (name: string, ok: unknown, detail?: unknown) => { report.checks.push({ name, ok: Boolean(ok), detail }); persist(); assert.ok(ok, name); console.log(`通过：${name}`) }
-  const warn = (message: string) => { report.warnings.push(message); console.log(`提醒：${message}`) }
+  const check = (name: string, ok: unknown, detail?: unknown) => { report.checks.push({ name, ok: Boolean(ok), detail }); persist(); assert.ok(ok, name); console.error(`通过：${name}`) }
+  const warn = (message: string) => { report.warnings.push(message); console.error(`提醒：${message}`) }
   const cancellation = new AbortController()
   let cleaning = false, interruptCommand: (() => void) | undefined
   const interrupt = (signal: NodeJS.Signals) => {
     if (report.interrupted) return
     report.interrupted = signal
     report.state = 'fail'
-    report.failure = { message: `收到${signal}，停止本次安装的服务并保留证据` }
+    report.failure = { message: `收到${signal}，${resumed ? '核对组件状态并恢复私有平台' : '停止本次安装的服务'}，保留证据` }
     cancellation.abort(new Error(report.failure.message))
     if (!cleaning) interruptCommand?.()
   }
   const onInterrupt = () => interrupt('SIGINT'), onTerminate = () => interrupt('SIGTERM')
   process.on('SIGINT', onInterrupt); process.on('SIGTERM', onTerminate)
-  const home = join(evidence, 'home'), installation = join(home, 'hep-lab')
+  const home = resumed?.paths.home ?? join(evidence, 'home'), installation = join(home, 'hep-lab')
   const temporary = values['scratch-root'] ? mkdtempSync(join(realpathSync(values['scratch-root']), 'hep-offline-install-')) : join(evidence, 'tmp')
   const program = join(installation, 'harness-engineering-platform'), data = join(installation, 'manager-workspace/harness-engineering-platform-data')
   const manager = join(installation, 'platform-manager-dsh-home')
@@ -129,14 +236,21 @@ export async function main(argv = process.argv.slice(2)) {
     const log = join(evidence, 'commands', `${String(report.commands.length + 1).padStart(3, '0')}-${label}.log`)
     const fd = openSync(log, 'wx', 0o600), started = Date.now()
     const entry = { label, executable, args, log: relative(evidence, log), startedAt: new Date().toISOString(), code: null as number | null, elapsed_ms: 0 }
-    report.commands.push(entry); persist(); console.log(`阶段：${label}；日志 ${relative(root, log)}`)
+    report.commands.push(entry); persist(); console.error(`阶段：${label}；日志 ${relative(root, log)}`)
     return await new Promise((done, reject) => {
       let stdout = '', timedOut = false, problem: Error | undefined
       const child = spawn(executable, args, { cwd: evidence, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
       const append = (part: Buffer) => writeSync(fd, part)
       child.stdout.on('data', part => { append(part); stdout = (stdout + part.toString()).slice(-8_000_000) })
       child.stderr.on('data', append)
-      const progress = setInterval(() => console.log(`阶段：${label}，已运行${Math.floor((Date.now() - started) / 1000)}秒`), 20_000)
+      if (label === 'offline-install') {
+        const phases = createInterface({ input: child.stderr, crlfDelay: Infinity, terminal: false })
+        phases.on('line', line => {
+          const phase = installerStages.get(line)
+          if (phase) console.error(`阶段：${phase}`)
+        })
+      }
+      const progress = setInterval(() => console.error(`阶段：${label}，已运行${Math.floor((Date.now() - started) / 1000)}秒`), 20_000)
       const signal = (name: NodeJS.Signals) => {
         try { if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, name); else child.kill(name) }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
@@ -155,16 +269,28 @@ export async function main(argv = process.argv.slice(2)) {
       })
     })
   }
-  const parse = (value: string) => {
-    try { return JSON.parse(value) } catch {
-      for (let index = value.lastIndexOf('\n{'); index >= 0; index = value.lastIndexOf('\n{', index - 1)) {
-        try { return JSON.parse(value.slice(index + 1)) } catch { /* 外层安装器在最终 JSON 前打印校验与构建进度。 */ }
-      }
-      throw new Error('正式入口未返回可读取的最终 JSON，详见对应阶段日志')
-    }
+  const parse = parseReceipt
+  function resumedPlatform() {
+    const live = managedState(data, program)
+    if (!live || !resumed) return live
+    const { host, platform } = resumed.original.ports
+    assert.ok(live.phase === 'running' && live.detached && live.host === host && live.port === platform
+      && (live.publicUrl ?? live.url) === resumed.target.base && ownsPort(live.pid, host, platform), '平台进程与原 01 私有运行身份不符')
+    const actual = processEnvironment(live.pid)
+    assert.ok(actual.HOME === home && actual.DSH_HOME === manager && actual.HARNESS_PROGRAM_ROOT === program
+      && actual.HARNESS_ASSET_ROOT === data, '平台进程的 HOME 或工作区与原 01 私有安装不符')
+    return live
   }
-  const cli = async (action: string, args: string[] = []) => command(`platform-${action}`, join(program, 'platform/hep'), ['platform', action, ...args])
-  let reserved: Server[] = [], started = false, cookie = '', base: URL | undefined, eventsBefore: any[] = [], configurations: Record<string, string> = {}
+  const cli = async (action: string, args: string[] = []) => {
+    if (resumed && action === 'stop') assert.ok(resumedPlatform(), '仅可停止本次仍在运行的私有进程')
+    if (resumed && action === 'start') args = ['--host', resumed.original.ports.host, '--port', String(resumed.original.ports.platform), ...args]
+    return command(`platform-${action}`, join(program, 'platform/hep'), ['platform', action, ...args])
+  }
+  let reserved: Server[] = [], started = false, cookie = '', base: URL | undefined, businessOrigin: URL | undefined
+  let eventsBefore: any[] = [], configurations: Record<string, string> = {}
+  let privatePostgres: PrivatePostgres | undefined
+  let resumedPostgres: PrivatePostgres | undefined, resumeRecovery: (() => Promise<void>) | undefined
+  let observeComponentAsset: Awaited<ReturnType<typeof import('./operations-journey-component-observer.mts').createComponentAssetObserver>> | undefined
   let packageManifest: any, dockerReady = false
   let imageEvents: { stop: () => Promise<{ pulls: any[]; startedAt: string; finishedAt: string; complete: boolean }> } | undefined
   async function collectImageEvents() {
@@ -190,9 +316,9 @@ export async function main(argv = process.argv.slice(2)) {
       return { pulls, startedAt, finishedAt: new Date().toISOString(), complete: !problem, ...(problem ? { error: problem.message } : {}) }
     }, ready: !closed && !problem }
   }
-  async function freePort() {
+  async function freePort(host = '127.0.0.1') {
     const server = createServer()
-    await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
+    await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, host, done) })
     reserved.push(server)
     return (server.address() as { port: number }).port
   }
@@ -213,20 +339,30 @@ export async function main(argv = process.argv.slice(2)) {
     const status = parse((await cli('status', ['--json'])).stdout)
     check(`${stage}状态属于本次安装且就绪`, status.status === 'running' && status.programRoot === program && status.dataRoot === data && status.owner !== 'systemd', { pid: status.pid, owner: status.owner, programRoot: status.programRoot, dataRoot: status.dataRoot })
     base = new URL(status.publicUrl || status.url)
+    if (resumed) {
+      const live = resumedPlatform()
+      assert.ok(live && status.pid === live.pid && status.birth === live.birth && base.href === resumed.target.base
+        && status.database?.state === 'ready', '复用平台入口或数据库未通过当前状态核对')
+    }
     const account = read(join(data, '.local/credentials/admin.json'))
     const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: account.username, password: account.password }), signal: AbortSignal.any([AbortSignal.timeout(30_000), cancellation.signal]) })
     cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
     check(`${stage}私有安装密码认证`, login.status === 303 && cookie.length > 0)
     const inventory = await rpc('harness-platform', 'inventory', {})
-    check(`${stage}真实清单RPC绑定私有数据根`, inventory.root === data && inventory.workspace?.root === data, { root: inventory.root, workspace: inventory.workspace?.id })
+    check(`${stage}真实清单RPC绑定私有数据根`, inventory.root === data && inventory.workspace?.root === data
+      && (!resumed || inventory.workspace?.id === resumed.source.workspaceId), { root: inventory.root, workspace: inventory.workspace?.id })
+    if (businessOrigin) {
+      const host = businessOrigin.hostname, port = Number(businessOrigin.port), deadline = Date.now() + 10_000
+      while (!ownsPort(status.pid, host, port) && Date.now() < deadline) await delay(200, undefined, { signal: cancellation.signal })
+      check(`${stage}本次平台在 Docker 私网监听业务网关`, ownsPort(status.pid, host, port), { origin: businessOrigin.origin })
+    }
     const verified = await command(`deployment-verify-${report.pids?.length ?? 0}`, join(program, 'platform/hep'), ['deploy', 'verify', '--prefix', program, '--data-root', data, '--url', base.href, '--json'])
     const verification = parse(verified.stdout)
     if (!verification.ok) warn(`${stage}安装后verify存在诊断提醒，保留实际检查记录；不因元信息差异拒绝验收`)
     check(`${stage}安装后正式verify取得真实在线身份`, verification.onlineVerified === true, verification.checks)
     report.pids ??= []; report.pids.push(status.pid)
     if (process.platform === 'linux') {
-      const entries = readFileSync(`/proc/${status.pid}/environ`, 'utf8').split('\0').map(item => { const split = item.indexOf('='); return [item.slice(0, split), item.slice(split + 1)] })
-      const actual = Object.fromEntries(entries), selected: Record<string, string> = {}
+      const actual = processEnvironment(status.pid), selected: Record<string, string> = {}
       for (const key of ['HOME', 'DSH_HOME', 'HARNESS_PROGRAM_ROOT', 'HARNESS_ASSET_ROOT', 'HARNESS_MANAGER_DSH_HOME', 'HEP_NODE', 'HEP_PYTHON', 'HEP_LFX_PYTHON', 'HEP_DSH', 'PATH']) selected[key] = actual[key]
       check(`${stage}真实进程使用本次HOME和随包解释器`, actual.HOME === home && actual.DSH_HOME === manager && actual.HARNESS_PROGRAM_ROOT === program && actual.HARNESS_ASSET_ROOT === data
         && ['HEP_NODE', 'HEP_PYTHON', 'HEP_LFX_PYTHON', 'HEP_DSH'].every(key => typeof actual[key] === 'string' && contained(program, actual[key])), selected)
@@ -255,6 +391,11 @@ export async function main(argv = process.argv.slice(2)) {
       (await command(`component-${component}-git-${index}`, 'git', ['-C', path, 'rev-parse', 'HEAD'])).stdout.trim()))
     const componentIndex = component === 'business-agents' ? 3 : 2
     const initial = await heads()
+    if (resumed) {
+      const repositoryKeys = ['platform', 'platform_manager_dsh_home', 'data', 'business_agents']
+      check(`${stage}原 01 四仓提交一致`, initial.every((head, index) =>
+        head === resumed.release.manifest.repositories[repositoryKeys[index]]?.commit))
+    }
     const before = parse((await cli('status', ['--json'])).stdout)
     const boot = await sha256(join(program, '.local/applied-platform.json'))
     const update = (args: string[], allowFailure = false) => command(`component-${component}`, join(program, 'platform/dsh-deploy'),
@@ -263,9 +404,40 @@ export async function main(argv = process.argv.slice(2)) {
     writeFileSync(bad, 'invalid update media\n', { flag: 'wx', mode: 0o600 })
     check(`${stage}拒绝损坏介质`, (await update(['--bundle', bad], true)).code !== 0)
     const bundle = resolve(archive)
+    const bundleSha256 = resumed ? await sha256(bundle, cancellation.signal) : undefined
     const preview = parse((await update(['--bundle', bundle, '--dry-run'])).stdout)
     assert.deepEqual(await heads(), initial, `${stage}预检保持原 Git 提交`)
+    let activationMayHaveChanged = false
+    if (resumed) {
+      assert.ok(preview.status === 'planned' && preview.component === component && preview.previous_commit === initial[componentIndex]
+        && /^[a-f0-9]{40}$/.test(preview.applied_commit) && preview.applied_commit !== preview.previous_commit
+        && /^[a-f0-9]{64}$/.test(preview.generation), `${stage}预检未确认本次候选及代次`)
+      resumeRecovery = async () => {
+        const current = await heads()
+        assert.ok(current.every((head, index) => head === initial[index] || index === componentIndex && head === preview.applied_commit),
+          `${stage}发现本轮以外的提交，保留现场`)
+        assert.ok(!existsSync(join(program, '.local/component-updates/transaction.json')), `${stage}组件事务尚未确认，保留现场`)
+        if (current[componentIndex] !== initial[componentIndex]) {
+          const pointer = read(checkpointEvidence(program, '.local/applied-components.json')).components?.[component]
+          assert.ok(pointer?.commit === preview.applied_commit && pointer.generation === preview.generation, `${stage}当前代次不明，保留现场`)
+          const rollback = parse((await update(['--rollback'])).stdout)
+          assert.equal(rollback.applied_commit, initial[componentIndex], `${stage}恢复未返回初始提交`)
+        }
+        assert.deepEqual(await heads(), initial, `${stage}恢复后仓库提交不同`)
+        if (activationMayHaveChanged) {
+          if (resumedPlatform()) await cli('stop')
+          await cli('prepare', ['--offline', '--use-prebuilt'])
+        }
+        if (!resumedPlatform()) await cli('start')
+        const status = parse((await cli('status', ['--json'])).stdout)
+        check(`${stage}失败后恢复原私有平台和扩展代次`, resumedPlatform() && status.database?.state === 'ready'
+          && status.dataExtensionGeneration === before.dataExtensionGeneration)
+      }
+    }
     const applied = parse((await update(['--bundle', bundle])).stdout)
+    if (resumed) check(`${stage}实际应用与预览代次一致`, applied.status === 'applied' && applied.component === component
+      && applied.previous_commit === preview.previous_commit && applied.applied_commit === preview.applied_commit
+      && applied.generation === preview.generation && await sha256(bundle, cancellation.signal) === bundleSha256)
     const after = await heads()
     check(`${stage}仅推进目标资产仓`, initial.every((commit, index) => index === componentIndex ? after[index] !== commit : after[index] === commit), { initial, after })
     const online = await loginAndInventory(stage + '在线')
@@ -278,14 +450,17 @@ export async function main(argv = process.argv.slice(2)) {
     await verifyRetention(stage + '冷启动')
     if (component === 'harness-engineering-platform-data') {
       check(`${stage}冷启动沿用上次扩展`, cold.dataExtensionGeneration === before.dataExtensionGeneration)
+      await observeComponentAsset?.('data-before-activation', cold)
       await cli('stop')
+      activationMayHaveChanged = true
       await cli('prepare', ['--offline', '--use-prebuilt'])
       await cli('start')
       const activated = await loginAndInventory(stage + '扩展激活后')
       check(`${stage}新进程绑定已核验的数据扩展代次`, /^[a-f0-9]{64}$/.test(applied.generation)
         && activated.dataExtensionGeneration === applied.generation)
       await verifyRetention(stage + '扩展激活后')
-    }
+      await observeComponentAsset?.('data-activated', activated)
+    } else await observeComponentAsset?.('business-cold', cold)
     const rolledBack = parse((await update(['--rollback'])).stdout)
     assert.deepEqual(await heads(), initial, `${stage}回滚恢复原 Git 提交`)
     await cli('stop')
@@ -294,11 +469,223 @@ export async function main(argv = process.argv.slice(2)) {
     const recovered = await loginAndInventory(stage + '回滚冷启动')
     check(`${stage}回滚恢复原扩展代次`, recovered.dataExtensionGeneration === before.dataExtensionGeneration)
     await verifyRetention(stage + '回滚冷启动')
+    resumeRecovery = undefined
+    await observeComponentAsset?.(component === 'business-agents' ? 'business-rollback' : 'data-rollback', recovered)
     report.component_updates ??= {}
-    report.component_updates[component] = { bundle_sha256: await sha256(bundle), before: initial[componentIndex], after: after[componentIndex], preview, applied, rolledBack }
+    report.component_updates[component] = { bundle_sha256: bundleSha256 ?? await sha256(bundle), before: initial[componentIndex], after: after[componentIndex], preview, applied, rolledBack }
     persist()
   }
+  async function journeyRecoveryCheck(key: RecoveryCheck, test: () => Promise<object>) {
+    console.error(`阶段：${key}`)
+    try {
+      const detail = await test()
+      report.journey01Details ??= {}
+      report.journey01Details[key] = detail
+      journey01.push({ id: key, state: 'pass', evidence: ['result.json'] })
+    } catch (error) {
+      const failure = error as Error & { blocked?: boolean }
+      journey01.push({ id: key, state: failure.blocked ? 'blocked' : 'fail', evidence: ['result.json'], reason: failure.message })
+      throw error
+    } finally { persist() }
+  }
+
+  async function findPrivatePostgres(): Promise<PrivatePostgres> {
+    const database = report.install.database
+    const workspaceId: string = read(join(data, 'workspace.json')).id
+    const image: string = packageManifest.postgres?.id
+    if (database?.location !== 'local' || database.workspace_id !== workspaceId
+      || !/^workspace-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(workspaceId)
+      || !/^sha256:[a-f0-9]{64}$/.test(image) || realpathSync(data) !== data) {
+      throw blocked('阶段 01 需要由此安装创建的独立 PostgreSQL 和已校验的离线数据库镜像')
+    }
+    const { corePostgresPaths } = await import(pathToFileURL(join(program, 'platform/store/core.mts')).href) as typeof import('../../harness-engineering-platform/platform/store/core.mts')
+    const { databaseUrlFile, readDatabaseUrl } = await import(pathToFileURL(join(program, 'platform/store/store.mts')).href) as typeof import('../../harness-engineering-platform/platform/store/store.mts')
+    const local = corePostgresPaths(data, workspaceId)
+    if (database.project !== local.project || databaseUrlFile(program) !== local.appUrlFile
+      || realpathSync(local.appUrlFile) !== local.appUrlFile || realpathSync(local.adminSecret) !== local.adminSecret) {
+      throw blocked('数据库连接配置或凭据路径与本次私有 PostgreSQL 不符')
+    }
+    let connection: URL
+    try { connection = new URL(readDatabaseUrl(local.appUrlFile)) }
+    catch { throw blocked('无法核对本次私有 PostgreSQL 的连接身份') }
+    if (connection.hostname !== '127.0.0.1' || !connection.port || connection.pathname !== '/hep'
+      || connection.username !== 'hep_runtime' || connection.search) throw blocked('数据库连接未指向本次私有环回 PostgreSQL')
+
+    const filters = ['label=io.hep.workspace=' + workspaceId, 'label=io.hep.component=postgres', 'label=com.docker.compose.project=' + local.project]
+    const found = await command('private-postgres-find', 'docker', ['ps', '--all', '--quiet', '--no-trunc', ...filters.flatMap(value => ['--filter', value])])
+    const container = found.stdout.trim()
+    if (!/^[a-f0-9]{64}$/.test(container)) throw blocked('未发现唯一属于本次安装的 PostgreSQL 容器')
+    const inspected = await command('private-postgres-inspect', 'docker', ['container', 'inspect', '--format',
+      '[{{json .Id}},{{json .Image}},{{json .Mounts}},{{json .NetworkSettings.Ports}}]', container])
+    const [actual, actualImage, mounts, ports] = parse(inspected.stdout) as [
+      string, string, { Type: string; Name?: string; Source: string; Destination: string }[],
+      Record<string, { HostIp: string; HostPort: string }[] | null>,
+    ]
+    const volume = local.project + '_data'
+    if (actual !== container || actualImage !== image || !mounts.some(mount => mount.Type === 'bind'
+      && mount.Source === local.adminSecret && mount.Destination === '/run/secrets/hep_pg_admin_password')
+      || !mounts.some(mount => mount.Type === 'volume' && mount.Name === volume && mount.Destination === '/var/lib/postgresql/data')
+      || !ports['5432/tcp']?.some(binding => binding.HostIp === connection.hostname && binding.HostPort === connection.port)) {
+      throw blocked('PostgreSQL 容器的凭据挂载、镜像、存储或环回连接不属于本次测试')
+    }
+    const volumeLabels = await command('private-postgres-volume', 'docker', ['volume', 'inspect', '--format',
+      '[{{json (index .Labels "io.hep.workspace")}},{{json (index .Labels "io.hep.component")}},{{json (index .Labels "com.docker.compose.project")}}]', volume])
+    if (JSON.stringify(parse(volumeLabels.stdout)) !== JSON.stringify([workspaceId, 'postgres', local.project])) {
+      throw blocked('PostgreSQL 数据卷未标记为本次安装所有')
+    }
+    return { container, workspaceId, project: local.project, appUrlFile: local.appUrlFile, image, volume }
+  }
+
+  async function resumeComponents(target: NonNullable<typeof resumed>) {
+    if (process.platform !== 'linux' || environment.DOCKER_HOST && !environment.DOCKER_HOST.startsWith('unix:///')) {
+      throw blocked('复用组件更新仅支持原本机 Linux 私有进程和 Unix Docker 套接字')
+    }
+    if (values['match-environment'] && values['match-environment'] !== target.source.environment) throw blocked('组件验收环境与原 01 安装环境不符')
+    assert.equal(dockerBridgeAddress(), target.original.ports.host, '原 01 私有地址不属于本机 Docker bridge')
+    assert.ok(resumedPlatform(), '先核对原 01 私有平台仍在其原端口运行')
+    checkpointEvidence(data, '.local/credentials/admin.json')
+    const { workspaceId } = target.source
+    check('复用原 01 已安装的启动绑定', read(checkpointEvidence(data, 'workspace.json')).id === workspaceId
+      && read(checkpointEvidence(program, '.local/applied-platform.json')).dataRoot === data)
+    report.release = target.original.release
+    report.install = target.original.install
+    report.ports = target.original.ports
+    report.session_id = target.original.session_id
+    report.session_title = target.original.session_title
+    packageManifest = target.originalManifest
+    businessOrigin = new URL(target.target.businessOrigin)
+    resumedPostgres = await findPrivatePostgres()
+    const { project, container, volume, image } = resumedPostgres
+    const database = target.original.journey01Details['database-recovery']
+    check('复用原 01 私有 PostgreSQL 容器及卷', resumedPostgres.workspaceId === workspaceId
+      && project === database.project && container === database.container && volume === database.volume && image === database.image)
+    report.resume_components.postgres = { project, container, volume, image }
+    const status = await loginAndInventory('组件演练前')
+    report.resume_components.platform.before = { pid: status.pid, birth: status.birth, base: base!.href }
+    const oldEvents = read(checkpointEvidence(dirname(target.source.installationEvidence), 'session-events-before.json'))
+    const recorded = await native('session/events', { address: { kind: 'session', sessionId: report.session_id }, maxMessages: 100 })
+    assert.equal(recorded.hasMore, false, '复用的原生持久会话须完整读取')
+    eventsBefore = recorded.records.map((item: any) => item.event)
+    check('组件演练接续原 01 的原生会话事件', Array.isArray(oldEvents) && oldEvents.length > 0 && oldEvents.every(event =>
+      eventsBefore.some(actual => actual.seq === event.seq && isDeepStrictEqual(actual, event))))
+    save('session-events-before.json', eventsBefore)
+    for (const path of ['config/sites.json', 'config/business-access.json', 'config/repositories.json', 'config/assistant-workspace.json']) {
+      if (existsSync(join(data, path))) configurations[path] = await sha256(checkpointEvidence(data, path))
+    }
+    report.retained_configurations = configurations
+    const workspaceHead = await command('component-control-baseline', 'git', ['-C', installation, 'rev-parse', 'HEAD'])
+    check('原 01 控制仓提交一致', workspaceHead.stdout.trim() === target.release.manifest.repositories.workspace.commit)
+    await verifyRetention('组件演练前')
+    if (values['component-asset-plan']) {
+      const { createComponentAssetObserver } = await import('./operations-journey-component-observer.mts')
+      const planPath = resolve(values['component-asset-plan'])
+      assert.equal(checkpointEvidence(dirname(planPath), basename(planPath)), planPath, '组件资产计划路径不能经由链接')
+      const planSha256 = await sha256(planPath, cancellation.signal)
+      observeComponentAsset = await createComponentAssetObserver({ root, handoff: target.source, planPath, output: evidence,
+        archives: { business: values['business-component'], data: values['data-component'] } })
+      report.component_asset_plan = { path: planPath, sha256: planSha256 }
+      await observeComponentAsset('before', status)
+    }
+    await verifyComponent('business-agents', values['business-component']!)
+    await verifyComponent('harness-engineering-platform-data', values['data-component']!)
+  }
+
+  async function verifyJourneyRecovery(ownedPostgres: PrivatePostgres, workspaceId: string) {
+    await journeyRecoveryCheck('process-recovery', async () => {
+      const { managedState, ownsPort, processBirth } = await import(pathToFileURL(join(program, 'platform/lifecycle.mts')).href) as typeof import('../../harness-engineering-platform/platform/lifecycle.mts')
+      const before = managedState(data, program)
+      assert.ok(before && base && before.phase === 'running' && before.detached && before.pid === report.pids.at(-1)
+        && ownsPort(before.pid, before.host, before.port), '仅可停止本次验收启动并监听私有端口的进程')
+      const actual = processEnvironment(before.pid)
+      const group = readFileSync(`/proc/${before.pid}/stat`, 'utf8').split(') ').at(-1)!.split(' ')[2]
+      assert.ok(actual.HOME === home && actual.DSH_HOME === manager && actual.HARNESS_PROGRAM_ROOT === program
+        && actual.HARNESS_ASSET_ROOT === data && group === String(before.pid) && processBirth(before.pid) === before.birth,
+      '故障注入前须核对私有 HOME、工作区根、进程组和进程出生标识')
+      const endpoint = base.href, startedAt = performance.now()
+      process.kill(-before.pid, 'SIGKILL')
+      while (processBirth(before.pid) === before.birth && performance.now() - startedAt < 10_000) {
+        await delay(100, undefined, { signal: cancellation.signal })
+      }
+      check('私有平台发生非正常进程退出', processBirth(before.pid) !== before.birth, { pid: before.pid })
+      const unavailable = await fetch(new URL('healthz', endpoint), {
+        signal: AbortSignal.any([AbortSignal.timeout(1500), cancellation.signal]),
+      }).then(response => { void response.body?.cancel().catch(() => {}); return false }, () => true)
+      cancellation.signal.throwIfAborted()
+      check('确认私有入口发生中断', unavailable)
+      await cli('start')
+      const after = await loginAndInventory('进程故障恢复后')
+      check('恢复后新进程接管原入口', (before.pid !== after.pid || before.birth !== after.birth) && base.href === endpoint,
+        { before: before.pid, after: after.pid, url: endpoint })
+      await verifyRetention('进程故障恢复后')
+      return { workspaceId, beforePid: before.pid, afterPid: after.pid, recoveredMs: Math.round(performance.now() - startedAt),
+        sessionId: report.session_id, recovery: 'manual-platform-start' }
+    })
+    await journeyRecoveryCheck('database-recovery', async () => {
+      // 仅在前后实际运行配置仍指向同一个私有容器和数据卷时停止数据库。
+      const before = await findPrivatePostgres()
+      assert.deepEqual(before, ownedPostgres, '数据库故障注入前安装身份变化')
+      const { recordWorkspaceAudit, listWorkspaceAudit } = await import(pathToFileURL(join(program, 'platform/store/audit.mts')).href) as typeof import('../../harness-engineering-platform/platform/store/audit.mts')
+      const marker = async () => {
+        const requestId = randomUUID()
+        await recordWorkspaceAudit(data, before.appUrlFile, { actor: 'isolated-acceptance', action: 'journey-db-probe',
+          objectKind: 'acceptance-run', objectId: id, requestId, outcome: 'succeeded' })
+        return requestId
+      }
+      const verifyMarkers = async (...requestIds: string[]) => {
+        const events = await listWorkspaceAudit(data, before.appUrlFile)
+        check('本次私有数据库审计回执可回读', requestIds.every(requestId => events.some(event =>
+          event.actor === 'isolated-acceptance' && event.action === 'journey-db-probe' && event.object_id === id
+          && event.request_id === requestId && event.outcome === 'succeeded')), { requestIds })
+      }
+      const beforeMarker = await marker()
+      await verifyMarkers(beforeMarker)
+      const endpoint = base!.href
+      const initial = parse((await cli('status', ['--json'])).stdout)
+      check('注入故障前平台确认本次数据库就绪', initial.status === 'running' && initial.database?.state === 'ready'
+        && initial.programRoot === program && initial.dataRoot === data && initial.pid === report.pids.at(-1))
+      await command('private-postgres-stop', 'docker', ['container', 'stop', before.container])
+      const unavailable = parse((await cli('status', ['--json'])).stdout)
+      check('停止私有数据库后，原平台进程报告数据库不可达', unavailable.database?.state === 'unreachable'
+        && unavailable.status === 'running' && unavailable.pid === initial.pid && unavailable.birth === initial.birth)
+      const recovered = parse((await command('private-postgres-recover', join(program, 'platform/hep'),
+        ['db', 'init', '--root', program, '--data-root', data, '--postgres-image', before.image, '--json'])).stdout)
+      check('正式数据库入口恢复本次私有项目', recovered.location === 'local' && recovered.workspace_id === workspaceId
+        && recovered.project === before.project && recovered.status?.state === 'ready')
+      const after = await findPrivatePostgres()
+      assert.deepEqual(after, before, '恢复应复用本次安装的数据库容器和数据卷')
+      const afterMarker = await marker()
+      await verifyMarkers(beforeMarker, afterMarker)
+      const current = await loginAndInventory('数据库故障恢复后')
+      check('数据库恢复后原平台与监听入口保持', current.database?.state === 'ready' && current.pid === initial.pid
+        && current.birth === initial.birth && base!.href === endpoint)
+      await verifyRetention('数据库故障恢复后')
+      return { workspaceId, project: before.project, container: before.container, volume: before.volume, image: before.image,
+        beforeMarker, afterMarker, sessionId: report.session_id, platformPid: current.pid }
+    })
+    await journeyRecoveryCheck('installation-handoff', async () => {
+      const result = await rpc('harness-platform', 'inventory', {})
+      const active = parse((await cli('status', ['--json'])).stdout)
+      check('交接核对恢复回执、原安装身份与当前工作区', journey01.length === 2 && journey01.every(item => item.state === 'pass')
+        && result.root === data && result.workspace?.id === workspaceId && active.database?.state === 'ready'
+        && active.programRoot === program && active.dataRoot === data && (active.publicUrl || active.url) === base!.href)
+      return { workspaceId, program, data, base: base!.href, businessOrigin: businessOrigin?.origin, postgresProject: ownedPostgres.project, pid: active.pid,
+        sessionId: report.session_id, releaseId: report.release.id, archiveSha256: report.checks
+          .find((check: {name: string}) => check.name === 'ZIP摘要同时匹配发布清单和随包sha256')?.detail?.sha256 }
+    })
+  }
+
   try {
+    if (resumed) {
+      await resumeComponents(resumed)
+      report.state = 'pass'
+      return
+    }
+    if (values['journey-install']) {
+      if (!values.release || !values['match-environment']) throw blocked('阶段 01 故障恢复必须显式指定当批 --release 与 --match-environment')
+      if (process.platform !== 'linux' || environment.DOCKER_HOST && !environment.DOCKER_HOST.startsWith('unix:///')) {
+        throw blocked('阶段 01 故障恢复仅支持本地 Linux 进程和通过 Unix 套接字连接的 Docker')
+      }
+    }
     const release = selectRelease(root, values.release)
     if (values['match-environment'] && (!values.release || release.snapshot.environment !== values['match-environment'])) {
       throw blocked('验收环境须与显式选择的发布批次一致')
@@ -315,7 +702,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     check('已完成发布与本机架构匹配', release.manifest.status === 'completed' && release.snapshot.arch === arch)
     check('平台ZIP及随包外部安装器存在', existsSync(release.archive) && existsSync(release.installer) && existsSync(release.archive + '.sha256'))
-    console.log(`阶段：流式计算ZIP摘要；安装包 ${release.archive}`)
+    console.error(`阶段：release-checksum；安装包 ${release.archive}`)
     const checksum = await sha256(release.archive, cancellation.signal), sidecar = readFileSync(release.archive + '.sha256', 'utf8').trim().split(/\s+/)[0]
     check('ZIP摘要同时匹配发布清单和随包sha256', /^[a-f0-9]{64}$/.test(checksum) && checksum === release.artifact.sha256 && checksum === sidecar, { sha256: checksum })
     const hostPython = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
@@ -323,6 +710,14 @@ export async function main(argv = process.argv.slice(2)) {
     const inspectionEnv = { ...environment, ...(process.env.PYTHONHOME ? { PYTHONHOME: process.env.PYTHONHOME } : {}), ...(process.env.PYTHONPATH ? { PYTHONPATH: process.env.PYTHONPATH } : {}), ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) }
     report.zip = parse((await command('zip-content', hostPython, ['-c', inspectZip, release.archive, join(evidence, 'bundle.manifest.json')], inspectionEnv)).stdout)
     packageManifest = read(join(evidence, 'bundle.manifest.json'))
+    if (values['journey-install'] && (report.zip.preconfigured_database !== false || !packageManifest.postgres?.id)) {
+      throw blocked('阶段 01 需要随包 PostgreSQL 镜像和全新的私有数据库配置，安装包不得引用现有数据库')
+    }
+    const browserTools = packageManifest.browserTools
+    if (values['journey-install'] && (!/^sha256:[a-f0-9]{64}$/.test(browserTools?.id) || browserTools.arch !== arch
+      || !packageManifest.files.some((entry: { path: string }) => entry.path === browserTools.archive))) {
+      throw blocked('阶段 01 的平台 ZIP 缺少本架构浏览器工具镜像，后续旅程无法离线验收，请重新打包')
+    }
     if (values['match-environment']) {
       const included = (name: string) => packageManifest.workspace?.repositories?.find((item: any) => item.name === name)?.commit
       const frozen = { workspace: included('control'), platform: packageManifest.package?.actual_commit, data: packageManifest.data?.commit,
@@ -340,22 +735,40 @@ export async function main(argv = process.argv.slice(2)) {
     const collector = await collectImageEvents()
     imageEvents = collector
     check('安装前已启动连续Docker镜像事件采集', collector.ready)
-    const port = await freePort(), gatewayPort = await freePort()
-    const host = values.mcp ? mcpInstallationHost() : '127.0.0.1'
+    let gatewayHost: string | undefined
+    if (values['journey-install']) {
+      try { gatewayHost = dockerBridgeAddress() }
+      catch { throw blocked('本机 Docker bridge 缺少可绑定的 IPv4 网关，无法验证后续托管实例') }
+    }
+    const host = gatewayHost ?? (values.mcp ? mcpInstallationHost() : '127.0.0.1')
+    const port = await freePort(gatewayHost), gatewayPort = await freePort(gatewayHost)
     report.ports = { platform: port, gateway: gatewayPort, host }
     const sitesEntry = packageManifest.files.find((item: any) => item.path === 'manager-workspace/harness-engineering-platform-data/config/sites.json')
     check('包内包含实际平台站点配置', sitesEntry)
     const installed = await command('offline-install', '/bin/bash', [release.installer, '--archive', release.archive,
-      '--host', host, '--port', String(port), '--gateway-port', String(gatewayPort), '--start=false', '--json'], { ...accountEnvironment, HEP_PYTHON: hostPython })
+      '--host', host, '--port', String(port), '--gateway-port', String(gatewayPort), '--start=false', '--json'],
+    { ...accountEnvironment, HEP_PYTHON: hostPython })
     report.install = parse(installed.stdout)
     check('正式外部安装器完整离线准备且未配置自启动', report.install.status === 'installed' && report.install.prefix === program && report.install.dataRoot === data
       && report.install.prepare === 'ok' && report.install.autostart === 'skipped' && report.install.image?.id === packageManifest.image.id, { status: report.install.status, prepare: report.install.prepare, autostart: report.install.autostart, image: report.install.image })
-    if (values['data-component'] || values['business-component']) {
+    if (values['journey-install'] || values['data-component'] || values['business-component']) {
       const boot = join(program, '.local/applied-platform.json')
       check('规范安装目录包含已准备的核心启动绑定', report.install.installationRoot === installation
         && existsSync(boot) && read(boot).dataRoot === data && read(boot).managerWorkspaceRoot === dirname(data))
     }
     check('安装器路径迁移无旧引用', report.install.oldReferences?.length === 0, report.install.oldReferences)
+    if (gatewayHost) {
+      businessOrigin = new URL(`http://${gatewayHost}:${gatewayPort}`)
+      const file = join(data, 'config/business-access.json'), configuration = read(file), temporary = `${file}.journey-01.tmp`
+      Object.assign(configuration.gateway, { host: gatewayHost, publicOrigin: businessOrigin.origin, publicOriginMode: 'explicit' })
+      writeFileSync(temporary, JSON.stringify(configuration, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+      renameSync(temporary, file)
+    }
+    if (values['journey-install']) {
+      privatePostgres = await findPrivatePostgres()
+      check('随包浏览器工具镜像安装后身份一致', report.install.browserTools?.id === browserTools.id
+        && report.install.browserTools?.tag === browserTools.tag, report.install.browserTools)
+    }
     const units = join(home, '.config/systemd/user')
     check('私有HOME未产生自启动单元', !existsSync(units) || !readdirSync(units).some(unit =>
       unit === 'harness-engineering-platform.service' || /^hep-platform-.*\.service$/.test(unit)))
@@ -384,6 +797,7 @@ export async function main(argv = process.argv.slice(2)) {
     await verifyRetention('原生restart后')
     if (values['business-component']) await verifyComponent('business-agents', values['business-component'])
     if (values['data-component']) await verifyComponent('harness-engineering-platform-data', values['data-component'])
+    if (privatePostgres) await verifyJourneyRecovery(privatePostgres, privatePostgres.workspaceId)
     if (values.mcp) {
       assert.ok(base)
       report.mcp = await runMcpAcceptance({ evidence, installation, program, data, manager, base, cookie,
@@ -407,10 +821,29 @@ export async function main(argv = process.argv.slice(2)) {
       report.state = 'fail'; report.cleanup_failure = (error as Error).message
     }
     try {
+      if (privatePostgres) await command('stop-private-postgres', 'docker', ['container', 'stop', privatePostgres.container])
+    } catch (error) {
+      report.state = 'fail'; report.cleanup_failure = [report.cleanup_failure, (error as Error).message].filter(Boolean).join('；')
+    }
+    if (resumedPostgres && report.resume_components.platform.before) {
+      try {
+        await resumeRecovery?.()
+        assert.deepEqual(await findPrivatePostgres(), resumedPostgres, '组件演练后 PostgreSQL 保持原容器、卷与连接')
+        const final = resumedPlatform()
+        assert.ok(final, '组件演练后原私有平台正在运行')
+        report.resume_components.platform.after = { pid: final.pid, birth: final.birth, base: final.publicUrl ?? final.url }
+      } catch (error) {
+        report.state = 'fail'; report.cleanup_failure = [report.cleanup_failure, (error as Error).message].filter(Boolean).join('；')
+      }
+    }
+    try {
       if (packageManifest?.image && dockerReady && imageEvents) {
         report.image_event_collection = await imageEvents.stop()
         check('Docker镜像事件连续采集完整结束', report.image_event_collection.complete, report.image_event_collection)
-        report.image_pull_events = report.image_event_collection.pulls.filter((item: any) => [item.Actor?.ID, item.id, item.Actor?.Attributes?.name].some(value => [packageManifest.image.id, packageManifest.image.tag].includes(value)))
+        const bundledImages = [packageManifest.image, packageManifest.postgres, packageManifest.browserTools].filter(Boolean)
+          .flatMap(entry => [entry.id, entry.tag]).filter(Boolean)
+        report.image_pull_events = report.image_event_collection.pulls.filter((item: any) =>
+          [item.Actor?.ID, item.id, item.Actor?.Attributes?.name].some(value => bundledImages.includes(value)))
         check('完整连续采集期间未观察到包内镜像pull', report.image_pull_events.length === 0, report.image_pull_events)
       }
     } catch (error) {

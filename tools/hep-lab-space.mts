@@ -503,27 +503,70 @@ export async function doctor(root: string, environment?: string) {
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     root: { type: 'string' }, mode: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
-    report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' }, 'journey-target': { type: 'string' },
+    report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' }, journey: { type: 'string' }, 'journey-target': { type: 'string' }, handoff: { type: 'string' },
+    chain: { type: 'boolean' }, 'scratch-root': { type: 'string' }, 'feedback-review': { type: 'string' }, holdout: { type: 'string' }, 'standalone-archive': { type: 'string' },
+    'assistant-behavior-report': { type: 'string' }, 'candidate-program-root': { type: 'string' }, 'resume-diagnosis': { type: 'string' },
+    'regression-proof': { type: 'string' }, 'resume-regression': { type: 'string' },
+    'component-update-evidence': { type: 'string' }, 'delivery-recovery-evidence': { type: 'string' }, 'operations-evidence': { type: 'string' },
+    'iteration-evidence': { type: 'string' },
   } })
   const command = positionals[0]
   if (values.help || !command) {
     const { suiteNames } = await import('./test/runner.mts')
-    console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag；journeys 使用 --release 当批发布目录或ZIP 和 --journey-target 隔离平台配置JSON`)
+    console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，从私有安装开始，逐阶段交接并在首个未通过阶段停下。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单独验收 01：test journeys --journey 01 [--release <与当前源码一致的候选包>]，省略时构建当前源码候选包，并复用可用的镜像和依赖缓存。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON> [--agent ID]，默认验证 security-operations-expert-mock。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
+    console.log('阶段 01 和同批验收可加 --scratch-root <目录>，指定安装时临时解包的位置。')
+    console.log('单独验收 05：test journeys --journey 05 --handoff <04通过报告JSON>，冻结适用范围并执行同一候选的基线评测。')
+    console.log('单独验收 06：test journeys --journey 06 --handoff <05通过报告JSON> [--feedback-review <业务复核JSON> --holdout <独立冻结目录>]，核对原生反馈、用例复核与补充基线。')
+    console.log('单独验收 07：test journeys --journey 07 --handoff <06通过报告JSON> [--candidate-program-root <准备好的本机候选程序根>] [--assistant-behavior-report <同次私有安装的管理助手复核JSON>]，核对问题归属、开发集与独立留出集。')
+    console.log('接续 07 使用 --resume-diagnosis <上次的 diagnosis-pair 证据目录>，回查已通过的 Run，只补跑缺失或失败的对照组。')
+    console.log('08 开发复验　test journeys --journey 08 --handoff <07通过报告或无需优化的06通过报告>。可选 --holdout <独立冻结目录> 用于核对清单。')
+    console.log('接续 08 使用 --resume-regression <上次失败的 regression 证据目录>，回读已封存的开发 Run，再执行缺失的部分。')
+    console.log('08 独立复核　使用 07 冻结的程序，在隔离工作区用 tools/test/regression-independent-journey.mts prepare-assets 准备用例，再分别执行基线、候选和留出。')
+    console.log('08 汇总验收　在同一个 --handoff 上加 --regression-proof <复核证据索引JSON>，回读实际评测和复核结论。')
+    console.log('单独验收 09：test journeys --journey 09 --handoff <08通过报告JSON>，核对已复核父版及算力变体证据。')
+    console.log('单独验收 10：test journeys --journey 10 --handoff <08或09通过报告JSON> [--standalone-archive <离线ZIP>] [--delivery-recovery-evidence <回退证据索引JSON>]，核对同一冻结版本的托管与独立交付。')
+    console.log('单独验收 11：test journeys --journey 11 --handoff <10通过报告JSON> [--component-update-evidence <同批离线更新 result.json>] [--operations-evidence <运维证据索引JSON>]，接续经过交付验收的托管与独立实例。')
+    console.log('单独验收 12：test journeys --journey 12 --handoff <11通过报告JSON> [--iteration-evidence <演进证据索引JSON>]，核对反馈采纳、全量回归、重新交付及回退。')
     return
   }
   if (command === 'test') {
-    const { isSuite, runTests, suiteNames } = await import('./test/runner.mts')
+    const { isSuite, runTests, suiteNames, writeTestProgress } = await import('./test/runner.mts')
     if (positionals.length !== 2) throw Error(`使用 test <${[...suiteNames, 'core', 'journeys'].join('|')}>`)
     if (!isSuite(positionals[1])) throw Error(`未知测试套件：${positionals[1]}`)
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
     const timeoutMs = values['timeout-ms'] === undefined ? undefined : Number(values['timeout-ms'])
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1000)) throw Error('--timeout-ms 必须是大于等于 1000 的整数')
     const result = await runTests({ root, suite: positionals[1], report: values.report, timeoutMs, environment: values.environment, agent: values.agent,
-      release: values.release, runtimeImage: values['runtime-image'], journeyTarget: values['journey-target'] })
+      release: values.release, runtimeImage: values['runtime-image'], journey: values.journey, journeyTarget: values['journey-target'], handoff: values.handoff,
+      chain: values.chain, scratchRoot: values['scratch-root'], feedbackReview: values['feedback-review'], holdout: values.holdout, standaloneArchive: values['standalone-archive'],
+      assistantBehaviorReport: values['assistant-behavior-report'], candidateProgramRoot: values['candidate-program-root'],
+      resumeDiagnosis: values['resume-diagnosis'],
+      regressionProof: values['regression-proof'],
+      resumeRegression: values['resume-regression'],
+      componentUpdateEvidence: values['component-update-evidence'],
+      deliveryRecoveryEvidence: values['delivery-recovery-evidence'],
+      operationsEvidence: values['operations-evidence'],
+      iterationEvidence: values['iteration-evidence'],
+      onProgress: writeTestProgress })
     console.log(JSON.stringify(result, null, 2))
     if (result.state === 'fail') process.exitCode = 1
     else if (result.state === 'blocked' || result.state === 'inconclusive') process.exitCode = 2
     return
+  }
+  if (values.journey !== undefined) throw Error('--journey 仅用于 test journeys')
+  if (values['scratch-root'] !== undefined) throw Error('--scratch-root 仅用于 test journeys --journey 01 或 --chain')
+  if (values.handoff !== undefined) throw Error('--handoff 仅用于 test journeys --journey 02 至 12')
+  if (values['assistant-behavior-report'] !== undefined) throw Error('--assistant-behavior-report 仅用于 test journeys --journey 07')
+  if (values['candidate-program-root'] !== undefined) throw Error('--candidate-program-root 仅用于 test journeys --journey 07')
+  if (values['resume-diagnosis'] !== undefined) throw Error('--resume-diagnosis 仅用于 test journeys --journey 07')
+  if (values['regression-proof'] !== undefined) throw Error('--regression-proof 仅用于 test journeys --journey 08')
+  if (values['resume-regression'] !== undefined) throw Error('--resume-regression 仅用于 test journeys --journey 08')
+  if (values['component-update-evidence'] !== undefined) throw Error('--component-update-evidence 仅用于 test journeys --journey 11 或 --chain')
+  if (values['delivery-recovery-evidence'] !== undefined) throw Error('--delivery-recovery-evidence 仅用于 test journeys --journey 10')
+  if (values['operations-evidence'] !== undefined) throw Error('--operations-evidence 仅用于 test journeys --journey 11')
+  if (values['iteration-evidence'] !== undefined) throw Error('--iteration-evidence 仅用于 test journeys --journey 12')
+  if (values.chain || values['feedback-review'] !== undefined || values.holdout !== undefined || values['standalone-archive'] !== undefined) {
+    throw Error('--chain、--feedback-review、--holdout 和 --standalone-archive 仅用于 test journeys')
   }
   if (positionals.length !== 1 || !['init', 'sync', 'diff', 'status', 'verify', 'doctor'].includes(command)) throw Error('未知命令，使用 --help')
   if (values.mode && !['symlink', 'copy'].includes(values.mode)) throw Error('--mode 只能是 symlink 或 copy')

@@ -1,0 +1,405 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
+import { waitForSessionTools } from '../../harness-engineering-platform/runtime/adapters/dsh-container/evaluation-wait.mts'
+import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
+
+const agentId = 'security-operations-expert-mock'
+const rawTool = 'get_soc_asset_by_asset_id'
+const toolName = `mcp__ai-soc-master__${rawTool}`
+const toolArguments = { assetId: 9106 }
+const expected = { assetId: toolArguments.assetId, hostname: 'mock-app', simulated: true, sideEffect: false }
+const sha256 = /^sha256:[0-9a-f]{64}$/
+const loopback = ['127.0.0.1', 'localhost', '[::1]']
+const discoveryBudgetMs = 10_000
+const sessionToolBudgetMs = 15_000
+const connectionFields = new Set(['specUrl', 'url', 'managementUrl', 'insecureSkipVerify', 'headers',
+  'authType', 'authHeader', 'apiKey', 'loginUrl', 'loginUsername', 'loginPassword', 'loginTokenPath'])
+const sourceId = 'ai-soc-master'
+const require = createRequire(new URL('../../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
+
+type Platform = (method: string, payload?: unknown) => Promise<any>
+type PrivateTarget = { base: URL; data: string; workspaceId: string }
+type McpServer = { id: string; enabled: boolean; url?: string; specUrl?: string; tools?: { mode: string; names: string[] } } & Record<string, unknown>
+type McpGroup = { id: string; members: Array<{
+  serverId: string; names: string[]; resourceUris?: string[]; resourceTemplates?: string[]
+}> } & Record<string, unknown>
+type McpConfiguration = { revision: string; value: { servers: McpServer[]; groups: McpGroup[]; sharedToken: string; sourceTokenDigests?: unknown } }
+type InstanceSessionContext = {
+  platform: Platform
+  target: PrivateTarget & { businessOrigin?: URL | string; gatewayOrigin?: string; imageId: string }
+  instance: { name: string; source_id: string }
+  modelSelection: { provider: string; model: string; reasoningEffort?: string }
+  cookie?: string
+  signal?: AbortSignal
+  toolReady?: (entry: URL, sessionId: string) => Promise<boolean>
+  progress?: (message: string) => void
+  save?: (name: string, evidence: unknown) => void
+  prompt?: string
+  verifyReply?: (reply: string) => void
+}
+
+function mockEndpoint() {
+  return new URL(`http://${dockerBridgeAddress()}:18087/mcp/`)
+}
+
+async function readMcpConfiguration(platform: Platform): Promise<McpConfiguration> {
+  const current = await platform('mcp/configuration')
+  assert.ok(/^[0-9a-f]{64}$/.test(current?.revision) && Array.isArray(current.value?.servers)
+    && Array.isArray(current.value?.groups), '未取得私有工作区的 MCP 配置版本')
+  return current
+}
+
+function stage02MockConnection(server: McpServer, mock: URL) {
+  return /^zz-test-02-src-[a-f0-9]{12}$/.test(server.id) && !server.specUrl
+    && Array.isArray(server.headers) && !server.headers.length && server.tools?.mode === 'selected'
+    && isDeepStrictEqual([...server.tools.names].sort(), [rawTool, 'get_soc_asset_biz_systems'].sort())
+    && (server.url === 'http://127.0.0.1:18087/mcp/' || server.url === mock.href)
+}
+
+function onlyMockAssetGroups(configuration: McpConfiguration['value'], mock: URL) {
+  const readSources = new Set(configuration.servers.filter(server => server.enabled !== false
+    && (server.id === sourceId || stage02MockConnection(server, mock))).map(server => server.id))
+  return configuration.groups.map(group => ({
+    ...group,
+    members: group.members.filter(member => readSources.has(member.serverId) && member.names.includes(rawTool))
+      .map(member => ({ ...member, names: [rawTool], resourceUris: [], resourceTemplates: [] })),
+  }))
+}
+
+function verifyMockConnectivity(configuration: McpConfiguration, mock: URL) {
+  const master = configuration.value.servers.find(server => server.id === sourceId)
+  assert.ok(master?.enabled === true && master.url === mock.href
+    && !Object.keys(master).some(key => connectionFields.has(key) && key !== 'url' && key !== 'headers')
+    && Array.isArray(master.headers) && master.headers.length === 0, '本轮资产来源必须通过不带外部凭据的原生 MCP 连接本地 Mock')
+  assert.ok(master.tools?.mode === 'selected', '本轮资产来源须只开放固定的只读查询工具')
+  assert.deepEqual(master.tools.names, [rawTool], '本轮资产来源开放了额外工具')
+  // 新建原生会话会自动发现已启用的连接，先核查平台投影的上游。
+  for (const server of configuration.value.servers.filter(item => item.enabled !== false && item.id !== sourceId)) {
+    assert.ok(stage02MockConnection(server, mock), `本轮无需启用的 MCP 来源仍处于启用状态：${server.id}`)
+  }
+  assert.deepEqual(configuration.value.groups, onlyMockAssetGroups(configuration.value, mock), '私有验收分组仍发布固定资产查询以外的工具或资源')
+}
+
+function verifyRuntimeProjection(data: string, configuration: McpConfiguration) {
+  const projection = JSON.parse(readFileSync(join(data, 'mcp/.local/runtime/manager.json'), 'utf8'))
+  const expectedServers = configuration.value.servers.map(({ id, enabled, tools, specUrl, url }) => ({
+    id, enabled, ...(tools === undefined ? {} : { tools }), ...(specUrl === undefined ? {} : { specUrl }), ...(url === undefined ? {} : { url }),
+  }))
+  assert.ok(projection?.schemaVersion === 'runtime' && /^[0-9a-f]{64}$/.test(projection.revision)
+    && isDeepStrictEqual(projection.servers, expectedServers) && isDeepStrictEqual(projection.groups, configuration.value.groups)
+    && projection.publicationAuth?.bearerToken === configuration.value.sharedToken, '业务容器将读取的 MCP 投影与已验证的本机登记不一致')
+  return projection.revision as string
+}
+
+async function discoverMockAssetTool(mock: URL, signal?: AbortSignal) {
+  const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/client')).href)
+  const client = new Client({ name: 'hep-journey-03-discovery', version: '1' }, { versionNegotiation: { mode: 'auto' } })
+  const timeout = AbortSignal.timeout(discoveryBudgetMs)
+  const request = { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }
+  try {
+    await client.connect(new StreamableHTTPClientTransport(mock, { requestInit: { redirect: 'error' } }), request)
+    const { tools } = await client.listTools(undefined, request)
+    const matching = tools.filter((item: { name: string }) => item.name === rawTool)
+    assert.ok(matching.length === 1 && matching[0].inputSchema?.properties?.assetId?.type === 'integer'
+      && matching[0].inputSchema?.required?.includes('assetId'), 'Mock MCP 源目录缺少预期的固定资产只读工具或参数合同已变化')
+    return { source: sourceId, endpoint: mock.href, method: 'tools/list', tool: rawTool, requiredInteger: 'assetId' }
+  } finally { await client.close() }
+}
+
+/** 等待本次会话登记验收所需的工具，把就绪回执与实际请求分开保存。 */
+export async function waitForMockAssetTool(entry: URL, sessionId: string,
+  { cookie, signal, save }: Pick<InstanceSessionContext, 'cookie' | 'signal' | 'save'> = {}) {
+  const identity = { method: 'evaluation.tools-ready', sessionId, requiredTool: toolName }
+  const started = performance.now()
+  const elapsedMs = () => Math.ceil(performance.now() - started)
+  try {
+    await waitForSessionTools({ baseUrl: entry, cookie }, sessionId, [toolName], sessionToolBudgetMs, signal)
+  } catch (error) {
+    const diagnostic = error as { http_status?: number; error_code?: string }
+    const status = diagnostic.http_status
+    const code = diagnostic.error_code ?? (signal?.aborted ? 'case-hard-timeout' : 'evaluation-tools-wait-failed')
+    save?.('native-readiness.json', { ...identity, ready: false, elapsedMs: elapsedMs(), code, ...(status === undefined ? {} : { httpStatus: status }) })
+    if (status === 404 || status === 405) throw new Error(`当前运行版本缺少原生工具就绪接口（HTTP ${status}），尚未提交模型请求`)
+    if (code === 'evaluation-tools-timeout') throw new Error('原生会话未能在等待期限内注册固定 Mock 工具，尚未提交模型请求')
+    const reason = status === undefined ? code : `HTTP ${status}，${code}`
+    throw new Error(`无法核对原生会话是否已注册固定 Mock 工具（${reason}），尚未提交模型请求`)
+  }
+  save?.('native-readiness.json', { ...identity, ready: true, elapsedMs: elapsedMs() })
+}
+
+/** 保留上游与分组身份，在验收安装内用现有注册表覆盖本轮连接。 */
+export async function prepareMockConnectivity({ platform, target, installation }: {
+  platform: Platform; target: PrivateTarget & { program: string }; installation: string
+}) {
+  const mock = mockEndpoint()
+  assert.ok(target.base.protocol === 'http:' && (target.base.hostname === '127.0.0.1' || target.base.hostname === mock.hostname)
+    && target.base.port && !target.base.username && !target.base.password && !target.base.search && !target.base.hash
+    && realpathSync(installation) === installation
+    && target.program === join(installation, 'harness-engineering-platform') && realpathSync(target.program) === target.program
+    && target.data === join(installation, 'manager-workspace', 'harness-engineering-platform-data') && realpathSync(target.data) === target.data,
+  'Mock 接入准备仅接受 01 交接的本机隔离安装')
+  const inventory = await platform('inventory')
+  assert.ok(inventory.workspace?.id === target.workspaceId && inventory.root === target.data, 'Mock 接入准备工作区与交接不符')
+  const response = await fetch(new URL('/health', mock), { redirect: 'error', signal: AbortSignal.timeout(5000) })
+  assert.ok(response.ok, 'Docker 私网的 Mock 服务未就绪')
+  const health = await response.json()
+  assert.ok(health.service === sourceId && health.status === 'ok' && health.simulated === true, 'Docker 私网端口未提供预期 Mock 服务')
+  const initial = await readMcpConfiguration(platform)
+  const masterIndex = initial.value.servers.findIndex(server => server.id === sourceId)
+  assert.ok(masterIndex >= 0, '私有安装未登记 Mock Harness 使用的资产来源')
+  const expectedServers = initial.value.servers.map((server, index) => {
+    if (index === masterIndex) {
+      const attributes = Object.fromEntries(Object.entries(server).filter(([field]) => !connectionFields.has(field)))
+      return { ...attributes, id: sourceId, enabled: true, url: mock.href, headers: [], tools: { mode: 'selected', names: [rawTool] } }
+    }
+    return server.enabled === false || stage02MockConnection(server, mock) ? server : { ...server, enabled: false }
+  })
+  const expectedGroups = onlyMockAssetGroups({ ...initial.value, servers: expectedServers }, mock)
+  const changed = expectedServers.flatMap((server, index) => isDeepStrictEqual(initial.value.servers[index], server) ? [] : [index])
+  const changedGroups = expectedGroups.flatMap((group, index) => isDeepStrictEqual(initial.value.groups[index], group) ? [] : [index])
+  const update = (revision: string, servers: McpServer[], groups: McpGroup[]) => platform('mcp/saveConfiguration', { revision,
+    ops: [
+      ...changed.map(index => ({ op: 'set', path: ['servers', String(index)], value: servers[index] })),
+      ...changedGroups.map(index => ({ op: 'set', path: ['groups', String(index)], value: groups[index] })),
+    ] })
+  const changedConfiguration = changed.length > 0 || changedGroups.length > 0
+  const saved = changedConfiguration ? await update(initial.revision, expectedServers, expectedGroups) : initial
+  async function verify() {
+    const readback = await readMcpConfiguration(platform)
+    verifyMockConnectivity(readback, mock)
+    assert.ok(readback.revision === saved.revision && isDeepStrictEqual(readback.value.servers, expectedServers)
+      && isDeepStrictEqual(readback.value.groups, expectedGroups) && readback.value.sharedToken === initial.value.sharedToken
+      && isDeepStrictEqual(readback.value.sourceTokenDigests, initial.value.sourceTokenDigests), '实际读回的 MCP 配置超出了本轮改动')
+    return {
+      beforeRevision: initial.revision, afterRevision: readback.revision, endpoint: mock.href,
+      runtimeProjectionRevision: verifyRuntimeProjection(target.data, readback),
+      disabledSourceIds: changed.filter(index => index !== masterIndex).map(index => expectedServers[index].id),
+      narrowedGroupIds: changedGroups.map(index => expectedGroups[index].id),
+      retainedSourceIds: readback.value.servers.filter(server => server.enabled !== false && server.id !== sourceId).map(server => server.id),
+    }
+  }
+  async function restore() {
+    await verify()
+    const restored = changedConfiguration ? await update(saved.revision, initial.value.servers, initial.value.groups) : initial
+    const readback = await readMcpConfiguration(platform)
+    assert.ok(readback.revision === restored.revision && isDeepStrictEqual(readback.value, initial.value), '已提交 MCP 恢复配置，读回内容与原配置不一致')
+    return { appliedRevision: saved.revision, restoredRevision: readback.revision }
+  }
+  return { evidence: await verify(), verify, restore }
+}
+
+function modelRoute(config: any) {
+  return { provider: config?.provider, model: config?.model, reasoningEffort: config?.reasoningEffort }
+}
+
+function mockResponse(value: any): typeof expected | undefined {
+  if (typeof value === 'string') {
+    try { return mockResponse(JSON.parse(value)) } catch { return undefined }
+  }
+  if (!value || typeof value !== 'object') return undefined
+  if (value.code === 200 && value.simulated === true && value.sideEffect === false
+    && value.data?.assetId === expected.assetId && value.data?.hostname === expected.hostname) return expected
+  for (const item of Object.values(value)) {
+    const match = mockResponse(item)
+    if (match) return match
+  }
+}
+
+/** 通过业务网关验收原生会话的模型路由、工具目录与固定 Mock 回执。 */
+export async function probeInstanceSession({ platform, target, instance, modelSelection, cookie, signal, progress, save, toolReady,
+  prompt = mockAssetDetailPrompt, verifyReply }: InstanceSessionContext) {
+  const { name, source_id } = instance
+  const selection = modelRoute(modelSelection)
+  assert.ok(/^zz-test-[a-z0-9-]+$/.test(name) && source_id.split('@')[0] === `business:${agentId}`, '原生会话仅使用本次专用 Mock 实例')
+  const inventory = await platform('inventory')
+  assert.ok(inventory.workspace?.id === target.workspaceId && inventory.root === target.data, '原生会话验收工作区与交接不符')
+  const [detail, registered] = await Promise.all([
+    platform('instances/detail', { name }),
+    platform('instances/url', { name }),
+  ])
+  const current = detail.instance, assets = current?.asset_status, loaded = assets?.loaded
+  assert.ok(current?.name === name && current.source_id === source_id && current.state === 'running'
+    && current.business_gateway === true && current.image_id === target.imageId, '已登记运行实例与验收来源、镜像或网关不符')
+  assert.ok(assets?.status === 'current' && loaded?.verification === 'runtime-observer'
+    && loaded.source_id === source_id && loaded.preset_id === agentId
+    && sha256.test(assets.current_digest) && assets.current_digest === loaded.digest, '当前运行代次未提供匹配的 Harness 实际装载回执')
+  assert.deepEqual(modelRoute(current.model_policy?.default), selection, '实例登记的默认模型与已验收模型不符')
+  const mock = mockEndpoint()
+  const entry = new URL(registered.url)
+  const gateway = new URL(target.businessOrigin ?? target.gatewayOrigin ?? target.base.origin)
+  assert.ok(gateway.protocol === 'http:' && (loopback.includes(gateway.hostname) || gateway.hostname === mock.hostname)
+    && entry.origin === gateway.origin
+    && entry.pathname === `/agents/${agentId}/instances/${name}/`
+    && !entry.username && !entry.password && !entry.search && !entry.hash, '实例接入地址与私有业务网关或登记路径不符')
+  const configuration = await readMcpConfiguration(platform)
+  verifyMockConnectivity(configuration, mock)
+  const runtimeProjectionRevision = verifyRuntimeProjection(target.data, configuration)
+  const verifyMcpUnchanged = async () => {
+    const finalMcp = await readMcpConfiguration(platform)
+    assert.equal(finalMcp.revision, configuration.revision, '本轮执行期间 MCP 配置发生了变化')
+    assert.equal(verifyRuntimeProjection(target.data, finalMcp), runtimeProjectionRevision, '本轮执行期间 MCP 运行投影发生了变化')
+  }
+  const native = async (method: string, request: unknown, parentSignal = signal) => {
+    const rpcId = randomUUID(), timeout = AbortSignal.timeout(45_000)
+    const response = await fetch(new URL(`api/${method}`, entry), {
+      method: 'POST',
+      redirect: 'error',
+      headers: { origin: entry.origin, 'content-type': 'application/json', ...(cookie && entry.origin === target.base.origin ? { cookie } : {}) },
+      body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args: { request } } }),
+      signal: parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout,
+    })
+    if (response.status !== 200) {
+      const body = await response.text().catch(() => '')
+      let error
+      try { error = JSON.parse(body) } catch { /* 非 JSON 响应仍可识别固定拒绝类别。 */ }
+      const code = error?.result?.error?.code ?? error?.error?.code ?? error?.code
+      const reason = typeof code === 'string' && /^[a-z0-9_-]{1,64}$/i.test(code) ? code : undefined
+      const rejection = error?.error === '业务请求被拒绝' ? 'runtime-request'
+        : error?.error === '业务访问被拒绝' ? 'gateway-access'
+        : body.trim() === '业务访问被拒绝' ? 'runtime-admission'
+        : body.trim() === '' ? 'empty-response' : undefined
+      save?.('native-http-failure.json', { method, rpcId, status: response.status, code: reason, rejection })
+      const detail = reason ?? rejection
+      throw new Error(`实例原生 ${method} 收到 HTTP ${response.status}${detail ? `（${detail}）` : ''}`)
+    }
+    assert.ok(response.headers.get('content-type')?.includes('application/json'), `实例原生 ${method} 未返回 RPC 回执`)
+    const envelope = await response.json()
+    assert.ok(envelope.rpcId === rpcId && envelope.result?.ok === true, `实例原生 ${method} 缺少成功回执`)
+    return envelope.result.value
+  }
+  async function createSession() {
+    const created = await native('session/create', {})
+    assert.ok(/^session-[a-z0-9-]+$/i.test(created?.sessionId) && created.agentPreset === agentId, '业务网关未创建指定 Preset 的原生会话')
+    return created
+  }
+  // MCP 源目录、会话工具注册和实际请求头分别取证。
+  progress?.('核对本机 Mock 的 MCP 源目录和固定资产参数合同')
+  const upstream = await discoverMockAssetTool(mock, signal)
+  save?.('native-source-discovery.json', { ...upstream, runtimeProjectionRevision })
+  await verifyMcpUnchanged()
+  let created = await createSession()
+  if (toolReady) {
+    const discovery: Array<{ sessionId: string; ready: boolean; polls: number }> = []
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const candidate = { sessionId: created.sessionId, ready: false, polls: 0 }
+      discovery.push(candidate)
+      const deadline = Date.now() + 30_000
+      while (Date.now() < deadline) {
+        candidate.polls++
+        candidate.ready = await toolReady(entry, candidate.sessionId)
+        if (candidate.ready) break
+        await delay(1000, undefined, { signal })
+      }
+      save?.('native-readiness.json', { discovery, selected: candidate.ready ? candidate.sessionId : undefined })
+      if (candidate.ready) break
+      assert.equal(attempt, 0, '原生工具发现重试后仍未注册固定 Mock 工具，尚未提交模型请求')
+      await verifyMcpUnchanged()
+      progress?.('原生会话工具目录未就绪，通过新会话触发一次来源发现恢复')
+      created = await createSession()
+    }
+  } else {
+    progress?.('等待本次原生会话注册固定 Mock 资产查询工具')
+    await waitForMockAssetTool(entry, created.sessionId, { cookie: entry.origin === target.base.origin ? cookie : undefined, signal, save })
+    await verifyMcpUnchanged()
+  }
+  const sessionId = created.sessionId
+  const identity = { instance: name, sourceId: source_id, gatewayUrl: entry.href, imageId: current.image_id,
+    harnessDigest: loaded.digest, harnessContainerId: loaded.container_id, harnessLoadedAt: loaded.loaded_at,
+    mcpRevision: configuration.revision, runtimeProjectionRevision, mockEndpoint: mock.href,
+    sessionId, agentPreset: created.agentPreset }
+  const requestIds: string[] = []
+  const readiness = { firstToolExposure: 'unknown', finalToolExposure: 'unknown' }
+  const attempts: Array<{ requestId: string; requestSequence: number; completionSequence: number; turnEnd: string;
+    toolExposure: string; modelError: boolean; modelRoutes: ReturnType<typeof modelRoute>[]; calls: Array<{ name: string; callId: string }> }> = []
+  let pendingRequestId: string | undefined
+  async function runTurn() {
+    const requestId = randomUUID()
+    requestIds.push(requestId)
+    save?.('native-request.json', { ...identity, requestId: requestIds[0], requestIds })
+    pendingRequestId = requestId
+    const started = Date.now(), deadline = started + 180_000
+    let nextNotice = started + 20_000
+    const accepted = await native('session/prompt', { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: prompt }] })
+    assert.equal(accepted?.accepted, true, '业务实例未受理原生请求')
+    let turn: any[] = [], begin: any, end: any
+    while (Date.now() < deadline) {
+      const page = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 })
+      assert.ok(!page.hasMore, '验收会话超出可归因的原生事件证据窗口')
+      const rows = page.records.map((record: any) => record.event)
+      begin = rows.find((row: any) => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
+      end = begin && rows.find((row: any) => row.type === 'turn/end' && row.seq > begin.seq)
+      if (end) {
+        pendingRequestId = undefined
+        turn = rows.filter((row: any) => row.seq > begin.seq && row.seq < end.seq)
+        break
+      }
+      if (Date.now() >= nextNotice) {
+        progress?.(`等待业务实例模型和 Mock 回执，已用时 ${Math.floor((Date.now() - started) / 1000)} 秒`)
+        nextNotice = Date.now() + 20_000
+      }
+      await delay(1000, undefined, { signal })
+    }
+    assert.ok(end, '原生业务请求在 180 秒内未完成')
+    const headers = turn.filter(row => row.type === 'request/header').map(row => row.data?.header)
+    const routes = headers.map(header => modelRoute(header?.config))
+    const catalogs = headers.map(header => header?.tools)
+    const toolExposure = catalogs.some(items => Array.isArray(items) && items.some(item => item?.name === toolName)) ? 'exposed'
+      : catalogs.length && catalogs.every(Array.isArray) ? 'not-exposed' : 'unknown'
+    const calls = turn.filter(row => row.type === 'tool/call')
+    const modelError = Boolean(end.data?.reason?.error) || turn.some(row => /^(?:request|model|llm|step)\/(?:error|failed)$/.test(row.type))
+    const outcome = { requestId, requestSequence: begin.seq, completionSequence: end.seq, turnEnd: end.data?.reason?.kind,
+      toolExposure, modelError, modelRoutes: routes, calls: calls.map(row => ({ name: row.data?.name, callId: row.data?.callId })) }
+    attempts.push(outcome)
+    if (Array.isArray(catalogs[0])) readiness.firstToolExposure = catalogs[0].some(item => item?.name === toolName) ? 'exposed' : 'not-exposed'
+    readiness.finalToolExposure = toolExposure
+    save?.('native-turn.json', { ...identity, ...outcome, readiness, attempts })
+    if (outcome.turnEnd !== 'completed') {
+      const diagnostic = end.data?.reason?.error?.message ?? end.data?.reason?.message ?? ''
+      if (/\b(401|402|429)\b|余额|insufficient balance|invalid api key/i.test(diagnostic)) {
+        throw new Error('真实模型请求被提供方拒绝，请核对已配置模型的鉴权、余额或限流')
+      }
+      throw new Error(`原生业务请求结束状态异常：${outcome.turnEnd ?? 'unknown'}`)
+    }
+    assert.equal(modelError, false, '原生模型请求出现错误，验收中止')
+    assert.ok(routes.length > 0, '未取得原生模型请求头')
+    for (const route of routes) assert.deepEqual(route, selection, '原生模型请求的实际路由与实例登记不符')
+    return { turn, calls, outcome }
+  }
+
+  progress?.('提交业务实例原生会话，查询固定模拟资产 9106')
+  try {
+    const { turn, calls, outcome } = await runTurn()
+    if (!toolReady) assert.equal(readiness.firstToolExposure, 'exposed', '首个原生模型请求头未暴露本轮固定 Mock 工具')
+    assert.equal(outcome.toolExposure, 'exposed', '原生模型请求目录未暴露本轮固定 Mock 工具')
+    assert.ok(calls.length === 1 && calls[0].data?.name === toolName && calls[0].data?.callId,
+      '本轮必须实际调用一次已限定的原生 MCP 工具')
+    const call = calls[0].data, args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments
+    assert.deepEqual(args, toolArguments, '原生 MCP 实际参数与固定模拟资产不符')
+    const receipts = turn.filter(row => row.type === 'tool/result' && row.data?.message?.toolCallId === call.callId)
+    const message = receipts[0]?.data?.message, observation = mockResponse(message)
+    assert.ok(receipts.length === 1 && message?.isError !== true && observation, '本轮工具调用未取得匹配的真实 Mock 响应')
+    const reply = turn.filter(row => row.type === 'assistant/message').flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
+      .filter(part => part.type === 'text').map(part => part.text).join('\n')
+    assert.ok(reply.includes(String(observation.assetId)) && reply.includes(observation.hostname), '原生会话最终答复未回读固定模拟资产信息')
+    verifyReply?.(reply)
+    await verifyMcpUnchanged()
+    const result = { ...identity, ...outcome, readiness, attempts,
+      tool: { name: call.name, callId: call.callId, arguments: args, resultSequence: receipts[0].seq, ...observation },
+      ...(verifyReply ? { replySha256: createHash('sha256').update(reply.trim()).digest('hex') } : {}),
+      replyVerified: true }
+    save?.('native-turn.json', result)
+    return result
+  } finally {
+    if (pendingRequestId) {
+      const cancelled = await native('session/cancel', { sessionId }, AbortSignal.timeout(8000)).then(() => true, () => false)
+      save?.('native-cancel.json', { sessionId, requestId: pendingRequestId, cancelled })
+    }
+  }
+}

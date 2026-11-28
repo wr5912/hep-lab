@@ -155,7 +155,9 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
   copyFileSync(join(root, 'harness-engineering-platform', lockReader), join(program, lockReader))
   const cache = join(program, '.local/toolchain/pnpm/11.28.5/node_modules/pnpm/bin/pnpm.cjs')
   const wrongCache = join(program, '.local/toolchain/pnpm/12.0.0/node_modules/pnpm/bin/pnpm.cjs')
+  const packageManifest = version => JSON.stringify({ name: 'pnpm', version, bin: { pnpm: 'bin/pnpm.cjs' } })
   write(wrongCache, script('unlocked'))
+  write(join(wrongCache, '../../package.json'), packageManifest('12.0.0'), 0o644)
   const env = { HARNESS_PROGRAM_ROOT: program, HEP_NODE: process.execPath, HEP_PNPM: '', HEP_DSH: '', HARNESS_DSH_ENTRY: '', HEP_LFX_PYTHON: '',
     PATH: `${resolve(shim, '..')}:${pathBin}:${process.env.PATH}` }
   const entries = ['tools/hep-env.sh', join(program, 'platform/tool-env.sh')]
@@ -166,6 +168,7 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
   }
   assert.equal(existsSync(cache), false, '只读环境发现不下载 pnpm')
   write(cache, script('prepared'))
+  write(join(cache, '../../package.json'), packageManifest('11.28.5'), 0o644)
   const alias = join(temporary, 'pnpm-shim-alias'); symlinkSync(shim, alias)
   for (const source of entries) {
     for (const inherited of ['', shim, alias]) {
@@ -399,22 +402,23 @@ test('当前用户的~根目录生效后不被子进程cwd重新解释', t => {
   }
 })
 
-test('标准镜像构建与装载验证入口先加载共同环境，不启动Docker也能核对解释器', t => {
+test('标准镜像构建与装载验证入口按需选择解释器，帮助命令不启动 Docker', t => {
   const directory = temporaryDirectory(t, 'hep adapter entry '), log = join(directory, 'python-calls')
   const selected = run(['./tools/with-env.sh', 'python3', '-c', 'import sys; print(sys.executable)'])
   assert.equal(selected.status, 0, selected.stderr)
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
   const python = join(directory, 'python-selected')
   writeFileSync(python, `#!/bin/sh\nprintf 'probe\\n' >> ${quote(log)}\n[ "$HEP_TEST_DENY_PYTHON" != 1 ] || exit 14\nexec ${quote(selected.stdout.trim())} "$@"\n`); chmodSync(python, 0o755)
-  for (const name of ['build-image.sh', 'verify-load.sh']) {
+  for (const [name, needsPython] of [['build-image.sh', false], ['verify-load.sh', true]]) {
     const entry = join(root, 'harness-engineering-platform/runtime/adapters/dsh-container', name)
     const env = { ...process.env, HEP_NODE: process.execPath, HEP_PYTHON: './python-selected' }
     const valid = spawnSync('bash', [entry, '--help'], { cwd: directory, env, encoding: 'utf8' })
     assert.equal(valid.status, 0, `${name}: ${valid.stderr}`)
     assert.match(valid.stdout, /Usage:/)
     const invalid = spawnSync('bash', [entry, '--help'], { cwd: directory, env: { ...env, HEP_TEST_DENY_PYTHON: '1' }, encoding: 'utf8' })
-    assert.equal(invalid.status, 2, name)
-    assert.match(invalid.stderr, /Python 3\.10/)
+    assert.equal(invalid.status, needsPython ? 2 : 0, name)
+    if (needsPython) assert.match(invalid.stderr, /Python 3\.10/)
+    else assert.match(invalid.stdout, /Usage:/)
   }
 })
 

@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import { createRequire } from 'node:module'
 import { networkInterfaces } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { parseEnv } from 'node:util'
+import { deepSeekFlash1017 } from './configuration-settings.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { sample } from './mock.mts'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
@@ -94,7 +94,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
   let originalSites: string | undefined, originalAccess: string | undefined
   const name = `mcp-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`, groupId = name.slice(0, 32)
   const installed = standaloneInstallRoot('security-operations-expert', accountHome)
-  const launcher = join(installed, 'standalone_agent_launcher'), children: { child: ChildProcess; fd: number; closed: Promise<void> }[] = [], fronts: Server[] = []
+  const launcher = join(installed, 'dsh-dev'), children: { child: ChildProcess; fd: number; closed: Promise<void> }[] = [], fronts: Server[] = []
   const clients: any[] = [], ledger: Ledger[] = report.ledger
   const rpc = async (entry: URL, channel: string, method: string, payload: unknown, authenticated = true): Promise<any> => {
     const rpcId = randomUUID(), response = await fetch(new URL(`${channel}/${method}`, entry), { method: 'POST', headers: { origin: entry.origin, 'content-type': 'application/json', ...(authenticated ? { cookie } : {}) },
@@ -191,7 +191,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const created = await native(entry, 'session/create')
     check(`${label}创建原生 SOC 专用 Session`, Boolean(created.sessionId) && created.agentPreset === 'security-operations-expert')
     await native(entry, 'session/rename', { sessionId: created.sessionId, title: `${name} ${label} MCP验收` })
-    const selection = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'low' }
+    const selection = deepSeekFlash1017
     await native(entry, 'session/selectModel', { sessionId: created.sessionId, ...selection })
     report.sessions[label] = { session_id: created.sessionId, selection }; persist(); return created.sessionId
   }
@@ -225,7 +225,9 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const receipts = added.filter(row => row.type === 'tool/result' && reads.some(call => call.data.callId === row.data?.message?.toolCallId)).map(row => row.data.message)
     check(`${label}原生工具回执返回实际模拟结果`, receipts.length === 1 && receipts.every(message => message.isError !== true && simulated(message)))
     const headers = added.filter(row => row.type === 'request/header').map(row => row.data?.header?.config)
-    check(`${label}实际模型选择为 DeepSeek Flash low`, headers.length > 0 && headers.every(header => header?.provider === 'deepseek-official' && header?.model === 'deepseek-flash' && header.reasoningEffort === 'low'))
+    const { provider, model, reasoningEffort } = deepSeekFlash1017
+    check(`${label}实际使用 DeepSeek Flash 1017 并关闭推理`, headers.length > 0
+      && headers.every(header => header?.provider === provider && header.model === model && header.reasoningEffort === reasoningEffort))
     check(`${label}原会话事件保持`, before.every(row => rows.some(after => row.seq === after.seq && digest(row) === digest(after))))
     return rows
   }
@@ -287,7 +289,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     assert.ok(multi)
     const multiRead = await admin(base, { action: 'readResource', serverId: 'ai-soc-master', uriTemplate: multi.uriTemplate, arguments: { ip: '192.0.2.10', port: 443, protocol: 'TCP' } })
     check('多参数Resource模板实际读取', multiRead.status === 200 && !failed(multiRead.value) && multiRead.value.contents?.length === 1 && simulated(JSON.parse(multiRead.value.contents[0].text)))
-    const request = { operation: 'create', source: 'business:security-operations-expert', name, business_control: true, access_mode: 'anonymous', identity_mode: 'development', model_selection: { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'low' } }
+    const request = { operation: 'create', source: 'business:security-operations-expert', name, business_control: true, access_mode: 'anonymous', identity_mode: 'development', model_selection: deepSeekFlash1017 }
     const preview = await platform('instances/preview', request); managed = true
     await operation({ ...request, port: preview.port ?? preview.plan?.port, model_selection: preview.model_selection, expected_source_id: preview.source_id ?? preview.plan?.source_id, expected_model_policy_hash: preview.model_policy_hash, expected_source_digest: preview.plan?.business_control?.source_digest })
     const managedDetail = (await platform('instances/detail', { name })).instance, entry = new URL((await platform('instances/url', { name })).url)
@@ -311,8 +313,9 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     assert.ok(!lstatSync(installed, { throwIfNoEntry: false }), '本次验收的独立安装目录已存在')
     standalone = true
     await context.command('mcp-standalone-install', '/bin/bash', [installer, '--archive', archive, '--prefix', installed, '--port', String(standalonePort), '--host', '127.0.0.1'],
-      privateAccountEnvironment(directory, accountHome, context.environment, true))
-    check('独立安装在私有账户的约定目录', realpathSync(installed) === installed && lstatSync(launcher).isFile())
+      privateAccountEnvironment(directory, accountHome, context.environment))
+    const instance = read(join(installed, 'state/instance.json'))
+    check('独立安装在私有账户的约定目录', instance.root === installed && instance.name === 'security-operations-expert')
     const configFile = join(installed, 'state/home/standalone/config.json'), stored = read(configFile)
     check('托管与独立包冻结同一业务来源', stored.agentId === 'security-operations-expert' && stored.experimentId?.split('@')[0] === managedDetail.source_id?.split('@')[0])
     const sourceRoot = join(context.installation, 'manager-workspace/business-agents/agents/security-operations-expert')
@@ -336,12 +339,11 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     save('standalone-connections-original.json', connectionProof(stored.mcp))
     writeFileSync(configureFile, JSON.stringify({ mcp: independentMcp, defaultModel: request.model_selection }), { mode: 0o600 })
     await context.command('mcp-standalone-configure', launcher, ['configure', '--config-file', configureFile])
-    await context.command('mcp-standalone-start', launcher, ['start'])
-    const deployment = parseEnv(readFileSync(join(installed, 'config/deployment.env'), 'utf8'))
-    const independentId = (await context.command('mcp-standalone-container-id', 'docker', ['ps', '--filter', `label=com.docker.compose.project=${deployment.COMPOSE_PROJECT_NAME}`, '--filter', 'label=com.docker.compose.service=dsh', '--format', '{{.ID}}'])).stdout.trim()
+    await context.command('mcp-standalone-start', launcher, ['up'])
+    const independentId = (await context.command('mcp-standalone-container-id', 'docker', ['ps', '--filter', `label=com.docker.compose.project=${instance.project}`, '--filter', 'label=com.docker.compose.service=dsh', '--format', '{{.ID}}'])).stdout.trim()
     assert.match(independentId, /^[a-f0-9]{12,64}$/, '本次独立安装只有一个运行中dsh服务')
     const independentContainer = JSON.parse((await context.command('mcp-standalone-container', 'docker', ['inspect', '--format', dockerFacts, independentId])).stdout)
-    report.standalone = { installation: installed, project: deployment.COMPOSE_PROJECT_NAME, container: independentContainer, port: standalonePort }
+    report.standalone = { installation: installed, project: instance.project, container: independentContainer, port: standalonePort }
     check('同发布独立包实际使用同一随包镜像', independentContainer.running && independentContainer.image === context.imageId)
     save('standalone-connections-configured.json', connectionProof(read(configFile).mcp))
     check('现场连接参数不改变Harness的工具和资源选择', digest(stored.mcp.groups) === digest(read(configFile).mcp.groups) && digest(stored.mcp.servers.map((server: any) => [server.id, server.tools])) === digest(read(configFile).mcp.servers.map((server: any) => [server.id, server.tools])))
@@ -425,13 +427,13 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     check('恢复来源后原实例重新可用', !failed((await call(entry, { serverId: 'ai-soc-master' }, 'get_soc_asset_by_asset_id', { assetId: 9106 })).value))
     const sitesPath = join(context.data, 'config/sites.json'), accessPath = join(context.data, 'config/business-access.json')
     originalSites = readFileSync(sitesPath, 'utf8'); originalAccess = readFileSync(accessPath, 'utf8')
-    const sites = JSON.parse(originalSites), access = JSON.parse(originalAccess), previousBase = new URL(base)
+    const sites = JSON.parse(originalSites), previousBase = new URL(base)
     sites.platform = `/uat-${name}/hep/`
     const movedBase = new URL(sites.platform, base)
-    access.gateway.managementUrl = movedBase.href; access.gateway.managementUrlMode = 'explicit'
-    writeFileSync(sitesPath, JSON.stringify(sites, null, 2) + '\n'); writeFileSync(accessPath, JSON.stringify(access, null, 2) + '\n')
+    writeFileSync(sitesPath, JSON.stringify(sites, null, 2) + '\n')
     await context.command('mcp-platform-prefix-prepare', join(context.program, 'platform/hep'), ['platform', 'prepare', '--offline', '--use-prebuilt'])
     await context.command('mcp-platform-prefix-restart', join(context.program, 'platform/hep'), ['platform', 'restart', '--host', base.hostname, '--port', base.port, '--public-url', movedBase.href])
+    check('平台地址切换保持业务配置原文', readFileSync(accessPath, 'utf8') === originalAccess)
     base = movedBase
     const account = read(join(context.data, '.local/credentials/admin.json'))
     const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(account), signal: timed() })
@@ -452,7 +454,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     independentMcp.servers = independentMcp.servers.map((server: any) => server.id === 'ai-soc-master' ? connection(server, b, keyB, true) : server)
     writeFileSync(configureFile, JSON.stringify({ mcp: independentMcp }), { mode: 0o600 })
     await context.command('mcp-standalone-reconfigure', launcher, ['configure', '--config-file', configureFile])
-    await context.command('mcp-standalone-restart', launcher, ['restart'])
+    await context.command('mcp-standalone-restart', launcher, ['up', '--replace'])
     const standaloneCurrent = read(configFile)
     save('standalone-connections-prefix-configured.json', connectionProof(standaloneCurrent.mcp))
     check('独立目标配置通过公开入口持久保存', standaloneCurrent.mcp.servers.find((server: any) => server.id === 'ai-soc-master')?.specUrl === `${b.local}/uat/master/v3/api-docs/mcp`)
@@ -469,17 +471,19 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const cleanupErrors: string[] = []
     for (const [sessionId, entry] of sessionEntries) { try { await native(entry, 'session/cancel', { sessionId }) } catch (error) { cleanupErrors.push((error as Error).message) } }
     for (const client of clients) await client.close().catch((error: Error) => cleanupErrors.push(error.message))
-    if (standalone && lstatSync(launcher, { throwIfNoEntry: false })?.isFile()) {
+    if (standalone && existsSync(join(installed, 'state/instance.json'))) {
       try { await context.cleanupCommand('mcp-standalone-stop', launcher, ['stop']); await context.cleanupCommand('mcp-standalone-cleanup', launcher, ['cleanup']) } catch (error) { cleanupErrors.push((error as Error).message) }
     }
     if (managed) { try { await operation({ operation: 'delete' }); check('只删除专用托管容器登记并保留 HOME', !existsSync(join(context.data, '.local/instances', name, 'instance.json')) && (!report.managed?.home || existsSync(report.managed.home))) } catch (error) { cleanupErrors.push((error as Error).message) } }
     if (original) { try { await update(original.value); check('恢复本次私有平台原配置', digest((await configuration()).value) === digest(original.value)) } catch (error) { cleanupErrors.push((error as Error).message) } }
     if (originalSites !== undefined && originalAccess !== undefined) {
       try {
-        writeFileSync(join(context.data, 'config/sites.json'), originalSites); writeFileSync(join(context.data, 'config/business-access.json'), originalAccess)
+        writeFileSync(join(context.data, 'config/sites.json'), originalSites)
         await context.cleanupCommand('mcp-platform-prefix-restore-prepare', join(context.program, 'platform/hep'), ['platform', 'prepare', '--offline', '--use-prebuilt'])
         await context.cleanupCommand('mcp-platform-prefix-restore', join(context.program, 'platform/hep'), ['platform', 'restart', '--host', context.base.hostname, '--port', context.base.port, '--public-url', context.base.href])
-        check('只恢复私有平台原站点与管理入口', readFileSync(join(context.data, 'config/sites.json'), 'utf8') === originalSites && read(join(context.data, 'config/business-access.json')).gateway.managementUrl === JSON.parse(originalAccess).gateway.managementUrl)
+        const entry = read(join(context.data, '.local/platform-service/public/entry.json'))
+        check('恢复私有平台原站点和运行入口', readFileSync(join(context.data, 'config/sites.json'), 'utf8') === originalSites
+          && entry.publicUrl === context.base.href)
       } catch (error) { cleanupErrors.push((error as Error).message) }
     }
     for (const server of fronts) { server.closeAllConnections(); await new Promise<void>(done => server.close(() => done())) }

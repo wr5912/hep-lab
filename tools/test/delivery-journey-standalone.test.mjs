@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { confirmStandaloneTurn, runStandaloneRollback, standaloneMockMcp, verifyInitialStandaloneObservation,
+  verifyStandalonePredecessor } from './delivery-journey-standalone.mts'
+
+const endpoint = 'http://172.17.0.1:18087/mcp/'
+const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
+const request = 'test-request'
+const model = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
+
+test('独立启动之前只连接本机固定 Mock，保留并禁用声明中的其它来源', () => {
+  assert.deepEqual(standaloneMockMcp(['soc-readonly', 'ai-soc-master', 'other', 'other'], endpoint), {
+    servers: [
+      { id: 'ai-soc-master', url: endpoint, enabled: true, headers: [], tools: { mode: 'selected', names: ['get_soc_asset_by_asset_id'] } },
+      { id: 'other', enabled: false, tools: { mode: 'selected', names: [] } },
+      { id: 'soc-readonly', enabled: false, tools: { mode: 'selected', names: [] } },
+    ],
+    groups: [], mountServerIds: ['ai-soc-master'], sharedToken: '',
+  })
+  assert.throws(() => standaloneMockMcp([], 'https://172.17.0.1:18087/mcp/'), /本机 MCP 地址格式/)
+  assert.throws(() => standaloneMockMcp(['invalid/path'], endpoint), /连接 ID 无效/)
+})
+
+function events() {
+  const receipt = { code: 200, data: { assetId: 9106, hostname: 'mock-app' }, simulated: true, sideEffect: false }
+  return [
+    { type: 'user/message', data: { source: { rpcId: request } } },
+    { type: 'request/header', data: { header: { config: { ...model }, tools: [{ name: 'builtin' }, { name: tool }] } } },
+    { type: 'tool/call', data: { name: tool, callId: 'call-1', arguments: '{"assetId":9106}' } },
+    { type: 'tool/result', data: { message: { toolCallId: 'call-1', content: [{ type: 'text', text: JSON.stringify(receipt) }] } } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '模拟资产 9106 的主机名为 mock-app。' }] } } },
+    { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+  ].map((event, seq) => ({ ...event, seq: seq + 1 }))
+}
+
+test('独立原生请求须核对真实路由、工具参数、回执与答复', () => {
+  const proof = confirmStandaloneTurn(events(), request)
+  assert.equal(proof.completed, true)
+  assert.deepEqual(proof.model, model)
+  assert.deepEqual(proof.result, { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false })
+  assert.equal(proof.tool.resultSequence, 4)
+  assert.equal(confirmStandaloneTurn(events().slice(0, -1), request), undefined)
+  assert.equal(confirmStandaloneTurn(events(), 'another-request'), undefined)
+})
+
+test('独立验收拒绝额外工具、其它模型、空回执与错误资产参数', () => {
+  const otherTool = events()
+  otherTool[1].data.header.tools.push({ name: 'mcp__another__tool' })
+  assert.throws(() => confirmStandaloneTurn(otherTool, request), /可用 MCP 工具/)
+  const route = events()
+  route[1].data.header.config.reasoningEffort = 'high'
+  assert.throws(() => confirmStandaloneTurn(route, request), /实际模型/)
+  const missing = events()
+  missing[3].data.message.content = []
+  assert.throws(() => confirmStandaloneTurn(missing, request), /缺少本机 Mock/)
+  const incorrect = events()
+  incorrect[2].data.arguments = { assetId: 1 }
+  assert.throws(() => confirmStandaloneTurn(incorrect, request), /实际参数/)
+})
+
+test('回退资格绑定旧版本实际业务回执，引用或原始文件变化即失败', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'hep-standalone-qualification-'))
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  const path = join(scratch, 'hosted-business.json')
+  const source = `business:security-operations-expert-mock@${'a'.repeat(40)}`
+  const workspaceId = 'test-workspace'
+  const sourceSha256 = 'b'.repeat(64)
+  const containerId = 'c'.repeat(64)
+  const loadedDigest = `sha256:${'d'.repeat(64)}`
+  const image = `sha256:${'e'.repeat(64)}`
+  const current = {
+    qualifyPredecessor: true, workspaceId, source, sourceDigest: `sha256:${sourceSha256}`, loadedDigest, containerId, image,
+    business: { sourceId: source, imageId: image, harnessContainerId: containerId, harnessDigest: loadedDigest,
+      sessionId: 'session-test', requestId: request, turnEnd: 'completed', replyVerified: true, modelError: false,
+      modelRoutes: [model], calls: [{ name: tool, callId: 'call-1' }],
+      tool: { name: tool, callId: 'call-1', arguments: { assetId: 9106 }, assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false } },
+  }
+  const write = () => {
+    const serialized = JSON.stringify(current)
+    writeFileSync(path, serialized, { mode: 0o600 })
+    return { path, sha256: createHash('sha256').update(serialized).digest('hex'), workspaceId, sourceSha256 }
+  }
+  const qualification = write()
+  assert.equal(verifyStandalonePredecessor(source, qualification).state, 'pass')
+  assert.throws(() => verifyStandalonePredecessor(source, { ...qualification, workspaceId: 'other-workspace' }), /实际业务复核/)
+  current.business.tool.sideEffect = true
+  const unsafe = write()
+  assert.throws(() => verifyStandalonePredecessor(source, qualification), /回执已发生变化/)
+  assert.throws(() => verifyStandalonePredecessor(source, unsafe), /实际业务复核/)
+})
+
+test('相同介质或跨工作区的旧版本在使用任何产品入口之前被拒绝', async () => {
+  const source = { program: '/program', data: '/data', arch: 'amd64', sourceId: `business:security-operations-expert-mock@${'a'.repeat(40)}` }
+  const medium = { archiveSha256: 'b'.repeat(64), image: { id: 'same', fingerprint: 'same' } }
+  const current = { source, medium }
+  const previous = { source: { ...source, sourceId: `business:security-operations-expert-mock@${'c'.repeat(40)}` }, medium }
+  await assert.rejects(runStandaloneRollback(current, previous, assert.fail, assert.fail), /两个不同版本/)
+  await assert.rejects(runStandaloneRollback(current, { source: { ...previous.source, data: '/other' },
+    medium: { ...medium, archiveSha256: 'd'.repeat(64) } }, assert.fail, assert.fail), /同批固定程序/)
+})
+
+test('从首次正式离线验收复用原入口，必须同时核对原生业务和清理回执', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'hep-standalone-observation-'))
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  const hash = value => createHash('sha256').update(value).digest('hex')
+  const write = (name, data) => {
+    const path = join(scratch, name)
+    const bytes = JSON.stringify(data)
+    writeFileSync(path, bytes, { mode: 0o600 })
+    return { path, sha256: hash(bytes) }
+  }
+  const source = { sourceId: `business:security-operations-expert-mock@${'a'.repeat(40)}` }
+  const medium = { archiveSha256: 'b'.repeat(64), harnessSha256: 'c'.repeat(64),
+    image: { id: `sha256:${'d'.repeat(64)}`, fingerprint: `sha256:${'e'.repeat(64)}` } }
+  const exportSha256 = 'f'.repeat(64)
+  const target = '/var/tmp/hep-journey-10-BAS123/home/standalone/security-operations-expert-mock'
+  const project = `hep-agent-security-operations-expert-mock-${hash(target).slice(0, 12)}`
+  const business = confirmStandaloneTurn(events(), request)
+  const businessSha256 = hash(JSON.stringify(business.result))
+  const delivery = { installation: { target, project, mode: 'offline', archiveSha256: medium.archiveSha256 },
+    runtime: { entry: 'http://127.0.0.1:43503/assistant/', id: 'a'.repeat(64), image: medium.image.id,
+      fingerprint: medium.image.fingerprint, sourceId: source.sourceId, harnessSha256: medium.harnessSha256, exportSha256 },
+    business: { ...business, sessionId: 'session-test', expectationSha256: businessSha256, resultSha256: businessSha256 } }
+  const observations = { delivery: write('standalone-observed.json', delivery),
+    cleanup: write('standalone-cleanup.json', { target, project, cleaned: true }) }
+  const edition = { source, medium, exportSha256 }
+  assert.equal(verifyInitialStandaloneObservation(edition, observations).port, 43503)
+  assert.throws(() => verifyInitialStandaloneObservation({ ...edition, exportSha256: '0'.repeat(64) }, observations), /交付版本不一致/)
+  const wrong = { ...observations, cleanup: write('cleanup-wrong.json', { target, project, cleaned: false }) }
+  assert.throws(() => verifyInitialStandaloneObservation(edition, wrong), /退出状态/)
+  delivery.runtime.entry = 'http://127.0.0.1:18120/assistant/'
+  const publicPort = { ...observations, delivery: write('standalone-observed.json', delivery) }
+  assert.throws(() => verifyInitialStandaloneObservation(edition, observations), /回执已发生变化/)
+  assert.throws(() => verifyInitialStandaloneObservation(edition, publicPort), /专用本机端口/)
+})

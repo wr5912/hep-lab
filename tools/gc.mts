@@ -26,6 +26,7 @@ type Release = {
   pinned: boolean
   artifacts: string[]
 }
+type Progress = (message: string) => void
 
 function document(path: string) {
   try {
@@ -146,7 +147,7 @@ export function planGc(root: string, now = Date.now(), externalReferences: strin
   return [...selected.values()].sort((a, b) => a.path.localeCompare(b.path))
 }
 
-export function applyGc(root: string, offered?: Candidate[], externalReferences: string[] = []) {
+export function applyGc(root: string, offered?: Candidate[], externalReferences: string[] = [], progress?: Progress) {
   root = realpathSync(root)
   const selected = offered ?? planGc(root, Date.now(), externalReferences)
   const receiptDir = join(root, '.hep-lab/state/gc-runs')
@@ -159,6 +160,8 @@ export function applyGc(root: string, offered?: Candidate[], externalReferences:
   writeFileSync(receiptPath, JSON.stringify({ schemaVersion: 1, at: new Date().toISOString(), selected }) + '\n', { flag: 'wx', mode: 0o600 })
   const deleted: string[] = [], failed: { path: string, error: string }[] = []
   let removedBytes = 0
+  let lastProgress = performance.now()
+  progress?.(`已核对 ${selected.length} 个清理候选，开始逐一复核`)
   for (const candidate of selected) {
     const path = join(root, candidate.path)
     try {
@@ -174,6 +177,10 @@ export function applyGc(root: string, offered?: Candidate[], externalReferences:
       failed.push({ path: candidate.path, error: (error as Error).message })
       writeFileSync(receiptPath, JSON.stringify(failed.at(-1)) + '\n', { flag: 'a' })
     }
+    if (progress && performance.now() - lastProgress >= 15_000) {
+      progress(`已处理 ${deleted.length + failed.length}/${selected.length} 个候选`)
+      lastProgress = performance.now()
+    }
   }
   return { mode: 'apply', deleted, failed, removedBytes, receipt: relative(root, receiptPath) }
 }
@@ -184,19 +191,21 @@ function preview(candidates: Candidate[]) {
   }
 }
 
-async function executeGc(root: string, apply: boolean) {
+async function executeGc(root: string, apply: boolean, progress: Progress) {
+  progress('正在查找符合保留规则的制品和测试回执')
   const programRoot = join(root, repositoryPaths.platform), dataRoot = join(root, repositoryPaths.data)
   const module = join(programRoot, 'platform/store/gc-audit.mts')
-  if (!existsSync(module) || !existsSync(join(dataRoot, 'workspace.json'))) return apply ? applyGc(root) : preview(planGc(root))
+  if (!existsSync(module) || !existsSync(join(dataRoot, 'workspace.json'))) return apply ? applyGc(root, undefined, [], progress) : preview(planGc(root))
   const { withGcAudit } = await import(pathToFileURL(module).href) as typeof import('../harness-engineering-platform/platform/store/gc-audit.mts')
   const workspace = document(join(dataRoot, 'workspace.json'))
   if (!/^workspace-[a-zA-Z0-9-]+$/.test(workspace?.id ?? '') || realpathSync(dataRoot) !== dataRoot) throw Error('工作区归属无法核对')
   const source = join(programRoot, 'platform/store/gc-references.mts')
   const references = existsSync(source) ? (await import(pathToFileURL(source).href)).postgresRunReferences : undefined
   const read = async (): Promise<string[]> => references ? references(programRoot, dataRoot) : []
+  progress('正在核对工作区和数据库中的制品引用')
   const candidates = planGc(root, Date.now(), await read())
   return withGcAudit({ programRoot, dataRoot, scope: `${workspace.id}:control-files`, apply, candidates },
-    async () => apply ? applyGc(root, candidates, await read()) : preview(candidates))
+    async () => apply ? applyGc(root, candidates, await read(), progress) : preview(candidates))
 }
 
 async function main() {
@@ -206,7 +215,11 @@ async function main() {
     return
   }
   if (values.apply && values['dry-run']) throw new Error('--apply 和 --dry-run 不能同时使用')
-  const result = await executeGc(worktree, values.apply === true)
+  const progress = (message: string) => console.error(`hep-lab gc ${message}`)
+  const result = await executeGc(worktree, values.apply === true, progress)
+  progress('candidates' in result
+    ? `预览完成，共 ${result.candidates.length} 个候选`
+    : `清理完成，共 ${result.failed.length} 个失败项`)
   console.log(JSON.stringify(result, null, 2))
   if (result.failed.length) process.exitCode = 1
 }

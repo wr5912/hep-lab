@@ -71,7 +71,7 @@ const save = (name: string, value: unknown) => writeFileSync(join(evidence, name
 const check = (name: string, ok: unknown, detail?: unknown) => {
   report.checks.push({ name, ok: Boolean(ok), ...(detail === undefined ? {} : { detail }) })
   assert.ok(ok, name)
-  console.log(`通过：${name}`)
+  console.error(`通过：${name}`)
 }
 let cookie = ''
 let nativeBase = base
@@ -361,13 +361,16 @@ try {
   report.agent_id = values.agent
   report.canonical_repository = business.workspace
   const writeTask = fixture ? `\n4. 用户已授权一次受控文件编辑验收，仅可修改 source_id=${fixture.source_id} 的 ${fixture.path}，这是一份未被 Harness 引用的本次唯一临时 Markdown。只能使用 platform_agents 的 edit/read、edit/preview、edit/apply，不用 bash、原生 write/edit 或其他写工具。严格依次完成：\n(a) edit/read 该路径确认 exists:false、sha256:null。用 expected_sha256:null 先 preview 再 apply 创建完整正文 ${JSON.stringify(fixture.initial)}，随后 edit/read 核对真实正文和摘要。\n(b) 使用刚读取的 sha256，先 preview 再 apply 改为完整正文 ${JSON.stringify(fixture.updated)}，随后 edit/read 核对真实正文和摘要。\n(c) 使用刚读取的 sha256，以 content:null 先 preview 再 apply 删除该文件；最后 edit/read 确认 exists:false、sha256:null。每个 edits 只能有这一条路径，不改加载配置、不创建或重载实例、不改其他文件。若任一步失败则诚实停止，不绕过路径或摘要检查。\n完成后给出创建、编辑和删除的真实回执摘要。` : ''
-  const task = `进行一次平台管理验收。请真实调用现有平台工具完成以下事项，不能仅凭本文回答。操作范围仅限本次列明的 platform_agents、platform_mcp、platform_instances；无需调用插件管理、终端、原生文件或其他工具。\n1. 用 platform_agents 的 business/list、business/detail 和 business/read 读取 canonical business-agents 中 ${values.agent} 的一份原生 Harness 文件；${fixture ? "临时来源不在 active 列表，按上述明确 ID 读取详情。" : ""}先按 detail 返回的 files 选择真实路径，指出仓库绝对路径、文件路径和文件中一条实际内容。\n2. 用 platform_mcp 的 list 或 configuration 读取当前 MCP 服务目录，列出至少两个实际服务 ID，并区分已登记、已发现、已成功调用；本次不要调用业务 MCP 工具，不要声称外部业务效果已验证。\n3. 用 platform_instances 的 detail 查询确定不存在的实例 ${missing}，观察这个无害失败，解释实际错误和下一步如何核对；不得创建、重试写入或修改任何实例。${writeTask}\n完成后用中文简洁给出结果和证据。${fixture ? '除第4项唯一临时文件外全部只读' : '全部只读，不修改任何文件'}；不改配置、会话模型或其他平台状态，不显示凭据。`
+  const task = `进行一次平台管理验收。请真实调用现有平台工具完成以下事项，不能仅凭本文回答。操作范围仅限本次列明的 platform_agents、platform_mcp、platform_instances；可读取 workspace-management 技能。无需调用浏览器、插件管理、终端、原生文件或其他工具。\n1. 用 platform_agents 的 business/list、business/detail 和 business/read 读取 canonical business-agents 中 ${values.agent} 的一份原生 Harness 文件；${fixture ? "临时来源不在 active 列表，按上述明确 ID 读取详情。" : ""}先按 detail 返回的 files 选择真实路径，指出仓库绝对路径、文件路径和文件中一条实际内容。\n2. 用 platform_mcp 的 list 或 configuration 读取当前 MCP 服务目录，列出至少两个实际服务 ID，并区分已登记、已发现、已成功调用；本次不要调用业务 MCP 工具，不要声称外部业务效果已验证。\n3. 用 platform_instances 的 detail 查询确定不存在的实例（输入字段 name=${missing}），观察这个无害失败，解释实际错误和下一步如何核对；不得创建、重试写入或修改任何实例。${writeTask}\n完成后用中文简洁给出结果和证据。${fixture ? '除第4项唯一临时文件外全部只读' : '全部只读，不修改任何文件'}；不改配置、会话模型或其他平台状态，不显示凭据。`
   save('task.json', { task, request_id: report.request_id })
   const submission = await platform('assistant/session', { session_id: report.session_id, request_id: report.request_id, task,
     context: { page: 'agents', agent_id: values.agent } })
   check('任务由真实管理会话受理', submission.accepted === true && submission.session_id === report.session_id)
   save('submission.json', submission)
-  const deadline = Date.now() + timeoutMs
+  const waitingSince = Date.now()
+  const deadline = waitingSince + timeoutMs
+  let nextProgress = waitingSince + 20_000
+  console.error('hep-lab test 等待管理助手完成任务')
   let rows: any[] = []
   while (Date.now() < deadline) {
     const waiting = await native('session/wait', { sessionId: report.session_id, timeoutMs: Math.min(30_000, Math.max(1, deadline - Date.now())), afterSeq: -1, maxMessages: 100 })
@@ -385,6 +388,10 @@ try {
       check('真实模型任务正常结束', end.data?.reason?.kind === 'completed', end.data?.reason)
       break
     }
+    if (Date.now() >= nextProgress) {
+      console.error(`hep-lab test 管理助手任务已等待 ${Math.floor((Date.now() - waitingSince) / 1000)} 秒`)
+      nextProgress = Date.now() + 20_000
+    }
     await new Promise(resolveDone => setTimeout(resolveDone, 1500))
   }
   assert.ok(settled, `真实管理任务在 ${timeoutMs}ms 内未结束；保留会话及证据`)
@@ -396,7 +403,7 @@ try {
   const receipts = rows.filter(item => item.type === 'tool/result' && item.data?.meta?.kind === 'platform-operation').map(item => item.data.meta)
   const answer = rows.filter(item => item.type === 'assistant/message').map(textOf).join('\n')
   report.tool_calls = calls
-  check('模型只使用本次授权的平台工具', calls.every(item => ['platform_agents', 'platform_mcp', 'platform_instances'].includes(item.name)), calls.map(item => item.name))
+  check('模型通过授权的平台工具执行，可读取管理技能', calls.every(item => ['platform_agents', 'platform_mcp', 'platform_instances', 'workspace-management'].includes(item.name)), calls.map(item => item.name))
   report.answer = answer
   const has = (name: string, actions: string[]) => calls.some(item => item.name === name && actions.includes(item.action))
   check('模型真实读取业务清单与原生 Harness', has('platform_agents', ['business/list']) && has('platform_agents', ['business/detail']) && has('platform_agents', ['business/read']))

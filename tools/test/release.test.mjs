@@ -6,6 +6,7 @@ import test from 'node:test'
 import { acceptRelease } from '../release.mts'
 import { frozenSourceDigest } from '../package.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
+import { journeyHandoffFields } from './journey-checks.mts'
 import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
@@ -102,6 +103,68 @@ test('正式发布要求候选生成时固定的来源模式和摘要', async t 
   await assert.rejects(f.run(), /需要 package --release-candidate/)
   writeFileSync(f.manifestPath, bytes({ ...f.manifest, sourceSha256: '4'.repeat(64) }))
   await assert.rejects(f.run(), /五仓来源及打包输入摘要不一致/)
+  assert.equal(existsSync(f.receiptPath), false)
+})
+
+test('正式发布复核同批单项原件与检查摘要，拒绝替换任一单项报告', async t => {
+  const f = fixture(t)
+  const evidenceSha256 = {}
+  const root = dirname(f.reportPath)
+  const archiveSha256 = f.report.batch.release.archiveSha256
+  const workspaceId = f.report.online.workspace
+  const releaseId = f.manifest.id
+  let previous
+  const installation = bytes({ state: 'pass', arch: 'amd64', release: { id: releaseId },
+    checks: [
+      { name: 'ZIP摘要同时匹配发布清单和随包sha256', ok: true, detail: { sha256: archiveSha256 } },
+      ...['ZIP内是完整本架构五仓平台与离线镜像', '正式外部安装器完整离线准备且未配置自启动',
+        'Docker镜像事件连续采集完整结束', '完整连续采集期间未观察到包内镜像pull',
+        '首次启动状态属于本次安装且就绪', '首次启动私有安装密码认证', '首次启动真实清单RPC绑定私有数据根',
+        '首次启动安装后正式verify取得真实在线身份', '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录',
+        '首次启动保留专用原生会话与管理工作区', '首次启动原生标题事件及已有事件保持'].map(name => ({ name, ok: true })),
+    ],
+    journey01: ['process-recovery', 'database-recovery', 'installation-handoff'].map(id => ({ id, state: 'pass', evidence: ['result.json'] })),
+    journey01Details: { 'installation-handoff': { releaseId, archiveSha256, workspaceId } },
+  })
+  f.report.journeyChain = f.report.journeys.map((phase, index) => {
+    const childRunId = `b0000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`
+    const childDirectory = `stages/${phase.id}.logs/${childRunId}`
+    const staged = {}
+    const checkpoints = phase.checkpoints.map(check => {
+      const [original] = check.evidence
+      const local = index === 0 ? 'offline-install/result.json' : `${check.id}.json`
+      const merged = `${childDirectory}/${local}`
+      mkdirSync(dirname(join(f.evidence, merged)), { recursive: true })
+      const content = index === 0 ? installation : readFileSync(join(f.evidence, original))
+      writeFileSync(join(f.evidence, merged), content, { mode: 0o600 })
+      staged[local] = evidenceSha256[merged] = digest(content)
+      check.evidence = [merged]
+      return { ...check, evidence: [local] }
+    })
+    const child = bytes({ ...f.report, runId: childRunId, journeyScope: phase.id, evidenceSha256: staged,
+      evidence: relative(root, join(f.evidence, childDirectory)), environment: { root },
+      ...(previous ? { [journeyHandoffFields[phase.id]]: previous } : {}),
+      startedAt: at(1950 - index * 50), finishedAt: at(1900 - index * 50), journeys: [{ ...phase, checkpoints }] })
+    const report = `stages/${phase.id}.json`
+    writeFileSync(join(f.evidence, report), child, { mode: 0o600 })
+    writeFileSync(join(f.evidence, childDirectory, 'report.json'), child, { mode: 0o600 })
+    const sha256 = digest(child)
+    previous = { report: relative(root, join(f.evidence, report)), runId: childRunId, sha256, releaseId, archiveSha256, workspaceId }
+    return { id: phase.id, runId: childRunId, report, sha256 }
+  })
+  f.report.evidenceSha256 = evidenceSha256
+  f.save()
+  assert.equal((await f.run(true)).accepted, null)
+  const stage = f.report.journeyChain[11]
+  const childPath = join(f.evidence, stage.report)
+  const child = JSON.parse(readFileSync(childPath, 'utf8'))
+  child.evolutionHandoff.workspaceId = 'other-workspace'
+  const swapped = bytes(child)
+  writeFileSync(childPath, swapped)
+  writeFileSync(join(f.evidence, 'stages', '12.logs', stage.runId, 'report.json'), swapped)
+  stage.sha256 = digest(swapped)
+  f.save()
+  await assert.rejects(f.run(), /旅程 12 未接续本次同批工作区与前序报告/)
   assert.equal(existsSync(f.receiptPath), false)
 })
 

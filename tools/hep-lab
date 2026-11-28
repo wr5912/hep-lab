@@ -14,7 +14,10 @@ usage() {
 EOF
 }
 case "${1:-help}" in help|-h|--help) usage; exit 0 ;; esac
-. "$tools_dir/hep-env.sh" --inherit
+case "${1:-}" in
+  package|release) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
+  *) . "$tools_dir/hep-env.sh" --inherit ;;
+esac
 case "${1:-help}" in
   package|lock) exec "$HEP_NODE" "$tools_dir/package.mts" "$@" ;;
   release) shift; exec "$HEP_NODE" "$tools_dir/release.mts" "$@" ;;

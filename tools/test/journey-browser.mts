@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+import { publicOutput } from '../package.mts'
+import { mockAssetFollowup } from './mock-asset-followup.mts'
+
+type HostBrowser = { executable: string; module: string }
+type LockedBrowser = { image: string; fingerprint: string }
+const execute = promisify(execFile)
+const resultFile = (directory: string) => join(directory, 'result.json')
+const result = (directory: string) => JSON.parse(readFileSync(resultFile(directory), 'utf8'))
+
+export async function lockedBrowser(program: string, arch: string): Promise<LockedBrowser> {
+  const { stdout } = await execute(process.execPath, [join(program, 'runtime/adapters/dsh-container/browser-tools.mts'),
+    'inspect-tools', '--arch', arch, '--json'], { timeout: 15_000 })
+  const image = JSON.parse(stdout)
+  assert.match(image.id ?? '', /^sha256:[a-f0-9]{64}$/, '当前批次缺少锁定浏览器工具镜像')
+  return { image: image.id, fingerprint: image.fingerprint }
+}
+
+export async function launchJourneyBrowser(driver: string, evidence: string, config: object, runtime: LockedBrowser | HostBrowser, timeoutMs = 480_000) {
+  const command = 'image' in runtime ? 'docker' : process.execPath
+  const entry = '/opt/dsh/apps/web/hep-journey-browser.mjs'
+  const args = 'image' in runtime ? ['run', '--rm', '--pull', 'never', '-i', '--network', 'host', '--shm-size', '256m',
+    '--workdir', '/opt/dsh/apps/web', '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
+    '--mount', `type=bind,src=${driver},dst=${entry},readonly`, '--mount', `type=bind,src=${evidence},dst=/evidence`,
+    '--entrypoint', 'node', runtime.image, entry] : [driver]
+  await new Promise<void>((done, fail) => {
+    const child = execFile(command, args, { timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (error, _stdout, stderr) => {
+      if (!error) { done(); return }
+      let message: string | undefined
+      try { message = result(evidence).error } catch { /* 启动失败时可能没有页面回执。 */ }
+      fail(new Error(publicOutput(message || stderr.trim().split('\n').at(-1) || error.message)))
+    })
+    child.stderr?.pipe(process.stderr, { end: false })
+    child.stdin?.on('error', fail)
+    child.stdin?.end(JSON.stringify({ ...config, ...('executable' in runtime ? { hostBrowser: { ...runtime, evidence } } : {}) }))
+  })
+  const receipt = result(evidence)
+  assert.equal(receipt.state, 'pass')
+  return receipt
+}
+
+/** 02 尽早检查评测页面能选用例。正式 05 仍须经过提交及恢复。 */
+export async function checkEvaluationCaseBrowser(target: { base: URL; program: string; arch: string; data: string }, evidence: string) {
+  try {
+    mkdirSync(evidence, { mode: 0o700 })
+    const runtime = await lockedBrowser(target.program, target.arch)
+    const account = JSON.parse(readFileSync(join(target.data, '.local/credentials/admin.json'), 'utf8'))
+    const driver = fileURLToPath(new URL('./evaluation-case-browser-preflight.mjs', import.meta.url))
+    const receipt = await launchJourneyBrowser(driver, evidence, { base: target.base.href, account,
+      agentId: 'security-operations-expert-mock', caseId: mockAssetFollowup.id }, runtime, 60_000)
+    return { state: 'ready' as const, elapsedMs: receipt.elapsedMs }
+  } catch (error) {
+    return { state: 'attention' as const, message: publicOutput((error as Error).message.split('\n', 1)[0]) }
+  }
+}

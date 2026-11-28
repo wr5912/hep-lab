@@ -22,6 +22,9 @@ test('实际会话盲题覆盖已知归属，原生证据检查独立于题干',
   assert.equal(toolError.requiredRead.target, missing)
   assert.equal(toolError.requiredRead.ok, false)
   assert.ok(cases.find(item => item.id === 'attribution-existing-route').repetitions >= 2)
+  const recovery = cases.find(item => item.id === 'evaluation-recovery')
+  assert.equal(recovery.requiredRead.action, 'eval/status')
+  assert.ok(recovery.prompts[0].includes(recovery.requiredRead.target))
 })
 
 test('只接受首个模型请求前注入的管理 HOME 原生指令摘要', () => {

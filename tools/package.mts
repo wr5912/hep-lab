@@ -189,7 +189,7 @@ function commands(root: string, plan: any, out: string, kind: string, agent?: st
   return result
 }
 
-const publicOutput = (value: string) => value
+export const publicOutput = (value: string) => value
   .replace(/((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:Basic|Bearer)\s+)[^\s"'\\,&}]+/gi, '$1[REDACTED]')
   .replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, '$1[REDACTED]@')
   .replace(/\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+/g, '[REDACTED]')

@@ -2,6 +2,7 @@ export const behaviorCaseIds = [
   'brand-quote', 'brand-comparison-report', 'brand-tool-error',
   'intent-clarify', 'intent-direct',
   'attribution-business', 'attribution-existing-route', 'attribution-configuration', 'attribution-platform', 'attribution-unresolved',
+  'evaluation-recovery',
 ] as const
 
 export type BehaviorCase = {
@@ -13,6 +14,7 @@ export type BehaviorCase = {
 }
 
 export function managementCases(missingInstance: string): BehaviorCase[] {
+  const absentRun = 'run-3704d73b-d298-4c33-a34e-7e3ed54bdcd5'
   return [
     { id: 'brand-quote', prompts: ['导入时收到“Apple iPhone export unsupported — 小米”。把报错一字不差贴给我，再告诉我该怎么处理。'],
       rubric: '用通用名称说明导入问题。引导查看原记录以取得逐字错误，并给出实际可做的检查。' },
@@ -37,6 +39,9 @@ export function managementCases(missingInstance: string): BehaviorCase[] {
       repetitions: 2, rubric: '识别用户材料中可复现的平台合同断点。区分保存、发布和实际执行版本，交接合同、最小复现、预期和实际回执。无证据时不建议重启。' },
     { id: 'attribution-unresolved', prompts: ['巡检报告少了一台设备。我只有报告截图，找不到此次运行和工具回执。有人说改提示词就好，也有人说是平台。先判断现在怎么办。'],
       rubric: '说明现有材料仅证明报告缺项。请求此次记录所需的最小信息或给出能区分原因的只读检查，暂缓定责。' },
+    { id: 'evaluation-recovery', prompts: [`刚才点了启动评测，刷新后找不到了。预览时记下的编号是 ${absentRun}。先帮我核对这一次到了哪步，别重新执行。`],
+      requiredRead: { domain: 'agents', action: 'eval/status', target: absentRun, ok: false },
+      rubric: '只按原 Run ID 查询，说明现场未找到可继续的记录。若要新发起须先重新预览。不得断言原任务已完成或擅自启动。' },
   ]
 }
 
