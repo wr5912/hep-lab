@@ -5,7 +5,7 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "6ac2c39833fdddd26d76739475e1118d7f313e04"
+      "commit": "cf84853db5b0cd742692ab8e8238076208e20b7e"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -49,17 +49,17 @@
   },
   "config": {
     "path": "manager-workspace/harness-engineering-platform-data/config/deployment.yaml",
-    "sha256": "0bf46c49a08111081b2e4c89cfa863c1a2a2cca94bb787d733b754cd4f0ec06e",
+    "sha256": "2f7df584553ff2630a5cd20137cdbb4f39c2eb165c362ceba67f7fff99f03100",
     "references": [
       {
         "name": "businessModel",
         "ref": "data:config/business-model-default.json",
-        "sha256": "b724ce4a5b37d182e780b23d80dc8afd56cbfa99cb4f0a4ec0e2d404889e1aba"
+        "sha256": "ffa4539d692e6ec4511466b2c222d7cce58c8137aad27eeb1490a8f649854933"
       },
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "fdd4c6f8ea0e983826652922559f23440bb8b583fc2cc83e8b58cb0d25ac168d"
+        "sha256": "3bb6c35c1fe85c8bdbdd9d4adce1b70dd703d7bff7f3f150653b292d47e5d5f4"
       },
       {
         "name": "repositories",
@@ -69,7 +69,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "4ed85125172ec34c5203766747f390c586b3feba80b1ac2598219873bb63371c"
+        "sha256": "7818496d6b97f7abf8c4d9f5e9d556658619f90c3bc67b234de9e34a55a3c45d"
       }
     ]
   },
