@@ -650,8 +650,8 @@ type ScopedHandoff = ReturnType<(typeof handoffJourneys)[HandoffJourney]['read']
 
 async function runHandoffDriver(root: string, evidenceDir: string, journey: HandoffJourney, handoff: ScopedHandoff,
   options: { agent?: string, feedbackReview?: string, holdout?: string, standaloneArchive?: string, deliveryRecoveryEvidence?: string, assistantBehaviorReport?: string,
-    candidateProgramRoot?: string, resumeDiagnosis?: string, resumeRegression?: string, regressionProof?: string, componentUpdateEvidence?: string, operationsEvidence?: string, iterationEvidence?: string, timeoutMs?: number, onProgress?: TestProgress }): Promise<{ step: StepResult; checkpoints?: CheckpointReceipt[] }> {
-  const { agent, feedbackReview, holdout, standaloneArchive, deliveryRecoveryEvidence, assistantBehaviorReport, candidateProgramRoot, resumeDiagnosis, resumeRegression, regressionProof, componentUpdateEvidence, operationsEvidence, iterationEvidence, timeoutMs, onProgress } = options
+    candidateProgramRoot?: string, resumeDiagnosis?: string, resumeRegression?: string, regressionProof?: string, variantEvidence?: string, componentUpdateEvidence?: string, operationsEvidence?: string, iterationEvidence?: string, timeoutMs?: number, onProgress?: TestProgress }): Promise<{ step: StepResult; checkpoints?: CheckpointReceipt[] }> {
+  const { agent, feedbackReview, holdout, standaloneArchive, deliveryRecoveryEvidence, assistantBehaviorReport, candidateProgramRoot, resumeDiagnosis, resumeRegression, regressionProof, variantEvidence, componentUpdateEvidence, operationsEvidence, iterationEvidence, timeoutMs, onProgress } = options
   const { driver, name, output, label, previous, read, checkpoints: validate } = handoffJourneys[journey]
   if (!existsSync(join(root, driver))) return { step: blockedStep(name, `缺少旅程 ${journey} ${label}验收驱动 ${driver}`) }
   const defaultTimeout = journey === '07' && candidateProgramRoot ? 4_800_000 : 1_800_000
@@ -665,6 +665,7 @@ async function runHandoffDriver(root: string, evidenceDir: string, journey: Hand
     ...(resumeDiagnosis ? ['--resume-diagnosis', resolve(root, resumeDiagnosis)] : []),
     ...(resumeRegression ? ['--resume-regression', resolve(root, resumeRegression)] : []),
     ...(regressionProof ? ['--regression-proof', resolve(root, regressionProof)] : []),
+    ...(variantEvidence ? ['--variant-evidence', resolve(root, variantEvidence)] : []),
     ...(componentUpdateEvidence ? ['--component-update-evidence', resolve(root, componentUpdateEvidence)] : []),
     ...(operationsEvidence ? ['--operations-evidence', resolve(root, operationsEvidence)] : []),
     ...(iterationEvidence ? ['--iteration-evidence', resolve(root, iterationEvidence)] : []),
@@ -762,7 +763,7 @@ async function runJourneyChain(
   return { journeys, results, phases, installation, state: stop?.state ?? 'pass' as const }
 }
 
-export async function runTests(options: { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string, runtimeImage?: string, journey?: string, journeyTarget?: string, handoff?: string, chain?: boolean, scratchRoot?: string, feedbackReview?: string, holdout?: string, standaloneArchive?: string, deliveryRecoveryEvidence?: string, assistantBehaviorReport?: string, candidateProgramRoot?: string, resumeDiagnosis?: string, resumeRegression?: string, regressionProof?: string, componentUpdateEvidence?: string, operationsEvidence?: string, iterationEvidence?: string, onProgress?: TestProgress }, prepareCandidate?: InstallCandidatePreparer) {
+export async function runTests(options: { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string, runtimeImage?: string, journey?: string, journeyTarget?: string, handoff?: string, chain?: boolean, scratchRoot?: string, feedbackReview?: string, holdout?: string, standaloneArchive?: string, deliveryRecoveryEvidence?: string, assistantBehaviorReport?: string, candidateProgramRoot?: string, resumeDiagnosis?: string, resumeRegression?: string, regressionProof?: string, variantEvidence?: string, componentUpdateEvidence?: string, operationsEvidence?: string, iterationEvidence?: string, onProgress?: TestProgress }, prepareCandidate?: InstallCandidatePreparer) {
   if (options.release && !['core', 'deploy', 'mcp', 'journeys'].includes(options.suite)) throw new Error('--release 仅用于 deploy、mcp、core 或 journeys 套件')
   const onlyInstall = options.journey === '01'
   const handoffJourney = options.journey && Object.hasOwn(handoffJourneys, options.journey) ? options.journey as HandoffJourney : undefined
@@ -803,6 +804,9 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
   }
   if (options.resumeRegression !== undefined && (options.suite !== 'journeys' || handoffJourney !== '08' || options.chain || !options.handoff || options.regressionProof)) {
     throw new Error('--resume-regression 需要 test journeys --journey 08 和 --handoff，并单独执行')
+  }
+  if (options.variantEvidence !== undefined && (options.suite !== 'journeys' || handoffJourney !== '09' || options.chain || !options.handoff)) {
+    throw new Error('--variant-evidence 需要 test journeys --journey 09 和 --handoff，并单独执行')
   }
   if (options.componentUpdateEvidence !== undefined && (options.suite !== 'journeys' || !options.chain && handoffJourney !== '11')) {
     throw new Error('--component-update-evidence 仅用于 test journeys --journey 11 或 --chain')

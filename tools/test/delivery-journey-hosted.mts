@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { businessIdentity, businessSelector } from '../../harness-engineering-platform/platform/plugin/src/business-identity.ts'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
 import { instanceContainerName } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
@@ -20,7 +21,7 @@ type Restart = { name: string; source: string; port: number; containerId: string
 type BusinessProbe = { prompt: string; verifyReply: (reply: string) => void }
 
 export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryHandoff>, save: Save, progress: (message: string) => void,
-  options: { qualifyPredecessor?: boolean; revision?: string; restart?: Restart; probe?: BusinessProbe } = {}) {
+  options: { qualifyPredecessor?: boolean; revision?: string; source?: string; restart?: Restart; probe?: BusinessProbe } = {}) {
   const { selection, workspaceId } = handoff
   const harness = handoff.source.source.source.source.source
   const { data, program } = harness.source.instance
@@ -35,12 +36,14 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
     && businessOrigin.origin !== base.origin && businessOrigin.pathname === '/' && !businessOrigin.username
     && !businessOrigin.password && !businessOrigin.search && !businessOrigin.hash, '缺少同批私有业务网关')
   const evaluated = selection.version
-  assert.match(evaluated.sourceId, /^business:security-operations-expert-mock@[0-9a-f]{40}$/)
-  assert.equal(evaluated.sourceRef, `git:${evaluated.sourceId.split('@')[1]}`)
-  const revision = options.qualifyPredecessor ? execFileSync('git', ['rev-parse', '--verify', `${evaluated.sourceId.split('@')[1]}^`],
-    { cwd: join(data, '../business-agents'), encoding: 'utf8', timeout: 8000 }).trim() : options.revision ?? evaluated.sourceRef.slice(4)
-  assert.match(revision, /^[a-f0-9]{40}$/)
-  const source = `business:security-operations-expert-mock@${revision}`
+  const selected = fixedDeliverySource(evaluated.sourceId)
+  assert.equal(evaluated.sourceRef, `git:${selected.tag}`)
+  const parent = options.qualifyPredecessor && selected.variantId ? selection.rollbackVersion?.sourceId : undefined
+  const source = options.source ?? parent ?? businessSelector({ ...selected,
+    tag: options.qualifyPredecessor ? execFileSync('git', ['rev-parse', '--verify', `${selected.tag}^`],
+      { cwd: join(data, '../business-agents'), encoding: 'utf8', timeout: 8000 }).trim() : options.revision ?? selected.tag })
+  const { tag: revision } = fixedDeliverySource(source)
+  const codeOnly = selection.computeRoute === 'code-only' && source === evaluated.sourceId
   const sourceRef = `git:${revision}`
   const model = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
   assert.deepEqual(environment.model, model, '08 交接未使用冻结的 DeepSeek Flash 1017/off')
@@ -60,7 +63,7 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
       && instance.port === options.restart.port && instance.image_id === selection.image
       && instance.asset_status?.loaded?.container_id === options.restart.containerId, '托管切换前的实例代次发生变化')
   }
-  const request = { name, source, model_selection: model, ...(options.restart ? { port: options.restart.port }
+  const request = { name, source, model_selection: model, ...(options.restart ? { port: options.restart.port, expected_source_id: options.restart.source }
     : { identity_mode: 'development', access_mode: 'anonymous', business_control: true }) }
   const [plannedEnvironment, detail, preview] = await Promise.all([
     verifyEnvironment(), platform('agents/business/detail', { source }), platform('instances/preview', { ...request, operation: operationType }),
@@ -70,6 +73,7 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
   assert.equal(detail.dirty, false, '托管来源必须固定 Git 版本')
   assert.match(detail.digest, imageIdentity)
   if (source === evaluated.sourceId) assert.equal(detail.digest, `sha256:${evaluated.candidateSha256}`, '托管来源资产与封存评测不同')
+  if (source === selection.rollbackVersion?.sourceId) assert.equal(detail.digest, `sha256:${selection.rollbackVersion.candidateSha256}`, '托管回退资产与已验收父版不同')
   const { plan } = preview
   save('hosted-preview.json', { name, source: plan.source_id, sourceRef: plan.source_ref, image: plan.image_id,
     imageFingerprint: plan.image_build_fingerprint, missing: plan.missing_env_names, launchDigest: plan.launch_digest,
@@ -115,6 +119,7 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
   const snapshots = new Map<string, unknown>()
   const business = await probeInstanceSession({ platform, target: { base, data, workspaceId, businessOrigin, imageId: selection.image },
     instance: { name, source_id: source }, modelSelection: model, progress,
+    codeOnly,
     ...options.probe,
     save: (file, payload) => snapshots.set(file, payload) }).finally(() => {
     for (const [file, payload] of snapshots) save(file, payload)
@@ -124,6 +129,14 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
     sourceDigest: detail.digest, qualifyPredecessor: options.qualifyPredecessor === true, business }
   save('hosted-business.json', result)
   return result
+}
+
+/** 10 的普通固定版本和嵌套变体共享同一来源解析器。 */
+export function fixedDeliverySource(source: string) {
+  const selected = businessIdentity(source)
+  assert.ok(source.startsWith('business:') && selected.id === 'security-operations-expert-mock'
+    && /^[a-f0-9]{40}$/.test(selected.tag ?? '') && source === businessSelector(selected), '交付只接受本机 Mock 的规范固定业务源码')
+  return { ...selected, tag: selected.tag! }
 }
 
 /** 从本轮正式交付版本试用已冻结后继，再回退并重复部署正式版本。 */
@@ -139,10 +152,14 @@ export async function switchHostedDeliveryVersions(handoff: ReturnType<typeof re
   assert.ok(base.hostname === dockerBridgeAddress() && base.port !== '18120')
   const { platform } = await openPrivatePlatform(base, data, workspaceId)
   const releasedRevision = selection.version.sourceRef.slice(4)
+  const selected = fixedDeliverySource(selection.version.sourceId)
   assert.ok(/^[0-9a-f]{40}$/.test(trialRevision) && trialRevision !== releasedRevision, '试用版本须为不同的固定 Git 提交')
-  execFileSync('git', ['merge-base', '--is-ancestor', releasedRevision, trialRevision], {
-    cwd: join(data, '../business-agents'), timeout: 8000, stdio: 'ignore',
-  })
+  const trial = selected.variantId ? selection.rollbackVersion?.sourceId : businessSelector({ ...selected, tag: trialRevision })
+  assert.ok(trial, '变体交付缺少 08 已验收父版')
+  const trialIdentity = fixedDeliverySource(trial)
+  assert.equal(trialIdentity.tag, trialRevision, '变体回退目标须是 08 已评测的固定父版')
+  const history = selected.variantId ? [trialRevision, releasedRevision] : [releasedRevision, trialRevision]
+  execFileSync('git', ['merge-base', '--is-ancestor', ...history], { cwd: join(data, '../business-agents'), timeout: 8000, stdio: 'ignore' })
   const name = initial.business.instance
   assert.match(name, /^zz-test-10-[a-z0-9-]+$/)
   const home = join(data, '.local/instances', name, 'dsh-home')
@@ -154,14 +171,16 @@ export async function switchHostedDeliveryVersions(handoff: ReturnType<typeof re
   const homeAtStart = homeIdentity()
   let active = initial
   const results = []
-  const finalRevision = options.deliverTrial ? trialRevision : releasedRevision
-  for (const [stage, revision] of [['trial', trialRevision], ['rollback', releasedRevision], ['redeploy', finalRevision]] as const) {
+  const finalSource = options.deliverTrial ? trial : selection.version.sourceId
+  const stages = selected.variantId ? [['rollback', trial], ['redeploy', selection.version.sourceId]] as const
+    : [['trial', trial], ['rollback', selection.version.sourceId], ['redeploy', finalSource]] as const
+  for (const [stage, source] of stages) {
     progress(`在同一托管地址切换固定版本 (${stage})`)
     const { instance } = await platform('instances/detail', { name })
     const previous = active
     const observation = await runHostedDelivery(handoff, (file, value) => save(stage, file, value), progress,
-      { revision, restart: { name, source: active.source, port: instance.port, containerId: active.containerId },
-        ...(revision === trialRevision && options.probe ? { probe: options.probe } : {}) })
+      { source, restart: { name, source: active.source, port: instance.port, containerId: active.containerId },
+        ...(source === trial && options.probe ? { probe: options.probe } : {}) })
     active = observation
     assert.equal(active.business.gatewayUrl, initial.business.gatewayUrl, '切换改变了业务入口')
     assert.notEqual(active.containerId, previous.containerId, '切换未启动新的实例代次')

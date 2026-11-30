@@ -1,10 +1,36 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { waitForMockAssetTool } from './instance-journey-native.mts'
+import { confirmCodeOnlyAssetTurn, waitForMockAssetTool } from './instance-journey-native.mts'
 
 const entry = new URL('http://127.0.0.1:18121/agents/security-operations-expert-mock/instances/zz-test-03-fixture/')
 const sessionId = 'session-794d44cb-9328-48d2-82d8-47ba2bd7ddbd'
 const requiredTool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
+
+test('10 低算力验收读出图内实际 Mock 回执，用完整原生轨迹拦截隐藏模型用量', () => {
+  const config = { provider: 'harness-code-only', model: 'workflow-v1', reasoningEffort: 'off' }
+  const graph = { execution_id: 'local-execution', session_id: sessionId, tool_call_id: 'outer-tool', role: 'target',
+    complete: true, status: 'completed', execution_mode: 'code-only', model_attempts: [],
+    trace: [{ node: requiredTool, call_id: 'nested-read', status: 'completed', arguments: { assetId: 9106 },
+      result: { code: 200, simulated: true, sideEffect: false, data: { assetId: 9106, hostname: 'mock-app' } } }] }
+  const rows = [
+    ['turn/start', { turn: 1 }], ['user/message', { source: { rpcId: 'turn-fixed' } }],
+    ['step/start', { turn: 1, step: 1 }], ['request/header', { header: { config } }],
+    ['assistant/message', { turn: 1, step: 1, message: { source: { kind: 'model', ...config } } }],
+    ['tool/call', { callId: 'outer-tool' }], ['tool/result', { message: { toolCallId: 'outer-tool' }, meta: { graph_execution: graph } }],
+    ['step/end', { turn: 1, step: 1 }], ['turn/end', { turn: 1 }],
+  ].map(([type, data], seq) => ({ type, data, seq }))
+  const proof = confirmCodeOnlyAssetTurn(rows.slice(2, -1), sessionId, rows)
+  assert.equal(proof.modelCalls, 0)
+  assert.match(proof.modelReceiptSha256, /^[a-f0-9]{64}$/)
+  assert.equal(proof.tool.callId, 'nested-read')
+  assert.equal(proof.tool.hostname, 'mock-app')
+  const hidden = [
+    { type: 'compaction/start', seq: rows.length, data: { compactionId: 'hidden' } },
+    { type: 'compaction/summary', seq: rows.length + 1, data: { compactionId: 'hidden', provider: 'external', model: 'fixture', usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } } },
+    { type: 'compaction/end', seq: rows.length + 2, data: { compactionId: 'hidden' } },
+  ]
+  assert.throws(() => confirmCodeOnlyAssetTurn(rows.slice(2, -1), sessionId, [...rows, ...hidden]), /无法证明零模型调用和零 Token/)
+})
 
 test('03 向同一原生会话核对固定只读工具并保存首轮前证据', async t => {
   const proof = new Map()

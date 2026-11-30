@@ -6,6 +6,9 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
+import { businessIdentity } from '../../harness-engineering-platform/platform/plugin/src/business-identity.ts'
+import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelRoute } from '../../harness-engineering-platform/platform/plugin/src/workflows/code-only-route.ts'
+import { measureModelUsage } from '../../harness-engineering-platform/platform/plugin/src/evaluation/model-usage.ts'
 import { waitForSessionTools } from '../../harness-engineering-platform/runtime/adapters/dsh-container/evaluation-wait.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
@@ -43,6 +46,7 @@ type InstanceSessionContext = {
   save?: (name: string, evidence: unknown) => void
   prompt?: string
   verifyReply?: (reply: string) => void
+  codeOnly?: boolean
 }
 
 function mockEndpoint() {
@@ -212,12 +216,44 @@ function mockResponse(value: any): typeof expected | undefined {
   }
 }
 
-/** 通过业务网关验收原生会话的模型路由、工具目录与固定 Mock 回执。 */
+/** 低算力的本地派发与远端模型用量分别核查，从原生图回执取得实际业务工具结果。 */
+export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: any[]) {
+  const headers = turn.filter(row => row.type === 'request/header').map(row => row.data?.header?.config)
+  assert.ok(headers.every(route => isCodeOnlyModelRoute(route) && route.reasoningEffort === 'off')
+    && !turn.some(row => /^(?:request|model|llm)\/(?:error|failed)$/.test(row.type)), '低算力业务轮次出现外部模型路由或模型错误')
+  const calls = turn.filter(row => row.type === 'tool/call')
+  assert.equal(calls.length, 1, '低算力业务轮次应仅派发一次工作流')
+  const callId = calls[0].data?.callId
+  const receipts = turn.filter(row => row.type === 'tool/result' && row.data?.message?.toolCallId === callId)
+  const receipt = receipts[0]
+  const graph = receipt?.data?.meta?.graph_execution
+  assert.ok(callId && receipts.length === 1 && !receipt.data.message.isError && graph?.session_id === sessionId
+    && graph.tool_call_id === callId && graph.role === 'target' && graph.complete === true && graph.status === 'completed'
+    && graph.execution_mode === 'code-only' && Array.isArray(graph.model_attempts) && graph.model_attempts.length === 0
+    && Array.isArray(graph.trace), '低算力业务轮次缺少本地完成与零模型调用回执')
+  const actions = graph.trace.filter((item: any) => item?.call_id)
+  const action = actions[0]
+  const observation = mockResponse(action?.result)
+  assert.ok(actions.length === 1 && action.node === toolName && action.status === 'completed'
+    && isDeepStrictEqual(action.arguments, toolArguments) && observation, '低算力工作流未实际取得指定的只读 Mock 响应')
+  const trace = rows.some(row => row.type === 'session') ? rows : [{ type: 'session', id: sessionId }, ...rows]
+  const usage = measureModelUsage([{ path: 'evidence/target/trace.jsonl', rows: trace.map(event => ({ session_log: sessionId, event })) }],
+    { localModelRoutes: [{ provider: CODE_ONLY_PROVIDER, model: CODE_ONLY_MODEL }] })
+  assert.ok(usage.model_calls_complete && usage.token_usage_complete && usage.actual_model_calls === 0
+    && usage.token_usage?.total_tokens === 0, '低算力原生轨迹无法证明零模型调用和零 Token')
+  return { modelCalls: 0, localHeaderCount: headers.length, workflowReceiptSha256: createHash('sha256').update(JSON.stringify(graph)).digest('hex'),
+    modelReceiptSha256: createHash('sha256').update(JSON.stringify(trace)).digest('hex'),
+    tool: { name: action.node as string, callId: action.call_id as string, arguments: toolArguments, resultSequence: receipt.seq, ...observation } }
+}
+
+/** 通过业务网关验收原生会话的运行路由、工具目录与固定 Mock 回执。 */
 export async function probeInstanceSession({ platform, target, instance, modelSelection, cookie, signal, progress, save, toolReady,
-  prompt = mockAssetDetailPrompt, verifyReply }: InstanceSessionContext) {
+  prompt = mockAssetDetailPrompt, verifyReply, codeOnly = false }: InstanceSessionContext) {
   const { name, source_id } = instance
   const selection = modelRoute(modelSelection)
-  assert.ok(/^zz-test-[a-z0-9-]+$/.test(name) && source_id.split('@')[0] === `business:${agentId}`, '原生会话仅使用本次专用 Mock 实例')
+  const selectedSource = businessIdentity(source_id)
+  assert.ok(/^zz-test-[a-z0-9-]+$/.test(name) && source_id.startsWith('business:') && selectedSource.id === agentId
+    && (!codeOnly || selectedSource.variantId), '原生会话仅使用本次专用 Mock 实例')
   const inventory = await platform('inventory')
   assert.ok(inventory.workspace?.id === target.workspaceId && inventory.root === target.data, '原生会话验收工作区与交接不符')
   const [detail, registered] = await Promise.all([
@@ -328,11 +364,11 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     let nextNotice = started + 20_000
     const accepted = await native('session/prompt', { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: prompt }] })
     assert.equal(accepted?.accepted, true, '业务实例未受理原生请求')
-    let turn: any[] = [], begin: any, end: any
+    let turn: any[] = [], rows: any[] = [], begin: any, end: any
     while (Date.now() < deadline) {
       const page = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 })
       assert.ok(!page.hasMore, '验收会话超出可归因的原生事件证据窗口')
-      const rows = page.records.map((record: any) => record.event)
+      rows = page.records.map((record: any) => record.event)
       begin = rows.find((row: any) => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
       end = begin && rows.find((row: any) => row.type === 'turn/end' && row.seq > begin.seq)
       if (end) {
@@ -348,7 +384,7 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     }
     assert.ok(end, '原生业务请求在 180 秒内未完成')
     const headers = turn.filter(row => row.type === 'request/header').map(row => row.data?.header)
-    const routes = headers.map(header => modelRoute(header?.config))
+    const routes = headers.filter(header => !codeOnly || !isCodeOnlyModelRoute(header?.config)).map(header => modelRoute(header?.config))
     const catalogs = headers.map(header => header?.tools)
     const toolExposure = catalogs.some(items => Array.isArray(items) && items.some(item => item?.name === toolName)) ? 'exposed'
       : catalogs.length && catalogs.every(Array.isArray) ? 'not-exposed' : 'unknown'
@@ -368,14 +404,27 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
       throw new Error(`原生业务请求结束状态异常：${outcome.turnEnd ?? 'unknown'}`)
     }
     assert.equal(modelError, false, '原生模型请求出现错误，验收中止')
-    assert.ok(routes.length > 0, '未取得原生模型请求头')
+    assert.ok(codeOnly ? routes.length === 0 : routes.length > 0, '业务轮次的实际模型请求与算力路线不符')
     for (const route of routes) assert.deepEqual(route, selection, '原生模型请求的实际路由与实例登记不符')
-    return { turn, calls, outcome }
+    return { turn, rows, calls, outcome }
   }
 
   progress?.('提交业务实例原生会话，查询固定模拟资产 9106')
   try {
-    const { turn, calls, outcome } = await runTurn()
+    const { turn, rows, calls, outcome } = await runTurn()
+    if (codeOnly) {
+      const proof = confirmCodeOnlyAssetTurn(turn, sessionId, rows)
+      const reply = turn.filter(row => row.type === 'assistant/message').flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
+        .filter(part => part.type === 'text').map(part => part.text).join('\n')
+      assert.ok(reply.includes(String(proof.tool.assetId)) && reply.includes(proof.tool.hostname) && /模拟|mock|simulated/i.test(reply), '低算力业务答复未回读本次 Mock 结果')
+      verifyReply?.(reply)
+      await verifyMcpUnchanged()
+      const result = { ...identity, ...outcome, calls: [{ name: proof.tool.name, callId: proof.tool.callId }],
+        modelCalls: proof.modelCalls, modelReceiptSha256: proof.modelReceiptSha256, workflowReceiptSha256: proof.workflowReceiptSha256,
+        readiness, attempts, tool: proof.tool, replyVerified: true }
+      save?.('native-turn.json', result)
+      return result
+    }
     if (!toolReady) assert.equal(readiness.firstToolExposure, 'exposed', '首个原生模型请求头未暴露本轮固定 Mock 工具')
     assert.equal(outcome.toolExposure, 'exposed', '原生模型请求目录未暴露本轮固定 Mock 工具')
     assert.ok(calls.length === 1 && calls[0].data?.name === toolName && calls[0].data?.callId,

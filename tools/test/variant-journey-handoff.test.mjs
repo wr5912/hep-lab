@@ -7,6 +7,7 @@ import { publishedAssetTool } from './baseline-journey-run.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { readVariantHandoff, variantJourneyCheckpoints, verifyRegressionProofs } from './variant-journey-handoff.mts'
 import { observeArchivedVariantParent, observeVariantParent } from './variant-journey.mts'
+import { observeVariantGeneration, readVariantEvidenceIndex } from './variant-journey-continuation.mts'
 
 const ids = phase => journeyContract.find(row => row.id === phase).checkpoints.map(row => row.id)
 const evaluationSha256 = 'a'.repeat(64)
@@ -99,6 +100,52 @@ function proofFixture() {
   }
   return { source, proofs }
 }
+
+test('09 接续索引与原生生成回执绑定同一变体、父版和开发 Run', t => {
+  const { write } = fixture(t)
+  const { source, proofs } = proofFixture()
+  const parent = verifyRegressionProofs(source, proofs)
+  const input = { ...source, parent }
+  const requestId = 'variant-generation-request'
+  const sourceId = `business:fixture/variants/VAR-example@${'b'.repeat(40)}`
+  const sourcePath = 'agents/fixture/variants/VAR-example'
+  const newRun = n => `run-9a111111-1111-4111-8111-${String(n).padStart(12, '0')}`
+  const index = {
+    schemaVersion: 1, parentReportSha256: input.sha256, sourceId, evaluationSource: parent.version.sourceId,
+    generation: { requestId, sessionId: 'session-11111111-1111-4111-8111-000000000001', tuningCaseIds: developmentCaseIds },
+    instance: 'zz-test-09-example',
+    runs: { parent: newRun(1), variant: newRun(2), holdout: [newRun(3)], exceptions: [newRun(4)], stability: [newRun(5), newRun(6)] },
+    review: { reviewedBy: '独立复核', runs: [1, 2, 3, 4, 5, 6].map(n => ({
+      runId: newRun(n), inputsSha256: sha('a'), traceSha256: sha('b'), verdict: 'passed',
+    })) },
+  }
+  const valid = readVariantEvidenceIndex(write('index.json', index), input)
+  const body = { request_id: requestId, status: 'registered', fixed_source_id: sourceId, source_path: sourcePath,
+    parent_source_id: parent.version.sourceId, parent_sha256: parent.version.candidateSha256,
+    built_sha256: sha('a'), compute_tier: 'low', source_run_ids: [parent.repeatRunIds[0]] }
+  const events = [
+    { seq: 1, type: 'user/message', data: { source: { rpcId: requestId } } },
+    { seq: 2, type: 'request/header', data: {} },
+    { seq: 3, type: 'tool/call', data: { name: 'platform_agents', callId: 'read', arguments: {
+      action: 'runs/show', input: { run_id: body.source_run_ids[0] },
+    } } },
+    { seq: 4, type: 'tool/call', data: { name: 'platform_agents', callId: 'edit', arguments: {
+      action: 'edit/apply', input: { experiment_id: sourceId.split('@')[0] },
+    } } },
+    { seq: 5, type: 'tool/result', data: { callId: 'edit', meta: { action: 'edit/apply', result: { ok: true } } } },
+    { seq: 6, type: 'tool/call', data: { name: 'platform_agents', callId: 'finish', arguments: {
+      action: 'compute-variants/finalize', input: { request_id: requestId, expected_candidate_sha256: sha('a') },
+    } } },
+    { seq: 7, type: 'tool/result', data: { callId: 'finish', meta: { action: 'compute-variants/finalize', result: { ok: true, value: body } } } },
+    { seq: 8, type: 'turn/end', data: { reason: { kind: 'completed' } } },
+  ]
+  assert.equal(observeVariantGeneration(events, valid, input, sourcePath, sha('a')).sourceId, sourceId)
+  assert.throws(() => observeVariantGeneration(events, valid, input, 'agents/fixture', sha('a')), /自动登记回执/)
+  events[2].data.arguments.input.run_id = parent.holdoutRunIds[0]
+  assert.throws(() => observeVariantGeneration(events, valid, input, sourcePath, sha('a')), /调优授权之外/)
+  const repeated = { ...index, runs: { ...index.runs, variant: index.runs.parent } }
+  assert.throws(() => readVariantEvidenceIndex(write('repeated.json', repeated), input), /独立的新 Run/)
+})
 
 test('08 签发证据要求每个评测侧保留 05 首轮工具和逐案原生轨迹', () => {
   const { source, proofs } = proofFixture()

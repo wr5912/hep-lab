@@ -18,13 +18,15 @@ import { privateAccountEnvironment } from './account-home.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { deepSeekFlash1017 } from './configuration-settings.mts'
 import type { inspectStandaloneMedia } from './delivery-journey-artifact.mts'
+import { fixedDeliverySource } from './delivery-journey-hosted.mts'
+import { confirmCodeOnlyAssetTurn } from './instance-journey-native.mts'
+import { isCodeOnlyModelRoute } from '../../harness-engineering-platform/platform/plugin/src/workflows/code-only-route.ts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { resolveRegressionCredential } from './regression-private-workspace.mts'
 
 const require = createRequire(new URL('../../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
 const run = promisify(execFile)
 const agentId = 'security-operations-expert-mock'
-const sourcePattern = /^business:security-operations-expert-mock@[a-f0-9]{40}$/
 const sourceServer = 'ai-soc-master'
 const rawTool = 'get_soc_asset_by_asset_id'
 const tool = `mcp__${sourceServer}__${rawTool}`
@@ -56,7 +58,7 @@ const deploymentPath = 'config/deployment.env'
 const sha256Pattern = /^[a-f0-9]{64}$/
 type Save = (name: string, value: unknown) => void
 type Progress = (message: string) => void
-type Source = { program: string; data: string; sourceId: string; arch: 'amd64' | 'arm64' }
+type Source = { program: string; data: string; sourceId: string; arch: 'amd64' | 'arm64'; computeRoute?: 'code-only' }
 type Medium = Awaited<ReturnType<typeof inspectStandaloneMedia>>
 type StandaloneEdition = { source: Source; medium: Medium; exportSha256: string }
 type SealedFile = { path: string; sha256: string }
@@ -77,21 +79,28 @@ export function standaloneMockMcp(declared: readonly string[], endpoint: string)
   return { servers: [enabled, ...disabled], groups: [], mountServerIds: [sourceServer], sharedToken: '' }
 }
 
-async function standaloneSeed({ program, data, sourceId, arch }: Source, endpoint: string) {
-  assert.match(sourceId, sourcePattern, '10 独立运行只接受冻结的本机 Mock Git 来源')
+async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: Source, endpoint: string) {
+  const identity = fixedDeliverySource(sourceId)
   const [{ inspectAgentSnapshot }, { harnessMcpConnections }] = await Promise.all([
     import(pathToFileURL(join(program, 'platform/deploy/agent/snapshot.mts')).href),
     import(pathToFileURL(join(program, 'platform/plugin/src/mcp/connections.ts')).href),
   ])
   const snapshot = inspectAgentSnapshot({ programRoot: program, assetRoot: data, agentId, experimentId: sourceId, arch, mode: 'offline' })
-  assert.ok(snapshot.git.commit === sourceId.split('@')[1] && !snapshot.git.dirty
+  assert.ok(snapshot.git.commit === identity.tag && !snapshot.git.dirty
     && snapshot.source.preset_id === agentId && (snapshot.source.profile ?? 'web') === 'web', '独立导出来源或原生 Profile 不符')
   const native = harnessMcpConnections(join(snapshot.candidate, 'dsh/managed'), snapshot.source.patch)
   const ids = native.servers.map(({ id }: { id: string }) => id)
   const declared = new Set(snapshot.source.optional_env_names)
   const environment = Object.fromEntries(Object.entries(runtimeEnvironment).filter(([name]) => declared.has(name)))
+  const codeModel = snapshot.source.harness_runtime?.model_bindings?.main
+  const defaultModel = computeRoute === 'code-only' ? codeModel : model
+  if (computeRoute === 'code-only') {
+    assert.ok(identity.variantId && isCodeOnlyModelRoute(defaultModel) && defaultModel.reasoningEffort === 'off',
+      '低算力独立包须使用此固定变体声明的本机代码路由')
+  }
+  const selectedPatch = computeRoute === 'code-only' ? [{ id: 'agent-default-model', config: defaultModel }] : modelPatch
   return { profilePatch: snapshot.source.patch,
-    seed: { mcp: standaloneMockMcp(ids, endpoint), modelPatch, defaultModel: model, environment } }
+    seed: { mcp: standaloneMockMcp(ids, endpoint), modelPatch: selectedPatch, defaultModel, environment } }
 }
 
 /** 此种子用于验收媒体的 --seed-file，真实模型 Key 由首次安装后的统一配置入口写入。 */
@@ -130,9 +139,9 @@ async function requireSafeMedium(medium: Medium, source: Source, endpoint: strin
   assert.ok(seed && Object.keys(seed).every(name => seedKeys.has(name))
     && (seed.offlineKnowledge === undefined || isDeepStrictEqual(seed.offlineKnowledge, { indexPath: '/work/harness/workspace/knowledge/offline/index.json' }))
     && seed.agentId === agentId && seed.experimentId === source.sourceId && seed.sourceDigest === exportSha256
-    && seed.profile === 'web' && seed.presetId === agentId && seed.profilePatch === profilePatch && isDeepStrictEqual(seed.defaultModel, model)
-    && Array.isArray(seed.modelPatch) && seed.modelPatch.length === modelPatch.length
-    && modelPatch.every(row => seed.modelPatch.some((item: unknown) => isDeepStrictEqual(item, row)))
+    && seed.profile === 'web' && seed.presetId === agentId && seed.profilePatch === profilePatch && isDeepStrictEqual(seed.defaultModel, expected.defaultModel)
+    && Array.isArray(seed.modelPatch) && seed.modelPatch.length === expected.modelPatch.length
+    && expected.modelPatch.every(row => seed.modelPatch.some((item: unknown) => isDeepStrictEqual(item, row)))
     && isDeepStrictEqual(keys, {}) && isDeepStrictEqual(seed.environmentKeys, []), '独立包首次启动前的模型、凭据或来源不符')
   assertMcp(seed.mcp, expected.mcp, false)
   const launch = parseEnv(files.get(deploymentPath)!.toString())
@@ -178,12 +187,24 @@ function mockReceipt(value: any): boolean {
 }
 
 /** 对关闭/失败、额外调用、错误参数和缺失真实回执均保持失败。 */
-export function confirmStandaloneTurn(rows: any[], requestId: string) {
+export function confirmStandaloneTurn(rows: any[], requestId: string, codeOnlySession?: string) {
   const start = rows.find(row => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
   const end = start && rows.find(row => row.type === 'turn/end' && row.seq > start.seq)
   if (!end) return undefined
   assert.ok(end.data?.reason?.kind === 'completed' && !end.data?.reason?.error, '独立原生请求未正常完成')
   const turn = rows.filter(row => row.seq > start.seq && row.seq < end.seq)
+  const reply = turn.filter(row => row.type === 'assistant/message').flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
+    .filter(part => part.type === 'text').map(part => part.text).join('\n')
+  assert.ok(/\b9106\b/.test(reply) && reply.includes(result.hostname) && /模拟|\bsimulated\b|\bsynthetic\b|\bmock (?:data|source)\b/i.test(reply),
+    '独立业务答复未使用实际 Mock 资产的编号、主机名及模拟来源')
+  if (codeOnlySession) {
+    const proof = confirmCodeOnlyAssetTurn(turn, codeOnlySession, rows)
+    const { name, callId, arguments: args, resultSequence } = proof.tool
+    return { completed: true, requestId, modelRequestHeaderCount: 0, modelReceiptSha256: proof.modelReceiptSha256,
+      workflowReceiptSha256: proof.workflowReceiptSha256,
+      replyVerified: true, result, tool: { name, callId, arguments: args, resultSequence },
+      requestSequence: start.seq, completionSequence: end.seq }
+  }
   const headers = turn.filter(row => row.type === 'request/header').map(row => row.data?.header)
   assert.ok(headers.length > 0 && headers.every(header => header?.config?.provider === model.provider
     && header.config.model === model.model && header.config.reasoningEffort === model.reasoningEffort)
@@ -198,10 +219,6 @@ export function confirmStandaloneTurn(rows: any[], requestId: string) {
   assert.ok(isDeepStrictEqual(args, asset), '独立 Mock 工具的实际参数与 9106 不符')
   const receipts = turn.filter(row => row.type === 'tool/result' && row.data?.message?.toolCallId === call.callId)
   assert.ok(receipts.length === 1 && mockReceipt(receipts[0].data.message), '独立业务请求缺少本机 Mock 的成功回执')
-  const reply = turn.filter(row => row.type === 'assistant/message').flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
-    .filter(part => part.type === 'text').map(part => part.text).join('\n')
-  assert.ok(/\b9106\b/.test(reply) && reply.includes(result.hostname) && /模拟|\bsimulated\b|\bsynthetic\b|\bmock (?:data|source)\b/i.test(reply),
-    '独立业务答复未使用实际 Mock 资产的编号、主机名及模拟来源')
   return { completed: true, requestId, model, modelRequestHeaderCount: headers.length, replyVerified: true, result,
     tool: { name: tool, callId: call.callId, arguments: asset, resultSequence: receipts[0].seq },
     requestSequence: start.seq, completionSequence: end.seq }
@@ -304,7 +321,7 @@ async function configureStandaloneModel({ scratch, target, cli, command }: Stand
     && realpathSync(keyFile) === keyFile && isDeepStrictEqual(read(keyFile), credential), '统一配置生效后的模型或凭据范围不符')
 }
 
-async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save) {
+async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, codeOnly = false) {
   const mcp = new URL(`mcp/servers/${sourceServer}/v2`, entry)
   const signal = AbortSignal.timeout(15_000)
   await withHttpClient({ id: sourceServer, url: mcp.href, headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
@@ -321,9 +338,9 @@ async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save) 
   const created = await native(entry, 'session/create', {})
   const sessionId: string = created?.sessionId
   assert.ok(/^session-[a-z0-9-]+$/i.test(sessionId) && created.agentPreset === agentId, '独立运行未创建固定 Preset 的原生会话')
-  await native(entry, 'session/selectModel', { sessionId, ...model })
+  if (!codeOnly) await native(entry, 'session/selectModel', { sessionId, ...model })
   const requestId = randomUUID()
-  save('standalone-request.json', { sessionId, requestId, tool, model, entry: entry.href })
+  save('standalone-request.json', { sessionId, requestId, tool, ...(codeOnly ? { computeRoute: 'code-only' } : { model }), entry: entry.href })
   const prompt = '请仅调用 mcp__ai-soc-master__get_soc_asset_by_asset_id 一次，使用参数 {"assetId":9106} 读取本地模拟资产。根据回执回复编号、主机名和是否为模拟数据。不要执行巡检、写入、子任务或访问工作区文件。'
   const accepted = await native(entry, 'session/prompt', { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: prompt }] })
   assert.equal(accepted?.accepted, true, '独立原生会话未受理固定 Mock 请求')
@@ -333,7 +350,7 @@ async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save) 
     while (Date.now() < deadline) {
       const page = await native(entry, 'session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 })
       assert.ok(Array.isArray(page.records) && !page.hasMore, '独立原生事件已超出可关联范围')
-      const proof = confirmStandaloneTurn(page.records.map((item: any) => item.event), requestId)
+      const proof = confirmStandaloneTurn(page.records.map((item: any) => item.event), requestId, codeOnly ? sessionId : undefined)
       if (proof) {
         completed = true
         const business = { ...proof, sessionId, expectationSha256: digest(JSON.stringify(result)), resultSha256: digest(JSON.stringify(proof.result)) }
@@ -379,10 +396,10 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
       && packedImage.labels['io.hep.runtime-role'] === 'standalone', '随包镜像归档不包含已经核对的独立 Runtime')
     save('standalone-install.json', { archiveSha256: medium.archiveSha256, installerSha256: medium.installerSha256,
       target, project, source: source.sourceId, mode: 'offline', ...installed })
-    await configureStandaloneModel(launch, source.program)
+    if (source.computeRoute !== 'code-only') await configureStandaloneModel(launch, source.program)
     const { mcpToken, ...runtime } = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp)
-    save('standalone-runtime.json', { ...runtime, previousContainerId: installed.id, model, mock })
-    const business = await runStandaloneAssetTurn(entry, mcpToken, save)
+    save('standalone-runtime.json', { ...runtime, previousContainerId: installed.id, model: expected.defaultModel, mock })
+    const business = await runStandaloneAssetTurn(entry, mcpToken, save, source.computeRoute === 'code-only')
     save('standalone-business.json', { runtime, business })
     return { installation: { target, project, mode: 'offline' as const, archiveSha256: medium.archiveSha256 }, runtime, business }
   } catch (error) { primaryFailure = error; throw error }
@@ -407,7 +424,8 @@ export function runStandaloneDelivery(source: Source, medium: Medium, exportSha2
 /** 已复核的旧托管版本须同时确认工具返回和真实提供方，裸提交散列不能作为回退资格。 */
 export function verifyStandalonePredecessor(sourceId: string, qualification: HostedQualification) {
   const { path, sha256, workspaceId, sourceSha256 } = qualification
-  assert.ok(sourcePattern.test(sourceId) && sha256Pattern.test(sha256) && sha256Pattern.test(sourceSha256), '独立回退缺少冻结旧版本或资格回执摘要')
+  fixedDeliverySource(sourceId)
+  assert.ok(sha256Pattern.test(sha256) && sha256Pattern.test(sourceSha256), '独立回退缺少冻结旧版本或资格回执摘要')
   const file = lstatSync(path)
   assert.ok(file.isFile() && file.size <= 1024 * 1024 && realpathSync(path) === path, '旧版本资格回执须是已确认的普通文件')
   const bytes = readFileSync(path)
@@ -429,15 +447,14 @@ export function verifyStandalonePredecessor(sourceId: string, qualification: Hos
 }
 
 async function verifyReinstallPair(current: StandaloneEdition, previous: StandaloneEdition) {
-  assert.ok(sourcePattern.test(current.source.sourceId) && sourcePattern.test(previous.source.sourceId)
-    && current.source.sourceId !== previous.source.sourceId && current.source.program === previous.source.program
+  const currentSource = fixedDeliverySource(current.source.sourceId), previousSource = fixedDeliverySource(previous.source.sourceId)
+  assert.ok(current.source.sourceId !== previous.source.sourceId && current.source.program === previous.source.program
     && current.source.data === previous.source.data && current.source.arch === previous.source.arch
     && current.medium.archiveSha256 !== previous.medium.archiveSha256 && isDeepStrictEqual(current.medium.image, previous.medium.image),
   '独立回退需要同批固定程序、同架构镜像、两个不同版本的已核对离线包')
   const repository = join(dirname(current.source.data), 'business-agents')
   assert.equal(realpathSync(repository), repository, '独立回退须在同批业务仓核对 Git 历史')
-  const commit = (source: Source) => source.sourceId.split('@')[1]
-  try { await run('git', ['merge-base', '--is-ancestor', commit(previous.source), commit(current.source)], { cwd: repository, timeout: 8_000 }) }
+  try { await run('git', ['merge-base', '--is-ancestor', previousSource.tag, currentSource.tag], { cwd: repository, timeout: 8_000 }) }
   catch { throw new Error('独立回退包的版本不是当前交付版本的祖先') }
 }
 
@@ -473,7 +490,8 @@ function confirmStandaloneGenerations(initial: Awaited<ReturnType<typeof runStan
 }
 
 /** 固定程序目前仅支持干净重装不同版本。保持同一回环地址，分代保存独立 HOME。 */
-export async function runStandaloneRollback(current: StandaloneEdition, previous: StandalonePredecessor, save: Save, progress: Progress) {
+export async function runStandaloneRollback(current: StandaloneEdition, previous: StandalonePredecessor, save: Save, progress: Progress,
+  { keepFinalRunning = false, temporaryRoot }: { keepFinalRunning?: boolean; temporaryRoot?: string } = {}) {
   await verifyReinstallPair(current, previous)
   const qualification = verifyStandalonePredecessor(previous.source.sourceId, previous.qualification)
   const port = await httpPort()
@@ -485,10 +503,12 @@ export async function runStandaloneRollback(current: StandaloneEdition, previous
   const observations = []
   for (const { stage, edition, label } of stages) {
     progress(label)
-    observations.push(await observeStandaloneGeneration(edition, stage, port, save, progress))
+    observations.push(await observeStandaloneGeneration(edition, stage, port, save, progress, {
+      keepRunning: stage === 'redeploy' && keepFinalRunning, temporaryRoot,
+    }))
   }
   const [initial, restored, redeployed] = observations
-  confirmStandaloneGenerations(initial, [restored, redeployed])
+  confirmStandaloneGenerations(initial, [restored, redeployed], keepFinalRunning ? redeployed : undefined)
   assert.ok(![restored, redeployed].some(item => item.home.inode === initial.home.inode)
     && isDeepStrictEqual(initial.home, retainedHome(initial.installation.target)), '独立回退更改了原生初始 HOME')
   const proof = { initial, previous: { sourceId: previous.source.sourceId, qualification }, restored, redeployed, deployment: 'same-address-reinstall' as const }
@@ -511,6 +531,8 @@ export function verifyInitialStandaloneObservation(edition: StandaloneEdition, o
   const cleanup = readSealedStandaloneFile(observation.cleanup)
   const { runtime, business, installation } = initial ?? {}
   const { medium, source, exportSha256 } = edition
+  fixedDeliverySource(source.sourceId)
+  const codeOnly = source.computeRoute === 'code-only'
   const expectedResult = digest(JSON.stringify(result))
   assert.ok(installation?.mode === 'offline' && installation.archiveSha256 === medium.archiveSha256
     && typeof installation.target === 'string' && /^\/var\/tmp\/hep-journey-10-[A-Za-z0-9]+\/home\/standalone\/security-operations-expert-mock$/.test(installation.target)
@@ -518,8 +540,10 @@ export function verifyInitialStandaloneObservation(edition: StandaloneEdition, o
     && cleanup?.cleaned === true && cleanup.project === installation.project && cleanup.target === installation.target
     && sha256Pattern.test(runtime?.id) && runtime.image === medium.image.id && runtime.fingerprint === medium.image.fingerprint
     && runtime.harnessSha256 === medium.harnessSha256 && runtime.exportSha256 === exportSha256 && runtime.sourceId === source.sourceId
-    && business?.completed === true && business.replyVerified === true && isDeepStrictEqual(business.model, model)
-    && Number.isSafeInteger(business.modelRequestHeaderCount) && business.modelRequestHeaderCount >= 1
+    && business?.completed === true && business.replyVerified === true
+    && (codeOnly ? business.modelRequestHeaderCount === 0 && sha256Pattern.test(business.modelReceiptSha256)
+      && sha256Pattern.test(business.workflowReceiptSha256)
+      : isDeepStrictEqual(business.model, model) && Number.isSafeInteger(business.modelRequestHeaderCount) && business.modelRequestHeaderCount >= 1)
     && /^session-[a-z0-9-]+$/i.test(business.sessionId) && typeof business.requestId === 'string' && business.requestId.length > 0
     && business.expectationSha256 === expectedResult && business.resultSha256 === expectedResult && isDeepStrictEqual(business.result, result)
     && business.tool?.name === tool && typeof business.tool.callId === 'string' && isDeepStrictEqual(business.tool.arguments, asset)
@@ -537,7 +561,8 @@ export function verifyInitialStandaloneObservation(edition: StandaloneEdition, o
 export async function runStandaloneRecovery(delivery: StandaloneEdition, successor: StandaloneEdition,
   observation: InitialStandaloneObservation, save: Save, progress: Progress,
   { keepFinalRunning = false, temporaryRoot }: { keepFinalRunning?: boolean; temporaryRoot?: string } = {}) {
-  await verifyReinstallPair(successor, delivery)
+  if (fixedDeliverySource(delivery.source.sourceId).variantId) await verifyReinstallPair(delivery, successor)
+  else await verifyReinstallPair(successor, delivery)
   const { initial, port } = verifyInitialStandaloneObservation(delivery, observation)
   const mock = await verifyBaselineMockService()
   await Promise.all([delivery, successor].map(edition => requireSafeMedium(edition.medium, edition.source, mock.upstream, edition.exportSha256)))

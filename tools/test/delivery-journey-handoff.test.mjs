@@ -223,6 +223,29 @@ test('10 逐项核对 09 同次正式回执和 SHA-256 证据集合', t => {
   assert.throws(() => readVariantDeliveryProofs(root, phase, hashes, source), /缺少同次正式生成/)
 })
 
+test('10 接收固定目录的低算力变体，独立评审用量单列', () => {
+  const { source, proofs } = proofFixture()
+  const generation = proofs['variant-generation'], frozen = proofs['budget-and-freeze'], scope = proofs['confirmed-parent-and-budget']
+  const paired = proofs['full-paired-equivalence'], robustness = proofs['independent-robustness']
+  const sourceId = `business:fixture-base/variants/VAR-test@${'b'.repeat(40)}`
+  const sourcePath = 'agents/fixture-base/variants/VAR-test'
+  generation.version.sourceId = sourceId
+  generation.generation = { sourceId, sourcePath, sha256: generation.conversionSha256 }
+  generation.loaded = { sourceId, sourcePath, containerId: sha('e') }
+  const targetResources = { calls: 0, tokens: { input: 0, output: 0, total: 0 } }
+  const budget = { max_model_calls: 0, max_tokens: 0 }
+  scope.budget = frozen.budget = budget
+  frozen.targetResources = targetResources
+  for (const run of [paired.right, ...Object.values(robustness).flatMap(group => group.runs)]) {
+    run.source = sourceId
+    run.targetResources = targetResources
+    run.modelCallsByRole = { target: 0, judge: 1, analysis: 0 }
+  }
+  assert.equal(verifyVariantDeliveryProofs(source, proofs).version.sourceId, sourceId)
+  robustness.holdout.runs[0].modelCallsByRole.target = 1
+  assert.throws(() => verifyVariantDeliveryProofs(source, proofs), /真实资源预算/)
+})
+
 function deliveryFixture(t) {
   const { root, write } = fixture(t)
   const { source, proofs } = proofFixture()
@@ -331,6 +354,34 @@ test('10 强制两种部署实际装载、各自模型和工具成功、回退�
   rejects(r => { r['rollback-and-handoff'].hosted.previous.version = expected.selection.version }, /hosted 已核对版本的实际回退/)
   rejects(r => { r['rollback-and-handoff'].standalone.restored.installation.package = r['release-identity'].standalonePackage }, /独立回退/)
   rejects(r => { r['rollback-and-handoff'].handoff.hostedRuntimeId = r['hosted-delivery'].runtime.id }, /运维交接/)
+})
+
+test('10 低算力交付要求零模型实证并回退到 08 固定父版', t => {
+  const { root, expected, receipts, submit } = deliveryFixture(t)
+  const selection = expected.selection, rollback = receipts['rollback-and-handoff']
+  selection.version.sourceId = `business:fixture-variant/variants/VAR-code@${selection.version.sourceRef.slice(4)}`
+  selection.computeRoute = 'code-only'
+  selection.rollbackVersion = rollback.hosted.previous.version
+  rollback.mode = 'parent-version'
+  for (const destination of ['hosted', 'standalone']) {
+    const stage = rollback[destination]
+    const capability = receipts['model-and-mcp'][destination].model
+    Object.assign(capability, { state: 'not-invoked', calls: 0, tokens: 0 })
+    stage.restored.previousRuntimeId = stage.originalRuntimeId
+    stage.redeployed.previousRuntimeId = stage.restored.runtime.id
+    const observation = (round, model) => ({ model: { ...model, sessionId: round.business.sessionId, requestId: round.business.requestId } })
+    stage.restored.capabilities = observation(stage.restored, { ...capability, state: 'completed', calls: 1 })
+    stage.redeployed.capabilities = observation(stage.redeployed, capability)
+  }
+  submit()
+  assert.equal(deliveryJourneyCheckpoints(root, expected, 'pass').checkpoints.length, checks('10').length)
+  receipts['model-and-mcp'].standalone.model.tokens = 1
+  submit()
+  assert.throws(() => deliveryJourneyCheckpoints(root, expected, 'pass'), /standalone 的真实模型/)
+  receipts['model-and-mcp'].standalone.model.tokens = 0
+  rollback.hosted.previous.version = { ...selection.rollbackVersion, candidateSha256: sha('1') }
+  submit()
+  assert.throws(() => deliveryJourneyCheckpoints(root, expected, 'pass'), /hosted 已核对版本的实际回退/)
 })
 
 test('10 验证从后继试用回退到本次已核对交付版本的两条实际运行链', t => {

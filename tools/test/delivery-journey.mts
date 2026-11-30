@@ -7,10 +7,12 @@ import { parseArgs } from 'node:util'
 import { sha256File } from '../../harness-engineering-platform/platform/deploy/manifest.mts'
 import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
 import { standaloneInstallRoot } from '../../harness-engineering-platform/runtime/adapters/dsh-container/install-location.mts'
+import { businessIdentityPath } from '../../harness-engineering-platform/platform/plugin/src/business-identity.ts'
 import { publicOutput } from '../package.mts'
 import { openPrivatePlatform } from './configuration.mts'
 import { inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
 import { readDeliveryHandoff } from './delivery-journey-handoff.mts'
+import { fixedDeliverySource, runHostedDelivery } from './delivery-journey-hosted.mts'
 import { resumeDelivery } from './delivery-journey-recovery.mts'
 import { runStandaloneDelivery } from './delivery-journey-standalone.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
@@ -26,6 +28,8 @@ async function main() {
   assert.ok(!values['delivery-recovery-evidence'] || values['standalone-archive'], '回退证据需要同时核对交付版本的原始 --standalone-archive')
   const handoff = readDeliveryHandoff(root, values.handoff)
   const { runId, releaseId, archiveSha256, workspaceId, sha256, journey, selection } = handoff
+  const source = fixedDeliverySource(selection.version.sourceId)
+  assert.equal(selection.version.sourceRef, `git:${source.tag}`, '交付来源不是同次评测固定的 Git 提交')
   const regression = handoff.source.source
   const harness = regression.source.source.source
   const { data, program } = harness.source.instance
@@ -57,6 +61,11 @@ async function main() {
       : observeVariantParent(platform, selection),
   ])
   assert.equal(detail.source_id, selection.version.sourceId, '平台读取了不同的交付来源')
+  assert.equal(detail.commit, source.tag, '平台读取的实际提交与评测不同')
+  if (source.variantId) {
+    assert.equal(detail.variant_id, source.variantId, '平台读取了不同的变体')
+    assert.equal(detail.source_path, businessIdentityPath(source), '交付变体来源未绑定独立目录')
+  }
   assert.equal(detail.digest, `sha256:${selection.version.candidateSha256}`, '交付来源与评测 Harness 摘要不同')
   const installedCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: program, encoding: 'utf8', timeout: 8_000 }).trim()
   const implementation = selection.version.executionProgram?.implementation ?? {}
@@ -77,7 +86,7 @@ async function main() {
     '--source', selection.version.sourceId, '--arch', arch, '--mode', 'offline',
   ], { cwd: program, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
   assert.equal(preview.experimentId, selection.version.sourceId, '导出预览读取了不同的固定来源')
-  const sourceCommit = selection.version.sourceRef.slice('git:'.length)
+  const sourceCommit = source.tag
   const exportSource = await verifyStandaloneExportSource({ programRoot: program, assetRoot: data, agentId: detail.id,
     experimentId: selection.version.sourceId, arch, mode: 'offline' }, { sourceCommit, candidateSha256: selection.version.candidateSha256 }, preview)
   const issues = preview.issues.map(({ code, message }: { code: string; message: string }) =>
@@ -87,7 +96,8 @@ async function main() {
   const evidence = ['release-preflight.json', 'standalone-preflight.json']
   const standaloneTarget = '~' + standaloneInstallRoot(detail.id, '/')
   const next = ['核对托管实际装载及业务', `离线安装到 ${standaloneTarget}，核对独立实际装载及业务`,
-    '两种方式执行模型和只读 MCP', '以已核对的历史版本回退、重复部署并交接运维']
+    source.variantId ? '两种方式核对零模型用量和只读 MCP' : '两种方式执行模型和只读 MCP',
+    source.variantId ? '回退到 08 的固定父版，再次部署已验收的低算力变体' : '以已核对的历史版本回退、重复部署并交接运维']
   const binding = { state: 'candidate', sourceJourney: journey, sourceReportSha256: sha256, releaseId, archiveSha256, workspaceId,
     selection, installedProgramCommit: installedCommit, hosted: { image: selection.image, imageFingerprint: selection.imageFingerprint },
     evaluationRun: { id: selection.runId, sealed: true, traceSha256: selection.trace.sourceSha256 }, pending: next }
@@ -130,8 +140,20 @@ async function main() {
     }
     return
   }
+  if (source.variantId) {
+    try {
+      assert.ok(selection.computeRoute === 'code-only' && selection.rollbackVersion, '低算力交付缺少 09 认证或 08 已核对父版')
+      console.error('阶段：hosted-delivery')
+      const hosted = await runHostedDelivery(handoff, save, message => console.error(message))
+      assert.equal(hosted.source, selection.version.sourceId)
+      observed.push({ id: 'hosted-delivery', state: 'pass', evidence: [...evidence, 'hosted-runtime.json', 'hosted-business.json'] })
+    } catch (error) {
+      stop(publicOutput((error as Error).message).split('\n', 1)[0], evidence, 'hosted-delivery', 'fail')
+      return
+    }
+  }
   try {
-    const local = await runStandaloneDelivery({ program, data, sourceId: selection.version.sourceId, arch },
+    const local = await runStandaloneDelivery({ program, data, sourceId: selection.version.sourceId, arch, computeRoute: selection.computeRoute },
       medium, exportSource.exportSha256, save, message => console.error(message))
     save('standalone-observed.json', local)
     observed.push({ id: 'standalone-offline', state: 'pass', evidence: [...evidence, 'standalone-observed.json'] })
@@ -139,7 +161,8 @@ async function main() {
     stop(publicOutput((error as Error).message).split('\n', 1)[0], evidence, 'standalone-offline', 'fail')
     return
   }
-  stop('独立离线安装与业务会话已核对，待关联同版本托管回执并完成两种部署的回退和再次交付。', undefined, 'rollback-and-handoff')
+  stop(source.variantId ? '已核对低算力变体的托管和独立运行。待核对两种部署都能回退到 08 固定父版，再恢复该变体。'
+    : '独立离线安装与业务会话已核对，待关联同版本托管回执并完成两种部署的回退和再次交付。', undefined, 'rollback-and-handoff')
 }
 
 main().catch(error => {

@@ -7,6 +7,7 @@ import { managedState, ownsPort } from '../../harness-engineering-platform/platf
 import { publicOutput } from '../package.mts'
 import { openPrivatePlatform } from './configuration.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { observeVariantContinuation, readVariantEvidenceIndex } from './variant-journey-continuation.mts'
 import { readVariantHandoff } from './variant-journey-handoff.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -63,7 +64,7 @@ export function observeArchivedVariantParent(archive: ReturnType<typeof readVari
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { handoff: { type: 'string' }, output: { type: 'string' } } })
+  const { values } = parseArgs({ options: { handoff: { type: 'string' }, output: { type: 'string' }, 'variant-evidence': { type: 'string' } } })
   assert.ok(values.handoff && values.output, '09 需要 --handoff 与 --output')
   const input = readVariantHandoff(root, values.handoff)
   const { runId, releaseId, archiveSha256, workspaceId, sha256, parent } = input
@@ -85,14 +86,27 @@ async function main() {
       checkpoints, failure: { message: reason } })
     process.exitCode = state === 'blocked' ? 2 : 1
   }
-  const continueWithLowCompute = () => {
-    save('confirmed-parent-and-budget.json', {
-      parentRunId: parent.runId, route: 'low', executionMode: 'code-only', requiresGpu: false,
-      budget: { variantModelCalls: 0, variantTotalTokens: 0 }, parentResources: parent.resources,
-    })
+  const budget = { parentReportSha256: sha256, parentRunId: parent.runId, parentVersion: parent.version,
+    route: 'low', executionMode: 'code-only', computeRoute: 'code-only', requiresGpu: false,
+    budget: { variantModelCalls: 0, variantTotalTokens: 0, max_model_calls: 0, max_tokens: 0 }, parentResources: parent.resources }
+  const blockedAfterParent = (reason: string, state: 'blocked' | 'fail' = 'blocked') => {
+    save('confirmed-parent-and-budget.json', budget)
     evidence.push('confirmed-parent-and-budget.json')
-    stop('缺少平台提交的低算力候选生成与实际装载回执。', 'blocked', true)
+    stop(reason, state, true)
   }
+  const baseline = input.source.source.source
+  const { data, program } = baseline.source.source.instance
+  const base = new URL(baseline.source.development.environment.base)
+  const open = () => {
+    const state = managedState(data, program)
+    assert.ok(base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && base.pathname === '/hep/'
+      && Number(base.port) >= 1024 && base.port !== '18120' && !base.username && !base.password && !base.search && !base.hash
+      && state?.phase === 'running' && state.host === base.hostname && state.port === Number(base.port)
+      && new URL(state.publicUrl ?? state.url).href === base.href && ownsPort(state.pid, state.host, state.port),
+    '08 交接的同批私有平台当前不可用')
+    return openPrivatePlatform(base, data, workspaceId)
+  }
+  let client: Awaited<ReturnType<typeof openPrivatePlatform>> | undefined
   if (parent.privateExecution) {
     try {
       save('parent-run-receipt.json', observeArchivedVariantParent(input.parentArchive, parent))
@@ -101,29 +115,34 @@ async function main() {
       stop(publicOutput((error as Error).message).split('\n', 1)[0], 'fail')
       return
     }
-    continueWithLowCompute()
+  } else {
+    try { client = await open() }
+    catch (error) { stop(publicOutput((error as Error).message).split('\n', 1)[0]); return }
+    try {
+      save('parent-run-receipt.json', await observeVariantParent(client.platform, parent))
+      evidence.push('parent-run-receipt.json')
+    } catch (error) { stop(publicOutput((error as Error).message).split('\n', 1)[0], 'fail'); return }
+  }
+  if (!values['variant-evidence']) {
+    blockedAfterParent('请用 --variant-evidence 交接同批的低算力变体、原生生成、实际装载和封存 Run 索引。')
     return
   }
-  const baseline = input.source.source.source
-  const { data, program } = baseline.source.source.instance
-  const base = new URL(baseline.source.development.environment.base)
-  const state = managedState(data, program)
-  if (!(base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && base.pathname === '/hep/'
-    && Number(base.port) >= 1024 && !base.username && !base.password && !base.search && !base.hash
-    && state?.phase === 'running' && state.host === base.hostname && state.port === Number(base.port)
-    && new URL(state.publicUrl ?? state.url).href === base.href && ownsPort(state.pid, state.host, state.port))) {
-    stop('08 的同批私有平台当前不可用，无法回读原生父 Run')
-    return
+  if (!client) {
+    try { client = await open() }
+    catch (error) { blockedAfterParent(publicOutput((error as Error).message).split('\n', 1)[0]); return }
   }
+  let proofs
   try {
-    const { platform } = await openPrivatePlatform(base, data, workspaceId)
-    save('parent-run-receipt.json', await observeVariantParent(platform, parent))
-    evidence.push('parent-run-receipt.json')
-  } catch (error) {
-    stop(publicOutput((error as Error).message).split('\n', 1)[0], 'fail')
-    return
-  }
-  continueWithLowCompute()
+    console.error('阶段：回查变体生成、装载和独立评测')
+    const index = readVariantEvidenceIndex(resolve(root, values['variant-evidence']), input)
+    proofs = await observeVariantContinuation(client, { data, base }, input, index)
+  } catch (error) { blockedAfterParent(publicOutput((error as Error).message).split('\n', 1)[0], 'fail'); return }
+  const checkpoints = Object.entries(proofs).map(([id, proof]) => {
+    const file = id + '.json'
+    save(file, id === 'confirmed-parent-and-budget' ? { ...budget, ...proof } : proof)
+    return { id, state: 'pass', evidence: id === 'confirmed-parent-and-budget' ? [...evidence, file] : [file] }
+  })
+  save('result.json', { journey: '09', mode: 'journey', state: 'pass', handoff: { runId, releaseId, archiveSha256, workspaceId }, checkpoints })
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

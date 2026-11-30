@@ -506,7 +506,7 @@ async function main() {
     report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' }, journey: { type: 'string' }, 'journey-target': { type: 'string' }, handoff: { type: 'string' },
     chain: { type: 'boolean' }, 'scratch-root': { type: 'string' }, 'feedback-review': { type: 'string' }, holdout: { type: 'string' }, 'standalone-archive': { type: 'string' },
     'assistant-behavior-report': { type: 'string' }, 'candidate-program-root': { type: 'string' }, 'resume-diagnosis': { type: 'string' },
-    'regression-proof': { type: 'string' }, 'resume-regression': { type: 'string' },
+    'regression-proof': { type: 'string' }, 'resume-regression': { type: 'string' }, 'variant-evidence': { type: 'string' },
     'component-update-evidence': { type: 'string' }, 'delivery-recovery-evidence': { type: 'string' }, 'operations-evidence': { type: 'string' },
     'iteration-evidence': { type: 'string' },
   } })
@@ -523,7 +523,7 @@ async function main() {
     console.log('接续 08 使用 --resume-regression <上次失败的 regression 证据目录>，回读已封存的开发 Run，再执行缺失的部分。')
     console.log('08 独立复核　使用 07 冻结的程序，在隔离工作区用 tools/test/regression-independent-journey.mts prepare-assets 准备用例，再分别执行基线、候选和留出。')
     console.log('08 汇总验收　在同一个 --handoff 上加 --regression-proof <复核证据索引JSON>，回读实际评测和复核结论。')
-    console.log('单独验收 09：test journeys --journey 09 --handoff <08通过报告JSON>，核对已复核父版及算力变体证据。')
+    console.log('单独验收 09：test journeys --journey 09 --handoff <08通过报告JSON> [--variant-evidence <同批生成、装载和 Run 索引JSON>]，回查固定低算力变体和等效性证据。')
     console.log('单独验收 10：test journeys --journey 10 --handoff <08或09通过报告JSON> [--standalone-archive <离线ZIP>] [--delivery-recovery-evidence <回退证据索引JSON>]，核对同一冻结版本的托管与独立交付。')
     console.log('单独验收 11：test journeys --journey 11 --handoff <10通过报告JSON> [--component-update-evidence <同批离线更新 result.json>] [--operations-evidence <运维证据索引JSON>]，接续经过交付验收的托管与独立实例。')
     console.log('单独验收 12：test journeys --journey 12 --handoff <11通过报告JSON> [--iteration-evidence <演进证据索引JSON>]，核对反馈采纳、全量回归、重新交付及回退。')
@@ -543,6 +543,7 @@ async function main() {
       resumeDiagnosis: values['resume-diagnosis'],
       regressionProof: values['regression-proof'],
       resumeRegression: values['resume-regression'],
+      variantEvidence: values['variant-evidence'],
       componentUpdateEvidence: values['component-update-evidence'],
       deliveryRecoveryEvidence: values['delivery-recovery-evidence'],
       operationsEvidence: values['operations-evidence'],
@@ -561,6 +562,7 @@ async function main() {
   if (values['resume-diagnosis'] !== undefined) throw Error('--resume-diagnosis 仅用于 test journeys --journey 07')
   if (values['regression-proof'] !== undefined) throw Error('--regression-proof 仅用于 test journeys --journey 08')
   if (values['resume-regression'] !== undefined) throw Error('--resume-regression 仅用于 test journeys --journey 08')
+  if (values['variant-evidence'] !== undefined) throw Error('--variant-evidence 仅用于 test journeys --journey 09')
   if (values['component-update-evidence'] !== undefined) throw Error('--component-update-evidence 仅用于 test journeys --journey 11 或 --chain')
   if (values['delivery-recovery-evidence'] !== undefined) throw Error('--delivery-recovery-evidence 仅用于 test journeys --journey 10')
   if (values['operations-evidence'] !== undefined) throw Error('--operations-evidence 仅用于 test journeys --journey 11')

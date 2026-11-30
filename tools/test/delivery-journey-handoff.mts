@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { businessIdentity, businessIdentityPath } from '../../harness-engineering-platform/platform/plugin/src/business-identity.ts'
 import { checkpointEvidence, readPassedJourneyReport, scopedDriverCheckpoints, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { readVariantHandoff, variantJourneyCheckpoints } from './variant-journey-handoff.mts'
 
@@ -19,16 +20,18 @@ const sameCases = (actual: unknown, expected: string[]) =>
   caseIds(actual) && isDeepStrictEqual(actual.toSorted(), expected.toSorted())
 
 type VariantSource = ReturnType<typeof readVariantHandoff>
-type Selection = VariantSource['parent']
-type Version = Selection['version']
+type Version = VariantSource['parent']['version']
+type Selection = VariantSource['parent'] & { computeRoute?: 'code-only'; rollbackVersion?: Version }
 type Proofs = Record<'confirmed-parent-and-budget' | 'variant-generation' | 'full-paired-equivalence' | 'independent-robustness' | 'budget-and-freeze', any>
 
 function versionIdentity(value: Version | undefined) {
   if (!value || !text(value.sourceRef) || !text(value.sourceId)) return false
   const revision = value.sourceRef.slice(4)
-  return value.sourceRef.startsWith('git:') && commit.test(revision)
-    && /^business:[a-z0-9][a-z0-9-]*@[a-f0-9]{40}$/.test(value.sourceId) && value.sourceId.endsWith(`@${revision}`)
-    && matches(value.candidateSha256, digest) && matches(value.programCommit, commit) && matches(value.executionSha256, digest)
+  try {
+    return value.sourceRef.startsWith('git:') && commit.test(revision) && value.sourceId.startsWith('business:')
+      && businessIdentity(value.sourceId).tag === revision && value.sourceId.endsWith(`@${revision}`)
+      && matches(value.candidateSha256, digest) && matches(value.programCommit, commit) && matches(value.executionSha256, digest)
+  } catch { return false }
 }
 
 function completed(run: any, version: Version, cases: string[], evaluationSha256: string) {
@@ -66,6 +69,15 @@ export function verifyVariantDeliveryProofs(source: VariantSource, proofs: Proof
     || !caseIds(generation.tuningCaseIds) || generation.localValidation !== true) {
     throw new Error('旅程 09 缺少与父版轨迹相符的变体生成及局部验证')
   }
+  const identity = businessIdentity(version.sourceId)
+  const targetResources = { calls: 0, tokens: { input: 0, output: 0, total: 0 } }
+  if (identity.variantId && (identity.id !== businessIdentity(parent.version.sourceId).id
+    || generation.generation?.sourceId !== version.sourceId || generation.loaded?.sourceId !== version.sourceId
+    || generation.generation?.sourcePath !== businessIdentityPath(identity) || generation.loaded?.sourcePath !== businessIdentityPath(identity)
+    || scope.computeRoute !== 'code-only' || generation.generation?.sha256 !== generation.conversionSha256 || !text(generation.loaded?.containerId)
+    || !isDeepStrictEqual(frozen.targetResources, targetResources) || budget.max_model_calls !== 0 || budget.max_tokens !== 0)) {
+    throw new Error('旅程 09 的嵌套变体来源、实际装载或零模型预算不一致')
+  }
   const { left, right } = full
   if (!caseIds(full.caseIds) || !parent.caseIds.every(id => full.caseIds.includes(id))
     || !caseIds(full.addedCaseIds) || !full.addedCaseIds.every(id => full.caseIds.includes(id) && !parent.caseIds.includes(id))
@@ -94,16 +106,20 @@ export function verifyVariantDeliveryProofs(source: VariantSource, proofs: Proof
   const exceptionRunIds = exceptions.runs.map(run => run.runId as string)
   const observed = [left.runId, right.runId, ...holdoutRunIds, ...repeatRunIds, ...exceptionRunIds]
   const distinct = [parent.baselineRunId, parent.runId, ...parent.repeatRunIds, ...parent.holdoutRunIds, ...observed]
+  const observedTarget = identity.variantId ? right.targetResources : right.resources
   if (new Set(distinct).size !== distinct.length || frozen.parentReportSha256 !== parentReportSha256
     || frozen.releaseId !== releaseId || frozen.archiveSha256 !== archiveSha256 || frozen.workspaceId !== workspaceId
     || frozen.parentRunId !== left.runId || frozen.runId !== right.runId || !sameCases(frozen.caseIds, full.caseIds)
     || frozen.evaluationCasesSha256 !== right.evaluationCasesSha256 || !isDeepStrictEqual(frozen.trace, right.trace)
     || !isDeepStrictEqual(frozen.resources, right.resources) || !isDeepStrictEqual(frozen.budget, budget)
-    || right.resources.calls > budget.max_model_calls || right.resources.tokens.total > budget.max_tokens
+    || !observedTarget || observedTarget.calls > budget.max_model_calls || observedTarget.tokens.total > budget.max_tokens
+    || identity.variantId && ![right, ...holdout.runs, ...exceptions.runs, ...stability.runs].every(run =>
+      isDeepStrictEqual(run.targetResources, targetResources) && run.modelCallsByRole?.target === 0)
     || !text(frozen.reviewedBy) || frozen.equivalence !== 'passed' || frozen.noCriticalRegression !== true) {
     throw new Error('旅程 09 冻结变体未绑定独立评估、真实资源预算及等效性结论')
   }
-  return { version, runId: right.runId, baselineRunId: left.runId, repeatRunIds, holdoutRunIds,
+  return { version, ...(identity.variantId ? { computeRoute: 'code-only' as const, rollbackVersion: parent.version } : {}),
+    runId: right.runId, baselineRunId: left.runId, repeatRunIds, holdoutRunIds,
     caseIds: full.caseIds, holdoutCaseIds: holdout.caseIds, evaluationSha256, evaluationCasesSha256: right.evaluationCasesSha256,
     trace: right.trace, resources: right.resources, environment: full.environment, image: right.image, imageFingerprint: right.imageFingerprint }
 }
@@ -142,7 +158,8 @@ export function readDeliveryHandoff(root: string, file: string) {
   const scope = JSON.parse(readFileSync(input, 'utf8'))?.journeyScope
   if (scope === '08') {
     const source = readVariantHandoff(root, file)
-    const { path, runId, releaseId, archiveSha256, workspaceId, sha256, environment, parent: selection } = source
+    const { path, runId, releaseId, archiveSha256, workspaceId, sha256, environment } = source
+    const selection: Selection = source.parent
     return { path, runId, releaseId, archiveSha256, workspaceId, sha256, environment, journey: '08' as const, selection, source }
   }
   if (scope !== '09') throw new Error('旅程 10 需要当前合同的旅程 08 或 09 单项通过报告')
@@ -230,16 +247,22 @@ function verifyDeliveryProofs(read: (id: string) => any, expected: DeliveryHando
   const runtimeIds = new Set([hosted.runtime.id, standalone.runtime.id])
   const sessionIds = new Set([hosted.business.sessionId, standalone.business.sessionId])
   const requestIds = new Set([hosted.business.requestId, standalone.business.requestId])
-  if (rollback.mode !== undefined && rollback.mode !== 'trial-upgrade') throw new Error('旅程 10 回退方式无法核实')
+  const low = selection.computeRoute === 'code-only'
+  if (low ? rollback.mode !== 'parent-version' || !versionIdentity(selection.rollbackVersion)
+    : rollback.mode !== undefined && rollback.mode !== 'trial-upgrade') throw new Error('旅程 10 回退方式无法核实')
   const trialUpgrade = rollback.mode === 'trial-upgrade'
+  const expectedModel = selection.environment.model
+  const confirmsModel = (model: any, business: any, zero: boolean) =>
+    model?.sessionId === business.sessionId && model.requestId === business.requestId && matches(model.receiptSha256, digest)
+    && (zero ? model.state === 'not-invoked' && model.calls === 0 && model.tokens === 0
+      : model.state === 'completed' && text(model.provider) && text(model.name) && count(model.calls) && model.calls > 0
+      && (!expectedModel || model.provider === expectedModel.provider && model.name === expectedModel.model))
   for (const destination of destinations) {
     const { runtime, business } = deliveries[destination]
     const evidence = capabilities[destination]
     const { model, mcp } = evidence ?? {}
     if (evidence?.runtimeId !== runtime.id || evidence.businessRequestId !== business.requestId
-      || evidence.businessResultSha256 !== business.resultSha256 || model?.state !== 'completed'
-      || !text(model.provider) || !text(model.name) || !count(model.calls) || model.calls < 1
-      || model.sessionId !== business.sessionId || model.requestId !== business.requestId || !matches(model.receiptSha256, digest)
+      || evidence.businessResultSha256 !== business.resultSha256 || !confirmsModel(model, business, low)
       || mcp?.state !== 'completed' || !text(mcp.server) || !text(mcp.tool) || !text(mcp.callId) || mcp.readOnly !== true
       || mcp.sessionId !== business.sessionId || mcp.requestId !== business.requestId || !matches(mcp.resultSha256, digest)) {
       throw new Error(`旅程 10 缺少 ${destination} 的真实模型、MCP 和业务关联回执`)
@@ -248,7 +271,7 @@ function verifyDeliveryProofs(read: (id: string) => any, expected: DeliveryHando
     const other = trialUpgrade ? trial : previous
     const originalTarget = targets[destination]
     if (originalRuntimeId !== runtime.id || !versionIdentity(other?.version)
-      || other.version.sourceId.split('@')[0] !== version.sourceId.split('@')[0]
+      || (low ? !isDeepStrictEqual(other.version, selection.rollbackVersion) : other.version.sourceId.split('@')[0] !== version.sourceId.split('@')[0])
       || other.version.sourceId === version.sourceId
       || !runtimeIdentity(restored?.runtime, trialUpgrade ? version : previous.version, trialUpgrade ? originalTarget : previous.target)
       || !businessResult(restored.business, restored.runtime.id)
@@ -274,8 +297,19 @@ function verifyDeliveryProofs(read: (id: string) => any, expected: DeliveryHando
         sessionIds.add(round.sessionId)
         requestIds.add(round.requestId)
       }
-    } else if (previous.qualification?.state !== 'pass' || !matches(previous.qualification.receiptSha256, digest)) {
+    } else if (previous.qualification?.state !== 'pass' || !matches(previous.qualification.receiptSha256, digest)
+      || (low && (!confirmsModel(restored.capabilities?.model, restored.business, false)
+        || !confirmsModel(redeployed.capabilities?.model, redeployed.business, true)
+        || restored.previousRuntimeId !== runtime.id || redeployed.previousRuntimeId !== restored.runtime.id
+        || new Set([...sessionIds, restored.business.sessionId, redeployed.business.sessionId]).size !== sessionIds.size + 2
+        || new Set([...requestIds, restored.business.requestId, redeployed.business.requestId]).size !== requestIds.size + 2))) {
       throw new Error(`旅程 10 缺少 ${destination} 回退目标的既有资格回执`)
+    }
+    if (low) {
+      for (const round of [restored, redeployed]) {
+        sessionIds.add(round.business.sessionId)
+        requestIds.add(round.business.requestId)
+      }
     }
     if (destination === 'standalone' && (!packageIdentity(other.package)
       || other.package.archiveSha256 === installedPackage.archiveSha256
