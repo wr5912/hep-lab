@@ -102,7 +102,7 @@ test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台�
   write(join(root, '.hep-lab/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
   const plan = { environment: 'lab', arch: 'arm64', image: { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), arch: 'arm64' },
     runtime: { sha256: '3'.repeat(64) }, config: { sha256: '4'.repeat(64), references: [] }, platform: { assetsDir: '/prepared', imageArchive: '/image.tar' },
-    agent: { resourcesDir: '/prepared-agent', mode: 'online' } }
+    agent: { resourcesDir: '/prepared-agent', mode: 'online', platformUrl: 'http://lan.example/hep/' } }
   const program = join(root, repositoryPaths.platform)
   const candidateDrift = join(program, 'candidate-drift')
   const changedConfig = join(program, 'changed-config')
@@ -210,7 +210,9 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(json(join(out, 'release.manifest.yaml')).artifacts.length, 2)
   assert.equal(json(join(program, 'prepared'))[0], 'release-prepare')
   assert.ok(json(join(out, 'platform-bundle/arguments.json')).includes('--include-working-tree'))
-  assert.ok(json(join(out, 'agent-bundles/arguments.json')).includes('business:alpha'))
+  const agentArgs = json(join(out, 'agent-bundles/arguments.json'))
+  assert.ok(agentArgs.includes('business:alpha'))
+  assert.deepEqual(agentArgs.slice(agentArgs.indexOf('--target-platform-url'), agentArgs.indexOf('--target-platform-url') + 2), ['--target-platform-url', 'http://lan.example/hep/'])
   assert.equal(existsSync(join(root, repositoryPaths.data, '.local')), false)
   assert.equal(existsSync(join(out, 'evidence/export.json')), true)
   const candidate = join(root, '.hep-lab/releases/official')

@@ -184,7 +184,9 @@ function commands(root: string, plan: any, out: string, kind: string, agent?: st
   if (kind === 'agent' || kind === 'all') {
     if (!agent) throw Error('独立包需要 --agent <智能体ID>')
     const source = `business:${agent}${frozen ? `@${frozen.business_agents.commit}` : ''}`
-    result.push({ name: 'agent', args: ['agent-pack', ...common, '--agent-id', agent, '--source', source, '--mode', plan.agent.mode, '--resources-dir', plan.agent.resourcesDir, '--out', join(out, 'agent-bundles'), '--evidence-dir', join(out, 'evidence')] })
+    result.push({ name: 'agent', args: ['agent-pack', ...common, '--agent-id', agent, '--source', source, '--mode', plan.agent.mode,
+      '--resources-dir', plan.agent.resourcesDir, ...(plan.agent.platformUrl ? ['--target-platform-url', plan.agent.platformUrl] : []),
+      '--out', join(out, 'agent-bundles'), '--evidence-dir', join(out, 'evidence')] })
   }
   return result
 }
