@@ -5,31 +5,31 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "e50c599cfe2abb6c045c970576f768f2307bfaba"
+      "commit": "37ccd7646290411e67d0f5904331994c302d9b66"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "9e76eb37f0e573f5e0290dd358bf9b4e2addd29f"
+      "commit": "a193059a28e193d11af19e3d64f4a2e7af6f135a"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "36411265700c962b046b189c21ffc38a0c0ac694"
+      "commit": "163ae2f475bf9486d542d8069855b667bce323c2"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "7329c4c037dc359e66edce39b9011719a572495b"
+      "commit": "ae220f27f6d1fdb1b417ffc04a2fbb59ee48a1e1"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "b8685bf5e94f0fd9d0fcb74799c8792cdc486ab0"
+      "commit": "bbf3ce3ef0dc2d4a78fa8c96d64d7fcc64aca3a5"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
@@ -60,7 +60,7 @@
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "120dbc45d8e6446e10b3df2d10288311d7b0a52040caeabbdd88aa0ea4721052"
+        "sha256": "511471f13646081139a882f420aa83722612441aec81f05a45dece9ce333d466"
       },
       {
         "name": "repositories",
@@ -70,7 +70,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "f478f6fe8808faf6a09e869d5626b39099b12725c94472ac5abb63e9ebffc87c"
+        "sha256": "c5379a02ebf4e6285ae4ba17cc780ba04fdad8ac3bbaea058f01d59876299e07"
       }
     ]
   }
