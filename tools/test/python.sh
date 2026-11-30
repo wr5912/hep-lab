@@ -64,4 +64,5 @@ cd "$ROOT/manager-workspace/harness-engineering-platform-data"
 cd "$ROOT/manager-workspace/business-agents"
 "$HEP_PYTHON" -m pytest -q tools agents/security-operations-expert/tests "$@"
 cd "$ROOT/harness-engineering-platform/platform/mcp/lfx"
-"$LFX_PYTHON" -m pytest -q test_runtime.py "$@"
+"$LFX_PYTHON" -m pytest -q test_runtime.py \
+  "$ROOT/manager-workspace/harness-engineering-platform-data/mcp/compositions/asset-discovery/tests/test_lfx.py" "$@"
