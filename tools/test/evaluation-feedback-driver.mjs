@@ -64,6 +64,7 @@ async function verifyFeedbackJourney(context, page, panel) {
   report.stage = 'case-confirmation'
   await page.goto('about:blank')
   await page.goto(route.href, { waitUntil: 'domcontentloaded', timeout: 65_000 })
+  await panel.getByRole('combobox', { name: '筛选用例关联' }).selectOption('unlinked')
   try {
     await panel.getByRole('button', { name: '查看反馈 ' + note, exact: true }).click({ timeout: 45_000 })
   } catch (error) {
@@ -79,10 +80,11 @@ async function verifyFeedbackJourney(context, page, panel) {
   assert.equal(archive.value.trace.turns.length, report.journey.turnCount)
   assert.equal(archive.value.trace.turns.at(-1).events.at(-1).id, report.journey.messageId, '已封存轨迹截止被评回复')
   assert.match(archive.value.trace_sha256, /^sha256:[a-f0-9]{64}$/)
-  await panel.getByRole('region', { name: '所选原始轨迹' }).getByText('只显示被评回复之前的已选原生事件。凭据已脱敏，附件仅留类型。', { exact: true }).waitFor()
+  await panel.getByRole('region', { name: '所选原始轨迹' }).getByText('显示截至被评回复的已选原生事件。文本已脱敏，附件仅留类型。', { exact: true }).waitFor()
   report.journey.traceSha256 = archive.value.trace_sha256
-  const draft = panel.getByRole('region', { name: '预期草稿与用例' })
-  await draft.getByRole('button', { name: '整理用例', exact: true }).click()
+  await panel.getByRole('button', { name: '整理复测用例', exact: true }).click()
+  const draft = panel.getByRole('region', { name: '复测用例' })
+  await draft.getByRole('button', { name: '新增用例', exact: true }).click()
   await draft.getByRole('textbox', { name: '新增用例名称' }).fill('核对本地模拟台账资产总数')
   await draft.getByRole('textbox', { name: '新增用例编号' }).fill(caseId)
   await draft.getByRole('textbox', { name: '复测条件', exact: true }).fill('本地 Mock 台账固定为两条只读模拟资产。')
@@ -107,6 +109,11 @@ async function verifyFeedbackJourney(context, page, panel) {
   assert.equal(archive.value.feedback_id, submitted.feedback_id)
   await draft.getByRole('heading', { name: '已纳入用例 · 尚未复测' }).waitFor()
   await page.screenshot({ path: join(evidence, 'feedback-case-confirmed.png') })
+  await panel.getByRole('button', { name: '返回反馈列表', exact: true }).click()
+  const association = panel.getByRole('combobox', { name: '筛选用例关联' })
+  assert.equal(await association.inputValue(), 'unlinked')
+  await association.selectOption('linked')
+  await panel.getByRole('button', { name: '查看反馈 ' + note, exact: true }).waitFor()
   Object.assign(report.journey, { feedbackId: submitted.feedback_id, caseId, documentSha256: receipt.value.sha256 })
 }
 
