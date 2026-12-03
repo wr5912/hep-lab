@@ -5,7 +5,7 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "22f77a397fccd39ef1217060d808e35cb8f56ecc"
+      "commit": "b48719412762b44a6b283b870cea7a6719583fb6"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "460d93c7c66582a97f4667ae8f1013df5aa4b26b"
+      "commit": "1ddbb83346f7c52e91a493e095c9b363478932c0"
     }
   },
   "assetContract": {
