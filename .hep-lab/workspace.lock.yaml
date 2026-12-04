@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "1f55ebcebcce195807807c7daeb0f34c10f0fee9"
+      "commit": "5b9deab0acf7ef671b9356e7bd703d6e196c1dd8"
     }
   },
   "assetContract": {
