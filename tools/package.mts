@@ -186,6 +186,7 @@ function commands(root: string, plan: any, out: string, kind: string, agent?: st
     const source = `business:${agent}${frozen ? `@${frozen.business_agents.commit}` : ''}`
     result.push({ name: 'agent', args: ['agent-pack', ...common, '--agent-id', agent, '--source', source, '--mode', plan.agent.mode,
       '--resources-dir', plan.agent.resourcesDir, ...(plan.agent.platformUrl ? ['--target-platform-url', plan.agent.platformUrl] : []),
+      ...(kind === 'all' ? ['--image-archive', plan.platform.imageArchive] : []),
       '--out', join(out, 'agent-bundles'), '--evidence-dir', join(out, 'evidence')] })
   }
   return result
@@ -377,8 +378,14 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
     if (frozen) checkCandidateBuild(root)
     for (const step of steps) {
       checkSource()
+      const args = [...step.args]
+      const pinImage = kind === 'all' && step.name !== 'prepare'
+      const imageId = manifest.image?.id
+      if (pinImage && !/^sha256:[a-f0-9]{64}$/.test(imageId ?? '')) throw Error('合并打包缺少已准备的标准 Runtime 镜像 ID')
+      if (pinImage && step.name === 'agent') args.push('--expected-image-id', imageId)
+      else if (pinImage && !frozen) args.push('--image-id', imageId)
       console.log(`正在打包 ${step.name}；日志 ${relative(root, join(out, 'logs', step.name + '.log'))}`)
-      await runPackageCommand(root, step.args, { log: join(out, 'logs', step.name + '.log') })
+      await runPackageCommand(root, args, { log: join(out, 'logs', step.name + '.log') })
       if (frozen) checkSource()
       if (step.name === 'prepare') {
         if (frozen) {
