@@ -65,6 +65,8 @@ source ./tools/hep-env.sh --inherit
 
 03 承接同批私有安装与 02 的配置回执。先使本机 `mock_service` 的资产服务可从 Docker 私网访问，再通过平台入口隔离本次 Mock 测试的 MCP 来源。驱动使用 `security-operations-expert-mock`，记录创建预览、实例启停重启、实际装载的 Harness 和原生业务会话结果，通过后将运行中的专用实例交给 04。配置和实例都保留在本次私有安装中。
 
+`security-operations-expert-mock` 已从业务资产清单移除。使用新清单打包的批次会在 03 创建实例前报告 `blocked`，04 至 12 缺少同批交接。正式签发要求同批全部旅程通过。
+
 ### 04 单独验收
 
 ```bash

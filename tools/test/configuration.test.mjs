@@ -6,7 +6,7 @@ import { probeFeedbackReadiness, verifyConfigurationForInstance } from './config
 test('02 提前只读检查反馈存储，不把实际反馈写入证据', async () => {
   const result = await probeFeedbackReadiness(async (method, body, signal) => {
     assert.equal(method, 'agents/feedback/list')
-    assert.deepEqual(body, { agent_id: 'security-operations-expert-mock', limit: 1 })
+    assert.deepEqual(body, { limit: 1 })
     assert.ok(signal instanceof AbortSignal)
     return { items: [{ content: '仅为测试，回执不应保留正文' }] }
   })

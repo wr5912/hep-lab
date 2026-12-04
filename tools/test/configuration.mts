@@ -30,7 +30,7 @@ const blocked = (message: string) => Object.assign(new Error(message), { blocked
 
 export async function probeFeedbackReadiness(platform: Awaited<ReturnType<typeof openPrivatePlatform>>['platform']) {
   try {
-    const result = await platform('agents/feedback/list', { agent_id: 'security-operations-expert-mock', limit: 1 }, AbortSignal.timeout(8000))
+    const result = await platform('agents/feedback/list', { limit: 1 }, AbortSignal.timeout(8000))
     assert.ok(Array.isArray(result?.items) && result.items.length <= 1, '反馈列表接口未返回可核对的数据')
     return { state: 'ready' as const }
   } catch (error) {
@@ -346,7 +346,7 @@ async function main() {
       return feedback
     })
     const browserDirectory = 'evaluation-browser-preflight'
-    const browserCheck = checkEvaluationCaseBrowser(target, join(output, browserDirectory)).then(browser => {
+    const browserCheck = checkEvaluationCaseBrowser(target, join(output, browserDirectory), source.installation.paths.installation).then(browser => {
       if (browser.state === 'attention') progress(`后续 05 评测页面请先核对 · ${browser.message}`)
       return browser
     })

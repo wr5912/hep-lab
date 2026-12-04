@@ -439,7 +439,7 @@ test('单独验收 03 至 05 接续同批配置、实例和候选，拒绝替换
   const installed = { ...installation, program, data, base, businessOrigin, postgresProject }
   const digest = write(`${installEvidence}/${source}`, {
     state: 'pass', arch: 'amd64', release: { id: releaseId }, checks: installationChecks(archiveSha256),
-    paths: { manager }, install: { image }, journey01Details: { 'installation-handoff': installed },
+    paths: { installation: join(root, 'instance-private'), manager }, install: { image }, journey01Details: { 'installation-handoff': installed },
     journey01: ['process-recovery', 'database-recovery', 'installation-handoff'].map(id => pass(id, ['result.json'])),
   })
   const common = { schemaVersion: 3, journeyContractVersion, suite: 'journeys', state: 'pass' }
@@ -460,7 +460,7 @@ test('单独验收 03 至 05 接续同批配置、实例和候选，拒绝替换
   evidenceSha256[handoffFile] = write(`${configEvidence}/${handoffFile}`, configurationProof)
   const sourceChecks = journeyContract[1].checkpoints.map(check => pass(check.id, [`${check.id}.json`]))
   write(`${configEvidence}/configuration/result.json`, { journey: '02', state: 'pass', handoff: installation, checkpoints: sourceChecks })
-  const configured = { ...common, journeyScope: '02', runId: configuredRun, evidence: configEvidence, options: { environment },
+  const configured = { ...common, journeyScope: '02', runId: configuredRun, evidence: configEvidence, options: { environment }, environment: { root },
     configurationHandoff: { ...installation, report: 'installation.json', sha256: installationSha },
     journeys: [{ id: '02', state: 'pass', checkpoints: sourceChecks.map(check => pass(check.id, [`configuration/${check.id}.json`])) }],
     evidenceSha256,
@@ -491,6 +491,15 @@ test('单独验收 03 至 05 接续同批配置、实例和候选，拒绝替换
   const noDriver = await runTests({ ...options, report: 'missing-instance-driver.json' })
   assert.equal(noDriver.state, 'blocked')
   assert.match(noDriver.journeys[0].reason, /实例验收驱动/)
+  const driver = fileURLToPath(new URL('./instance-journey.mts', import.meta.url))
+  const missingSource = spawnSync(process.execPath, ['--experimental-transform-types', driver, '--handoff', join(root, options.handoff),
+    '--output', join(root, 'missing-business-source')], { encoding: 'utf8', timeout: 15_000 })
+  assert.ifError(missingSource.error)
+  assert.equal(missingSource.status, 2, missingSource.stderr)
+  const blocked = JSON.parse(readFileSync(join(root, 'missing-business-source/result.json'), 'utf8'))
+  assert.equal(blocked.state, 'blocked')
+  assert.equal(blocked.checkpoints[0].id, 'selection-and-preview')
+  assert.match(blocked.checkpoints[0].reason, /缺少旅程 03 所需的 Mock 智能体 security-operations-expert-mock/)
   await assert.rejects(runTests({ ...options, report: options.handoff }), /报告路径须与 02 交接报告不同/)
   const receipt = { journey: '03', state: 'pass', handoff: configuration,
     checkpoints: journeyContract[2].checkpoints.map(check => pass(check.id, ['proof.json'])) }

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { publicOutput } from '../package.mts'
-import { mockAssetFollowup } from './mock-asset-followup.mts'
+import { hasMockHarness, mockAgent, mockAssetFollowup } from './mock-asset-followup.mts'
 
 type HostBrowser = { executable: string; module: string }
 type LockedBrowser = { image: string; fingerprint: string }
@@ -45,14 +45,17 @@ export async function launchJourneyBrowser(driver: string, evidence: string, con
 }
 
 /** 02 尽早检查评测页面能选用例。正式 05 仍须经过提交及恢复。 */
-export async function checkEvaluationCaseBrowser(target: { base: URL; program: string; arch: string; data: string }, evidence: string) {
+export async function checkEvaluationCaseBrowser(target: { base: URL; program: string; arch: string; data: string }, evidence: string, installation: string) {
   try {
+    if (!hasMockHarness(installation)) {
+      return { state: 'attention' as const, message: `同批私有安装缺少评测页面预查所需的 Mock 智能体 ${mockAgent}` }
+    }
     mkdirSync(evidence, { mode: 0o700 })
     const runtime = await lockedBrowser(target.program, target.arch)
     const account = JSON.parse(readFileSync(join(target.data, '.local/credentials/admin.json'), 'utf8'))
     const driver = fileURLToPath(new URL('./evaluation-case-browser-preflight.mjs', import.meta.url))
     const receipt = await launchJourneyBrowser(driver, evidence, { base: target.base.href, account,
-      agentId: 'security-operations-expert-mock', caseId: mockAssetFollowup.id }, runtime, 60_000)
+      agentId: mockAgent, caseId: mockAssetFollowup.id }, runtime, 60_000)
     return { state: 'ready' as const, elapsedMs: receipt.elapsedMs }
   } catch (error) {
     return { state: 'attention' as const, message: publicOutput((error as Error).message.split('\n', 1)[0]) }

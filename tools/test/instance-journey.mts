@@ -12,9 +12,9 @@ import { prepareMockConnectivity, probeInstanceSession } from './instance-journe
 import { readInstanceHandoff } from './journey-checks.mts'
 import { journeyContract } from './journey-contract.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { hasMockHarness, mockAgent } from './mock-asset-followup.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const mockAgent = 'security-operations-expert-mock'
 const checks = journeyContract[2].checkpoints
 const progress = (message: string) => console.error(`旅程 03 ${message}`)
 const yaml = createRequire(new URL('../../harness-engineering-platform/platform/plugin/package.json', import.meta.url))('js-yaml')
@@ -77,6 +77,10 @@ async function main() {
   try {
     assert.equal(values.agent, mockAgent, '03 的真实工具验收只允许固定 Mock 智能体')
     phase('selection-and-preview')
+    const installation = source.source.installation.paths.installation
+    if (!hasMockHarness(installation)) {
+      throw Object.assign(new Error(`同批私有安装缺少旅程 03 所需的 Mock 智能体 ${mockAgent}`), { blocked: true })
+    }
     progress('核对 02 的私有安装、配置修订和同批标准镜像')
     const gatewayOrigin = businessGateway(configuration.data, source.source.installation.journey01Details['installation-handoff'].businessOrigin)
     const target = { ...await activateHandoff(source.source), workspaceId, gatewayOrigin }
@@ -95,7 +99,7 @@ async function main() {
     const name = `zz-test-03-${randomUUID().slice(0, 12)}`
     save('instance-intent.json', { name, agentId: values.agent, workspaceId, gateway: target.gatewayOrigin })
     progress('将私有安装的 Mock 资产查询隔离至本机')
-    const connectivity = await prepareMockConnectivity({ platform, target, installation: source.source.installation.paths.installation })
+    const connectivity = await prepareMockConnectivity({ platform, target, installation })
     save('mock-connectivity.json', { ...await connectivity.verify(), ...isolateOptionalNotifications(target.data) })
     const operations: unknown[] = []
     const lifecycle = await runInstanceLifecycle({ platform, target: { ...target, businessOrigin: target.gatewayOrigin },

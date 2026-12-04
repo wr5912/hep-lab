@@ -1,3 +1,12 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+export const mockAgent = 'security-operations-expert-mock'
+
+export function hasMockHarness(installation: string) {
+  return existsSync(join(installation, 'manager-workspace/business-agents/agents', mockAgent, 'harness.yaml'))
+}
+
 /** 固定只读 Mock 的验收输入。03 和 04 使用同一条自然的单轮请求。 */
 export const mockAssetDetailPrompt = '请只读查询资产 ID 9106 的详情，告诉我资产编号和主机名。'
 
