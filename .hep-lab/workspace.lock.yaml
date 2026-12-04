@@ -11,7 +11,7 @@
       "path": "harness-engineering-platform",
       "url": "https://github.com/wr5912/harness-engineering-platform.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "a74d80d7d5341fe0ac9c394aaff0e67cb5d528b3"
+      "commit": "515ff7f4952c6f552f31345f4bc87a93153ace12"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -23,13 +23,13 @@
       "path": "platform-manager-dsh-home",
       "url": "https://github.com/wr5912/platform-manager-dsh-home.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "1a516f7f96bc5138be3a8bdc9892fff43e7b9373"
+      "commit": "e0e1cf7f0e19ef66ec9e709739cf81677d6861a4"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "89657afef3d20883dec31cd986b9b4079faa42e9"
+      "commit": "c4f5eb6d45aa990eb7d268be8f88ad3ec4c2b3c3"
     }
   },
   "assetContract": {
