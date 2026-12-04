@@ -3,19 +3,19 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { names, repositoryPaths, sourceRemotes, configureCommitIdentity, gitCommandArgs, type Repo } from './hep-lab-space.mts'
+import { names, repositoryPaths, sourceRemotes, originIdentity, configureCommitIdentity, gitCommandArgs, type Repo } from './hep-lab-space.mts'
 import { applyWorkspaceLock } from './workspace-lock.mts'
 
 type RepoConfig = Repo
 type Config = { repositories: Record<string, RepoConfig> }
 type Repository = { key: string, name: string, path: string, url: string, internal_url?: string, ref: string | null, remote?: string, configuredCommit?: string }
 type RepositoryChange = { status: string, path: string }
-type RepositoryState = Repository & { branch: string | null, commit: string | null, dirty: boolean, changes: RepositoryChange[], upstreamCommit?: string | null, error?: string }
+type RepositoryState = Repository & { branch: string | null, commit: string | null, dirty: boolean, changes: RepositoryChange[], upstreamCommit?: string | null, ahead?: number, behind?: number, error?: string }
 
-const commandGit = (path: string, args: string[]) => execFileSync(
+const commandGit = (path: string, args: string[], timeout = 120000) => execFileSync(
   'git',
   gitCommandArgs(path, args),
-  { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+  { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
 ).trim()
 const commandGitRaw = (path: string, args: string[]) => execFileSync(
   'git',
@@ -66,7 +66,11 @@ function inspect(repository: Repository): RepositoryState {
     try { upstreamCommit = commandGit(repository.path, ['rev-parse', '--verify', `${source.remote}/${repository.ref ?? branch ?? 'main'}`]) || null } catch {}
     const porcelain = commandGitRaw(repository.path, ['status', '--porcelain=v1', '--untracked-files=all'])
     const changes = porcelain ? porcelain.split('\n').map(line => ({ status: line.slice(0, 2), path: line.slice(3) })) : []
-    return { ...repository, ...source, branch, commit: commandGit(repository.path, ['rev-parse', 'HEAD']), dirty: changes.length > 0, changes, upstreamCommit }
+    const commit = commandGit(repository.path, ['rev-parse', 'HEAD'])
+    const [ahead, behind] = upstreamCommit && upstreamCommit !== commit
+      ? commandGit(repository.path, ['rev-list', '--left-right', '--count', `${commit}...${upstreamCommit}`]).split(/\s+/).map(Number)
+      : upstreamCommit ? [0, 0] : []
+    return { ...repository, ...source, branch, commit, dirty: changes.length > 0, changes, upstreamCommit, ahead, behind }
   } catch (error) {
     return { ...repository, branch: null, commit: null, dirty: false, changes: [], error: (error as Error).message }
   }
@@ -74,6 +78,27 @@ function inspect(repository: Repository): RepositoryState {
 
 export function listRepositories(root: string): RepositoryState[] {
   return repositories(resolve(root)).map(inspect)
+}
+
+function checkDelivery(state: RepositoryState) {
+  const checkedRef = state.key === 'workspace' ? 'main' : state.ref ?? 'main'
+  const checkIssues: string[] = []
+  let remoteCommit: string | null = null
+  if (state.error) return { ...state, checkedRef, remoteCommit, checkIssues: [state.error] }
+  if (state.dirty) checkIssues.push(`原工作树有 ${state.changes.length} 项未提交差异`)
+  const location = /^(git@github\.com:|ssh:\/\/git@github\.com\/)/.test(state.url)
+    ? `${originIdentity(state.url)}.git`
+    : state.remote ?? state.url
+  try {
+    const ref = `refs/heads/${checkedRef}`
+    const [commit, actualRef] = commandGit(state.path, ['ls-remote', '--exit-code', '--refs', '--', location, ref], 15000).split(/\s+/)
+    if (actualRef !== ref || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw Error('无有效分支提交')
+    remoteCommit = commit
+    if (state.commit !== remoteCommit) checkIssues.push(`原工作树提交 ${state.commit} 与远端 ${checkedRef} ${remoteCommit} 不一致`)
+  } catch {
+    checkIssues.push(`无法核验远端 ${state.remote ? `${state.remote}/` : ''}${checkedRef}`)
+  }
+  return { ...state, checkedRef, remoteCommit, checkIssues }
 }
 
 function pullOne(repository: Repository, dryRun: boolean) {
@@ -143,7 +168,10 @@ function printState(state: RepositoryState) {
   if (state.remote) console.log(`  remote_name: ${state.remote}`)
   console.log(`  branch: ${state.branch ?? 'detached/missing'}`)
   console.log(`  commit: ${state.commit ?? 'unknown'}`)
-  if (state.upstreamCommit) console.log(`  upstream_commit: ${state.upstreamCommit}`)
+  if (state.upstreamCommit) {
+    console.log(`  upstream_commit: ${state.upstreamCommit}`)
+    if (state.ahead || state.behind) console.log(`  tracking: ahead ${state.ahead}, behind ${state.behind} (本地远端跟踪引用)`)
+  }
   console.log(`  dirty: ${state.dirty ? 'yes' : 'no'}`)
   if (state.changes.length) {
     console.log(`  changed_files: ${state.changes.length}`)
@@ -156,17 +184,30 @@ function printState(state: RepositoryState) {
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { root: { type: 'string' }, json: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } },
+    options: { root: { type: 'string' }, json: { type: 'boolean' }, check: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } },
   })
   const command = positionals[0] ?? 'status'
   if (values.help || command === 'help') {
-    console.log('hep-lab-repos status|show|pull [--root PATH] [--json] [--dry-run]')
+    console.log('hep-lab-repos status|show [--root PATH] [--json] [--check]\nhep-lab-repos pull [--root PATH] [--json] [--dry-run]')
     return
   }
   if (positionals.length > 1 || !['status', 'show', 'pull'].includes(command)) throw Error('未知命令，使用 status、show 或 pull')
+  if (command === 'pull' && values.check) throw Error('--check 适用于 status 和 show')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
   if (command === 'status' || command === 'show') {
     const result = listRepositories(root)
+    if (values.check) {
+      const checked = result.map(checkDelivery)
+      if (values.json) console.log(JSON.stringify(checked, null, 2))
+      else for (const state of checked) {
+        printState(state)
+        console.log(`  remote_commit: ${state.remoteCommit ?? 'unknown'} (${state.checkedRef} 实时查询)`)
+        console.log(`  delivery_check: ${state.checkIssues.length ? 'pending' : 'ok'}`)
+        for (const issue of state.checkIssues) console.log(`    ${issue}`)
+      }
+      if (checked.some(state => state.checkIssues.length)) process.exitCode = 1
+      return
+    }
     if (values.json) console.log(JSON.stringify(result, null, 2))
     else result.forEach(printState)
     if (result.some(state => state.error)) process.exitCode = 1

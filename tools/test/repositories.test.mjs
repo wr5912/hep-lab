@@ -148,6 +148,56 @@ test('status 展示每个仓库未提交文件的状态和路径', t => {
   const json = spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'status', '--root', f.root, '--json'], { encoding: 'utf8' })
   assert.deepEqual(JSON.parse(json.stdout).find(item => item.name === names.data).changes, [{ status: '??', path: 'changed.txt' }])
 })
+
+test('交付检查发现临时工作树推送后原工作树未同步，即使本地跟踪引用仍是旧值', t => {
+  const f = fixture(t)
+  const data = join(f.root, repositoryPaths.data), source = f.sources.data.url
+  const cli = (...args) => spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'status', '--root', f.root, '--json', ...args], { encoding: 'utf8' })
+  const initial = commit(data)
+  const before = cli('--check')
+  assert.equal(before.status, 0, before.stderr)
+
+  const publisher = join(f.temp, 'publisher')
+  git(data, 'worktree', 'add', '--detach', publisher, initial)
+  git(data, 'config', 'user.name', 'Repository Test')
+  git(data, 'config', 'user.email', 'test@example.invalid')
+  git(source, 'config', 'receive.denyCurrentBranch', 'updateInstead')
+  writeFileSync(join(publisher, 'published.txt'), 'published elsewhere\n')
+  git(publisher, 'add', 'published.txt')
+  git(publisher, 'commit', '-qm', 'publish')
+  git(publisher, 'push', source, 'HEAD:refs/heads/main')
+  git(data, 'worktree', 'remove', publisher)
+
+  const drift = cli('--check')
+  assert.equal(drift.status, 1, drift.stderr)
+  const pending = JSON.parse(drift.stdout).find(item => item.name === names.data)
+  assert.equal(pending.dirty, false)
+  assert.equal(pending.upstreamCommit, initial)
+  assert.equal(pending.remoteCommit, commit(source))
+  assert.match(pending.checkIssues.join('\n'), /原工作树.*远端/)
+  assert.equal(commit(data), initial)
+  assert.equal(git(data, 'rev-parse', 'origin/main'), initial)
+
+  git(data, 'fetch', 'origin')
+  assert.equal(listRepositories(f.root).find(item => item.name === names.data).behind, 1)
+  git(data, 'merge', '--ff-only', 'origin/main')
+  assert.equal(cli('--check').status, 0)
+
+  writeFileSync(join(data, 'local.txt'), 'local only\n')
+  const dirty = cli('--check')
+  assert.equal(dirty.status, 1, dirty.stderr)
+  const dirtyState = JSON.parse(dirty.stdout).find(item => item.name === names.data)
+  assert.equal(dirtyState.remoteCommit, commit(data))
+  assert.match(dirtyState.checkIssues.join('\n'), /未提交/)
+  assert.equal(existsSync(join(data, 'local.txt')), true)
+
+  git(source, 'branch', '-m', 'archived-main')
+  const unavailable = cli('--check')
+  assert.equal(unavailable.status, 1, unavailable.stderr)
+  const unavailableState = JSON.parse(unavailable.stdout).find(item => item.name === names.data)
+  assert.equal(unavailableState.remoteCommit, null)
+  assert.match(unavailableState.checkIssues.join('\n'), /无法核验远端.*main/)
+})
 test('拉取按环境选择双端，优先端失败时回退，不覆盖非快进分歧', t => {
   const f = fixture(t)
   const source = f.sources.business_agents.url

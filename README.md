@@ -55,9 +55,12 @@ tools/hep-lab workspace test smoke           # 环境生效、控制仓测试与
 ```sh
 ./tools/hep-lab-repos status
 ./tools/hep-lab-repos status --json
+./tools/hep-lab-repos status --check
 ```
 
-不指定子命令时默认执行 `status`；`show` 保留为兼容别名。状态查询只读取本地 Git 信息，不拉取远端。
+不指定子命令时默认执行 `status`，`show` 保留为兼容别名。普通状态查询只读本地 Git 信息，`upstream_commit` 和领先、落后计数来自本地的远端跟踪引用。
+
+五仓推送后用 `status --check` 直接读取各仓远端目标分支的 SHA，并比较规范工作树的 HEAD 和未提交差异。远端查询失败、提交仍有差异、工作树仍有未提交文件时，命令返回非零，并列出原因。检查本身只读，不 fetch、不更新跟踪引用，也不改动工作树。
 
 拉取五个仓库的最新 `main` 代码时，工具先尝试安全更新控制仓，再逐一对 clean 且已位于目标分支的工作树执行快进更新；控制仓或子仓存在未提交改动、detached HEAD 或其他分支时会保留工作树并报告未更新对象：
 
