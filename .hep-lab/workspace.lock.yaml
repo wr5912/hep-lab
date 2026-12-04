@@ -17,7 +17,7 @@
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "4622778e50a282a9ddf196be5f5b9a32139085dd"
+      "commit": "11ec536774cd961b634a4f42cb151d79f62ce8c7"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
