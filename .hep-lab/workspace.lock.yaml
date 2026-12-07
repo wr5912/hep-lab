@@ -5,13 +5,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "583ab69f9c83f4966186a4919745b66970839549"
+      "commit": "adf4632725bc965b08d0e3fea52d734067d8ce8e"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "6e31510e2a29dadc3a9db565a5510991badfd648"
+      "commit": "c2a8a7987a984471109db4cbf126266f8265f4f7"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -43,9 +43,9 @@
   "arch": "amd64",
   "warnings": [],
   "image": {
-    "id": "sha256:c9be444dd00395f1b690b68e0c243b0493ae08ec7b7f96fea73f4534116a6fbb",
-    "tag": "hep_standard_image:ddac96760-amd64-c43d27782ee2",
-    "fingerprint": "sha256:c43d27782ee27c6cb2696cb9c0e2a379a63144cd6f74f807824245dde8172003",
+    "id": "sha256:a1bab092bf9f859817503cf89663fa33e4109d4ea8dd316951fddc575714b802",
+    "tag": "hep_standard_image:ddac96760-amd64-1989ba1289da",
+    "fingerprint": "sha256:1989ba1289da2d8e9450b04c80cb48705132626c2ab9230c257786e178c80bf1",
     "arch": "amd64",
     "role": "standalone"
   },
