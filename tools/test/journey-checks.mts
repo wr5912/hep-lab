@@ -562,8 +562,17 @@ export function baselineBusinessIssues(outcomes: { caseId: string; independentVe
 
 export function hasSealedBusinessReview(outcome: any, caseId: string, run: {
   runId: string; verdict: string; cases?: { caseId: string; sources: Record<string, { path: string; sha256?: string; complete?: boolean }> }[]
-}) {
+  requiredMcpTools?: readonly string[]; requiredToolsFirstRequest?: ReturnType<typeof firstRequiredToolsProof>
+}, requiredMcpTools?: readonly string[]) {
   const sources = Array.isArray(run.cases) ? run.cases.find(row => row?.caseId === caseId)?.sources : undefined
+  if (!isDeepStrictEqual(run.requiredMcpTools, requiredMcpTools)) return false
+  const proof = run.requiredToolsFirstRequest
+  if (requiredMcpTools === undefined && proof !== undefined) return false
+  if (requiredMcpTools !== undefined && (!isDeepStrictEqual(requiredMcpTools, [publishedAssetTool])
+    || proof?.runId !== run.runId || !isDeepStrictEqual(proof.requiredMcpTools, requiredMcpTools)
+    || !Array.isArray(proof.cases) || proof.cases.length !== run.cases?.length || !outcome?.actual?.sessionId
+    || !proof.cases.some(row => row.caseId === caseId && row.sessionId === outcome.actual.sessionId
+      && row.traceSha256 === sources?.trace?.sha256))) return false
   return outcome?.caseId === caseId && outcome.state === 'pass'
     && ['passed', 'failed'].includes(outcome.independentVerdict)
     && outcome.independentVerdict === outcome.platformVerdict && outcome.platformVerdict === run.verdict
@@ -685,7 +694,7 @@ export function readOptimizationHandoff(root: string, file: string) {
       && Array.isArray(supplementaryOutcomes)
       && sameIds(supplementaryOutcomes.map(outcome => outcome?.caseId), changedDevelopmentCaseIds)
       && supplementaryOutcomes.every(outcome => runs.some(run => Array.isArray(run?.caseIds)
-        && run.caseIds.includes(outcome.caseId) && hasSealedBusinessReview(outcome, outcome.caseId, run)))
+        && run.caseIds.includes(outcome.caseId) && hasSealedBusinessReview(outcome, outcome.caseId, run, baseline.run.requiredMcpTools)))
   if (replay.evaluationSha256 !== document.sha256 || !Array.isArray(runs) || new Set(runs.map(run => run?.runId)).size !== runs.length
     || !runs.every(run => evaluationRunIdPattern.test(run?.runId) && run.runId !== baseline.runId && run.state === 'completed'
       && run.sealed === true && run.cleanupComplete === true && run.source === candidate.sourceId && run.sourceRef === baseline.run.sourceRef

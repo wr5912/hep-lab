@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { reviewBaselineCase } from './baseline-journey-review.mts'
-import { verifyExistingDevelopmentBaseline } from './feedback-confirmed-case-replay.mts'
+import { publishedAssetTool } from './baseline-journey-run.mts'
+import { confirmedCaseToolReceipt, verifyExistingDevelopmentBaseline } from './feedback-confirmed-case-replay.mts'
 import { persistFollowupCase, previewFollowupCase, reviewDevelopmentCoverage, reviewInputs, validateSupplementaryReplay } from './feedback-journey.mts'
 import { baselineBusinessIssues } from './journey-checks.mts'
 
@@ -293,6 +294,34 @@ test('已有用例保留经原始证据复核的业务失败并纳入优化问�
   await assert.rejects(verifyExistingDevelopmentBaseline(parent, platform, download), /封存业务判定不一致/)
 })
 
+test('有首轮工具绑定的补跑使用本次 Session 第一条请求和完整轨迹，无绑定的历史补跑不生成凭据', () => {
+  const id = 'run-ade3d36c-2d25-42a3-8dca-68096705c922'
+  const sessionId = 'session-ade3d36c-2d25-42a3-8dca-68096705c923'
+  const required = [publishedAssetTool]
+  const run = (first, later, bound = required) => {
+    const events = [{ type: 'session', id: sessionId }, ...[first, later].map(names => ({
+      type: 'request/header', data: { header: { tools: names.map(name => ({ name })) } },
+    }))]
+    const trace = events.map(event => JSON.stringify({ session_log: 'session.jsonl', event })).join('\n')
+    const traceSha256 = createHash('sha256').update(trace).digest('hex')
+    return { runId: id, sealed: { requiredMcpTools: bound }, cases: [{ caseId, runtime: { load_observation: { session_id: sessionId } },
+      files: { trace }, sources: { trace: { sha256: traceSha256, complete: true } } }] }
+  }
+  const good = run(required, [])
+  const proof = confirmedCaseToolReceipt(good, required).requiredToolsFirstRequest
+  assert.deepEqual(proof, { runId: id, requiredMcpTools: required,
+    cases: [{ caseId, sessionId, traceSha256: good.cases[0].sources.trace.sha256 }] })
+  assert.throws(() => confirmedCaseToolReceipt(run([], required), required), /实际首轮请求/)
+  good.cases[0].sources.trace.complete = false
+  assert.throws(() => confirmedCaseToolReceipt(good, required), /完整原生轨迹/)
+  const legacy = run([], [])
+  delete legacy.sealed.requiredMcpTools
+  assert.deepEqual(confirmedCaseToolReceipt(legacy, undefined), {})
+  assert.throws(() => confirmedCaseToolReceipt(legacy, required), /封存的首轮必需工具与预览不同/)
+  assert.throws(() => confirmedCaseToolReceipt(run(required, []), undefined), /封存的首轮必需工具与预览不同/)
+  assert.throws(() => confirmedCaseToolReceipt(run([], [], ['other']), ['other']), /固定只读工具/)
+})
+
 test('补跑只接受同批 05 原版、当前用例摘要和独立新 Run 的封存结果', () => {
   const sha = '5'.repeat(64)
   const baseRunId = 'run-ade3d36c-2d25-42a3-8dca-68096705c922'
@@ -314,6 +343,20 @@ test('补跑只接受同批 05 原版、当前用例摘要和独立新 Run 的�
       { ...result, outcome: { ...outcome, platformVerdict: 'inconclusive' } },
       { ...result, outcome: { ...outcome, evidence: { ...outcome.evidence, trace: { ...outcome.evidence.trace, sha256: sha } } } }]) {
       assert.throws(() => validateSupplementaryReplay(mutated, prior, confirmation))
+    }
+    const requiredMcpTools = [publishedAssetTool]
+    const parent = { ...prior, baseline: { ...prior.baseline, run: { ...identity, requiredMcpTools } } }
+    const first = { caseId, sessionId: outcome.actual.sessionId, traceSha256: outcome.evidence.trace.sha256 }
+    const receipt = { runId: run.runId, requiredMcpTools, cases: [first] }
+    const bound = { ...result, run: { ...run, requiredMcpTools, requiredToolsFirstRequest: receipt } }
+    assert.deepEqual(validateSupplementaryReplay(bound, parent, confirmation).runs, [bound.run])
+    assert.throws(() => validateSupplementaryReplay(result, parent, confirmation), /继承原版/)
+    assert.throws(() => validateSupplementaryReplay(bound, prior, confirmation), /继承原版/)
+    for (const invalid of [undefined, { ...receipt, runId: baseRunId }, { ...receipt, requiredMcpTools: [] },
+      { ...receipt, cases: [] }, { ...receipt, cases: [{ ...first, sessionId: 'other' }] },
+      { ...receipt, cases: [{ ...first, traceSha256: before }] }]) {
+      assert.throws(() => validateSupplementaryReplay({ ...bound, run: { ...bound.run, requiredToolsFirstRequest: invalid } },
+        parent, confirmation), /继承原版/)
     }
   }
 })

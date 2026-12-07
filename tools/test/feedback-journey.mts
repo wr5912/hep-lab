@@ -239,7 +239,8 @@ export function validateSupplementaryReplay(result: any, prior: BaselineHandoff,
   assert.match(run.inputsSha256, digest)
   assert.match(run.evaluationCasesSha256, digest)
   assert.deepEqual(run.caseIds, [followup.caseId])
-  assert.ok(hasSealedBusinessReview(outcome, followup.caseId, run), '补跑须回读完整证据并取得一致的业务复核结论')
+  assert.ok(hasSealedBusinessReview(outcome, followup.caseId, run, prior.baseline.run.requiredMcpTools),
+    '补跑须继承原版的首轮工具绑定并回读完整证据，取得一致的业务复核结论')
   return { evaluationSha256: readback.sha256, runs: [run], outcomes: [outcome] }
 }
 
