@@ -57,7 +57,7 @@ async function main() {
   mkdirSync(output, { mode: 0o700 })
   type Checkpoint = { id: string; state: 'pass' | 'fail' | 'blocked'; evidence: string[]; reason?: string }
   const report: {
-    journey: '03'; state: 'running' | Checkpoint['state']; handoff: typeof handoff; checkpoints: Checkpoint[]; failure?: { message: string }
+    journey: '03'; state: 'running' | Checkpoint['state']; handoff: typeof handoff; checkpoints: Checkpoint[]; failure?: { message: string; detail?: string }
   } = { journey: '03', state: 'running', handoff, checkpoints: [] }
   const save = (name: string, evidence: unknown) => {
     const file = join(output, name), temporary = `${file}.tmp`
@@ -145,7 +145,9 @@ async function main() {
     report.state = 'pass'
   } catch (error) {
     report.state = (error as { blocked?: boolean }).blocked ? 'blocked' : 'fail'
-    report.failure = { message: publicOutput((error as Error).message.split('\n', 1)[0]) }
+    const diagnostic = publicOutput((error as Error).message).trim()
+    const [summary, ...details] = diagnostic.split('\n')
+    report.failure = { message: summary, ...(details.length ? { detail: details.join('\n').slice(-4096) } : {}) }
     save('failure.json', report.failure)
     const nativeEvidence = current === 'native-business-session'
       ? ['native-source-discovery.json', 'native-readiness.json', 'native-request.json', 'native-turn.json', 'native-http-failure.json', 'native-cancel.json']
