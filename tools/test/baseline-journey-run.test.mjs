@@ -137,7 +137,14 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
     if (method === 'agents/runs/trace') return { run_id: runId }
     assert.fail(method)
   }
-  const options = { verifyEnvironment: async () => {} }
+  const locked = { run_id: runId, source_id: source.source, source_ref: source.sourceRef, evaluation_source: 'source',
+    candidate_sha256: receipt.candidate_sha256, evaluation_sha256: receipt.evaluation_sha256,
+    evaluation_cases: source.cases.map(case_id => ({ case_id })), program_origin: { ...origin }, evaluation_implementation: program.implementation }
+  const options = { verifyEnvironment: async () => {}, downloadEvidence: async (id, path) => {
+    assert.equal(id, runId)
+    assert.equal(path, `evolution/runs/${runId}/inputs.lock.json`)
+    return JSON.stringify(locked)
+  } }
   origin.root = join(root, 'old-program')
   await assert.rejects(executeBaselineRun(platform, selected, save, options), /实际执行程序根/)
   origin.root = root
@@ -148,8 +155,12 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
   receipt.evaluation_implementation = { ...program.implementation, [parser]: '4'.repeat(64) }
   await assert.rejects(executeBaselineRun(platform, selected, save, options), /实际评测执行文件摘要.*runtime\/research\/evaluation_contract\.py/)
   receipt.evaluation_implementation = program.implementation
+  locked.program_origin.commit = 'f'.repeat(40)
+  await assert.rejects(executeBaselineRun(platform, selected, save, options), /实际执行程序提交/)
+  locked.program_origin.commit = commit
   const completed = await executeBaselineRun(platform, selected, save, options)
   assert.deepEqual(completed.sealed.executionProgram, program)
+  assert.equal(completed.sealed.inputsFileSha256, hash(JSON.stringify(locked)))
 
   writeFileSync(join(root, parser), 'changed')
   await assert.rejects(executeBaselineRun(async () => assert.fail('用例解析器漂移时不得提交评测'), selected, save, options), /启动前本机执行程序已变化/)

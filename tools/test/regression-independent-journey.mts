@@ -25,7 +25,6 @@ const sha256 = (value: Buffer) => createHash('sha256').update(value).digest('hex
 const sameCases = (actual: string[], expected: string[]) => assert.deepEqual(actual.toSorted(), expected.toSorted())
 
 export function prepareRegressionAssets(input: ReturnType<typeof readRegressionHandoff>, setup: string, holdout: string, development?: string) {
-  assert.equal(input.route, 'optimized', '当前独立执行需要 07 冻结的两侧程序')
   const { config } = readPrivateRegressionSetup(setup, input)
   const binding = independentAssetBinding(input, config.workspaceId)
   const original = input.source.source.source.source.instance
@@ -41,7 +40,7 @@ export function prepareRegressionAssets(input: ReturnType<typeof readRegressionH
   assert.ok(typeof program === 'string' && realpathSync(program) === program && withinDirectory(setup, program), '独立评测程序须位于独立工作区')
   const parser = 'runtime/research/evaluation_contract.py'
   const expectedParser = input.optimization.candidate.executionProgram?.implementation[parser]
-  assert.ok(expectedParser && sha256(readFileSync(checkpointEvidence(program, parser))) === expectedParser, '独立评测解析器与 07 冻结程序不同')
+  assert.ok(expectedParser && sha256(readFileSync(checkpointEvidence(program, parser))) === expectedParser, '独立评测解析器与交接的冻结程序不同')
   const python = process.env.HEP_PYTHON
   assert.ok(python, '请先通过工作区入口加载 Python 环境')
   const args = ['--data', config.data, '--program', program, '--holdout', holdout, '--origin', binding.originWorkspaceId,
@@ -74,8 +73,8 @@ export function prepareRegressionAssets(input: ReturnType<typeof readRegressionH
 
 async function independentRegressionRun(handoff: string, setup: string, arm: 'baseline' | 'candidate' | 'holdout', output: string, execute: boolean) {
   const input = readRegressionHandoff(root, handoff)
-  assert.equal(input.route, 'optimized')
   const { source, optimization, workspaceId: origin, sha256: handoffDigest } = input
+  const toolReadiness = input.route === 'optimized' ? input.optimization.toolReadiness : undefined
   const original = source.source
   const originalRuntime = original.source.source.instance
   const originalConfiguration = original.source.source.source.configuration
@@ -118,7 +117,7 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
   const inheritedRequiredMcpTools = baselineRegressionMcpTools(source)
   const requiredMcpTools = regressionMcpTools(input, arm)
   const selected = candidate ? optimization.candidate : optimization.baseline
-  assert.ok(selected.executionProgram, '私有评测须提供 07 已冻结的程序')
+  assert.ok(selected.executionProgram && selected.sourceDiagnosis, '私有评测须提供前序冻结的程序与源码诊断策略')
   const program = { ...selected.executionProgram, root: candidate ? config.candidateProgram : coordinatorRoot }
   assert.ok(typeof program.root === 'string' && program.root.startsWith(setup + '/'), '实际程序必须在独立复核工作区内')
   verifyEvaluationHomeControls(program.root, selected.executionProgram.root)
@@ -131,7 +130,7 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
   assert.ok(policyProof.verified === true && policyProof.modelPolicyPath === modelPolicyPath
     && policyProof.modelPolicySha256 === sha256(readFileSync(modelPolicyPath))
     && policyProof.inputFingerprint === policyProof.expectedInputFingerprint
-    && policyProof.reviewPolicyDigest === policyProof.expectedReviewPolicyDigest, '私有模型策略与 07 已实际验证的输入不同')
+    && policyProof.reviewPolicyDigest === policyProof.expectedReviewPolicyDigest, '私有模型策略与已实际验证的交接输入不同')
   const modelEnvironment = await resolveRegressionCredential(originalRuntime.program, originalConfiguration.manager)
   assert.ok(typeof modelEnvironment.DEEPSEEK_API_KEY === 'string' && modelEnvironment.DEEPSEEK_API_KEY.length > 0,
     '私有评测缺少已授权的原生 DeepSeek 凭据')
@@ -145,7 +144,7 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
       source: selected.sourceId, sourceRef: selected.sourceRef, candidateSha256: selected.candidateSha256,
       asset: { manifestSha256: asset.manifest_sha256, evaluationSha256: asset.evaluation_sha256 },
       caseIds, model, reviewer, imageId: config.image, imageFingerprint: config.imageFingerprint,
-      sourceDiagnosis: candidate ? 'on-failure' : 'always',
+      sourceDiagnosis: selected.sourceDiagnosis,
       ...(requiredMcpTools ? { requiredMcpTools } : {}),
     }, { onProgress: progress })
     save('preview.json', { arm, parentReportSha256: handoffDigest, assessmentAssetsSha256, privateMcpRevision: before.revision, ...run.preview })
@@ -166,7 +165,7 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
     const reserved = review.run.cases.filter(item => optimization.holdoutCaseIds.includes(item.caseId))
     sameCases(reserved.map(item => item.caseId), optimization.holdoutCaseIds)
     const observations = reserved.map(item => observeFrozenMockHoldout(item, model,
-      !candidate && optimization.toolReadiness ? 'baseline' : 'candidate'))
+      !candidate && toolReadiness ? 'baseline' : 'candidate'))
     const sessions = new Set(observations.map(item => item.sessionId))
     assert.equal(sessions.size, reserved.length, '留出用例应各用一个新的原生会话')
     save('holdout-observation.json', { runId: actual.sealed.runId, cases: observations })
@@ -179,8 +178,8 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
       const independent = reviewBaseline({ run: { ...review.run, cases: developed }, frozen: { ...review.frozen, caseIds: optimization.developmentCaseIds },
         onlyPublishedAsset: true, readOnlySupport: support }, original.source.development.evaluation.authoredCase.id)
       save('development-review.json', independent)
-      if (optimization.toolReadiness) {
-        const caseId = optimization.toolReadiness.caseId
+      if (toolReadiness) {
+        const caseId = toolReadiness.caseId
         const item = developed.find(row => row.caseId === caseId)
         const sessionId = independent.cases.find(row => row.caseId === caseId)?.actual?.sessionId
         assert.ok(item && sessionId)

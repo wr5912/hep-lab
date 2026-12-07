@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { checkProgramOrigin } from './baseline-journey-run.mts'
 import { baselineReviewEvidenceNames } from './baseline-journey-review.mts'
 import { checkpointEvidence, firstRequiredToolsProof } from './journey-checks.mts'
+import { withOriginRunFiles } from './regression-origin-runs.mts'
 import { journeyContractVersion } from './journey-contract.mts'
 import { baselineRegressionMcpTools, readRegressionHandoff, regressionMcpTools } from './regression-journey-handoff.mts'
 import { verifyRegressionProofs } from './variant-journey-handoff.mts'
@@ -135,13 +135,6 @@ type RegressionArm = 'baseline' | 'candidate' | 'holdout'
 type DevelopmentRepeats = { caseIds: string[]; runs: any[] }
 
 function withOriginRepeatFiles<T>(input: RegressionHandoff, repeats: DevelopmentRepeats, readFiles: (directory: string) => T, listing = false): T {
-  const origin = input.source.source.source.source
-  const { program, data } = origin.instance
-  const { installation, home } = origin.source.source.installation.paths
-  assert.equal(program, join(installation, 'harness-engineering-platform'))
-  assert.equal(data, join(installation, 'manager-workspace/harness-engineering-platform-data'))
-  for (const directory of [installation, home, program, data]) assert.equal(realpathSync(directory), directory)
-  assert.equal(readReceipt(data, 'workspace.json').id, input.workspaceId)
   assert.ok(repeats.caseIds.length && repeats.caseIds.every(id => input.optimization.developmentCaseIds.includes(id)
     && !input.optimization.holdoutCaseIds.includes(id)), '原工作区读取仅用于冻结的开发复验')
   const ids = repeats.runs.map(run => {
@@ -150,27 +143,7 @@ function withOriginRepeatFiles<T>(input: RegressionHandoff, repeats: Development
     sameCases(run.caseIds, repeats.caseIds)
     return run.runId as string
   })
-  assert.ok(ids.length && new Set(ids).size === ids.length)
-  checkpointEvidence(installation, 'tools/hep-env.sh')
-  checkpointEvidence(program, 'platform/store/evaluation-io-cli.mts')
-  const inherited = Object.fromEntries(Object.entries(process.env)
-    .filter(([key]) => !/^(HEP_|HARNESS_|DSH_|PYTHONHOME$|PYTHONPATH$|NODE_PATH$)/.test(key)))
-  const store = (...args: string[]) => JSON.parse(execFileSync('/bin/bash', ['-c',
-    'source ./tools/hep-env.sh --inherit && exec "$HEP_NODE" ./harness-engineering-platform/platform/store/evaluation-io-cli.mts "$@"',
-    'journey-08-evaluation-store', ...args, '--data-root', data], {
-    cwd: installation, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8',
-    env: { ...inherited, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'),
-      XDG_CACHE_HOME: join(home, '.cache'), XDG_RUNTIME_DIR: join(home, '.runtime'), DBUS_SESSION_BUS_ADDRESS: undefined },
-  }))
-  const postgres = store('mode')
-  assert.equal(typeof postgres, 'boolean', '评测仓未返回确定的存储方式')
-  if (!postgres) return readFiles(data)
-  const projection = mkdtempSync(join(tmpdir(), 'hep-regression-view-'))
-  try {
-    const saved = store('view', '--destination', projection, ...ids.flatMap(id => ['--run', id]), ...(listing ? ['--listing'] : []))
-    assert.deepEqual(saved.missing, [], '评测 PostgreSQL 归档缺少本次开发复验')
-    return readFiles(projection)
-  } finally { rmSync(projection, { recursive: true, force: true }) }
+  return withOriginRunFiles(input.source.source.source.source, input.workspaceId, ids, readFiles, listing)
 }
 
 export function originRegressionInputDigests(input: RegressionHandoff, repeats: DevelopmentRepeats) {
@@ -255,6 +228,10 @@ function attestRun(data: string, directory: string, arm: RegressionArm, input: R
     && summary.source_verification?.status === 'matched' && lock.run_id === sealed.runId
     && lock.review_contract?.model_policy_sha256 === sealed.reviewPolicySha256,
   '私有 Run 的源回执、模型策略或业务判定与封存内容不一致')
+  const selected = arm === 'baseline' ? input.optimization.baseline : input.optimization.candidate
+  assert.equal(lock.source_diagnosis_mode ?? 'always', selected.sourceDiagnosis, '私有 Run 的源码诊断策略与冻结版本不同')
+  assert.deepEqual(preview.executionProgram, sealed.executionProgram, '私有 Run 的实际程序与预览不同')
+  checkProgramOrigin(sealed.executionProgram, lock)
   assert.deepEqual(lock.independent_evaluation, { manifest_sha256: asset.manifest_sha256, evaluation_sha256: asset.evaluation_sha256,
     origin_workspace_id: asset.origin_workspace_id, authorization_sha256: asset.authorization_sha256 },
   '私有 Run 未用本次授权的冻结评测资产')

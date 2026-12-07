@@ -51,7 +51,7 @@ const startupFiles = [
   'install-location.mts',
 ] as const
 
-function executionProgram(root: string, commit: string) {
+export function executionProgram(root: string, commit: string) {
   assert.ok(isAbsolute(root) && realpathSync(root) === root && lstatSync(root).isDirectory(), '评测程序根须为已核对的本机真实目录')
   assert.match(commit, commitPattern, '指定执行程序根时必须冻结其 Git 提交')
   const git = (...args: string[]) => execFileSync('git', ['-C', root, 'rev-parse', ...args], { encoding: 'utf8', timeout: 8000 }).trim()
@@ -67,7 +67,7 @@ function executionProgram(root: string, commit: string) {
   return { root, commit, implementation }
 }
 
-function checkProgramOrigin(expected: ReturnType<typeof executionProgram>, source: any) {
+export function checkProgramOrigin(expected: ReturnType<typeof executionProgram>, source: any) {
   assert.equal(source?.program_origin?.root, expected.root, 'Run 实际执行程序根与冻结候选不同')
   assert.equal(source.program_origin.commit, expected.commit, 'Run 实际执行程序提交与冻结候选不同')
   for (const [name, sha256] of Object.entries(expected.implementation)) {
@@ -256,11 +256,11 @@ function checkFilePath(runId: string, path: unknown) {
     && path.slice(prefix.length).split('/').every(part => part && part !== '.' && part !== '..'), '证据路径须属于本次封存的 Run')
 }
 
-async function readRequiredToolsFromLock(platform: PlatformCall, frozen: Frozen, source: any,
+async function readBaselineInputLock(platform: PlatformCall, frozen: Frozen, source: any,
   download?: ExecutionOptions['downloadEvidence']) {
   const runId = frozen.preview.runId
   const path = `evolution/runs/${runId}/inputs.lock.json`
-  assert.equal(source.inputs_lock_path, path, '首轮必需工具须回读本次 Run 的正式输入锁')
+  assert.equal(source.inputs_lock_path, path, '须回读本次 Run 的正式输入锁')
   const body = download ? await download(runId, path) : await platform('agents/runs/read-file', { run_id: runId, path }).then(response => {
     assert.equal(response.path, path, '回读改变了封存输入锁路径')
     assert.equal(response.truncated, false, '封存输入锁预览不完整')
@@ -276,7 +276,8 @@ async function readRequiredToolsFromLock(platform: PlatformCall, frozen: Frozen,
   assert.equal(lock.evaluation_sha256, source.evaluation_sha256, '封存输入锁的用例摘要不一致')
   assertCaseSet(lock.evaluation_cases?.map((item: { case_id: string }) => item.case_id), frozen.caseIds, '封存输入锁的用例范围不一致')
   if (frozen.preview.executionProgram) checkProgramOrigin(frozen.preview.executionProgram, lock)
-  return lock.required_mcp_tools
+  if (frozen.preview.sourceDiagnosis) assert.equal(lock.source_diagnosis_mode ?? 'always', frozen.preview.sourceDiagnosis, '原始输入锁的源码诊断策略与预览不同')
+  return { requiredTools: lock.required_mcp_tools, fileSha256: hash(body) }
 }
 
 async function caseEvidence(platform: PlatformCall, runId: string, runtime: any,
@@ -378,13 +379,11 @@ export async function executeBaselineRun(platform: PlatformCall, frozen: Frozen,
   paths.forEach(path => checkFilePath(runId, path))
   const indexedFiles = new Set(paths)
   assert.ok(indexedFiles.has(view.source.inputs_lock_path), '封存 Run 的冻结输入缺失')
-  if (requiredMcpTools) {
-    if (Object.hasOwn(view.source, 'required_mcp_tools')) {
-      assert.deepEqual(view.source.required_mcp_tools, requiredMcpTools, '封存 Run 的首轮必需工具与预览不同')
-    }
-    const required = await readRequiredToolsFromLock(platform, frozen, view.source, options.downloadEvidence)
-    assert.deepEqual(required, requiredMcpTools, '封存 Run 的首轮必需工具与预览不同')
+  if (requiredMcpTools && Object.hasOwn(view.source, 'required_mcp_tools')) {
+    assert.deepEqual(view.source.required_mcp_tools, requiredMcpTools, '封存 Run 的首轮必需工具与预览不同')
   }
+  const locked = requiredMcpTools || program ? await readBaselineInputLock(platform, frozen, view.source, options.downloadEvidence) : undefined
+  if (locked) assert.deepEqual(locked.requiredTools, requiredMcpTools, '封存 Run 的首轮必需工具与预览不同')
   const cases = await Promise.all(view.cases.map((item: any) => caseEvidence(platform, runId, item, indexedFiles, options.downloadEvidence)))
   const sealed = {
     runId, state: status.status as string, sealed: true as const, cleanupComplete: status.cleanup_complete === true,
@@ -396,6 +395,7 @@ export async function executeBaselineRun(platform: PlatformCall, frozen: Frozen,
     ...(frozen.preview.sourceDiagnosis ? { sourceDiagnosis: frozen.preview.sourceDiagnosis } : {}),
     image: view.image?.local_image_id, imageFingerprint: view.image?.image_build_fingerprint,
     inputsSha256: frozen.preview.inputsSha256, inputsPath: view.source.inputs_lock_path,
+    ...(locked ? { inputsFileSha256: locked.fileSha256 } : {}),
     review: view.summary.review_status, verdict: view.summary.effective_verdict,
     trace: { sourceSha256: trace.source_sha256, observedEvents: trace.events?.length ?? 0 },
     cases: cases.map(({ caseId, sources }) => ({ caseId, sources })),

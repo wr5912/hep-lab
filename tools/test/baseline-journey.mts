@@ -107,7 +107,7 @@ async function main() {
     const frozen = await freezeBaselineRun(platform, {
       source: development.candidate.sourceId, sourceRef: `git:${development.candidate.commit}`, candidateDigest: development.candidate.platformDigest,
       evaluationSha256: development.evaluation.sha256, imageId: active.imageId,
-      imageFingerprint: parent.source.source.configuration.imageFingerprint, programCommit,
+      imageFingerprint: parent.source.source.configuration.imageFingerprint, programCommit, programRoot: active.program, sourceDiagnosis: 'always',
       cases: catalog.applicableCaseIds, model: environment.model, mcpFixture: fixture?.mcpFixture, mockEndpoint: mock?.specUrl,
       ...(imageRole === 'managed' ? { requiredMcpTools: [publishedAssetTool] } : {}),
     }, save)

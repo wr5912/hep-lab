@@ -491,6 +491,10 @@ export function readFeedbackHandoff(root: string, file: string) {
     || submission.fixtureSha256 !== preview.fixtureSha256) {
     throw new Error('旅程 05 的预览、重复提交与封存 Run 身份或适用用例范围不一致')
   }
+  if (sealed.executionProgram || preview.executionProgram) {
+    if (!isDeepStrictEqual(preview.executionProgram, sealed.executionProgram) || preview.sourceDiagnosis !== sealed.sourceDiagnosis
+      || !sha256Pattern.test(sealed.inputsFileSha256)) throw new Error('旅程 05 的执行程序、诊断策略或输入锁文件摘要与预览不一致')
+  }
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
   const resources = baseline.resources
   if (status.runId !== run || status.status !== 'completed' || status.processFinished !== true || status.cleanupComplete !== true

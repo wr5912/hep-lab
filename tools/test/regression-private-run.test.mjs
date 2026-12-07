@@ -31,7 +31,7 @@ test('08 按需源码诊断对照只复核真实的业务结果和本次冻结�
   verifyPrivateDevelopmentReview(observedFailure, runId, [caseId], 'baseline', readiness)
 })
 
-test('08 独立资产以 06 原件及 07 交接冻结，重复准备保留同一份回执', t => {
+test('08 独立准备同时支持 06 和 07 冻结交接，重复准备保留同一份回执', t => {
   const root = mkdtempSync(join(tmpdir(), 'hep-regression-assessment-'))
   const hash = content => createHash('sha256').update(content).digest('hex')
   const setup = join(root, 'private'), installation = join(setup, 'installation')
@@ -81,6 +81,7 @@ test('08 独立资产以 06 原件及 07 交接冻结，重复准备保留同一
   const receipt = join(setup, 'assessment-assets.json')
   const identity = statSync(receipt, { bigint: true })
   assert.deepEqual(prepareRegressionAssets(input, setup, holdout, development), first)
+  assert.deepEqual(prepareRegressionAssets({ ...input, route: 'no-optimization' }, setup, holdout, development), first)
   assert.equal(statSync(receipt, { bigint: true }).mtimeNs, identity.mtimeNs)
   assert.equal(statSync(receipt, { bigint: true }).ino, identity.ino)
   assert.throws(() => readPrivateAssessmentAssets(setup, { ...input, sha256: 'e'.repeat(64) }), /当前交接不一致/)
