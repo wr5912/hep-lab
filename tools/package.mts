@@ -56,7 +56,7 @@ export function repositorySnapshot(root: string, requireClean = false) {
   return Object.fromEntries(listRepositories(root, 'normal').map(repo => {
     if (repo.error || !repo.commit) throw Error(repo.error ?? `${repo.name} 缺少提交`)
     if (requireClean && repo.dirty) throw Error(`正式候选要求五仓工作树干净：${repo.name} 有未提交改动`)
-    return [repo.key, { path: relative(root, repo.path) || '.', url: repo.url, ref: repo.ref, commit: repo.commit }]
+    return [repo.key, { path: relative(root, repo.path) || '.', url: repo.url, ref: repo.branch, commit: repo.commit }]
   }))
 }
 
