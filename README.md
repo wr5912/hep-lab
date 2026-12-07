@@ -117,4 +117,4 @@ mkdir -p .hep-lab/evidence
 
 开发 Skill 使用 Codex 的 [AGENTS.md 发现规则](https://learn.chatgpt.com/docs/agent-configuration/agents-md)和[原生 Skill 发现规则](https://learn.chatgpt.com/docs/build-skills)。管理助手的运行技能由 DSH HOME 原生发现，不投影到开发工作区。完整平台运行检查和业务效果验收见程序仓 [README.md](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md) 与项目验收矩阵。
 
-工作区工具、原生上下文和技能发现的当前验证范围见[工作区验收](.hep-lab/VALIDATION.md)。
+v4.1 功能分支的实施与验收范围见[五仓架构整改计划](.hep-lab/plans/harness-architecture-v4.1/PLAN.md)。2026-11-16 批次的原始文档可从[历史索引](.hep-lab/history.md)回读。
