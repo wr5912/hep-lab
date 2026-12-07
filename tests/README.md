@@ -65,7 +65,7 @@ source ./tools/hep-env.sh --inherit
 
 03 承接同批私有安装与 02 的配置回执。先使本机 `mock_service` 的资产服务可从 Docker 私网访问，再通过平台入口隔离本次 Mock 测试的 MCP 来源。驱动使用 `security-operations-expert-mock`，记录创建预览、实例启停重启、实际装载的 Harness 和原生业务会话结果，通过后将运行中的专用实例交给 04。配置和实例都保留在本次私有安装中。
 
-`security-operations-expert-mock` 已从业务资产清单移除。使用新清单打包的批次会在 03 创建实例前报告 `blocked`，04 至 12 缺少同批交接。正式签发要求同批全部旅程通过。
+03 从交接的私有安装读取业务资产清单，要求其中登记 `security-operations-expert-mock`，并存在对应的 `harness.yaml`。缺少该资产的批次会在创建实例前报告 `blocked`。本阶段仅开放固定资产 ID 的本机只读 Mock 查询。其他业务能力由对应的旅程用例和经过核对的 Mock 绑定验收。正式签发要求同批全部旅程通过。
 
 ### 04 单独验收
 
@@ -197,6 +197,19 @@ source ./tools/hep-env.sh --inherit
 
 12 从 11 的正式运行记录读取可回查输入，按需求类型回到 04、06、07 或 09。验收还需执行相应开发、全量回归、再交付、受控切换与回退。
 
+### 安全运营 Mock 的 MCP 接线预检
+
+先运行本机 SOC Mock，使它们可通过 Docker 默认 bridge 访问。指定 Mock 仓位置后，预检还会复用其中的 `.venv`，在进程内读取 Host Mock 的健康状态和 OpenAPI。
+
+```bash
+source ./tools/hep-env.sh --inherit
+"$HEP_NODE" tools/test/journey-mcp-preflight.mts \
+  --host-mock-root "$HOME/work/mock_service" \
+  --output .hep-lab/evidence/mock-mcp-preflight.json
+```
+
+报告记录各来源的目录摘要、组合的固定发布版本、分组缺项和临时 Runtime 投影摘要。分组的 `gaps` 用于判断本机运行态接线，`fixtureGaps` 也采纳进程内 Host Mock 接口合同的核验结果。预检记录资产 9106 的只读回执和主机路由必要字段。发现接线缺项时生成 `blocked` 报告并返回退出码 1。项目仍按下文流程取同批各阶段的执行证据。
+
 ### 01～12 整批验收
 
 在本次验收专用的工作区和平台上运行。
@@ -223,6 +236,12 @@ source ./tools/hep-env.sh --inherit
 ```
 
 签发核对五仓提交、架构、目标环境、Runtime、平台 ZIP、原始报告和同次证据摘要，并在候选目录写入 `evidence/journey-acceptance.json`。用于验收的候选安装包由 `package` 生成。每次正式签发均要求 12 条旅程通过。
+
+### 临时验收环境的清理
+
+- 开始前记录本批次目录、所用源码与配置摘要、预估空间。创建进程、容器和卷时补记其标识。使用当前源码验收时，优先隔离构建输出、HOME、数据库和端口，并复用可校验的只读依赖。需要复制整套依赖时，在验收记录里写明原因和实际占用。同批后续阶段复用仍需交接的临时环境。
+- 成功、失败或取消时，先把所需报告、日志、摘要和复跑依据保存在临时环境之外，并确认可读。再按本批资源记录停止服务、解除挂载，回收本批创建且已无引用的容器、卷、解包目录和构建暂存。已登记的 Git 临时工作树从各所属仓用 `git worktree remove` 移除，普通验收副本按登记路径定向删除。保留其他批次、共享缓存、发布包和原始证据。
+- 验收脚本应让退出清理覆盖成功、失败和取消。异常中断后，续跑前先核对上次目录及残留进程、挂载和卷。收尾时用 `du -sh` 核对 `.hep-lab/operations/` 的剩余占用，把已回收资源和残留写入报告。确需保留用于后续阶段或排障时，记录具体路径、占用、引用方、用途和回收日期。
 
 ### 评测与迭代的驱动输入
 

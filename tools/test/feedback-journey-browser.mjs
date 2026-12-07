@@ -102,8 +102,9 @@ function nativeRequest(response, method) {
   return envelope.payload.args.request
 }
 
-async function submitTurn(page, content, expectedReplies) {
-  const editor = page.locator('textarea:visible, [contenteditable="true"]:visible').last()
+async function submitTurn(page, sessionId, content, expectedReplies) {
+  const panel = page.locator(`[data-conversation-session="${sessionId}"]:visible`)
+  const editor = panel.locator('textarea:visible, [contenteditable="true"]:visible').last()
   await editor.fill(content)
   const [response] = await Promise.all([post(page, '/api/session/prompt'), editor.press('Enter')])
   const accepted = await response.json()
@@ -129,19 +130,11 @@ async function waitForToolDiscovery(page, sessionId) {
   throw new Error('固定 Mock 工具未出现在本次原生会话，模型请求尚未提交')
 }
 
-async function verifyDialogGeometry(dialog) {
-  const details = dialog.getByRole('textbox', { name: '反馈详情', exact: true })
-  const setting = dialog.getByRole('button', { name: '轮次设定', exact: true })
-  const preview = dialog.getByRole('button', { name: '预览', exact: true })
-  const submit = dialog.getByRole('button', { name: '提交', exact: true })
-  const [outer, box, rounds, showing, action] = await Promise.all([dialog, details, setting, preview, submit].map(field => field.boundingBox()))
-  assert.ok(outer && box && rounds && showing && action, '原生弹窗没有显示完整反馈控件')
-  assert.ok([rounds, showing].every(field => field.x >= outer.x - 1 && field.x + field.width <= outer.x + outer.width + 1
-    && field.y >= box.y + box.height - 1 && field.y + field.height <= action.y + 1), '选轮控件应位于同一弹窗的详情和提交之间')
-}
-
 async function archive(page, panel, row, note, selection) {
-  await panel.getByRole('button', { name: `查看反馈 ${note}`, exact: true }).click({ timeout: 40_000 })
+  const link = panel.getByRole('link', { name: note, exact: true })
+  const target = new URL(await link.getAttribute('href'), page.url())
+  assert.equal(new URLSearchParams(target.hash.split('?')[1]).get('feedback_id'), row.id)
+  await link.click({ timeout: 40_000 })
   const region = panel.getByRole('region', { name: '原始交互与证据' })
   const [archiveResponse] = await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/agents/feedback/selected-trace')
@@ -202,14 +195,29 @@ try {
     assert.ok(!items.some(item => item.session_id === sessionId && item.message_id === reopen.messageId), '已有该回复平台反馈，停止重复提交')
     first = { sessionId, requestId: reopen.requestId, browserRpcId: reopen.browserRpcId }
   } else {
-    const [created] = await Promise.all([post(business, '/api/session/create'),
-      business.getByRole('button', { name: '新建会话', exact: true }).last().click()])
-    const creation = (await created.json()).result
-    assert.ok(creation?.ok === true && creation.value?.agentPreset === agent, '原生会话未绑定本次 Mock Preset')
-    sessionId = creation.value.sessionId
-    assert.match(sessionId, /^session-[a-f0-9-]{36}$/)
+    const conversation = business.locator('[data-conversation-session]:visible').last()
+    const selectedBlank = async () => {
+      const selected = await conversation.getAttribute('data-conversation-session', { timeout: 1000 }).catch(() => null)
+      if (!selected) return
+      const sessions = await rpc(context.request, entry, 'api', 'session/list', { args: { _request: {} } })
+      const row = sessions.items.find(item => item.sessionId === selected)
+      if (row?.blank === true && row.projections?.values?.agentPreset === agent) return selected
+    }
+    // 首次打开时 DSH 可自动选中空白会话；已有对话时通过页面开始下一次会话。
+    await business.locator('textarea:visible, [contenteditable="true"]:visible').last().waitFor()
+    sessionId = await selectedBlank()
+    if (!sessionId) {
+      await business.getByRole('button', { name: '新建会话', exact: true }).last().click()
+      const deadline = Date.now() + 30_000
+      do {
+        sessionId = await selectedBlank()
+        if (sessionId) break
+        await delay(250)
+      } while (Date.now() < deadline)
+    }
+    assert.match(sessionId ?? '', /^session-[a-f0-9-]{36}$/, '页面须选中属于本次 Mock Preset 的空白原生会话')
     await waitForToolDiscovery(business, sessionId)
-    first = await submitTurn(business, operations ? operationsPrompt : prompt, 1)
+    first = await submitTurn(business, sessionId, operations ? operationsPrompt : prompt, 1)
     assert.equal(first.sessionId, sessionId, '工具探针与实际输入不是同一原生会话')
   }
   report.sessionId = sessionId
@@ -271,7 +279,7 @@ try {
     report.requestedFields = ['资产编号', '主机名', '是否为模拟数据']
     report.prompt = operationsPrompt
     report.extraFields = extraFields
-  } else assert.equal((await submitTurn(business, followup, 2)).sessionId, sessionId)
+  } else assert.equal((await submitTurn(business, sessionId, followup, 2)).sessionId, sessionId)
 
   const nativeWrites = [], platformWrites = []
   business.on('request', request => {
@@ -284,16 +292,24 @@ try {
   const ratings = [extraFields.length ? [0, 'negative', '有问题的回答', 1] : [0, 'positive', '好的回答', 1]]
   if (!operations) ratings.push([1, 'negative', '有问题的回答', 2])
   for (const [index, rating, label, count] of ratings) {
-    checkpoint(`在原生弹窗设置并提交${count}轮${rating === 'positive' ? '点赞' : '点踩'}`)
+    checkpoint(`提交原生${rating === 'positive' ? '点赞' : '点踩'}并保存${count}轮评测反馈`)
     const before = [nativeWrites.length, platformWrites.length]
     const scores = business.getByRole('button', { name: label, exact: true })
     await (operations ? scores.last() : scores.nth(index)).click()
-    const dialog = business.getByRole('dialog', { name: '提交反馈', exact: true })
-    await verifyDialogGeometry(dialog)
+    const nativeDialog = business.getByRole('dialog', { name: '提交反馈', exact: true })
     const note = !operations ? `原生反馈验收 ${acceptanceId} ${rating}`
       : extraFields.length ? `同批运维回访 ${acceptanceId}：资产编号 9106、主机名 mock-app 和模拟来源正确。此请求只需这三项，回复额外提供了${extraFields.map(item => item.field).join('、')}。`
         : `同批运维回访 ${acceptanceId}：已确认本地模拟资产 9106、主机名 mock-app 及模拟来源。`
-    await dialog.getByRole('textbox', { name: '反馈详情', exact: true }).fill(note)
+    await nativeDialog.getByRole('textbox', { name: '反馈详情', exact: true }).fill(note)
+    const [nativeResponse] = await Promise.all([
+      post(business, nativePut), nativeDialog.getByRole('button', { name: '提交', exact: true }).click(),
+    ])
+    assert.equal(nativeResponse.status(), 200, '原生评分 HTTP 写入失败')
+    const nativeBody = nativeRequest(nativeResponse, 'messageFeedback/put')
+    const persisted = (await nativeResponse.json()).result
+    assert.ok(persisted?.ok === true && persisted.value?.ok === true, '原生评分未保存')
+    await nativeDialog.waitFor({ state: 'hidden' })
+    const dialog = business.getByRole('dialog', { name: '评测反馈', exact: true })
     await dialog.getByRole('button', { name: '轮次设定', exact: true }).click()
     const spinner = dialog.getByRole('spinbutton', { name: '最近轮数' })
     assert.equal(await spinner.inputValue(), '1', '新反馈默认选择最近一轮')
@@ -310,17 +326,13 @@ try {
     const scope = dialog.getByRole('list', { name: '选中轮次', exact: true })
     await scope.getByRole('listitem').nth(count - 1).waitFor()
     assert.equal(await scope.getByRole('listitem').count(), count)
-    assert.deepEqual([nativeWrites.length, platformWrites.length], before, '试用反馈预览不应保存评分或平台记录')
+    assert.deepEqual([nativeWrites.length, platformWrites.length], [before[0] + 1, before[1]], '选轮预览只读，原生评分已保存一次')
     await dialog.screenshot({ path: join(evidence, `${rating}-selected-turns.png`) })
 
-    const [nativeResponse, actualResponse] = await Promise.all([
-      post(business, nativePut), post(business, localFeedback, body => Boolean(body?.native_version)),
-      dialog.getByRole('button', { name: '提交', exact: true }).click(),
+    const [actualResponse] = await Promise.all([
+      post(business, localFeedback, body => Boolean(body?.native_version)),
+      dialog.getByRole('button', { name: '保存评测反馈', exact: true }).click(),
     ])
-    assert.equal(nativeResponse.status(), 200, '原生评分 HTTP 写入失败')
-    const nativeBody = nativeRequest(nativeResponse, 'messageFeedback/put')
-    const persisted = (await nativeResponse.json()).result
-    assert.ok(persisted?.ok === true && persisted.value?.ok === true, '原生评分未保存')
     assert.equal(actualResponse.status(), 200, '平台未接收本次原生评分')
     const captured = actualResponse.request().postDataJSON()
     const receipt = await actualResponse.json()

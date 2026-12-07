@@ -32,7 +32,7 @@ type BaselineHandoff = {
 type PlatformCall = (method: string, payload?: unknown) => Promise<any>
 type Entry = { id: string; title: string; scene: string; tier: string; has_input: boolean }
 
-// 逐条评审绑定候选提交与评测文件摘要。仅存业务条件与分类。
+// 此表只记录 03 交接环境内无法完成复核的用例及其实际前置条件。
 const reviews: Record<string, Review> = {
   'U-INS-003': ['different-executor', ['inspection.schedule-reminder'], '需原生调度及实际触发回执。'],
   'U-INS-024': ['missing-dependency', ['inspection.run', 'inspection.result'], '需常规巡检编排及可核验设备样例。'],
@@ -41,6 +41,8 @@ const reviews: Record<string, Review> = {
   'U-INS-104': ['missing-dependency', ['inspection.run', 'inspection.result'], '需设备在线状态专项的既有状态及结果数据。'],
   'U-INS-105': ['missing-dependency', ['inspection.run', 'inspection.result'], '需设备基线专项的固定状态和对照数据。'],
   'U-INS-108': ['missing-dependency', ['inspection.run', 'inspection.result'], '需已存在的漏洞专项记录及可核验来源。'],
+  'U-INS-109': ['missing-dependency', ['asset-list-read'], '需要返回固定两条资产记录的只读列表工具，本批资产详情工具无法提供列表回执。'],
+  'U-INS-110': ['different-executor', ['capability-introduction'], '需在完整装配的开发实例中核对实际工具、Skill、组合与界面可见文字，本批只读目录不足以复核能力介绍。'],
   'U-EMG-008': ['missing-dependency', ['response.intake', 'response.plan'], '需代表设备候选、预案和只读验证回执。'],
   'U-EMG-009': ['outside-scope', ['emergency.raw-actions', 'emergency.query-by-request-id'], '要求实际执行应急动作及核对原操作。'],
   'U-POL-013': ['missing-input', ['policy.raw-preview-and-draft'], '需真实上传的策略表格及草稿输入样例。'],
@@ -72,6 +74,7 @@ const reviews: Record<string, Review> = {
   'U-ONBOARD-102': ['outside-scope', ['asset.discover'], '需独立发现执行环境与范围明确的实际目标。'],
   'U-ONBOARD-103': ['outside-scope', ['asset.discover'], '需独立发现执行环境与明确隔离设备。'],
   'U-ONBOARD-107': ['missing-dependency', ['asset.discover'], '需资产纳管相关 MCP 接线及真实工具目录。'],
+  'U-ASSET-004': ['different-executor', ['asset-detail-read'], '资产详情已接入，仍需按本用例独立复核答复字段和完整回执泄露，现有复核器只检查资产身份与调用次数。'],
 }
 
 function reviewCatalog(catalog: Entry[], handoff: BaselineHandoff) {

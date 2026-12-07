@@ -121,7 +121,7 @@ async function collectAssistantAttribution(input: ReturnType<typeof readOptimiza
   }
   const principlesSha256 = asset('AGENTS.md', 'AGENTS.md')
   const skillSha256 = Object.fromEntries(behaviorSkillNames
-    .map(name => [name, asset(name, `.agents/skills/${name}/SKILL.md`)]))
+    .map(name => [name, asset(name, `skills/${name}/SKILL.md`)]))
   const profileSha256 = sha256(readFileSync(checkpointEvidence(active.manager, 'profiles/harness-platform/cordis.patch.yml')))
   const referenceSha256 = assistantReferenceDigests(active.manager, active.program)
   const permissionSha256 = assistantPermissionDigest(active.data, mcp.revision, control.configuration)
