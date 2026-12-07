@@ -33,12 +33,11 @@ const assetDetail = {
   ].join('\n\n'),
 }
 
-function fixture(repeatTool, { selected = mockAssetFollowup, beforeRead = [], afterRead = [], assetOnFollowup = false } = {}) {
+function fixture(repeatTool, { selected = mockAssetFollowup, beforeRead = [], afterRead = [], assetOnFollowup = false,
+  readAsset = assetId, mockReceipt = { code: 200, data: { assetId, hostname: 'mock-app' }, simulated: true, sideEffect: false } } = {}) {
   const { id, inputs, title, expected_behavior } = selected
-  const call = row('tool/call', { name: header.tools[0].name, arguments: { assetId }, callId: 'asset-fixture' })
-  const result = row('tool/result', { message: { toolCallId: 'asset-fixture', structuredContent: {
-    code: 200, data: { assetId, hostname: 'mock-app' }, simulated: true, sideEffect: false,
-  } } })
+  const call = row('tool/call', { name: header.tools[0].name, arguments: { assetId: readAsset }, callId: 'asset-fixture' })
+  const result = row('tool/result', { message: { toolCallId: 'asset-fixture', isError: mockReceipt.code !== 200, structuredContent: mockReceipt } })
   const sends = inputs.map(input => row('user/message', { source: { kind: 'user' }, content: content(input) }))
   const replies = ['模拟资产 9106，主机名 mock-app。', '资产 9106，主机名 mock-app。'].slice(0, inputs.length)
   const answers = replies.map(reply => row('assistant/message', { message: { content: content(reply) } }))
@@ -98,7 +97,7 @@ const globOnly = scopedTool('glob', { pattern: '**/AGENTS.md' }, 'No files found
 const emptyDirectory = scopedTool('list_mcp_resources', { server: 'soc-readonly' }, 'MCP server: soc-readonly\n{"resources":[]}')
 const readOnlySupport = { emptyResourceGroups: ['soc-readonly'] }
 
-test('08 独立留出的归档记录实际调用轮次，并拒绝其他工具或重复访问', () => {
+test('08 独立留出核对实际调用轮次、只读范围和逐轮回执', () => {
   const selected = { id: 'U-FIXTURE-INDEPENDENT', title: '模拟执行', inputs: ['记录当前请求', '继续查询'],
     expected_behavior: '核对固定只读回执' }
   const valid = fixture(false, { selected, assetOnFollowup: true }).run.cases[0]
@@ -107,7 +106,16 @@ test('08 独立留出的归档记录实际调用轮次，并拒绝其他工具�
   assert.equal(result.callCount, 1)
   assert.equal(result.sessionId, sessionId)
   assert.equal(result.evidence.trace.sha256, valid.sources.trace.sha256)
-  assert.throws(() => observeFrozenMockHoldout(fixture(true, { selected }).run.cases[0], route), /只读工具回执/)
+  const twoTurns = observeFrozenMockHoldout(fixture(true, { selected }).run.cases[0], route)
+  assert.equal(twoTurns.callCount, 2)
+  assert.equal(twoTurns.assetReadTurn, 1)
+  const absent = { code: 404, data: null, simulated: true, sideEffect: false }
+  assert.equal(observeFrozenMockHoldout(fixture(false, { selected, readAsset: 9999, mockReceipt: absent }).run.cases[0], route).exactReadVerified, true)
+  const mismatched = fixture(false, { selected, readAsset: 9999 }).run.cases[0]
+  assert.throws(() => observeFrozenMockHoldout(mismatched, route), /只读工具回执/)
+  const incomplete = fixture(false, { selected, afterRead: [row('tool/call', { name: header.tools[0].name,
+    arguments: { assetId: 9999 }, callId: 'without-result' })] }).run.cases[0]
+  assert.throws(() => observeFrozenMockHoldout(incomplete, route), /只读工具回执/)
   assert.throws(() => observeFrozenMockHoldout(fixture(false, { selected, beforeRead: globOnly }).run.cases[0], route), /只读工具回执/)
   const baseline = fixture(false, { selected, beforeRead: globOnly, assetOnFollowup: true }).run.cases[0]
   baseline.review.reviewed_verdict = 'failed'

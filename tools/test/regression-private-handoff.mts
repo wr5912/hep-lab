@@ -278,7 +278,7 @@ function attestRun(data: string, directory: string, arm: RegressionArm, input: R
     const allowedBaselineFailure = input.route === 'optimized' && input.optimization.toolReadiness
       && arm === 'baseline' && row.platformVerdict === 'failed'
     assert.ok(declared && Number.isSafeInteger(row.callCount) && row.callCount >= 0
-      && (allowedBaselineFailure || row.callCount === 1 && row.platformVerdict === 'passed' && row.exactReadVerified === true),
+      && (allowedBaselineFailure || row.callCount > 0 && row.platformVerdict === 'passed' && row.exactReadVerified === true),
     '留出用例缺少与版本对应的只读业务回执')
     for (const kind of ['trace', 'answer']) {
       const reference = row.evidence[kind], stored = declared.sources[kind]

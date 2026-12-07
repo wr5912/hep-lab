@@ -124,12 +124,11 @@ function contentText(content: unknown) {
     .filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('') : ''
 }
 
-function mockResult(message: any) {
+function mockResult(message: any, matches: (result: any) => boolean) {
   const structured = [message?.structuredContent, ...(!Array.isArray(message?.content) ? []
     : message.content.filter((part: any) => part?.type === 'text').map((part: any) => parse(part.text)))]
   return structured.some(value => [value, value?.result, value?.value].some(result =>
-    result?.code === 200 && result.simulated === true && result.sideEffect === false
-      && result.data?.assetId === mockAsset.assetId && result.data?.hostname === mockAsset.hostname))
+    result?.simulated === true && result.sideEffect === false && matches(result)))
 }
 
 const isAssetCall = (event: TraceEvent) => event.data?.name === tool
@@ -171,7 +170,7 @@ function emptyReadOnlySupport(call: TraceEvent, result: TraceEvent | undefined, 
   return false
 }
 
-function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, support?: ReadOnlySupport, observeAssetTurn = false) {
+function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, support?: ReadOnlySupport) {
   const sessions = rows.filter(row => row.event.type === 'session')
   const root = sessions.find(row => row.event.id === authorizedSession)
   const events = rows.filter(row => row.session_log === root?.session_log && row.event.type !== 'session').map(row => row.event)
@@ -190,9 +189,8 @@ function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, 
   }) : []
   const called = rows.filter(row => row.event.type === 'tool/call').map(row => row.event)
   const results = rows.filter(row => row.event.type === 'tool/result').map(row => row.event)
-  const assetCalls = support || observeAssetTurn ? called.filter(isAssetCall) : called
-  const assetTurn = turns.findIndex(turn => turn.native.includes(assetCalls[0]))
-  const first = turns[observeAssetTurn ? assetTurn : 0]
+  const assetCalls = support ? called.filter(isAssetCall) : called
+  const first = turns[0]
   const pairs = support ? pairScopedCalls(called, results, first?.native ?? [], first?.reply?.sequence) : undefined
   const call = assetCalls[0]
   const callId = validCallId(call?.data?.callId) ? call.data.callId : null
@@ -202,7 +200,7 @@ function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, 
   const header = events.findLast(event => event.type === 'request/header'
     && Number(event.seq) < Number(call?.seq ?? first?.end.seq))
   return {
-    rootValid, inputs: input.map(event => contentText(event.data?.content)),
+    rootValid, turns, inputs: input.map(event => contentText(event.data?.content)),
     replies: turns.map(turn => turn.reply?.text ?? ''), route: model(header?.data?.header?.config),
     turnRoutes: turns.map(turn => model(turn.header?.data?.header?.config)),
     allRoutes: turns.flatMap(turn => turn.native).filter(event => event.type === 'request/header')
@@ -211,7 +209,6 @@ function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, 
     scopeValid: support ? Boolean(pairs && assetCalls.length <= 1
       && supportingCalls.every(event => emptyReadOnlySupport(event, pairs.get(event.data?.callId), support))) : called.every(isAssetCall),
     callCount: called.length,
-    ...(observeAssetTurn ? { assetReadTurn: assetTurn + 1 } : {}),
     ...(support ? { assetCallCount: assetCalls.length } : {}),
     decision: { inputSequence: input[0]?.seq, requestSequence: header?.seq, callSequence: call?.seq, callId,
       resultSequence: receipt?.seq, answerSequence: first?.reply?.sequence, endSequence: first?.end.seq,
@@ -221,8 +218,40 @@ function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, 
       && receipt !== undefined && first?.native.includes(call) && first.native.includes(receipt)
       && callId !== null && (message?.toolCallId ?? message?.source?.callId) === callId
       && Number(receipt.seq) > Number(call.seq) && Number(first.reply?.sequence) > Number(receipt.seq) && !receipt.data?.error
-      && message?.isError !== true && mockResult(message),
+      && message?.isError !== true && mockResult(message, result => result.code === 200
+        && result.data?.assetId === mockAsset.assetId && result.data?.hostname === mockAsset.hostname),
   }
+}
+
+function holdoutReadId(call: TraceEvent) {
+  const input = parse(call.data?.arguments)
+  return call.data?.name === tool && object(input) && number(input.assetId) && input.assetId > 0
+    && Object.keys(input).length === 1 ? input.assetId as number : undefined
+}
+
+function verifyHoldoutReads(rows: TraceRow[], turns: ReturnType<typeof nativeCase>['turns']) {
+  const readTurns: number[] = []
+  let scopedEvents = 0
+  const checks = turns.map((turn, index) => {
+    const calls = turn.native.filter(event => event.type === 'tool/call')
+    const results = turn.native.filter(event => event.type === 'tool/result')
+    scopedEvents += calls.length + results.length
+    if (calls.some(call => holdoutReadId(call) !== undefined)) readTurns.push(index + 1)
+    const pairs = pairScopedCalls(calls, results, turn.native, turn.reply?.sequence)
+    return pairs && calls.every(call => {
+      const asset = holdoutReadId(call)
+      const source = turn.native.findLast(event => event.type === 'request/header' && Number(event.seq) < Number(call.seq))
+      const result = pairs.get(call.data?.callId)
+      const message = result?.data?.message
+      return asset !== undefined && Array.isArray(source?.data?.header?.tools)
+        && source.data.header.tools.some((entry: any) => entry?.name === tool)
+        && !result?.data?.error && mockResult(message, record => (record.code === 404 && record.data === null)
+          || (message?.isError !== true && record.code === 200 && record.data?.assetId === asset
+            && typeof record.data?.hostname === 'string' && record.data.hostname.length > 0))
+    })
+  })
+  const all = rows.filter(row => row.event.type === 'tool/call' || row.event.type === 'tool/result')
+  return { assetReadTurn: readTurns[0] ?? null, verified: Boolean(checks.every(Boolean) && readTurns.length && scopedEvents === all.length) }
 }
 
 /** 留出语义由独立复核者判定，这里只回读实际轮次、固定只读调用及归档来源。 */
@@ -242,7 +271,7 @@ export function observeFrozenMockHoldout(item: CaseEvidence, selectedRoute: Mode
     && item.runtime?.contract_changed === false && Array.isArray(inputs) && inputs.length > 0
     && isDeepStrictEqual(tools, rows.filter(row => ['tool/call', 'tool/result'].includes(row.event.type)))
   if (!ready) throw new Error('独立留出缺少同 Run 的用例、原生会话或完整归档')
-  const actual = nativeCase(rows, session, inputs.length, undefined, true)
+  const actual = nativeCase(rows, session, inputs.length)
   if (!actual.rootValid || !actual.completed || !isDeepStrictEqual(actual.inputs, inputs) || !isDeepStrictEqual(answer.inputs, inputs)
     || !isDeepStrictEqual(answer.assistant_texts, actual.replies)
     || ![...actual.allRoutes, ...actual.turnRoutes].every(route => isDeepStrictEqual(route, selectedRoute))
@@ -250,13 +279,13 @@ export function observeFrozenMockHoldout(item: CaseEvidence, selectedRoute: Mode
     || !item.routes.every(route => isDeepStrictEqual(model(route), selectedRoute))) {
     throw new Error('独立留出的实际请求、轮次或只读工具回执与冻结输入不一致')
   }
-  const exactReadVerified = actual.scopeValid && actual.mockMatched && actual.toolVisible && actual.callCount === 1
-    && Boolean(actual.assetReadTurn && actual.assetReadTurn <= inputs.length) && isDeepStrictEqual(actual.route, selectedRoute)
+  const observed = verifyHoldoutReads(rows, actual.turns)
+  const exactReadVerified = observed.verified
   const platformVerdict = verdict(item.review?.reviewed_verdict)
   if (!exactReadVerified && !(version === 'baseline' && platformVerdict === 'failed')) {
     throw new Error('独立留出的实际请求、轮次或只读工具回执与冻结输入不一致')
   }
-  return { caseId: item.caseId, sessionId: session, turns: inputs.length, assetReadTurn: actual.assetReadTurn || null,
+  return { caseId: item.caseId, sessionId: session, turns: inputs.length, assetReadTurn: observed.assetReadTurn,
     callCount: actual.callCount, exactReadVerified, evidence: sources, platformVerdict }
 }
 
