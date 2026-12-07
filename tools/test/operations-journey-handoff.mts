@@ -67,7 +67,7 @@ export function readOperationsHandoff(root: string, file: string) {
   const regression = source.source.source
   const harness = regression.source.source.source
   const { data, program } = harness.source.instance
-  const { installation } = harness.source.source.source
+  const { installation, installationEvidence } = harness.source.source.source
   const capabilities = JSON.parse(evidence.get('delivery/model-and-mcp.json')!.toString('utf8')).hosted
   const redeployment = JSON.parse(evidence.get('delivery/rollback-and-handoff.json')!.toString('utf8')).hosted.redeployed
   const redeployed = redeployment.business
@@ -84,6 +84,7 @@ export function readOperationsHandoff(root: string, file: string) {
     selection: source.selection, delivery, hostedBusiness, platform: { base: harness.development.environment.base, data, program,
       mcpRevision: harness.development.environment.mcpRevision },
     installBatch: { archive: installation.release.archive as string, arch: installation.arch as string,
+      evidence: installationEvidence, root: installation.paths.installation as string,
       browserImage: installation.install.browserTools?.id as string | undefined,
       repositories: installation.release.repositories as Record<string, { commit: string }> } }
 }

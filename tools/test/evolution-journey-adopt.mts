@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
@@ -60,13 +60,19 @@ function freezeOtherFiles(repository: string) {
     indexSha256: sha256(git(repository, 'ls-files', '--stage', '-z')), otherFilesSha256: sha256(JSON.stringify(entries)) }
 }
 
-function privateRepository(source: Handoff) {
+export function privateRepository(source: Pick<Handoff, 'platform' | 'installBatch' | 'selection' | 'workspaceId'>) {
   const { data, program } = source.platform
-  const repository = resolve(data, '..', 'business-agents')
-  const fromEvidence = relative(join(root, '.hep-lab/evidence'), repository)
-  assert.ok(!fromEvidence.startsWith('..' + sep) && !fromEvidence.startsWith(sep) && fromEvidence.includes('/offline-install/home/hep-lab/manager-workspace/')
-    && realpathSync(repository) === repository && lstatSync(join(repository, '.git')).isDirectory()
+  const { evidence, root: installation } = source.installBatch
+  const directory = dirname(evidence)
+  const manager = join(installation, 'manager-workspace')
+  const repository = join(manager, 'business-agents')
+  assert.ok(basename(directory) === 'offline-install' && evidence === checkpointEvidence(directory, 'result.json')
+    && [join(directory, 'home/hep-lab'), join(directory, 'installation')].includes(installation)
+    && data === join(manager, 'harness-engineering-platform-data') && program === join(installation, 'harness-engineering-platform')
+    && [installation, data, program, repository].every(path => realpathSync(path) === path)
+    && lstatSync(join(repository, '.git')).isDirectory()
     && git(repository, 'rev-parse', '--show-toplevel').trim() === repository, '反馈采纳仅允许 11 同批隔离安装自有的业务 Git 仓')
+  assert.equal(read(join(data, 'workspace.json')).id, source.workspaceId, '数据工作区身份与 11 交付交接不同')
   assert.equal(git(program, 'rev-parse', 'HEAD').trim(), source.selection.version.programCommit, '当前平台程序与 11 交付程序不同')
   const file = join(repository, evaluationPath)
   assert.ok(realpathSync(file) === file && lstatSync(file).isFile(), '私有评测文件须为普通文件')
