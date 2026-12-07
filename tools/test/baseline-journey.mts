@@ -12,7 +12,7 @@ import { reviewBaseline } from './baseline-journey-review.mts'
 import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
 import { launchJourneyBrowser, lockedBrowser } from './journey-browser.mts'
-import { firstRequiredToolsProof, readBaselineHandoff, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
+import { firstRequiredToolsProof, verifyBaselineToolSource, readBaselineHandoff, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { journeyContract } from './journey-contract.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -89,14 +89,13 @@ async function main() {
       mock = await startBaselineMock()
       fixture = await deriveFixture(fixtureInput.candidatePath, fixtureInput.profilePatch, target.data, mock.specUrl, fixtureInput.bridge)
     }
-    const localMock = mock?.identity ?? await verifyBaselineMockService()
+    const localService = await verifyBaselineMockService()
+    const localMock = mock?.identity ?? localService
     const verifyPublication = async () => {
-      if (imageRole === 'managed') {
-        const config = await platform('mcp/configuration')
-        assert.equal(verifyMcpAssetPublication(config, target.data, fixtureInput.bridge, environment.mcpRevision),
-          catalog.environment.runtimeProjectionRevision, '04 发布的只读 Mock 投影发生变化')
-        assert.deepEqual(await verifyBaselineMockService(), localMock, '04 发布的只读 Mock 身份发生变化')
-      }
+      const config = await platform('mcp/configuration')
+      assert.equal(verifyMcpAssetPublication(config, target.data, fixtureInput.bridge, environment.mcpRevision),
+        catalog.environment.runtimeProjectionRevision, '04 发布的只读 Mock 投影发生变化')
+      assert.deepEqual(await verifyBaselineMockService(), localService, '04 发布的只读 Mock 身份发生变化')
     }
     await verifyPublication()
     const publicCoverage = { ...catalog, ...(fixture ? { mcpProjection: fixture.mcpProjection } : {}) }
@@ -109,9 +108,10 @@ async function main() {
       evaluationSha256: development.evaluation.sha256, imageId: active.imageId,
       imageFingerprint: parent.source.source.configuration.imageFingerprint, programCommit, programRoot: active.program, sourceDiagnosis: 'always',
       cases: catalog.applicableCaseIds, model: environment.model, mcpFixture: fixture?.mcpFixture, mockEndpoint: mock?.specUrl,
-      ...(imageRole === 'managed' ? { requiredMcpTools: [publishedAssetTool] } : {}),
+      requiredMcpTools: [publishedAssetTool],
     }, save)
     assert.equal(frozen.preview.fixtureSha256, fixture?.mcpProjection.fixtureSha256, '实际评测预览的 MCP 投影与本地已核验映射不同')
+    verifyBaselineToolSource(imageRole, frozen.preview, publicCoverage, localMock)
     record({ candidate: development.candidate, coverage: publicCoverage, environment, preview: frozen.preview,
       localMock, imageRole }, ['baseline-coverage.json', 'baseline-preview.json'])
 
@@ -149,7 +149,7 @@ async function main() {
 
     begin('evidence-and-review')
     const review = reviewBaseline({ run, frozen: { ...frozen, reviewer: environment.reviewer },
-      onlyPublishedAsset: imageRole === 'managed' }, development.evaluation.authoredCase.id)
+      onlyPublishedAsset: true }, development.evaluation.authoredCase.id)
     const reviewReason = review.state === 'pass' ? undefined : review.reasons?.join('。') || '基线缺少完整的判定、资源或原始轨迹'
     record(review, [], review.state, reviewReason)
 

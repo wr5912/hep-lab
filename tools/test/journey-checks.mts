@@ -11,6 +11,17 @@ export const resultStates = ['pass', 'fail', 'blocked', 'inconclusive'] as const
 export type ResultState = typeof resultStates[number]
 export type CheckpointReceipt = { id: string, state: ResultState, evidence?: string[], reason?: string }
 
+export function verifyBaselineToolSource(role: string, preview: { fixtureSha256?: string }, coverage: any, mock: any) {
+  if (role === 'managed' && preview.fixtureSha256 === undefined && coverage.mcpProjection === undefined) return
+  const projection = coverage.mcpProjection
+  if (role !== 'standalone' || !sha256Pattern.test(preview.fixtureSha256 ?? '') || projection?.fixtureSha256 !== preview.fixtureSha256
+    || !sha256Pattern.test(projection.patchSha256) || !sha256Pattern.test(projection.specSha256) || projection.specSha256 !== mock?.specSha256
+    || publishedAssetTool !== `mcp__${projection.activeSource}__${projection.activeTool}` || mock.sourceId !== projection.activeSource
+    || mock.toolName !== projection.activeTool || !Array.isArray(projection.connections)
+    || !isDeepStrictEqual(projection.connections.filter((item: any) => item.enabled).map((item: any) => [item.serverId, item.field]),
+      [[projection.activeSource, 'specUrl']])) throw new Error('首轮工具缺少对应 Runtime 的同批只读发布或独立投影')
+}
+
 export function firstRequiredToolsProof(run: { runId: string; cases: {
   caseId: string; runtime: { load_observation?: { session_id?: string } }; files: { trace?: string };
   sources: { trace?: { sha256?: string; complete?: boolean } };
@@ -511,7 +522,8 @@ export function readFeedbackHandoff(root: string, file: string) {
   if (preview.requiredMcpTools !== undefined || sealed.requiredMcpTools !== undefined || evidence.has(toolsFile)) {
     const firstRequests = read('required-tools-first-request')
     const actual = firstRequests.cases
-    if (frozen.imageRole !== 'managed' || !isDeepStrictEqual(preview.requiredMcpTools, [publishedAssetTool])
+    verifyBaselineToolSource(frozen.imageRole, preview, frozen.coverage, frozen.localMock)
+    if (!isDeepStrictEqual(preview.requiredMcpTools, [publishedAssetTool])
       || !isDeepStrictEqual(sealed.requiredMcpTools, preview.requiredMcpTools)
       || firstRequests.runId !== run || !isDeepStrictEqual(firstRequests.requiredMcpTools, preview.requiredMcpTools)
       || !phase.checkpoints.find((check: CheckpointReceipt) => check.id === 'full-baseline')?.evidence?.includes(toolsFile)

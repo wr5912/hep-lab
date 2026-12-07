@@ -7,9 +7,10 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
-import { firstRequiredToolsProof } from './journey-checks.mts'
+import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { firstRequiredToolsProof, verifyBaselineToolSource } from './journey-checks.mts'
 
-test('开发对照预览必须回显冻结策略，正式基线保持原请求', async () => {
+test('开发对照预览必须回显所选策略与必需工具', async () => {
   const commit = 'a'.repeat(40)
   const source = {
     source: `business:security-operations-expert-mock@${commit}`, sourceRef: `git:${commit}`,
@@ -28,6 +29,7 @@ test('开发对照预览必须回显冻结策略，正式基线保持原请求',
         executor: 'api', requested_mode: 'full', review_mode: 'ai', source_diagnosis: strategy,
         selection_mode: 'explicit', case_ids: source.cases, case_schedule: { concurrency: 1, parallel_cases: [] },
         inputs_sha256: 'd'.repeat(64), image_build_fingerprint: `sha256:${'e'.repeat(64)}`, missing_env_names: [],
+        ...(request.mcp_fixture ? { mcp_fixture: { ...request.mcp_fixture, sha256: '7'.repeat(64) } } : {}),
         ...(requiredTools ? { required_mcp_tools: requiredTools } : {}) } }
   }
   const saved = []
@@ -58,6 +60,16 @@ test('开发对照预览必须回显冻结策略，正式基线保持原请求',
   assert.deepEqual(withRequiredTool.preview.requiredMcpTools, requiredTools)
   assert.notEqual(withRequiredTool.requestSha256, candidate.requestSha256)
   await assert.rejects(freezeBaselineRun(platform, { ...selected, requiredMcpTools: ['mcp__another__tool'] }, save), /固定资产查询工具/)
+  const endpoint = 'http://' + dockerBridgeAddress() + ':19111/openapi.json'
+  const standalone = { ...selected, mockEndpoint: endpoint, mcpFixture: { schema_version: 1, mode: 'mock',
+    connections: [{ server_id: 'ai-soc-master', original_url: endpoint, url: endpoint, enabled: true }] } }
+  const projected = await freezeBaselineRun(platform, standalone, save)
+  assert.deepEqual(projected.preview.requiredMcpTools, [publishedAssetTool])
+  assert.equal(projected.preview.fixtureSha256, '7'.repeat(64))
+  requiredTools = undefined
+  await assert.rejects(freezeBaselineRun(platform, standalone, save), /首轮必需工具/)
+  await assert.rejects(freezeBaselineRun(platform, { ...standalone, requiredMcpTools: ['unconfigured'] }, save), /固定资产查询工具/)
+
 })
 
 test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异版回执与启动前漂移', async t => {
@@ -318,4 +330,21 @@ test('托管基线检查分组发布的工具，拒绝虚拟编排入口', t => 
   assert.throws(() => verifyMcpAssetPublication(config, data, '172.17.0.1', revision), /fixture-group/)
   saveGroup({ serverId: 'ai-soc-master', names: [tool] })
   assert.equal(verifyMcpAssetPublication(config, data, '172.17.0.1', revision), projectionRevision)
+})
+
+test('05 两种镜像都核验固定资产来源，独立实例必须对应唯一只读投影与实际规范', () => {
+  const fixtureSha256 = '5'.repeat(64), specSha256 = '6'.repeat(64)
+  const activeSource = 'ai-soc-master', activeTool = 'get_soc_asset_by_asset_id'
+  const projection = { fixtureSha256, patchSha256: '7'.repeat(64), specSha256, activeSource, activeTool,
+    connections: [{ serverId: activeSource, field: 'specUrl', enabled: true }] }
+  const mock = { sourceId: activeSource, toolName: activeTool, specSha256 }
+  const verify = value => verifyBaselineToolSource('standalone', { fixtureSha256 }, { mcpProjection: value }, mock)
+  verifyBaselineToolSource('managed', {}, {}, mock)
+  verify(projection)
+  for (const changed of [{ ...projection, activeTool: 'unknown' }, { ...projection, specSha256: 'a'.repeat(64) },
+    { ...projection, connections: [] }, { ...projection, connections: [...projection.connections, { serverId: 'other', enabled: true }] }]) {
+    assert.throws(() => verify(changed), /同批只读发布或独立投影/)
+  }
+  assert.throws(() => verifyBaselineToolSource('standalone', {}, {}, mock), /同批只读发布或独立投影/)
+  assert.throws(() => verifyBaselineToolSource('managed', { fixtureSha256 }, { mcpProjection: projection }, mock), /同批只读发布或独立投影/)
 })

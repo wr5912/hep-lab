@@ -120,7 +120,6 @@ export async function freezeBaselineRun(platform: PlatformCall, input: BaselineS
   checkFixture(input)
   const requiredMcpTools = input.requiredMcpTools
   if (requiredMcpTools !== undefined) {
-    assert.ok(!input.mcpFixture, '首轮工具就绪只用于已发布的只读 Mock')
     assert.deepEqual(requiredMcpTools, [publishedAssetTool], '首轮工具就绪只接受已确认的固定资产查询工具')
   }
   const program = input.programRoot === undefined ? undefined : executionProgram(input.programRoot, input.programCommit ?? '')
