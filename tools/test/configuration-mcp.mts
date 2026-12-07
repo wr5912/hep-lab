@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 
 type Platform = (method: string, payload?: any) => Promise<any>
@@ -17,6 +18,7 @@ type Server = {
 type Member = { serverId: string; names: string[]; resourceUris: string[]; resourceTemplates: string[] }
 type Group = { id: string; members: Member[] }
 type Configuration = { revision: string; value: { servers: Server[]; groups: Group[]; sharedToken: string } }
+type CatalogTool = { name: string; inputSchema?: { properties?: { assetId?: { type?: string } }; required?: string[] } }
 
 const mockOrigin = 'http://127.0.0.1:18087'
 const mockUrl = `${mockOrigin}/mcp/`
@@ -48,6 +50,24 @@ function verifyGroup(group: Group | undefined, serverId: string) {
   assert.ok(group?.members.length === 1 && member?.serverId === serverId
     && member.names.length === 1 && member.names[0] === toolName
     && !member.resourceUris?.length && !member.resourceTemplates?.length, '私有 MCP 分组应只发布选定的一个只读工具')
+}
+
+/** 新登记来源的目录由平台后台采集。只等待该来源明确报告的首次采集状态。 */
+export async function readConfiguredCatalog<T extends { tools: unknown[]; _meta?: Record<string, unknown> }>(
+  serverId: string, read: (signal: AbortSignal) => Promise<T>, signal = AbortSignal.timeout(30_000),
+) {
+  const pending = `${serverId}: stage=catalog state=pending`
+  let polls = 0
+  while (true) {
+    signal.throwIfAborted()
+    const catalog = await read(signal)
+    polls++
+    const discovery = catalog._meta?.['io.deepseek.dsh/mcp-group-discovery'] as { unavailable?: unknown } | undefined
+    const issues = discovery?.unavailable
+    if (catalog.tools.length || !Array.isArray(issues) || issues.length !== 1 || typeof issues[0] !== 'string'
+      || (issues[0] !== pending && !issues[0].startsWith(pending + ' observed_at='))) return { catalog, polls }
+    await delay(250, undefined, { signal })
+  }
 }
 
 /** 仅通过阶段 01 交接的平台公开接口执行，保留供阶段 03 使用的私有配置。 */
@@ -109,7 +129,8 @@ export async function configureMcp({ platform, base, workspaceId }: { platform: 
   const client = new Client({ name: 'hep-journey-02', version: '1' }, { versionNegotiation: { mode: 'auto' } })
   try {
     await client.connect(new StreamableHTTPClientTransport(groupUrl, { requestInit: { redirect: 'error', headers: { Authorization: `Bearer ${token}` } } }))
-    const catalog = await client.listTools()
+    const { catalog, polls } = await readConfiguredCatalog(serverId, (signal): Promise<{ tools: CatalogTool[]; _meta?: Record<string, unknown> }> =>
+      client.listTools(undefined, { signal }))
     const supported = catalog.tools[0]
     assert.ok(catalog.tools.length === 1 && supported?.name === toolName
       && supported.inputSchema?.properties?.assetId?.type === 'integer' && supported.inputSchema?.required?.includes('assetId'), '带令牌的 v2 组目录未按实际配置仅发布预期工具')
@@ -127,7 +148,7 @@ export async function configureMcp({ platform, base, workspaceId }: { platform: 
 
     return { groupId, serverId, groupUrl: groupUrl.href, toolName: supported.name, arguments: toolArguments, expected,
       revision: readback.revision, sourceTransport: 'mcp-streamable-http', sourceIdentity: identity.service,
-      runtimeCatalog: { workspaceId, revision: runtimeCatalog.revision, connectionId: loadedConnection.id },
+      runtimeCatalog: { workspaceId, revision: runtimeCatalog.revision, connectionId: loadedConnection.id, discoveryReads: polls },
       access: { allowed: true, withoutToken: denied.status, unselectedTool: 'denied', unknownFixture: 404 } }
   } finally { await client.close() }
 }
