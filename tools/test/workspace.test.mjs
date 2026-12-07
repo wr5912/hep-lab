@@ -253,6 +253,29 @@ test('复制整个包、保留脚本权限；源变化显示漂移且支持复�
   assert.equal(sync(f.root, 'copy').changed, false)
   sync(f.root, 'symlink'); assert.equal(lstatSync(f.target).isSymbolicLink(), true)
 })
+test('清单丢失时从现有同源链接恢复，无关链接仍须保留', async t => {
+  const f = fixture(t)
+  const manifest = join(f.root, '.hep-lab/manifest.json')
+  f.config.skills[0].targets = ['workspace', 'data']
+  save(f.configPath, f.config)
+  await initialize(f.root)
+  const dataTarget = join(f.root, repositoryPaths.data, '.agents/skills/demo')
+  const targets = [f.target, dataTarget]
+  const before = targets.map(target => [lstatSync(target).ino, readlinkSync(target)])
+  rmSync(manifest)
+  assert.equal(sync(f.root).changed, true)
+  assert.deepEqual(targets.map(target => [lstatSync(target).ino, readlinkSync(target)]), before)
+  assert.equal(JSON.parse(readFileSync(manifest)).skills.length, 2)
+  assert.equal(sync(f.root).changed, false)
+
+  rmSync(manifest)
+  rmSync(dataTarget)
+  symlinkSync('../user-skill', dataTarget, 'dir')
+  assert.throws(() => sync(f.root), /目标不属于同步器/)
+  assert.equal(readlinkSync(dataTarget), '../user-skill')
+  assert.equal(existsSync(manifest), false)
+})
+
 test('复制目标手工修改不覆盖，冲突发生前其他目标也不写入', async t => {
   const f = fixture(t); (await initialize(f.root)); sync(f.root, 'copy')
   writeFileSync(join(f.target, 'references/detail.md'), 'user change\n')

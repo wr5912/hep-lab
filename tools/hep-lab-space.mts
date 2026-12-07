@@ -315,6 +315,7 @@ export function plan(root: string, mode?: 'symlink' | 'copy') {
     })
   })
   const conflicts: string[] = [], changes: any[] = []
+  const known = new Set((previous?.skills ?? []).filter((item: any) => item.target === `.agents/skills/${item.name}`).map((item: any) => item.name))
   // 先检查所有目标归属和改动，再执行任何覆盖。
   for (const old of previous?.skills ?? []) {
     const path = inside(root, old.target), actual = targetHash(path)
@@ -322,11 +323,17 @@ export function plan(root: string, mode?: 'symlink' | 'copy') {
     if (!skills.some(item => item.target === old.target)) changes.push({ name: old.name, action: 'remove', old })
   }
   for (const item of skills) {
-    const old = previous?.skills?.find((entry: any) => entry.target === item.target), actual = targetHash(join(root, item.target))
+    const target = join(root, item.target)
+    const old = previous?.skills?.find((entry: any) => entry.target === item.target), actual = targetHash(target)
+    // 工作区清单丢失时，只登记已指向唯一源包的原有链接。
+    if (!previous && item.mode === 'symlink' && actual === item.target_hash
+      && realpathSync(dirname(target)) === dirname(target) && realpathSync(target) === join(root, item.source)) {
+      if (item.target === `.agents/skills/${item.name}`) known.add(item.name)
+      continue
+    }
     if (!old && actual !== null) conflicts.push(`目标不属于同步器，保留现有文件：${item.target}`)
-    if (!equal(old, item) || actual !== item.target_hash || (item.mode === 'symlink' && !existsSync(join(root, item.target)))) changes.push({ name: item.name, action: old ? 'update' : 'add', old: old ?? null, next: item })
+    if (!equal(old, item) || actual !== item.target_hash || (item.mode === 'symlink' && !existsSync(target))) changes.push({ name: item.name, action: old ? 'update' : 'add', old: old ?? null, next: item })
   }
-  const known = new Set((previous?.skills ?? []).filter((item: any) => item.target === `.agents/skills/${item.name}`).map((item: any) => item.name))
   const targetDir = join(root, '.agents/skills')
   for (const name of existsSync(targetDir) ? readdirSync(targetDir) : []) {
     if (known.has(name)) continue
