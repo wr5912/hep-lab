@@ -190,6 +190,26 @@ function printState(state: RepositoryState) {
   if (state.error) console.log(`  error: ${state.error}`)
 }
 
+function printDelivery(state: ReturnType<typeof checkDelivery>) {
+  printState(state)
+  console.log(`  remote_commit: ${state.remoteCommit ?? 'unknown'} (${state.checkedRef} 实时查询)`)
+  console.log(`  delivery_check: ${state.checkIssues.length ? 'pending' : 'ok'}`)
+  for (const issue of state.checkIssues) console.log(`    ${issue}`)
+}
+
+function showRepositories(root: string, { check, json }: { check?: boolean; json?: boolean }) {
+  const repositories = listRepositories(root)
+  if (!check) {
+    if (json) console.log(JSON.stringify(repositories, null, 2))
+    else repositories.forEach(printState)
+    return repositories.some(state => state.error) ? 1 : 0
+  }
+  const checked = repositories.map(checkDelivery)
+  if (json) console.log(JSON.stringify(checked, null, 2))
+  else checked.forEach(printDelivery)
+  return checked.some(state => state.checkIssues.length) ? 1 : 0
+}
+
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -204,22 +224,7 @@ function main() {
   if (command === 'pull' && values.check) throw Error('--check 适用于 status 和 show')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
   if (command === 'status' || command === 'show') {
-    const result = listRepositories(root)
-    if (values.check) {
-      const checked = result.map(checkDelivery)
-      if (values.json) console.log(JSON.stringify(checked, null, 2))
-      else for (const state of checked) {
-        printState(state)
-        console.log(`  remote_commit: ${state.remoteCommit ?? 'unknown'} (${state.checkedRef} 实时查询)`)
-        console.log(`  delivery_check: ${state.checkIssues.length ? 'pending' : 'ok'}`)
-        for (const issue of state.checkIssues) console.log(`    ${issue}`)
-      }
-      if (checked.some(state => state.checkIssues.length)) process.exitCode = 1
-      return
-    }
-    if (values.json) console.log(JSON.stringify(result, null, 2))
-    else result.forEach(printState)
-    if (result.some(state => state.error)) process.exitCode = 1
+    process.exitCode = showRepositories(root, values)
     return
   }
   const result = pullRepositories(root, values['dry-run'], message => console.error(`hep-lab pull ${message}`))
