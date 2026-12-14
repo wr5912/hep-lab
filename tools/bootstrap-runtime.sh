@@ -3,12 +3,14 @@
 _HEP_BOOTSTRAP_TOOLS_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 hep_runtime_node_compatible() {
-  local task_version task_major task_minor
+  local task_version task_major task_minor task_patch
   [ -n "${1:-}" ] && [ -x "$1" ] || return 1
   task_version="$("$1" --version 2>/dev/null)" || return 1
   if [[ "$task_version" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-    task_major="${BASH_REMATCH[1]}"; task_minor="${BASH_REMATCH[2]}"
-    (( 10#$task_major > 24 || 10#$task_major == 24 && 10#$task_minor >= 9 ))
+    task_major="${BASH_REMATCH[1]}"; task_minor="${BASH_REMATCH[2]}"; task_patch="${BASH_REMATCH[3]}"
+    (( 10#$task_major == 24 && (10#$task_minor > 22 || 10#$task_minor == 22 && 10#$task_patch >= 3)
+       || 10#$task_major == 26 && (10#$task_minor > 13 || 10#$task_minor == 13 && 10#$task_patch >= 1)
+       || 10#$task_major > 26 ))
   else
     return 1
   fi
@@ -44,7 +46,7 @@ hep_bootstrap_runtime() (
   case "$task_os:$task_machine" in
     Linux:x86_64|Linux:amd64) task_arch=X64 ;;
     Linux:aarch64|Linux:arm64) task_arch=ARM64 ;;
-    *) printf 'hep-lab: 当前环境 %s/%s 不支持自动准备解释器；请提供 Node >=24.9 和 Python >=3.10\n' "$task_os" "$task_machine" >&2; return 1 ;;
+    *) printf 'hep-lab: 当前环境 %s/%s 不支持自动准备解释器；请提供 Node.js ^24.22.3 || >=26.13.1 和 Python >=3.10\n' "$task_os" "$task_machine" >&2; return 1 ;;
   esac
   # 可选后备只来自当前声明文件，不继承此前 source 或调用环境的旧来源。
   unset "HEP_BOOTSTRAP_${task_prefix}_${task_arch}_FALLBACK_URL"

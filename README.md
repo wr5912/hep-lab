@@ -1,6 +1,6 @@
 # hep-lab
 
-五仓开发工作区（控制仓 + 四个子仓）。仓库职责和协作入口见 [AGENTS.md](AGENTS.md)。统一使用 Node.js 24.9+、Python 3.10+。Linux x64/ARM64 首次执行入口时，缺失或过旧的解释器会自动从官方发行源下载至本工作区 `.local/toolchain/`，统一生效并复用缓存，不替换系统解释器；已有兼容版本会直接复用。首次准备需要 Git、Bash、tar/gzip、摘要工具，以及 curl、wget 或已有 Python 3 的下载能力。完整平台的环境要求见[程序仓说明](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md#快速启动)。
+五仓开发工作区（控制仓 + 四个子仓）。仓库职责和协作入口见 [AGENTS.md](AGENTS.md)。统一使用 Node.js `^24.22.3 || >=26.13.1`、Python 3.10+。Linux x64/ARM64 首次执行入口时，缺失或过旧的解释器会自动从官方发行源下载至本工作区 `.local/toolchain/`，统一生效并复用缓存，不替换系统解释器；已有兼容版本会直接复用。首次准备需要 Git、Bash、tar/gzip、摘要工具，以及 curl、wget 或已有 Python 3 的下载能力。完整平台的环境要求见[程序仓说明](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md#快速启动)。
 
 `workspace init` 优先通过 Git SSH 克隆，SSH 不可用时提示并尝试原配置来源。终端实时显示运行时下载、仓库传输、检出和上下文同步进度；已有仓库保持当前工作树。进度写入 stderr，stdout 保留 JSON 结果，便于保存和自动化读取。
 

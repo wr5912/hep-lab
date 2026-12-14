@@ -120,12 +120,12 @@ else
   fi
 fi
 if [ -z "${HEP_NODE:-}" ] || [ ! -x "$HEP_NODE" ]; then
-  echo "hep-lab: 找不到可执行 Node.js；请设置 HEP_NODE 指向 Node 24.9 或更新版本" >&2
+  echo "hep-lab: 找不到可执行 Node.js；请设置 HEP_NODE 指向 Node.js ^24.22.3 || >=26.13.1" >&2
   return 2 2>/dev/null || exit 2
 fi
 HEP_NODE=$(hep_env_absolute "$HEP_NODE")
 if ! hep_runtime_node_compatible "$HEP_NODE"; then
-  echo "hep-lab: HEP_NODE 必须是 Node.js 24.9 或更新版本：$HEP_NODE" >&2
+  echo "hep-lab: HEP_NODE 必须是 Node.js ^24.22.3 || >=26.13.1：$HEP_NODE" >&2
   return 2 2>/dev/null || exit 2
 fi
 if [ -n "${HEP_DOWNLOAD_PROXY:-}" ]; then

@@ -73,7 +73,7 @@ async function run(t, f, script, env = {}) {
 
 function archive(f, kind, { stampDirectory = false } = {}) {
   const staging = join(f.directory, `${kind}-archive`)
-  const top = kind === 'node' ? 'node-v24.19.0-linux-x64' : 'python'
+  const top = kind === 'node' ? 'node-v24.22.3-linux-x64' : 'python'
   const binary = join(staging, top, 'bin', kind === 'node' ? 'node' : 'python3')
   const actual = kind === 'node' ? process.execPath : realPython
   executable(binary, `exec ${quote(actual)} "$@"`)
@@ -120,7 +120,7 @@ async function downloadProxy(t, distribution) {
 
 function metadata(f, server, overrides = {}) {
   const lines = []
-  for (const [kind, version] of [['node', '24.19.0'], ['python', '3.12.11']]) {
+  for (const [kind, version] of [['node', '24.22.3'], ['python', '3.12.11']]) {
     const prefix = `HEP_BOOTSTRAP_${kind.toUpperCase()}`
     lines.push(`${prefix}_VERSION=${quote(version)}`)
     for (const arch of ['X64', 'ARM64']) {
@@ -133,7 +133,7 @@ function metadata(f, server, overrides = {}) {
   writeFileSync(join(f.lab, 'tools/bootstrap-versions.sh'), lines.join('\n') + '\n')
 }
 
-const cachePath = (f, kind) => join(f.lab, '.local/toolchain', kind, kind === 'node' ? '24.19.0' : '3.12.11', `linux-${process.arch}`, 'bin', kind === 'node' ? 'node' : 'python3')
+const cachePath = (f, kind) => join(f.lab, '.local/toolchain', kind, kind === 'node' ? '24.22.3' : '3.12.11', `linux-${process.arch}`, 'bin', kind === 'node' ? 'node' : 'python3')
 function selection(result, node, python) {
   assert.equal(result.status, 0, result.stderr)
   const value = JSON.parse(result.stdout)
