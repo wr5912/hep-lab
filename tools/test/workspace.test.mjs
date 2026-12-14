@@ -435,6 +435,8 @@ test('doctor 盘点管理工作区根与 Git 元数据，保留任务目录并�
   await initialize(f.root)
   const manager = join(f.root, 'manager-workspace')
   const tasks = join(manager, '.local/tasks')
+  const temporary = join(manager, '.tmp')
+  mkdirSync(join(temporary, '00000000-0000-4000-8000-000000000000/tmp'), { recursive: true })
   mkdirSync(join(tasks, '00000000-0000-4000-8000-000000000000/out'), { recursive: true })
   writeFileSync(join(tasks, '00000000-0000-4000-8000-000000000000/out/result.txt'), 'task data')
   const original = readFileSync(join(f.root, '.hep-lab/manifest.json'))
@@ -443,6 +445,8 @@ test('doctor 盘点管理工作区根与 Git 元数据，保留任务目录并�
   assert.equal(Object.keys(ready.repository_inventory).length, 5)
   assert.equal(ready.repository_inventory.workspace.branch, 'main')
   assert.ok(ready.manager_workspace.entries.some(item => item.path === '.local/tasks' && item.type === 'directory'))
+  assert.ok(ready.manager_workspace.entries.some(item => item.path === '.tmp' && item.type === 'directory'))
+  assert.ok(ready.warnings.some(warning => warning.includes('.local/tasks')))
   assert.ok(ready.manager_workspace.entries.every(item => !item.path.includes('00000000-')))
 
   writeFileSync(join(manager, 'ignored.csv'), 'local export')
@@ -455,7 +459,12 @@ test('doctor 盘点管理工作区根与 Git 元数据，保留任务目录并�
   assert.equal(readFileSync(join(manager, 'ignored.csv'), 'utf8'), 'local export')
   rmSync(tasks, { recursive: true })
   symlinkSync(f.temp, tasks)
-  assert.ok((await doctor(f.root)).issues.some(issue => issue.includes('.local/tasks') && issue.includes('symlink')))
+  rmSync(temporary, { recursive: true })
+  symlinkSync(f.temp, temporary)
+  const withLinks = await doctor(f.root)
+  for (const path of ['.local/tasks', '.tmp']) {
+    assert.ok(withLinks.issues.some(issue => issue.includes(path) && issue.includes('symlink')))
+  }
 })
 test('verify 在子仓 HEAD 与工作区锁不匹配时列出期望与实际提交', async t => {
   const f = fixture(t); (await initialize(f.root))

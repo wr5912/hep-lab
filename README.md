@@ -50,7 +50,9 @@ tools/hep-lab workspace status               # 聚合控制仓与四个子仓的
 tools/hep-lab workspace test smoke           # 环境生效、控制仓测试与工作区检查
 ```
 
-`workspace doctor` 只读盘点五个 Git 工作树，以及管理工作区的入口标记、两个业务仓和可选的 `.local/tasks/`。工作区根级异常项即使被 Git 忽略也会报告。任务目录下的内容留给任务生命周期管理。指定 `--environment <环境>` 可核对该环境的实际打包输入与工作区锁，包括配置引用、Runtime 和业务资产合同摘要。
+`workspace doctor` 只读盘点五个 Git 工作树，以及管理工作区的入口标记、两个业务仓和可选的 `.tmp/`。它会提示旧 `.local/tasks/` 目录，并报告被 Git 忽略的根级异常项。指定 `--environment <环境>` 可核对该环境的实际打包输入与工作区锁，包括配置引用、Runtime 和业务资产合同摘要。
+
+管理任务中间文件和临时下载件集中在 `manager-workspace/.tmp/`。平台按任务状态到期清理。可用 `platform/hep data task-files prune --json` 预览，添加 `--apply` 时执行清理。保留期限、升级与灾备见 [ADR-0001](harness-engineering-platform/docs/adr/0001-data-ownership.md#任务文件与研发文件)。
 
 一次查看工作区控制仓及四个子仓（共五仓）的 Git 状态，包括路径、远端、分支、当前提交及是否有未提交改动：
 

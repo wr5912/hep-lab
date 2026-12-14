@@ -452,6 +452,7 @@ function managerInventory(root: string) {
     [managerWorkspaceMarker]: 'file',
     [names.data]: 'directory',
     [names.business_agents]: 'directory',
+    '.tmp': 'directory',
     '.local': 'directory',
     '.local/tasks': 'directory',
   } as Record<string, string>
@@ -484,6 +485,9 @@ export async function doctor(root: string, environment?: string) {
   const manager_workspace = managerInventory(root)
   for (const item of manager_workspace.unexpected) {
     issues.push(`${managerWorkspaceName}/${item.path} 类型为 ${item.type}，${item.expected ? `应为 ${item.expected}` : '超出工作区根布局'}`)
+  }
+  if (manager_workspace.entries.some(item => item.path === '.local/tasks' && item.type === 'directory')) {
+    warnings.push(`${managerWorkspaceName}/.local/tasks 是旧任务目录，目标环境验收后按切换方案处理`)
   }
   const repository_inventory = status(root).repositories
   for (const [name, item] of Object.entries(repository_inventory)) {

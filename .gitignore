@@ -10,7 +10,9 @@
 /.hep-lab/state/
 /.hep-lab/releases
 /.local/
-# Manager sessions, probes, user attachments and one-off exports stay local.
+# Disposable management task files.
+/manager-workspace/.tmp/
+# Legacy task files and other local files.
 /manager-workspace/.local/
 /manager-workspace/.soc-probe/
 /manager-workspace/*.csv
