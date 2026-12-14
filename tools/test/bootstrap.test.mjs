@@ -73,7 +73,7 @@ async function run(t, f, script, env = {}) {
 
 function archive(f, kind, { stampDirectory = false } = {}) {
   const staging = join(f.directory, `${kind}-archive`)
-  const top = kind === 'node' ? 'node-v24.19.0-linux-x64' : 'python'
+  const top = kind === 'node' ? 'node-v24.22.3-linux-x64' : 'python'
   const binary = join(staging, top, 'bin', kind === 'node' ? 'node' : 'python3')
   const actual = kind === 'node' ? process.execPath : realPython
   executable(binary, `exec ${quote(actual)} "$@"`)
@@ -120,7 +120,7 @@ async function downloadProxy(t, distribution) {
 
 function metadata(f, server, overrides = {}) {
   const lines = []
-  for (const [kind, version] of [['node', '24.19.0'], ['python', '3.12.11']]) {
+  for (const [kind, version] of [['node', '24.22.3'], ['python', '3.12.11']]) {
     const prefix = `HEP_BOOTSTRAP_${kind.toUpperCase()}`
     lines.push(`${prefix}_VERSION=${quote(version)}`)
     for (const arch of ['X64', 'ARM64']) {
@@ -133,7 +133,7 @@ function metadata(f, server, overrides = {}) {
   writeFileSync(join(f.lab, 'tools/bootstrap-versions.sh'), lines.join('\n') + '\n')
 }
 
-const cachePath = (f, kind) => join(f.lab, '.hep/toolchain', kind, kind === 'node' ? '24.19.0' : '3.12.11', `linux-${process.arch}`, 'bin', kind === 'node' ? 'node' : 'python3')
+const cachePath = (f, kind) => join(f.lab, '.hep/toolchain', kind, kind === 'node' ? '24.22.3' : '3.12.11', `linux-${process.arch}`, 'bin', kind === 'node' ? 'node' : 'python3')
 function selection(result, node, python) {
   assert.equal(result.status, 0, result.stderr)
   const value = JSON.parse(result.stdout)
@@ -186,13 +186,17 @@ test('bootstrap helper 仅 source 不下载，兼容探针无输出且隔离 Pyt
   assert.equal(imported.stdout, '')
   const node = executable(join(f.directory, 'probe-node'), `exec ${quote(process.execPath)} "$@"`)
   const python = executable(join(f.directory, 'probe-python'), `exec ${quote(realPython)} "$@"`)
-  const oldNode = executable(join(f.directory, 'probe-old-node'), 'printf "v18.20.0\\n"')
+  const rejectedNodeVersions = ['18.20.0', '24.22.2', '25.9.0', '26.13.0']
+  const rejectedNodes = rejectedNodeVersions.map(version => executable(join(f.directory, `probe-node-${version}`), `printf "v${version}\\n"`))
+  const acceptedNodeVersions = ['24.22.3', '26.13.1', '27.0.0']
+  const acceptedNodes = acceptedNodeVersions.map(version => executable(join(f.directory, `probe-node-${version}`), `printf "v${version}\\n"`))
   const oldPython = executable(join(f.directory, 'probe-old-python'), 'printf "3.8\\n"')
   const script = `set -e
 source tools/bootstrap-runtime.sh
 hep_runtime_node_compatible ${quote(node)}
 hep_runtime_python_compatible ${quote(python)}
-if hep_runtime_node_compatible ${quote(oldNode)}; then exit 51; fi
+${rejectedNodes.map(path => `if hep_runtime_node_compatible ${quote(path)}; then echo ${quote(path)} >&2; exit 51; fi`).join('\n')}
+${acceptedNodes.map(path => `hep_runtime_node_compatible ${quote(path)}`).join('\n')}
 if hep_runtime_python_compatible ${quote(oldPython)}; then exit 52; fi
 if hep_runtime_node_compatible /__missing_node__; then exit 53; fi
 if hep_runtime_python_compatible /__missing_python__; then exit 54; fi
@@ -332,7 +336,7 @@ test('显式选择旧版本时清楚失败，保留选择且不自动下载', as
     const result = await run(t, f, 'set -e\nsource tools/hep-env.sh', { ...fallback, [variable]: old })
     assert.equal(result.status, 2, `${variable}: ${result.stderr}`)
     assert.ok(result.stderr.includes(old), result.stderr)
-    assert.match(result.stderr, kind === 'node' ? /24\.9/ : /3\.10/)
+    assert.match(result.stderr, kind === 'node' ? /24\.22\.3/ : /3\.10/)
   }
   assert.deepEqual(server.requests, [])
 })
