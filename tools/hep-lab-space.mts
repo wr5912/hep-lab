@@ -540,7 +540,7 @@ export async function doctor(root: string, environment?: string) {
   return { command: 'doctor', valid: issues.length === 0, issues, warnings, repositories: verification?.repositories,
     manager_workspace_root: manager_workspace.path, manager_workspace, storage, repository_inventory, package_inputs }
 }
-function printUsage() {
+function printUsage(suiteNames: Iterable<string>) {
   console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，从私有安装开始，逐阶段交接并在首个未通过阶段停下。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单独验收 01：test journeys --journey 01 [--release <与当前源码一致的候选包>]，省略时构建当前源码候选包，并复用可用的镜像和依赖缓存。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON> [--agent ID]，默认验证 security-operations-expert-mock。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
   console.log('workspace migrate-layout [--dry-run | --apply] 预览或迁移旧工作区的本地文件')
   console.log('阶段 01 和同批验收可加 --scratch-root <目录>，指定安装时临时解包的位置。')
@@ -571,7 +571,7 @@ async function main() {
   const command = positionals[0]
   if (values.help || !command) {
     const { suiteNames } = await import('./test/runner.mts')
-    printUsage()
+    printUsage(suiteNames)
     return
   }
   if (command === 'migrate-layout') {

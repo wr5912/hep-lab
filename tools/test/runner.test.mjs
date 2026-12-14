@@ -108,7 +108,7 @@ test('十二条旅程的报告和摘要按编号排序，缺少隔离平台时�
   const root = workspace(t, 'process.exit(99)')
   const result = await runTests({ root, suite: 'journeys', report: 'journeys.json' })
   assert.ok(result.results.every(item => item.state === 'blocked' && item.steps.every(step => !step.command)))
-  const contract = readFileSync(new URL('../../tests/README.md', import.meta.url), 'utf8')
+  const contract = readFileSync(new URL('./README.md', import.meta.url), 'utf8')
   const expected = [...contract.matchAll(/^\| \*\*(\d{2}) ([^|]+?)\*\* \|/gm)].map(match => match.slice(1, 3))
   assert.deepEqual(expected.map(([id]) => id), Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(2, '0')))
   assert.equal(result.schemaVersion, 3)
