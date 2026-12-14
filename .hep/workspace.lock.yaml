@@ -5,13 +5,13 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "0289330dd514ed9517cb5228f61893755309901e"
+      "commit": "2edc66c1a55a46f1c35b6732d28a78c0c3d2ea4c"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "https://github.com/wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "9ba449c79ca2926fb1b96f6ce33f2b9baf6fa462"
+      "commit": "8c0a62c079e7847e00ed4a0f80b5f6b70596627d"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "165c0a2512a4fe505cc0a5c1b49a87261150cea5"
+      "commit": "b96ede05b7bf310f6e46708780d213c7946e17b5"
     }
   },
   "assetContract": {
@@ -43,13 +43,13 @@
   "arch": "arm64",
   "warnings": [],
   "image": {
-    "tag": "hep_standard_image:ddac96760-arm64-c77baeea7fd0",
-    "fingerprint": "sha256:c77baeea7fd05d4ef31c357ad43867a564ae7ca4397d57d45ef529830490c020",
+    "tag": "hep_standard_image:bb6cdc382-arm64-2c095cdb7801",
+    "fingerprint": "sha256:2c095cdb780127c4bbface75df76fb56ed746cc116fba8048a87ae6d9ebec442",
     "arch": "arm64"
   },
   "runtime": {
     "ref": "program:runtime/adapters/dsh-container/source.lock.json",
-    "sha256": "40e85fc704e2bbd24f79345681d2999324450c28ea8b7f3ee36d926e45271b75"
+    "sha256": "9d8016dcb6ca1f52a684305de51c5c124da164aed22373afa35dd1733baacd77"
   },
   "config": {
     "path": "manager-workspace/harness-engineering-platform-data/config/deployment.yaml",
@@ -73,7 +73,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "148b785b9fcbb8ac0fb195c213f8a5c1ab1fc5c2363e34472b988ca0a6ded203"
+        "sha256": "f87a9622f555746347309476395efd0ef23e11a7aa87c3ab113ba8cc18eeec0c"
       }
     ]
   }
