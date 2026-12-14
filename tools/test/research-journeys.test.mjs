@@ -17,9 +17,9 @@ test('07 未核对同一智能体的独立留出集时不编辑资产、不启�
   const agent = 'zz-test-07-scope', workspace = 'workspace-j07-scope'
   const editPath = 'dsh/workspace/note.md'
   const file = join(business, 'agents', agent, editPath)
-  mkdirSync(join(data, '.local/credentials'), { recursive: true })
+  mkdirSync(join(data, '.hep/state/credentials'), { recursive: true })
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(join(data, '.local/credentials/admin.json'), JSON.stringify({ username: 'fixture', password: 'fixture' }))
+  writeFileSync(join(data, '.hep/state/credentials/admin.json'), JSON.stringify({ username: 'fixture', password: 'fixture' }))
 
   const git = (...args) => execFileSync('git', ['-C', business, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=HEP Fixture',
     '-c', 'user.email=hep-fixture@localhost', ...args], { encoding: 'utf8', timeout: 10_000 }).trim()
@@ -76,9 +76,9 @@ test('07 未核对同一智能体的独立留出集时不编辑资产、不启�
 test('08 手写目标绕不开正式交接，旧入口不请求平台', async t => {
   const root = temporaryDirectory(t, 'hep-08-handoff-')
   const data = join(root, 'data')
-  mkdirSync(join(data, '.local/credentials'), { recursive: true })
+  mkdirSync(join(data, '.hep/state/credentials'), { recursive: true })
   mkdirSync(join(root, 'business-agents'))
-  writeFileSync(join(data, '.local/credentials/admin.json'), JSON.stringify({ username: 'fixture', password: 'fixture' }))
+  writeFileSync(join(data, '.hep/state/credentials/admin.json'), JSON.stringify({ username: 'fixture', password: 'fixture' }))
   const requests = []
   const server = createServer((request, response) => {
     requests.push(request.url)
@@ -109,9 +109,9 @@ test('固定变体预览核对两侧冻结来源和 Case，全部场景均不派
   const data = join(root, 'data'), business = join(root, 'business-agents')
   const agent = 'zz-test-research-pair', workspace = 'workspace-research-pair'
   const agentRoot = join(business, 'agents', agent)
-  mkdirSync(join(data, '.local/credentials'), { recursive: true })
+  mkdirSync(join(data, '.hep/state/credentials'), { recursive: true })
   mkdirSync(agentRoot, { recursive: true })
-  writeFileSync(join(data, '.local/credentials/admin.json'), JSON.stringify({ username: 'fixture', password: 'fixture' }))
+  writeFileSync(join(data, '.hep/state/credentials/admin.json'), JSON.stringify({ username: 'fixture', password: 'fixture' }))
   const git = (...args) => execFileSync('git', ['-C', business, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=HEP Fixture',
     '-c', 'user.email=hep-fixture@localhost', ...args], { encoding: 'utf8', timeout: 10_000 }).trim()
   git('init', '-q')

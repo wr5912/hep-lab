@@ -174,7 +174,7 @@ test('07 和 08 仅认可与当前私有入口绑定的空资源组', t => {
   const { root, write } = fixture(t)
   const base = new URL('http://172.17.0.1:43499/hep/')
   const entry = { schemaVersion: 1, workspaceId: identity.workspaceId, publicUrl: base.href }
-  write('.local/platform-service/public/entry.json', entry)
+  write('.hep/state/platform-service/public/entry.json', entry)
   const profilePatch = 'web-profile.seed.patch.yml'
   const profile = `candidate/dsh/managed/${profilePatch}`
   const reference = { id: 'soc-readonly', serverName: 'soc-readonly', url: '/mcp/groups/soc-readonly/v2' }
@@ -188,7 +188,7 @@ test('07 和 08 仅认可与当前私有入口绑定的空资源组', t => {
   assert.deepEqual(verifyAssetReadOnlySupport(input), { emptyResourceGroups: [] })
   writeServers([{ ...reference, url: `http://example.invalid${reference.url}` }])
   assert.deepEqual(verifyAssetReadOnlySupport(input), { emptyResourceGroups: [] })
-  write('.local/platform-service/public/entry.json', { ...entry, publicUrl: 'http://example.invalid/hep/' })
+  write('.hep/state/platform-service/public/entry.json', { ...entry, publicUrl: 'http://example.invalid/hep/' })
   assert.throws(() => verifyAssetReadOnlySupport(input), /当前私有平台分组入口/)
 })
 

@@ -203,7 +203,7 @@ export function verifyLiveMcp(config: any, data: string, bridge: string, revisio
     && !server.specUrl && !server.headers?.length && server.tools?.mode === 'selected'
     && isDeepStrictEqual([...server.tools.names].sort(), independent ? [mockTool] : [mockTool, 'get_soc_asset_biz_systems'].sort())
     && [sourceUrl, 'http://127.0.0.1:18087/mcp/'].includes(server.url)), '工作区存在未经本轮确认的已启用 MCP 来源')
-  const runtime = JSON.parse(readFileSync(join(data, 'mcp/.local/runtime/manager.json'), 'utf8'))
+  const runtime = JSON.parse(readFileSync(join(data, '.hep/state/mcp/runtime/manager.json'), 'utf8'))
   const expected = servers.map(({ id, enabled, tools, specUrl, url }: any) => ({
     id, enabled, ...(tools === undefined ? {} : { tools }), ...(specUrl === undefined ? {} : { specUrl }), ...(url === undefined ? {} : { url }),
   }))
@@ -265,7 +265,7 @@ export async function verifyBaselineCatalog({ platform, target, handoff }: Basel
   '04 固定模型当前没有可核验的业务运行路由')
   assert.equal(sha256(JSON.stringify(control.configuration)), environment.effectiveControlSha256, '有效业务授权配置与 04 不一致')
   const runtimeProjectionRevision = verifyLiveMcp(mcp, target.data, bridge, environment.mcpRevision)
-  const expectedCandidatePath = join(target.data, '.local/business-sources', candidate.commit, agentId, 'agents', agentId)
+  const expectedCandidatePath = join(target.data, '.hep/state/business-sources', candidate.commit, agentId, 'agents', agentId)
   assert.ok(realpathSync(expectedCandidatePath) === expectedCandidatePath && realpathSync(detail.path) === expectedCandidatePath,
     '平台固定资产路径与 04 私有快照不一致')
   const profilePatch = detail.harness.loadable_assets?.profile_patch

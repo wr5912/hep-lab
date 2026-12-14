@@ -370,7 +370,7 @@ test('托管基线缺少私有只读发布证明时不得提交', async () => {
 test('托管基线检查分组发布的工具，拒绝虚拟编排入口', t => {
   const data = mkdtempSync(join(tmpdir(), 'hep-05-mcp-'))
   t.after(() => rmSync(data, { recursive: true, force: true }))
-  const runtime = join(data, 'mcp/.local/runtime')
+  const runtime = join(data, '.hep/state/mcp/runtime')
   mkdirSync(runtime, { recursive: true })
   const revision = 'a'.repeat(64)
   const projectionRevision = 'b'.repeat(64)

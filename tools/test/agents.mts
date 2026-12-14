@@ -22,7 +22,7 @@ const yaml = createRequire(join(program, 'platform/plugin/package.json'))('js-ya
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
 const instances = instanceStateRoot(data)
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
-const state = json(join(data, '.local/platform-service/state.json')), base = new URL(values.base || state.publicUrl || state.url)
+const state = json(join(data, '.hep/state/platform-service/state.json')), base = new URL(values.base || state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeoutMs = Number(values['timeout-ms'])
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少 1000 的整数')
@@ -105,7 +105,7 @@ function preservedSession(home: string, sessionId: string) {
 
 try {
   const auth = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin,
-    'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(json(join(data, '.local/credentials/admin.json'))), signal: AbortSignal.timeout(30_000) })
+    'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(json(join(data, '.hep/state/credentials/admin.json'))), signal: AbortSignal.timeout(30_000) })
   assert.equal(auth.status, 303, '真实平台认证')
   cookie = auth.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
   const repositories = await platform('assistant/repositories'), business = repositories.repositories.find((item: any) => item.id === 'business-agents' && item.available)

@@ -113,7 +113,7 @@ test('10 读取已有小型离线介质，绑定实际 Harness 与正式预览�
   const sourceId = `business:${agentId}@${sourceCommit}`
   const candidateSha256 = sha('f')
   const image = { id: `sha256:${sha('a')}`, fingerprint: `sha256:${sha('b')}`, arch: 'amd64', archive: 'images/dsh-runtime.tar' }
-  for (const entry of ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh',
+  for (const entry of ['dsh-dev', 'runtime/dsh-dev.mjs', '.hep/toolchain/installed/node/bin/node', 'runtime/bootstrap-docker.sh',
     'config/seed/environment.llm-api-key', 'images/dsh-runtime.tar', 'host-resources/docker/tool']) {
     write(`staging/${entry}`, {})
   }

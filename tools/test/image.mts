@@ -60,7 +60,7 @@ const cliArgs = (action: string, args: string[] = [], target = data) => [`runtim
 const cli = async (action: string, args: string[] = [], target = data): Promise<any> => JSON.parse(await command(deploy, cliArgs(action, args, target)))
 const docker = (...args: string[]) => command('docker', args)
 const inspect = async (id: string) => JSON.parse(await docker('image', 'inspect', id))[0]
-const registryFile = join(data, '.local/runtime-images/registry.json')
+const registryFile = join(data, '.hep/state/runtime-images/registry.json')
 let original: any, cookie = '', created = false, defaultChanged = false, native: ((method: string, request?: any) => Promise<any>) | undefined
 let source: ReturnType<typeof createEphemeralAgent> | undefined
 const peers: Array<{ name: string; home?: string; created: boolean }> = []
@@ -68,7 +68,7 @@ const unverifiedFixtures: string[] = []
 const fixtureAliases: string[] = []
 const instances = instanceStateRoot(data)
 const instanceDirectory = join(instances, runId), manifestPath = join(instanceDirectory, 'instance.json')
-const serviceState = read(join(data, '.local/platform-service/state.json'))
+const serviceState = read(join(data, '.hep/state/platform-service/state.json'))
 const base = new URL(values.base || serviceState.publicUrl || serviceState.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 async function rpc(url: URL, channel: string, endpoint: string, payload: unknown, authenticated = false): Promise<any> {
@@ -301,7 +301,7 @@ async function verifyMovedAlias(before: any, after: any) {
 }
 
 async function verifyTechnicalFixtures() {
-  const evidenceFiles = readdirSync(join(data, '.local/image-build')).filter(name => name.endsWith('.json')).map(name => join(data, '.local/image-build', name))
+  const evidenceFiles = readdirSync(join(data, '.hep/state/image-build')).filter(name => name.endsWith('.json')).map(name => join(data, '.hep/state/image-build', name))
   const sourceEvidence = evidenceFiles.map(path => ({ path, value: read(path) })).find(item => item.value.local_image_id === original.id && item.value.build_status === 'pass')
   assert.ok(sourceEvidence, '没有绑定实际默认 Image ID 的成功构建证据，停止而不虚构来源')
   report.base_build_evidence = sourceEvidence.path
@@ -337,7 +337,7 @@ async function verifyTechnicalFixtures() {
   check('受控启动失败镜像具有独立技术来源证明', bad.image.standard && bad.image.source.scope.includes('启动失败'))
   const registryBeforeProofs = readFileSync(registryFile, 'utf8')
   report.concurrent_proofs = await Promise.all([b, c].map(image => cli('validate', ['--image', image.id, '--evidence', image.evidence])))
-  check('真实并发来源验证保留逐Image proof且不改共享registry', [b, c].every(image => read(join(data, '.local/runtime-images/proofs', `${image.id.slice(7)}.json`)).id === image.id)
+  check('真实并发来源验证保留逐Image proof且不改共享registry', [b, c].every(image => read(join(data, '.hep/state/runtime-images/proofs', `${image.id.slice(7)}.json`)).id === image.id)
     && readFileSync(registryFile, 'utf8') === registryBeforeProofs)
   defaultChanged = true
   const selection = await cli('select', ['--image', b.id, '--evidence', b.evidence])
@@ -363,9 +363,9 @@ async function verifyTechnicalFixtures() {
   await preserveSession('后续切换后')
   await verifyMixedInstanceFailure(b, failure)
   await deleteOwnInstance()
-  const otherInstance = join(other, '.local/instances/technical-reference')
+  const otherInstance = join(other, '.hep/state/instances/technical-reference')
   for (const mode of ['default', 'registered', 'pending', 'rollback']) {
-    rmSync(join(other, '.local/instances'), { recursive: true, force: true })
+    rmSync(join(other, '.hep/state/instances'), { recursive: true, force: true })
     const state: any = { schemaVersion: 1, environment: 'lab', previousByInstance: {} }
     if (mode === 'default') state.selected = { id: b.id }
     else {
@@ -468,7 +468,7 @@ async function verifyRuntimeGui(target: any) {
   await command(process.execPath, ['--check', driver])
   let archive = values['gui-archive']
   if (!archive) {
-    const candidate = join(program, '.local/deploy-assets', original.arch, 'images/dsh-runtime.tar')
+    const candidate = join(program, '.hep/state/deploy-assets', original.arch, 'images/dsh-runtime.tar')
     if (existsSync(candidate)) {
       const imageModule = await import('../../harness-engineering-platform/packages/tooling/hep-deploy/image.mts')
       try { if (imageModule.inspectImageArchive(candidate, target.tag || target.id).id === target.id) archive = candidate } catch { /* 仅导入身份匹配的既有归档。 */ }
@@ -478,7 +478,7 @@ async function verifyRuntimeGui(target: any) {
   try {
     await command('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-size', '256m', '--user', `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`, '--env', 'HOME=/tmp/chromium-home',
       '--mount', `type=bind,src=${driver},dst=/opt/dsh/apps/web/hep-runtime-image.mjs,readonly`, '--mount', `type=bind,src=${directory},dst=/evidence`,
-      '--entrypoint', 'node', target.id, '/opt/dsh/apps/web/hep-runtime-image.mjs'], { input: JSON.stringify({ base: base.href, account: read(join(data, '.local/credentials/admin.json')), instance: runId, original, target, archive }) })
+      '--entrypoint', 'node', target.id, '/opt/dsh/apps/web/hep-runtime-image.mjs'], { input: JSON.stringify({ base: base.href, account: read(join(data, '.hep/state/credentials/admin.json')), instance: runId, original, target, archive }) })
     report.gui = read(join(directory, 'runtime-gui.json'))
     check('真实GUI Runtime管理与指定实例切换回退通过', report.gui.state === 'pass', { checks: report.gui.checks.length })
     check('GUI结束保持原默认', read(registryFile).selected?.id === original.id); defaultChanged = false
@@ -520,11 +520,11 @@ async function verifyStandardVersion(targetName: string) {
 
 const fixtureBase = `hep-runtime-cache:fixture-base-${runId}`
 let fixtureBaseCreated = false
-const other = join(directory, 'other-data-root'), otherRegistry = join(other, '.local/runtime-images/registry.json')
-const metadataData = join(directory, 'metadata-data-root'), metadataRegistry = join(metadataData, '.local/runtime-images/registry.json')
+const other = join(directory, 'other-data-root'), otherRegistry = join(other, '.hep/state/runtime-images/registry.json')
+const metadataData = join(directory, 'metadata-data-root'), metadataRegistry = join(metadataData, '.hep/state/runtime-images/registry.json')
 try {
   const auth = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(read(join(data, '.local/credentials/admin.json'))), signal: AbortSignal.timeout(30_000) })
+    body: new URLSearchParams(read(join(data, '.hep/state/credentials/admin.json'))), signal: AbortSignal.timeout(30_000) })
   check('原生平台认证', auth.status === 303); cookie = auth.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
   report.protected_containers = {}
   for (const name of ['security-operations-expert-22', 'test01-1']) {
@@ -577,7 +577,7 @@ finally {
   })
   await cleanup('workspace-references', async () => {
     if (existsSync(other)) {
-      rmSync(join(other, '.local/instances'), { recursive: true, force: true }); write(otherRegistry, { schemaVersion: 1, environment: 'lab', previousByInstance: {} })
+      rmSync(join(other, '.hep/state/instances'), { recursive: true, force: true }); write(otherRegistry, { schemaVersion: 1, environment: 'lab', previousByInstance: {} })
       report.cleanup_references = await cli('sync', [], other)
     }
   })

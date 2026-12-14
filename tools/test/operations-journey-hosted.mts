@@ -136,7 +136,7 @@ export async function runHostedLifecycle(options: { handoff: Handoff, businessPa
   '原生会话入口须属于同批隔离平台进程')
   const installed = await exec('git', ['rev-parse', '--verify', 'HEAD'], { cwd: program, timeout: 8000 })
   assert.equal(installed.stdout.trim(), handoff.selection.version.programCommit, '实际程序提交与正式评测版本不同')
-  const home = join(data, '.local/instances', name, 'dsh-home')
+  const home = join(data, '.hep/state/instances', name, 'dsh-home')
   assert.equal(realpathSync(home), home, '仅允许操作本轮未链接的实例 HOME')
   const homeIdentity = () => {
     const { dev, ino } = statSync(home, { bigint: true })

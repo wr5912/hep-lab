@@ -14,7 +14,7 @@
 先定位唯一事实源，再修改实现和直接消费者。业务设计、需求、验收标准和当前 Harness 统一位于 `manager-workspace/business-agents/agents/<id>/`；期望状态（Harness、业务设计与验收、代码、组合编排、部署定义）以文件形式入 Git。实例、端口、Run 与评测、MCP 服务登记与凭据、审计按各域切换顺序迁入 PostgreSQL，由其唯一保存。DSH 原生 Session 和 HOME 保持原生，旧 Experiment/Candidate 资产不作为当前输入。归属见[ADR-0001](harness-engineering-platform/docs/adr/0001-data-ownership.md)。不添加多余包装层或逐智能体研发说明。复用 DSH 原生装载与执行能力。
 平台管理助手只绑定 `manager-workspace/` 一个原生工作区，普通新建管理会话的初始 cwd 使用该目录；其中 `harness-engineering-platform-data/` 和 `business-agents/` 是真实、独立的 Git 工作树，不使用目录链接。业务范围由数据仓 `config/assistant-workspace.json` 定义；harness-engineering-platform 仅作工具实现来源，platform-manager-dsh-home 仅作运行身份与 Skill/Profile 来源。`manager-workspace/.manager-workspace` 用于 DSH 原生项目根发现，管理身份仍从 HOME 装载。
 
-【判断】管理任务通过 `platform/hep data task-files` 使用 `manager-workspace/.local/tasks/`；控制仓只跟踪该工作区的标记。五仓按所属对象维护研发文件。临时产物、交付、留存及发布边界见 ADR-0001，明确的文件路径检查见 C-SSOT-06。
+【判断】管理任务通过 `platform/hep data task-files` 使用数据仓的 `.tmp/tasks/` 和 `.hep/state/tasks/`；控制仓只跟踪管理工作区的标记。五仓按所属对象维护研发文件。临时产物、交付、留存及发布边界见 ADR-0001，明确的文件路径检查见 C-SSOT-06。
 
 平台通过业务仓的版本化资产合同消费 Harness。Schema、业务专属实现和行为测试由业务仓维护，通用装载、调度和发布由平台仓维护。业务仓的提交检查从可查版本的工具或本仓入口执行。见 [ADR-0006](harness-engineering-platform/docs/adr/0006-business-asset-contract.md)。
 
@@ -36,7 +36,7 @@
 
 五仓提交说明见 C-COMMIT-01。标题写明动作和对象，正文简要说明新增特性或修复的问题表现、根因、影响范围及关键验证结果。跨仓变更还要注明各仓职责、提交依赖和未验证边界。提交标题避免“更新代码”“修复问题”等泛化备注。提交前逐仓检查暂存 diff，推送后核对各仓 `main` 的远端 SHA。
 
-五仓交付从上述真实工作树完成提交与推送。临时验收环境在 `.hep/operations/` 按批次登记。成功、失败或取消均须保存证据、回收本批资源并核对剩余占用。需续跑的资源记录用途和回收日期。见[临时验收环境的清理](tests/README.md#临时验收环境的清理)。推送后运行 `./tools/hep-lab-repos status --check`，核实原工作树干净且提交与远端目标一致。存在运行实例挂载、并行改动或分支分歧时，保留现场，报告具体仓库、远端已推送的版本和本地未同步的原因，直到解决后再将五仓交付标为完成。
+五仓交付从上述真实工作树完成提交与推送。临时验收环境在 `.hep/operations/` 按批次登记，暂存放在 `.tmp/operations/`。五仓各自用 `.tmp/` 保存暂存，用 `.hep/` 保存本地状态；清理从 `tools/hep-lab gc` 执行。成功、失败或取消均须保存证据、回收本批资源并核对剩余占用。需续跑的资源记录用途和回收日期。见[临时验收环境的清理](tests/README.md#临时验收环境的清理)。推送后运行 `./tools/hep-lab-repos status --check`，核实原工作树干净且提交与远端目标一致。存在运行实例挂载、并行改动或分支分歧时，保留现场，报告具体仓库、远端已推送的版本和本地未同步的原因，直到解决后再将五仓交付标为完成。
 
 测试智能体和临时数据不进入 `main`，使用 `zz-test-` 前缀和 `ephemeral` 保留类。完成任务前运行 `hep check`，失败时先修复或登记附理由、期限的豁免。
 

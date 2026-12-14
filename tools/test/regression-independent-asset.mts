@@ -113,7 +113,7 @@ export function stageIndependentAsset(values: Record<string, unknown>, parse: Pa
       evaluation_sha256: digest(content), case_ids: caseIds }
     const manifest = json({ schema_version: 1, workspace_id: workspace.id, origin_workspace_id: origin,
       authorization_sha256: authorization, source_ids: [source], evaluation_sha256: receipt.evaluation_sha256, case_ids: caseIds })
-    const asset = digest(manifest), local = join(data, '.local'), directory = join(local, 'independent-evaluation')
+    const asset = digest(manifest), local = join(data, '.hep/state'), directory = join(local, 'independent-evaluation')
     mkdirSync(local, { recursive: true, mode: 0o700 })
     if (!lstatSync(local).isDirectory() || realpathSync(local) !== local) throw new Error('独立评测运行目录不应指向其他工作区')
     mkdirSync(directory, { recursive: true, mode: 0o700 })

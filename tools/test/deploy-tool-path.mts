@@ -5,7 +5,7 @@ import { deployToolDirectory, deployToolDirectoryForManifest } from '../../harne
 const isProgramFile = (file: string) => lstatSync(file, { throwIfNoEntry: false })?.isFile() === true && realpathSync(file) === file
 
 export function deployToolRoot(program: string) {
-  const receipt = join(program, '.local/installation.json')
+  const receipt = join(program, '.hep/state/installation.json')
   const entry = lstatSync(receipt, { throwIfNoEntry: false })
   if (!entry) return join(program, deployToolDirectory)
   if (!entry.isFile()) throw new Error('已安装程序的介质清单须为普通文件')

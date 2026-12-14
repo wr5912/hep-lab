@@ -87,7 +87,7 @@ function protectedReferences(root: string) {
     const path = join(root, name)
     if (existsSync(path) && realpathSync(path) === path && lstatSync(path).isFile()) sources.push(readFileSync(path, 'utf8'))
   }
-  for (const path of ['evolution/runs', '.local/evaluation-staging', 'mcp/.local/runs']) recordReferences(join(data, path), sources)
+  for (const path of ['evolution/runs', '.hep/state/evaluation-staging', '.hep/state/mcp/runs']) recordReferences(join(data, path), sources)
   return sources
 }
 
@@ -248,22 +248,54 @@ export async function executeGc(root: string, apply: boolean, progress: Progress
     async () => apply ? applyGc(root, candidates, read, progress) : preview(candidates))
 }
 
+async function runLayoutGc(root: string, options: Parameters<typeof import('./local-storage.mts').cleanLocalStorage>[1], progress: Progress) {
+  const { cleanLocalStorage } = await import('./local-storage.mts')
+  const result = cleanLocalStorage(root, options)
+  // 发布与证据沿用运行引用、固定版本和审计合同。
+  const cleanArtifacts = options.hep && (!options.repository || options.repository === 'control')
+  const artifacts = cleanArtifacts && planGc(root).length
+    ? await executeGc(root, Boolean(options.apply), progress).catch(error => {
+      result.failed.push({ repository: 'control', path: join(root, '.hep'), reason: (error as Error).message })
+    })
+    : undefined
+  return { ...result, artifacts }
+}
+
+export async function runLocalMaintenance(root: string) {
+  try {
+    return await runLayoutGc(root, { tmp: true, hep: true, automatic: true, apply: true }, () => {})
+  } catch (error) {
+    return { failed: [{ path: root, reason: (error as Error).message }] }
+  }
+}
+
 async function main() {
   const { values } = parseArgs({ options: { apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
-    operations: { type: 'boolean' }, help: { type: 'boolean' } } })
+    operations: { type: 'boolean' }, tmp: { type: 'boolean' }, hep: { type: 'boolean' },
+    auto: { type: 'boolean' }, repo: { type: 'string' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('用法：tools/hep-lab gc [--operations] [--dry-run | --apply]\n默认预览过期发布制品和测试回执。--operations 预览已登记的验收暂存。')
+    console.log('用法：tools/hep-lab gc [--tmp | --hep | --auto | --operations] [--repo control|platform|data|manager|business] [--dry-run | --apply]\n--tmp 清理无引用的暂存。--hep 清理符合保留规则的缓存、发布制品和测试回执。--auto 按保留期限清理。')
     return
   }
   if (values.apply && values['dry-run']) throw new Error('--apply 和 --dry-run 不能同时使用')
+  const layout = Boolean(values.tmp || values.hep || values.auto)
+  if (values.operations && layout || values.repo && !layout) throw Error('--operations 单独使用，--repo 用于 --tmp、--hep 或 --auto')
   const progress = (message: string) => console.error(`hep-lab gc ${message}`)
+  const apply = values.apply === true, mode = apply ? 'apply' : 'dry-run'
+  if (layout) {
+    const result = await runLayoutGc(worktree, { tmp: Boolean(values.tmp || values.auto),
+      hep: Boolean(values.hep || values.auto), automatic: values.auto, apply, repository: values.repo }, progress)
+    console.log(JSON.stringify({ mode, ...result }, null, 2))
+    if (result.failed.length || result.artifacts?.failed.length) process.exitCode = 1
+    return
+  }
   if (values.operations) {
-    const result = reconcileOperations(worktree, { apply: values.apply === true })
-    console.log(JSON.stringify({ mode: values.apply ? 'apply' : 'dry-run', ...result }, null, 2))
+    const result = reconcileOperations(worktree, { apply })
+    console.log(JSON.stringify({ mode, ...result }, null, 2))
     if (result.failed.length) process.exitCode = 1
     return
   }
-  const result = await executeGc(worktree, values.apply === true, progress)
+  const result = await executeGc(worktree, apply, progress)
   progress('candidates' in result
     ? `预览完成，共 ${result.candidates.length} 个候选`
     : `清理完成，共 ${result.failed.length} 个失败项`)

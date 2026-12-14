@@ -35,7 +35,7 @@ export async function resolveRegressionCredential(originalProgramRoot: string, o
   assert.ok(state.isFile() && state.uid === process.getuid?.() && (state.mode & 0o077) === 0,
     '08 要求同批管理身份拥有私有 DSH 凭据文件')
 
-  const provider = join(originalProgramRoot, 'runtime/dsh/packages/credentials/credentials-local')
+  const provider = join(originalProgramRoot, '.hep/toolchain/installed/dsh/packages/credentials/credentials-local')
   const fromRuntime = createRequire(join(provider, 'package.json'))
   const { Context } = await import(pathToFileURL(fromRuntime.resolve('@deepseek-ai/cordis')).href)
   const { credentialRef } = await import(pathToFileURL(fromRuntime.resolve('@deepseek-ai/dsh-credentials')).href)

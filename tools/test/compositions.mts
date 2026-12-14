@@ -19,7 +19,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const program = process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform')
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
-const state = read(join(data, '.local/platform-service/state.json'))
+const state = read(join(data, '.hep/state/platform-service/state.json'))
 const base = new URL(values.base || state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeout = Number(values['timeout-ms'])
@@ -34,7 +34,7 @@ const publicValue = (value: any): any => Array.isArray(value) ? value.map(public
 const save = (name: string, value: unknown) => writeFileSync(join(directory, name), JSON.stringify(publicValue(value), null, 2) + '\n', { mode: 0o600 })
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', scope: '真实平台发现、调用、原运行与报告读回；本地固定 Mock 结果不代表外部业务系统效果', tools: [], drafts: [], gui: null }
 report.credential_authority = configuration.authority
-const account = read(join(data, '.local/credentials/admin.json'))
+const account = read(join(data, '.hep/state/credentials/admin.json'))
 let cookie = ''
 async function request(path: string, payload: unknown) {
   const response = await fetch(new URL(path, base), { method: 'POST', headers: { origin: base.origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(timeout) })

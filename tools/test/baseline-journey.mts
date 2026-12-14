@@ -127,7 +127,7 @@ async function main() {
     mkdirSync(browserEvidence, { mode: 0o700 })
     const run = await executeBaselineRun(platform, frozen, save, { onProgress: progress, downloadEvidence: downloadRunEvidence,
       submitInBrowser: async ({ request, preview, previewResult, requestSha256 }) => {
-        const account = JSON.parse(readFileSync(join(active.data, '.local/credentials/admin.json'), 'utf8'))
+        const account = JSON.parse(readFileSync(join(active.data, '.hep/state/credentials/admin.json'), 'utf8'))
         const receipt = await launchJourneyBrowser(browserDriver, browserEvidence, {
           base: active.base.href, account, request, preview, previewResult, requestSha256,
         }, browserRuntime)

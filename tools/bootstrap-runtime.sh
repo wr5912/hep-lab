@@ -60,7 +60,7 @@ hep_bootstrap_runtime() (
   fi
   task_cache_suffix="$task_kind/$task_version/linux-${task_arch,,}"
   task_cache="$task_root/.hep/toolchain/$task_cache_suffix"
-  for task_existing in "$task_cache" "$task_root/.local/toolchain/$task_cache_suffix"; do
+  for task_existing in "$task_cache" "$task_root/.hep/state/toolchain/$task_cache_suffix"; do
     task_stamp=''
     if [ -f "$task_existing/.bootstrap-sha256" ]; then IFS= read -r task_stamp < "$task_existing/.bootstrap-sha256" || :; fi
     if [ "$task_stamp" = "$task_expected" ] && "hep_runtime_${task_kind}_compatible" "$task_existing/bin/$task_binary"; then

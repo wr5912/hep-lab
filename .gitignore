@@ -34,3 +34,6 @@ evidence/
 screenshots/
 *.log
 *.tsbuildinfo
+
+# 暂存与本机状态
+/.hep/cache/

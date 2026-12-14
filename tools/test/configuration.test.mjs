@@ -12,7 +12,7 @@ import { openPrivatePlatform, probeFeedbackReadiness, verifyConfigurationForInst
 test('封存回读在临时故障后只查询原 Run，权限拒绝和缺失原件立即报错', async t => {
   const data = await mkdtemp(join(tmpdir(), 'hep-sealed-evidence-'))
   t.after(() => rm(data, { recursive: true, force: true }))
-  const credentials = join(data, '.local/credentials')
+  const credentials = join(data, '.hep/state/credentials')
   await mkdir(credentials, { recursive: true })
   await writeFile(join(credentials, 'admin.json'), JSON.stringify({ username: 'fixture', password: 'fixture' }), { mode: 0o600 })
   const observed = []

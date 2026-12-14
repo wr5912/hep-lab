@@ -326,7 +326,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(agentArgs[agentArgs.indexOf('--resources-dir') + 1], '/prepared-agent')
   assert.equal(agentArgs[agentArgs.indexOf('--expected-image-id') + 1], plan.agentImage.id)
   assert.deepEqual(agentArgs.slice(agentArgs.indexOf('--target-platform-url'), agentArgs.indexOf('--target-platform-url') + 2), ['--target-platform-url', 'http://lan.example/hep/'])
-  assert.equal(existsSync(join(root, repositoryPaths.data, '.local')), false)
+  assert.equal(existsSync(join(root, repositoryPaths.data, '.hep/state')), false)
   assert.equal(existsSync(join(out, 'evidence/export.json')), true)
   const candidate = join(root, '.hep/releases/official')
   const candidateArgs = [...packageArgs, '--release-candidate', '--kind', 'all', '--agent', 'alpha', '--output', candidate, ...verifyArgs]

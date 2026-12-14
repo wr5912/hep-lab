@@ -92,7 +92,7 @@ function verifyMockConnectivity(configuration: McpConfiguration, mock: URL) {
 }
 
 function verifyRuntimeProjection(data: string, configuration: McpConfiguration) {
-  const projection = JSON.parse(readFileSync(join(data, 'mcp/.local/runtime/manager.json'), 'utf8'))
+  const projection = JSON.parse(readFileSync(join(data, '.hep/state/mcp/runtime/manager.json'), 'utf8'))
   const expectedServers = configuration.value.servers.map(({ id, enabled, tools, specUrl, url }) => ({
     id, enabled, ...(tools === undefined ? {} : { tools }), ...(specUrl === undefined ? {} : { specUrl }), ...(url === undefined ? {} : { url }),
   }))

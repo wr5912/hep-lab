@@ -8,7 +8,7 @@ usage() {
   tools/hep-lab status|pull [参数]
   tools/hep-lab package|lock [参数]
   tools/hep-lab release --release <候选批次目录> --report <旅程报告.json> [--dry-run]
-  tools/hep-lab gc [--operations] [--dry-run | --apply]
+  tools/hep-lab gc [--tmp | --hep | --auto | --operations] [--repo 仓库] [--dry-run | --apply]
   tools/hep-lab check [--repo control|platform|data|manager|business] [--id ID] [--changed] [--strict] [--json]
   tools/hep-lab platform <platform|deploy|agent|eval|instance|mcp|config|test|check> [参数]
 EOF
@@ -16,7 +16,7 @@ EOF
 case "${1:-help}" in help|-h|--help) usage; exit 0 ;; esac
 case "${1:-}:${2:-}:${3:-}" in
   workspace:*:*) ;;
-  package:*:*|release:*:*|platform:config:*|platform:test:check|platform:test:test-unit)
+  package:*:*|release:*:*|gc:*:*|platform:config:*|platform:test:check|platform:test:test-unit)
     . "$tools_dir/hep-env.sh" --node-only --inherit ;;
   *) . "$tools_dir/hep-env.sh" --inherit ;;
 esac

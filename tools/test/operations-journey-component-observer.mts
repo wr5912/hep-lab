@@ -165,7 +165,7 @@ export async function createComponentAssetObserver({ root, handoff, planPath, ou
       platform('instances/detail', { name: original.name }), platform('instances/url', { name: original.name }), readNativeEvents(originalEntry, original.sessionId),
       actualGit(originalBusiness), actualGit(data),
     ])
-    const oldHome = join(data, '.local/instances', original.name, 'dsh-home')
+    const oldHome = join(data, '.hep/state/instances', original.name, 'dsh-home')
     assert.ok(instance.name === original.name && instance.state === 'running' && instance.source_id === original.source && instance.image_id === original.image
       && instance.asset_status?.loaded?.container_id === original.containerId && instance.home_directory === oldHome
       && realpathSync(oldHome) === oldHome && url === originalEntry.href && Array.isArray(observedEvents), '组件更新改变了原业务实例或运行代次')
@@ -178,7 +178,7 @@ export async function createComponentAssetObserver({ root, handoff, planPath, ou
     if (stage === 'before') baselineExtension = extension
     if (stage === 'data-activated') {
       assert.deepEqual(extension, { generation: dataMedium.generation,
-        plugin: join(data, '.local/build-cache/component-updates', dataMedium.generation, extensionId, 'plugin.js'), markerSha256: dataMedium.markerSha256 },
+        plugin: join(data, '.hep/state/build-cache/component-updates', dataMedium.generation, extensionId, 'plugin.js'), markerSha256: dataMedium.markerSha256 },
       '数据标记未由当前运行平台的已激活扩展代次提供')
     } else {
       assert.deepEqual(extension, baselineExtension, '原扩展版本被提前启用、替换或未恢复')

@@ -178,7 +178,7 @@ export async function activateHandoff(handoff: ReturnType<typeof readConfigurati
 }
 
 export async function openPrivatePlatform(base: URL, data: string, workspaceId: string) {
-  const account = read(join(data, '.local/credentials/admin.json'))
+  const account = read(join(data, '.hep/state/credentials/admin.json'))
   const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual',
     headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ username: account.username, password: account.password }), signal: AbortSignal.timeout(30_000) })

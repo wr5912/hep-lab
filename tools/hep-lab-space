@@ -5,4 +5,7 @@ case "${1:-}:${2:-}" in
   :|--help:*|migrate-layout:*|test:--help|test:unit) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
   *) . "$tools_dir/hep-env.sh" --inherit ;;
 esac
+if [[ "${1:-}" == test ]] && declare -F hep_command_storage >/dev/null; then
+  hep_command_storage "$HEP_LAB_ROOT"
+fi
 exec "$HEP_NODE" "$tools_dir/hep-lab-space.mts" "$@"

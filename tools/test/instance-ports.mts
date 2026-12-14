@@ -34,7 +34,7 @@ async function command(executable: string, args: string[], env = process.env) {
   assert.ok(!result.error && !result.timedOut && result.code === 0, `${executable} ${args[0]}: ${redact(stderr).slice(-2000)}`)
   return stdout.trim()
 }
-const state = read(join(data, '.local/platform-service/state.json')), base = new URL(state.publicUrl || state.url)
+const state = read(join(data, '.hep/state/platform-service/state.json')), base = new URL(state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 let cookie = '', createdA = false, createdB = false
 let source: ReturnType<typeof createEphemeralAgent> | undefined
@@ -50,7 +50,7 @@ async function operation(input: any) {
   report.operation_ids ??= []; report.operation_ids.push(target); save()
   return instanceOperation<any>((endpoint, payload) => platform(endpoint, payload), target, { submit: { ...input, ...target }, timeoutMs, intervalMs: 1000 })
 }
-const pathA = join(instanceStateRoot(data), a, 'instance.json'), pathB = join(privateData, '.local/instances', b, 'instance.json')
+const pathA = join(instanceStateRoot(data), a, 'instance.json'), pathB = join(privateData, '.hep/state/instances', b, 'instance.json')
 const privateEnvironment: NodeJS.ProcessEnv = { ...process.env }
 for (const key of Object.keys(privateEnvironment)) if (/^(?:HARNESS_|DSH_|XDG_)/.test(key) || /(?:_API_KEY|_TOKEN)$/.test(key)) delete privateEnvironment[key]
 Object.assign(privateEnvironment, { HOME: join(directory, 'host-home'), HARNESS_PROGRAM_ROOT: program, HARNESS_ASSET_ROOT: privateData,
@@ -74,14 +74,14 @@ async function configurePrivate() {
   function readable(path: string) { chmodSync(path, 0o755); for (const item of readdirSync(path, { withFileTypes: true })) { const file = join(path, item.name); if (item.isDirectory()) readable(file); else chmodSync(file, 0o644) } }
   readable(agent)
   for (const target of [privateData, business]) {
-    write(join(target, '.gitignore'), '.local/\n')
+    write(join(target, '.gitignore'), '.hep/state/\n')
     for (const args of [['init', '-b', 'main'], ['add', '.'], ['-c', 'user.name=Port acceptance', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', '建立私有端口验收夹具']])
       await command('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', '-C', target, ...args], privateEnvironment)
   }
 }
 try {
-  save(); report.original_default = read(join(data, '.local/runtime-images/registry.json')).selected.id
-  const account = read(join(data, '.local/credentials/admin.json')), login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin }, body: new URLSearchParams(account) })
+  save(); report.original_default = read(join(data, '.hep/state/runtime-images/registry.json')).selected.id
+  const account = read(join(data, '.hep/state/credentials/admin.json')), login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin }, body: new URLSearchParams(account) })
   assert.equal(login.status, 303)
   cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; '); assert.ok(cookie)
   source = createEphemeralAgent(businessAgentsRoot(data), { pin: true })
@@ -114,7 +114,7 @@ try {
   check('原实例在另一工作区运行时仍按原端口恢复', after.port === before.port && runningDocker.every((item: any) => item.State.Running))
   const sessions = await rpc(gateway, 'api', 'session/list', { args: { _request: {} } })
   check('恢复保持HOME、镜像和原生空Session', after.home_directory === before.home_directory && after.image_id === before.image_id && sessions.items.some((item: any) => item.sessionId === session.sessionId))
-  check('当前数据根新实例默认镜像保持', read(join(data, '.local/runtime-images/registry.json')).selected.id === report.original_default)
+  check('当前数据根新实例默认镜像保持', read(join(data, '.hep/state/runtime-images/registry.json')).selected.id === report.original_default)
   report.state = 'pass'
 } catch (error) { report.state = 'fail'; report.failure = redact((error as Error).stack || String(error)) }
 finally {

@@ -50,7 +50,7 @@ tools/hep-lab workspace status               # 聚合控制仓与四个子仓的
 tools/hep-lab workspace test smoke           # 环境生效、控制仓测试与工作区检查
 ```
 
-`workspace doctor` 只读盘点五个 Git 工作树，以及管理工作区的入口标记、两个业务仓和可选的 `.local/tasks/`。工作区根级异常项即使被 Git 忽略也会报告。任务目录下的内容留给任务生命周期管理。指定 `--environment <环境>` 可核对该环境的实际打包输入与工作区锁，包括配置引用、Runtime 和业务资产合同摘要。
+`workspace doctor` 只读盘点五个 Git 工作树，以及管理工作区的入口标记和两个业务仓。报告的 `local_directories` 列出五仓实际存在的点目录及其归属，包括旧布局和符号链接。指定 `--environment <环境>` 可核对该环境的实际打包输入与工作区锁，包括配置引用、Runtime 和业务资产合同摘要。
 
 ### 五仓检查
 
@@ -62,7 +62,7 @@ tools/hep-lab workspace test smoke           # 环境生效、控制仓测试与
 ./tools/hep-lab check --id C-SSOT-06
 ```
 
-依赖安装目录和 `.local/` 状态按仓归属。依赖声明和锁文件进入 Git，依赖目录、构建缓存和实例状态由相应工具管理。控制仓 `.hep/` 保存来源、锁和检查约定，`.hep/operations/` 保存当前验收暂存。`.hep-lab/operations/` 中已有批次按原记录核对使用方与留存范围。 [临时验收环境的清理](tests/README.md#临时验收环境的清理)
+C-SSOT-06 校验五仓的暂存目录、本地数据、依赖目录及 Git 忽略规则。
 
 一次查看工作区控制仓及四个子仓（共五仓）的 Git 状态，包括路径、远端、分支、当前提交及是否有未提交改动：
 
@@ -87,9 +87,33 @@ tools/hep-lab-repos pull --dry-run
 
 `.hep/state/manifest.json` 记录来源提交、工作树状态、包摘要和物化方式。`.hep/state/hep-lab.yaml` 记录本地仓库路径。两份文件都是同步生成的本地结果。重复同步无变化时保留文件。`--root <目录>` 可指定已包含本仓上下文源码与配置的工作区。默认使用脚本所属工作区。
 
-`.hep/sources.json`、`.hep/workspace.lock.yaml`、`.hep/plans/` 和历史索引纳入版本管理。`.hep/operations/` 保存有批次归属的日志、回执和受控副本。`.hep/evidence/` 保存验收报告，`.hep/releases/` 保存候选及发布产物，`.hep/state/` 保存本地投影和回执，`.hep/toolchain/` 保存工具链缓存。可重建的工作区暂存和测试缓存放在 `.tmp/`，管理任务文件继续由 `manager-workspace/.local/tasks/` 管理。
+### 本地存储与清理
 
-旧布局可用 `tools/hep-lab workspace migrate-layout --dry-run` 核对待迁移项、占用和冲突。确认相关进程、挂载和外部引用后，显式传 `--apply` 移动通过预检的条目，回执写入 `.hep/state/migrations/`。冻结批次及仍有引用的资料按原路径读取。已有兼容的旧解释器缓存也可直接复用，新下载写入 `.hep/toolchain/`。
+五仓在各自根目录使用 `.tmp/` 放命令暂存、下载的中间文件、测试缓存和可丢弃工作副本。平台启动、已登记实例及原生 HOME 从持久目录读取。活跃的测试或管理任务可暂时占用部分暂存。
+
+| 所属仓库 | 本机保存位置 |
+| --- | --- |
+| 控制仓 | `.hep/state/` 保存同步与清理回执，`.hep/operations/` 保存批次记录，`.hep/evidence/` 和 `.hep/releases/` 保存证据与制品 |
+| 程序仓 | `.hep/state/` 保存启动配置、部署资源与构建索引，`.hep/toolchain/installed/` 保存随包安装的运行依赖 |
+| 数据仓 | `.hep/state/` 保存实例、归档、MCP 运行投影、任务下载件和本地凭据等文件状态，PostgreSQL 通过原有数据卷持久化 |
+| 管理 HOME 仓 | `.hep/state/home/` 装载原生 DSH Profile、Skill、凭据和会话 |
+| 业务仓 | `.hep/state/` 保存该仓工具生成的本地状态，`.hep/cache/` 保存可重建工具缓存 |
+
+Git 跟踪的来源清单、锁和检查规则也在 `.hep/`。安装依赖使用各仓 `.hep/cache/` 中的包缓存，原生 `node_modules` 和公开构建入口按包与执行器合同装载。管理任务的中间件在数据仓 `.tmp/tasks/<UUID>/`，下载件在数据仓 `.hep/state/tasks/<UUID>/out/`，由 `hep data task-files` 管理。
+
+```sh
+./tools/hep-lab workspace doctor
+./tools/hep-lab gc --tmp --dry-run
+./tools/hep-lab gc --tmp --apply
+./tools/hep-lab gc --hep --dry-run
+./tools/hep-lab gc --hep --apply
+./tools/hep-lab gc --auto --apply
+./tools/hep-lab gc --tmp --repo data --apply
+```
+
+工作区初始化和同步会自动回收超过一天的普通暂存、超过 30 天的任务暂存和缓存，以及符合原有保留规则的发布制品和验收回执。手动回收会核对进程、挂载、Git 和验收批次引用。账号、原生会话、实例、数据库、工具链及 Git 跟踪的 `.hep/` 文件持续保留。任务下载件使用任务专用保留合同。
+
+已有 `.local/`、`.hep-lab/` 和旧原生 HOME 可以通过 `workspace doctor` 和 `workspace migrate-layout --dry-run` 盘点。冻结批次依据原路径回读。迁移命令只移动核验通过的已登记路径，并把回执保存到控制仓 `.hep/state/migrations/`。
 
 根仓只管理工作区入口、来源清单和共享开发 Skill。四个子仓目录是独立克隆，均由根仓 `.gitignore` 排除；根仓不记录子仓文件、gitlink 或 `.gitmodules`。根仓 `git status` 只显示控制文件，聚合状态使用 `status`。`verify` 校验五仓来源锁、工作树和索引边界，不读取业务运行数据。
 

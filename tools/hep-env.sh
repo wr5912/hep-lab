@@ -66,7 +66,7 @@ hep_env_use_python() {
     unset PYTHONHOME PYTHONPATH
   fi
   case "$selected_python" in
-    "$HEP_LAB_ROOT"/.hep/toolchain/python/*|"$HEP_LAB_ROOT"/.local/toolchain/python/*) unset PYTHONHOME PYTHONPATH ;;
+    "$HEP_LAB_ROOT"/.hep/toolchain/python/*|"$HEP_LAB_ROOT"/.hep/state/toolchain/python/*) unset PYTHONHOME PYTHONPATH ;;
   esac
   if ! "$selected_python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
     echo "hep-lab: HEP_PYTHON 必须是 Python 3.10 或更新版本：$selected_python" >&2
@@ -142,9 +142,9 @@ if [ -z "$hep_env_tool_scope" ]; then
     else
     case "$(uname -m)" in aarch64|arm64) hep_python_arch=arm64 ;; *) hep_python_arch=amd64 ;; esac
     for hep_python_command in \
-      "$HARNESS_PROGRAM_ROOT/runtime/python/bin/python3" \
-      "$HARNESS_PROGRAM_ROOT/.local/lfx-runtime/$hep_python_arch/python/bin/python3" \
-      "$HARNESS_PROGRAM_ROOT/.local/deploy-platform-assets/$hep_python_arch/python/bin/python3" \
+      "$HARNESS_PROGRAM_ROOT/.hep/toolchain/installed/python/bin/python3" \
+      "$HARNESS_PROGRAM_ROOT/.hep/state/lfx-runtime/$hep_python_arch/python/bin/python3" \
+      "$HARNESS_PROGRAM_ROOT/.hep/state/deploy-platform-assets/$hep_python_arch/python/bin/python3" \
       python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
       case "$hep_python_command" in /*) hep_python_candidate=$hep_python_command ;; *) hep_python_candidate=$(command -v "$hep_python_command" || true) ;; esac
       if hep_runtime_python_compatible "$hep_python_candidate"; then
@@ -174,7 +174,7 @@ fi
 if [ -n "${HEP_PNPM:-}" ]; then
   [ -f "$HEP_PNPM" ] && [ -x "$HEP_PNPM" ] || { echo "hep-lab: HEP_PNPM 指向的文件不可执行：$HEP_PNPM" >&2; return 2 2>/dev/null || exit 2; }
 else
-  HEP_PNPM="$HARNESS_PROGRAM_ROOT/runtime/pnpm/bin/pnpm"
+  HEP_PNPM="$HARNESS_PROGRAM_ROOT/.hep/toolchain/installed/pnpm/bin/pnpm"
   if { [ ! -x "$HEP_PNPM" ] || [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; } && [ -f "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/build/build-env.mts" ]; then
     HEP_PNPM=$(HEP_NODE="$HEP_NODE" PATH="$(dirname -- "$HEP_NODE"):$PATH" "$HEP_NODE" --input-type=module -e '
       const { pathToFileURL } = await import("node:url")

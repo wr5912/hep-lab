@@ -73,7 +73,7 @@ test('现场组合命令帮助可读，PG 投影含外部登录地址时在登�
   assert.match(help.stdout, /tools\/test\/compositions\.mts/)
   sample.write([local])
   project(sample.data, [{ ...local, authType: 'login', loginUrl: 'https://outside.example.invalid/login' }])
-  const service = join(sample.data, '.local', 'platform-service')
+  const service = join(sample.data, '.hep/state', 'platform-service')
   mkdirSync(service, { recursive: true })
   writeFileSync(join(service, 'state.json'), JSON.stringify({ url: 'http://127.0.0.1:18120/hep/' }))
   const output = join(sample.data, 'evidence')

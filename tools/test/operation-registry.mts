@@ -6,6 +6,7 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { repositoryPaths } from '../hep-lab-space.mts'
+import { storageDirectory } from '../storage.mts'
 
 const batchName = /^hep-operation-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const resourceName = /^[a-z0-9][a-z0-9-]{0,39}$/
@@ -164,21 +165,37 @@ function checkedScratch(scratch: Scratch, named: string, tomb: string) {
   return actual
 }
 
-function mountGuard(path: string, registered: string) {
+export function storageMounts() {
+  const host: string[] = []
   for (const line of readFileSync('/proc/self/mountinfo', 'utf8').trimEnd().split('\n')) {
     const target = line.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_, digits: string) => String.fromCharCode(parseInt(digits, 8)))
     if (!target) throw Error('无法核对宿主机挂载点')
-    if (isUnder(path, target)) throw Error('暂存目录包含挂载点')
+    host.push(target)
   }
   const options = { encoding: 'utf8' as const, timeout: 10000, maxBuffer: 8 * 1024 * 1024 }
-  const ids = execFileSync('docker', ['container', 'ls', '--all', '--quiet', '--no-trunc'], options).trim().split(/\s+/).filter(Boolean)
+  let ids: string[]
+  try {
+    ids = execFileSync('docker', ['container', 'ls', '--all', '--quiet', '--no-trunc'], {
+      ...options, stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim().split(/\s+/).filter(Boolean)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { host, containers: [] }
+    throw Error('无法核对 Docker 挂载引用')
+  }
+  const containers: { Type?: string; Source?: string }[] = []
   for (let index = 0; index < ids.length; index += 64) {
     const output = execFileSync('docker', ['container', 'inspect', '--format', '{{json .Mounts}}', ...ids.slice(index, index + 64)], options)
     for (const line of output.trim().split('\n')) {
       const mounts = JSON.parse(line) as { Type?: string; Source?: string }[] | null
-      if (mounts?.some(mount => mount.Source && mountUsesScratch(mount, path, registered))) throw Error('有容器配置引用暂存目录')
+      containers.push(...mounts ?? [])
     }
   }
+  return { host, containers }
+}
+
+export function mountGuard(path: string, registered = path, observed = storageMounts()) {
+  if (observed.host.some(target => isUnder(path, target))) throw Error('目录包含宿主机挂载点')
+  if (observed.containers.some(mount => mount.Source && mountUsesScratch(mount, path, registered))) throw Error('有容器配置引用此目录')
 }
 
 function mountUsesScratch(mount: { Type?: string; Source?: string }, path: string, registered: string) {
@@ -189,7 +206,7 @@ function mountUsesScratch(mount: { Type?: string; Source?: string }, path: strin
   return overlaps(path, actual) || overlaps(registered, actual)
 }
 
-function processUses(path: string) {
+export function processUses(path: string) {
   for (const name of readdirSync('/proc').filter(name => /^\d+$/.test(name))) {
     const root = join('/proc', name)
     if (optionalStat(root)?.uid !== uid()) continue
@@ -201,6 +218,10 @@ function processUses(path: string) {
       if (isAbsolute(target) && isUnder(path, target.replace(/ \(deleted\)$/, ''))) return true
     }
     try {
+      const temporary = readFileSync(join(root, 'environ'), 'utf8').split('\0').find(entry => entry.startsWith('TMPDIR='))?.slice(7)
+      if (temporary && isAbsolute(temporary) && isUnder(path, temporary)) return true
+    } catch { /* 进程退出或受内核保护。 */ }
+    try {
       const maps = readFileSync(join(root, 'maps'), 'utf8').split('\n')
       if (maps.some(line => {
         const target = /^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\/.*)$/.exec(line)?.[1]
@@ -211,16 +232,18 @@ function processUses(path: string) {
   return false
 }
 
-function gitGuard(root: string, path: string) {
+export function gitGuard(root: string, path: string) {
   for (const repo of [root, ...Object.values(repositoryPaths).map(source => join(root, source))]) {
     if (!optionalStat(join(repo, '.git'))) continue
+    if (isUnder(repo, path) && execFileSync('git', ['-C', repo, '--literal-pathspecs', 'ls-files', '-z', '--', relative(repo, path)],
+      { encoding: 'utf8', timeout: 5000 })) throw Error('目录包含 Git 跟踪的文件')
     const listing = execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: 5000 })
     for (const line of listing.split('\n').filter(line => line.startsWith('worktree '))) {
       const registered = line.slice('worktree '.length)
       if (registered.startsWith('"') || isUnder(path, registered)) throw Error('暂存目录可能含已登记的 Git 工作树')
     }
   }
-  const directories = [path]
+  const directories = optionalStat(path)?.isDirectory() ? [path] : []
   for (let next: string | undefined; (next = directories.pop());) {
     const entries = readdirSync(next, { withFileTypes: true })
     const names = new Set(entries.map(entry => entry.name))
@@ -269,6 +292,13 @@ function reconcileScratch(root: string, directory: string, manifest: Manifest, s
   const held = retainedReason(manifest, options.now ?? Date.now())
   if (held) { result.retained.push({ ...entry, reason: held }); return }
   try {
+    if (!optionalStat(named) && !optionalStat(tomb) && !optionalStat(scratch.base)) {
+      if (options.apply) {
+        scratch.removedAt = options.now ?? Date.now()
+        writeManifest(directory, manifest)
+      }
+      return
+    }
     const actual = checkedScratch(scratch, named, tomb)
     if (actual) guardScratch(root, actual, named, manifest, options)
     if (actual) result.candidates.push(entry)
@@ -341,11 +371,13 @@ export function beginOperation(root: string, options: { kind: string; archiveSha
   })
   return {
     id, directory,
-    createScratch(name: string, base = directory) {
+    createScratch(name: string, base?: string) {
       return edit(manifest => {
         if (!resourceName.test(name) || manifest.scratch.some(row => row.name === name)) throw Error('暂存名称无效或已经登记')
-        base = resolve(base)
-        const row = { name, base, baseIdentity: identity(checkedDirectory(base)) } as Scratch
+        const scratchRoot = storageDirectory(root, '.tmp/operations', true)
+        const target = base ? resolve(base) : scratchRoot
+        if (!isUnder(scratchRoot, target)) throw Error('验收暂存必须位于控制仓 .tmp/operations 内')
+        const row = { name, base: target, baseIdentity: identity(checkedDirectory(target)) } as Scratch
         manifest.scratch.push(row)
         writeManifest(directory, manifest)
         const scratch = scratchPath(directory, manifest, row)

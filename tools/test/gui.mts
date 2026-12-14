@@ -8,7 +8,7 @@ const root = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const program = process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform')
 const data = process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data')
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
-const state = read(join(data, '.local/platform-service/state.json'))
+const state = read(join(data, '.hep/state/platform-service/state.json'))
 const base = state.publicUrl || state.url
 if (!base || state.status === 'stopped') throw new Error('GUI 验收需要已启动的平台；使用 platform/hep platform start')
 const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
@@ -69,7 +69,7 @@ const child = spawn('docker', ['run', '--rm', '--pull', 'never', '-i', '--networ
   '--mount', `type=bind,src=${evidence},dst=/evidence`,
   '--entrypoint', 'node', image.id, ...(businessReport ? ['--input-type=module', '-e', businessReportSource()] : ['/opt/dsh/apps/web/hep-gui-acceptance.mjs'])], { stdio: ['pipe', 'pipe', 'pipe'] })
 const config = businessReport ? { base: businessReport.business_url, session_id: businessReport.session_id, run_id: businessReport.run_id,
-  artifact: businessReport.artifacts.find((item: any) => item.id === 'report') } : { base, account: read(join(data, '.local/credentials/admin.json')),
+  artifact: businessReport.artifacts.find((item: any) => item.id === 'report') } : { base, account: read(join(data, '.hep/state/credentials/admin.json')),
   ...(homeOnly ? { homeOnly } : { agent: process.argv[2] || 'security-operations-expert' }),
   ...(instance ? { instance } : {}), ...(feedbackJourney ? { journey: feedbackJourney } : {}) }
 child.stdin.end(JSON.stringify(config))

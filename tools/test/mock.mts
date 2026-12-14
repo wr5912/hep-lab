@@ -55,7 +55,7 @@ function failed(value: any): boolean { return Boolean(value?.isError || value?.e
 export async function main() {
   const data = process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data')
   const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
-  const service = read(join(data, '.local/platform-service/state.json'))
+  const service = read(join(data, '.hep/state/platform-service/state.json'))
   const base = service.publicUrl || service.url, origin = new URL(base).origin
   const manager = read(join(data, 'mcp/manager.json'))
   for (const server of manager.servers) {
@@ -64,7 +64,7 @@ export async function main() {
   const directory = join(root, '.hep/evidence/mock', new Date().toISOString().replace(/[:.]/g, '-'))
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const report: any = { at: new Date().toISOString(), base, state: 'running', servers: [], failures: [] }
-  const account = read(join(data, '.local/credentials/admin.json'))
+  const account = read(join(data, '.hep/state/credentials/admin.json'))
   const auth = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(account) })
   assert.equal(auth.status, 303, '真实平台登录')
   const cookie = auth.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')

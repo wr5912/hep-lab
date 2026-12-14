@@ -123,7 +123,7 @@ test('platform tool-env 同时提供源码工作区的程序根和数据根', ()
 test('默认优先项目已准备的 Python，两入口与子进程使用其依赖，显式选择仍优先', t => {
   const temporary = temporaryDirectory(t, 'hep-prepared-python-')
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64', program = join(temporary, 'program')
-  const prepared = join(program, '.local/deploy-platform-assets', arch, 'python')
+  const prepared = join(program, '.hep/state/deploy-platform-assets', arch, 'python')
   mkdirSync(join(program, 'platform'), { recursive: true })
   for (const file of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(program, 'platform', file))
   copyPathsCli(program)
@@ -170,8 +170,8 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
     const file = join('packages/host/hep-context/contracts', name)
     copyFileSync(join(root, 'harness-engineering-platform', file), join(program, file))
   }
-  const cache = join(program, '.local/toolchain/pnpm/11.28.5/node_modules/pnpm/bin/pnpm.cjs')
-  const wrongCache = join(program, '.local/toolchain/pnpm/12.0.0/node_modules/pnpm/bin/pnpm.cjs')
+  const cache = join(program, '.hep/state/toolchain/pnpm/11.28.5/node_modules/pnpm/bin/pnpm.cjs')
+  const wrongCache = join(program, '.hep/state/toolchain/pnpm/12.0.0/node_modules/pnpm/bin/pnpm.cjs')
   const packageManifest = version => JSON.stringify({ name: 'pnpm', version, bin: { pnpm: 'bin/pnpm.cjs' } })
   write(wrongCache, script('unlocked', '12.0.0'))
   write(join(wrongCache, '../../package.json'), packageManifest('12.0.0'), 0o644)
@@ -210,7 +210,7 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
     assert.equal(missingLock.status, 0, missingLock.stderr); assert.equal(missingLock.stdout, '', '来源锁未就绪不阻塞非构建入口')
     write(lock, JSON.stringify({ package_manager: 'pnpm@11.28.5' }), 0o644)
   }
-  const bundled = join(program, 'runtime/pnpm/bin/pnpm'); write(bundled, script('bundled'))
+  const bundled = join(program, '.hep/toolchain/installed/pnpm/bin/pnpm'); write(bundled, script('bundled'))
   for (const source of entries) {
     const selected = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s\\n" "$HEP_PNPM"; pnpm selected', 'fixture', source], env)
     assert.equal(selected.status, 0, selected.stderr)
@@ -243,7 +243,7 @@ test('已有程序仓缺少可选 pnpm 发现 getter 时仍可加载环境并进
   const init = run(['./tools/hep-lab', 'workspace', 'init', '--help'], env)
   assert.equal(init.status, 0, init.stderr)
   assert.match(init.stdout, /init/)
-  assert.equal(existsSync(join(program, '.local')), false, '非构建入口不下载或创建私有缓存')
+  assert.equal(existsSync(join(program, '.hep/state')), false, '非构建入口不下载或创建私有缓存')
 })
 test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相同安装', t => {
   const temporary = temporaryDirectory(t, 'hep-env-dsh-')
@@ -254,7 +254,7 @@ test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相
   mkdirSync(join(temporary, 'platform/bin'), { recursive: true })
   const wrapper = join(temporary, 'platform/bin/dsh')
   copyFileSync(join(root, 'harness-engineering-platform/platform/bin/dsh'), wrapper); chmodSync(wrapper, 0o755)
-  const entry = join(temporary, '.local/deploy-platform-assets', arch, 'dsh/apps/cli/lib/bin.js')
+  const entry = join(temporary, '.hep/state/deploy-platform-assets', arch, 'dsh/apps/cli/lib/bin.js')
   mkdirSync(resolve(entry, '..'), { recursive: true })
   writeFileSync(entry, '#!/usr/bin/env node\nconsole.log("prepared");\n'); chmodSync(entry, 0o755)
   const explicit = join(temporary, 'explicit-dsh')

@@ -38,7 +38,7 @@ function fixture(t) {
   }
   write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep/releases/\n/.hep/evidence/\n')
   write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
-  write(join(root, repositoryPaths.data, '.gitignore'), '/.local/\n')
+  write(join(root, repositoryPaths.data, '.gitignore'), '/.hep/state/\n')
   const heads = Object.fromEntries(Object.entries(paths).map(([key, path]) => {
     const directory = join(root, path)
     git(directory, 'add', '.')
@@ -75,7 +75,7 @@ test('阶段 01 默认重建冻结在当前五仓的候选，显式复测核对�
   assert.equal(first.environment, defaultEnvironment)
   assert.equal(json(join(first.release, receiptPath)).sourceSha256, first.sourceSha256)
   assert.equal(readFileSync(join(options('first').evidenceDir, 'candidate-build.log'), 'utf8'), 'fixture pack log\n')
-  write(join(root, repositoryPaths.data, '.local/current-session'), '不同运行状态')
+  write(join(root, repositoryPaths.data, '.hep/state/current-session'), '不同运行状态')
   const second = await prepareInstallCandidate(options('second'), pack)
   assert.notEqual(second.release, first.release)
   assert.equal(second.sourceSha256, first.sourceSha256)

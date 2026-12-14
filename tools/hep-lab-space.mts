@@ -112,7 +112,7 @@ function cacheBusinessCheck(root: string) {
   const publisher = join(checker, 'distribute.mts')
   if (![publisher, join(checker, 'node_modules'), join(program, 'platform/plugin/node_modules/esbuild')].every(exists)) return
   const commit = git(program, ['rev-parse', 'HEAD'])
-  const cache = join(root, repositoryPaths.business_agents, '.local/hep-check')
+  const cache = join(root, repositoryPaths.business_agents, '.hep/state/hep-check')
   const destination = join(cache, commit)
   if (!exists(join(destination, 'release.json'))) {
     execFileSync(process.execPath, [publisher, '--out-dir', destination], { encoding: 'utf8', timeout: 120_000 })
@@ -509,8 +509,6 @@ function managerInventory(root: string) {
     [managerWorkspaceMarker]: 'file',
     [names.data]: 'directory',
     [names.business_agents]: 'directory',
-    '.local': 'directory',
-    '.local/tasks': 'directory',
   } as Record<string, string>
   const entries: Array<{ path: string; type: string; expected: string | null }> = []
   const collect = (directory: string) => {
@@ -523,7 +521,6 @@ function managerInventory(root: string) {
   }
   if (lstatSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
     collect('')
-    collect('.local')
   }
   const unexpected = entries.filter(item => item.expected !== item.type)
   return { path: workspace, baseline, entries, unexpected }
@@ -554,8 +551,10 @@ export async function doctor(root: string, environment?: string) {
       warnings.push(...package_inputs.warnings, ...package_inputs.drift.map(key => `打包输入与工作区锁不同：${key}`))
     } catch (error) { issues.push(`无法核对打包输入：${(error as Error).message}`) }
   }
+  const { localDirectoryInventory } = await import('./local-storage.mts')
   return { command: 'doctor', valid: issues.length === 0, issues, warnings, repositories: verification?.repositories,
-    manager_workspace_root: manager_workspace.path, manager_workspace, repository_inventory, package_inputs }
+    manager_workspace_root: manager_workspace.path, manager_workspace, repository_inventory, package_inputs,
+    local_directories: localDirectoryInventory(root) }
 }
 function parseWorkspaceArguments() {
   return parseArgs({ allowPositionals: true, options: {
@@ -670,6 +669,11 @@ async function runWorkspaceCommand(positionals: string[], values: ReturnType<typ
     case 'diff': result = plan(root, mode); break
     case 'verify': result = verify(root); break
     default: result = await doctor(root, values.environment)
+  }
+  if (command === 'init' || command === 'sync') {
+    const { runLocalMaintenance } = await import('./gc.mts')
+    const cleanup = await runLocalMaintenance(root)
+    result = { ...result, cleanup }
   }
   console.log(JSON.stringify(result, null, 2))
   if ('valid' in result && !result.valid) process.exitCode = 1

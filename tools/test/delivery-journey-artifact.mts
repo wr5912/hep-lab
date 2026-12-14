@@ -14,7 +14,7 @@ const require = createRequire(new URL('../../harness-engineering-platform/platfo
 const digest = /^[a-f0-9]{64}$/
 const identity = /^sha256:[a-f0-9]{64}$/
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
-const runtimeFiles = ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh'] as const
+const runtimeFiles = ['dsh-dev', 'runtime/dsh-dev.mjs', '.hep/toolchain/installed/node/bin/node', 'runtime/bootstrap-docker.sh'] as const
 const configurationFiles = ['config/deployment.env', 'config/seed/standalone.json', 'config/seed/environment.llm-api-key'] as const
 const metadataFiles = ['manifest.json', 'runtime-dependencies.validation.json', ...configurationFiles.slice(0, 2)]
 const files = [

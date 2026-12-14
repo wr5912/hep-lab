@@ -114,7 +114,7 @@ const startEvidence = (receipt: any) => ({
 const reviewedVerdicts = new Set(['passed', 'failed', 'inconclusive'])
 
 async function authenticate() {
-  const account = JSON.parse(readFileSync(join(data, '.local/credentials/admin.json'), 'utf8'))
+  const account = JSON.parse(readFileSync(join(data, '.hep/state/credentials/admin.json'), 'utf8'))
   const response = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual',
     headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ username: account.username, password: account.password }), signal: AbortSignal.timeout(20_000) })
@@ -481,7 +481,7 @@ async function main() {
         module, mode: 'standalone-06' })
       execFileSync(process.execPath, [new URL('./evaluation-feedback-driver.mjs', import.meta.url).pathname], {
         input: JSON.stringify({ agent: plan.agent, base: base.href, journey,
-          account: JSON.parse(readFileSync(join(data, '.local/credentials/admin.json'), 'utf8')),
+          account: JSON.parse(readFileSync(join(data, '.hep/state/credentials/admin.json'), 'utf8')),
           hostBrowser: { module, executable, evidence: evidenceDir } }),
         stdio: ['pipe', 'inherit', 'inherit'], timeout: 360_000,
       })

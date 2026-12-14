@@ -81,7 +81,7 @@ test('08 独立准备同时支持 06 和 07 冻结交接，重复准备保留同
   const originData = join(root, 'origin', 'manager-workspace', 'harness-engineering-platform-data')
   const data = join(installation, 'manager-workspace', 'harness-engineering-platform-data')
   t.after(() => {
-    const assets = join(data, '.local/independent-evaluation')
+    const assets = join(data, '.hep/state/independent-evaluation')
     if (existsSync(assets)) for (const directory of readdirSync(assets)) chmodSync(join(assets, directory), 0o700)
     rmSync(root, { recursive: true, force: true })
   })

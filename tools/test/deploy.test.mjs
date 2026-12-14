@@ -110,7 +110,7 @@ function componentResumeFixture(t) {
   const data = join(installation, 'manager-workspace/harness-engineering-platform-data')
   for (const path of [program, manager, data]) mkdirSync(path, { recursive: true })
   const manifest = { package: { arch: 'amd64', commit: 'b'.repeat(40) }, image: { id: 'image' }, postgres: { id: 'database-image' } }
-  write(join(program, '.local/installation.json'), manifest)
+  write(join(program, '.hep/state/installation.json'), manifest)
   write(join(evidence, 'bundle.manifest.json'), manifest)
   const originalFile = join(evidence, 'result.json'), commandLog = join(evidence, 'commands/001-offline-install.log')
   const checks = ['ZIP内是完整本架构五仓平台与离线镜像', '正式外部安装器完整离线准备且未配置自启动',
@@ -254,7 +254,7 @@ test('ZIP 依据介质声明核对新部署工具，缺项、未知版本和新�
 
 test('历史安装按原始清单找到工具，当前安装缺件不切换到旧目录', t => {
   const program = temporaryDirectory(t, 'hep-deploy-tool-layout-')
-  const local = join(program, '.local')
+  const local = join(program, '.hep/state')
   const receipt = join(local, 'installation.json')
   const current = join(program, 'packages/tooling/hep-deploy')
   const previous = join(program, 'platform/deploy')
@@ -282,9 +282,9 @@ test('ZIP 检查拒绝缺少 canonical 平台入口或未列入清单的文件',
 })
 
 test('ZIP 检查识别配置引用或随包 PostgreSQL 实例文件', async t => {
-  const environment = 'harness-engineering-platform/config/hep-platform.env'
+  const environment = 'harness-engineering-platform/.hep/state/config/hep-platform.env'
   const configured = await inspectFixture(t, { contents: { [environment]: '# fixture\r\nHEP_DATABASE_URL_FILE=/fixture\r\n' } })
   assert.equal(configured.preconfigured_database, true)
-  const instance = await inspectFixture(t, { add: ['manager-workspace/harness-engineering-platform-data/.local/postgres/compose.yaml'] })
+  const instance = await inspectFixture(t, { add: ['manager-workspace/harness-engineering-platform-data/.hep/state/postgres/compose.yaml'] })
   assert.equal(instance.preconfigured_database, true)
 })

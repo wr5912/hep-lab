@@ -38,6 +38,7 @@ test('完成或失败后只回收登记暂存并保留原始证据', t => {
   const batch = beginOperation(root, { kind: 'offline-install', report: raw })
   const scratch = batch.createScratch('expand')
   writeFileSync(join(scratch, 'generated'), 'ephemeral')
+  assert.match(scratch, /\/.tmp\/operations\//)
   assert.equal(statSync(batch.directory).mode & 0o777, 0o700)
   assert.equal(statSync(join(batch.directory, 'operation.json')).mode & 0o777, 0o600)
   assert.equal(reconcileOperations(root).candidates.length, 0)
@@ -65,8 +66,8 @@ test('交接期与并行批次受保护，过期后仅回收同一已登记暂�
 
 test('外置暂存保护 Docker 停止容器经符号链接挂载的父目录', t => {
   const { root, mounts } = fixture(t)
-  const base = join(root, 'external')
-  mkdirSync(base)
+  const base = join(root, '.tmp/operations/external')
+  mkdirSync(base, { recursive: true })
   const batch = beginOperation(root, { kind: 'offline-install' })
   const scratch = batch.createScratch('expand', base)
   assert.match(scratch, /\/external\/hep-scratch-[0-9a-f-]+-expand$/)
