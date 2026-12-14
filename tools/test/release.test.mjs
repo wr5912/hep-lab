@@ -11,7 +11,8 @@ import { temporaryDirectory } from '../../harness-engineering-platform/platform/
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const bytes = value => JSON.stringify(value, null, 2) + '\n'
-const at = millisecondsAgo => new Date(Date.now() - millisecondsAgo).toISOString()
+const batchTime = Date.now()
+const at = millisecondsAgo => new Date(batchTime - millisecondsAgo).toISOString()
 
 function replaceEvidence(report, path) {
   const checkpoint = report.journeys[0].checkpoints[0]
