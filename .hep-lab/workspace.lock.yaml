@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "07352d7c3fa75e7ac6da644baf5eb77431565e83"
+      "commit": "69eaf7b12ebb6d463ac5302332f7c4f15de2e618"
     }
   },
   "assetContract": {
