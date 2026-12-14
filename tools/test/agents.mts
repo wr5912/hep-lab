@@ -25,7 +25,7 @@ const state = json(join(data, '.local/platform-service/state.json')), base = new
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeoutMs = Number(values['timeout-ms'])
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少 1000 的整数')
-const runId = `uat9-${Date.now().toString(36)}`, directory = resolve(values.output || join(root, '.hep-lab/evidence/agents', runId))
+const runId = `uat9-${Date.now().toString(36)}`, directory = resolve(values.output || join(root, '.hep/evidence/agents', runId))
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const report: any = { at: new Date().toISOString(), run_id: runId, state: 'running', base: base.href, agents: [], transport: [],
   scope: '真实标准 Runtime 所选来源装载、专用临时实例、现有配置模型、基础任务及指定报告交付；仅本次HOME产生会话/报告，不等同全部业务用例、真实外部设备或训练效果验收' }

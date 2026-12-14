@@ -24,7 +24,7 @@ const base = new URL(values.base || state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeout = Number(values['timeout-ms'])
 assert.ok(Number.isSafeInteger(timeout) && timeout >= 1000, '--timeout-ms 必须为至少 1000 的整数')
-const directory = resolve(values.output || join(root, '.hep-lab/evidence/compositions', new Date().toISOString().replace(/[:.]/g, '-')))
+const directory = resolve(values.output || join(root, '.hep/evidence/compositions', new Date().toISOString().replace(/[:.]/g, '-')))
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const privateKey = /^(?:password|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|cookie|set-cookie|secret|headers)$/i
 const publicValue = (value: any): any => Array.isArray(value) ? value.map(publicValue) : value && typeof value === 'object'

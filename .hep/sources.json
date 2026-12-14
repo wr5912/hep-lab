@@ -24,25 +24,25 @@
     {
       "name": "hep-cross-repo-change",
       "repository": "workspace",
-      "path": "skills/hep-cross-repo-change",
+      "path": ".agents/skills/hep-cross-repo-change",
       "scope": "四仓职责与跨仓实现交付"
     },
     {
       "name": "hep-lab-space",
       "repository": "workspace",
-      "path": "skills/hep-lab-space",
+      "path": ".agents/skills/hep-lab-space",
       "scope": "工作区准备、来源诊断与同步"
     },
     {
       "name": "hep-skill-governance",
       "repository": "workspace",
-      "path": "skills/hep-skill-governance",
+      "path": ".agents/skills/hep-skill-governance",
       "scope": "共享开发技能归属、触发与投影"
     },
     {
       "name": "hep-code-review",
       "repository": "workspace",
-      "path": "skills/hep-code-review",
+      "path": ".agents/skills/hep-code-review",
       "scope": "五仓代码、实现方案及研发技能审查",
       "targets": ["workspace", "platform", "data", "platform_manager_dsh_home", "business_agents"]
     }

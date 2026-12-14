@@ -51,7 +51,7 @@ if (values.plan) {
   process.exit(0)
 }
 const runId = 'harness-uat-' + Date.now().toString(36) + '-' + randomUUID().slice(0, 8)
-const directory = resolve(values.output || join(root, '.hep-lab/evidence/harness', runId))
+const directory = resolve(values.output || join(root, '.hep/evidence/harness', runId))
 const write = (path: string, content: string | Buffer) => {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   writeFileSync(path, content, { mode: 0o600 })

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { constants, createReadStream, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { constants, createReadStream, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { testScratch } from '../storage.mts'
 import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseEnv } from 'node:util'
@@ -182,7 +182,7 @@ export async function verifyStandaloneProgram(program: string, medium: Awaited<R
     import(pathToFileURL(join(program, 'platform/deploy/agent/runtime/compact.mts')).href),
     import(pathToFileURL(join(program, 'platform/deploy/fsutil.mts')).href),
   ])
-  const scratch = mkdtempSync(join(tmpdir(), 'hep-delivery-program-'))
+  const scratch = testScratch()
   try {
     writeRuntimeEntrypoint(scratch, program, medium.arch)
     writeZipInstaller(scratch, 'agent', program)

@@ -1,6 +1,7 @@
+import { persistentOutput, testScratch } from '../storage.mts'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, globSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, globSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
@@ -175,7 +176,7 @@ function environmentSnapshot(root: string) {
   const snapshot: Record<string, unknown> = { root, node: process.version, platform: process.platform, arch: process.arch, startedAt: now() }
   try { snapshot.workspace = workspaceStatus(root) } catch (error) { snapshot.workspaceError = (error as Error).message }
   try { snapshot.workspaceVerification = verifyWorkspace(root) } catch (error) { snapshot.workspaceVerificationError = (error as Error).message }
-  for (const file of ['.hep-lab/workspace.lock.yaml', 'hep-lab.yaml', 'manager-workspace/harness-engineering-platform-data/config/deployment.yaml']) {
+  for (const file of ['.hep/workspace.lock.yaml', '.hep/state/hep-lab.yaml', 'manager-workspace/harness-engineering-platform-data/config/deployment.yaml']) {
     const path = join(root, file)
     if (existsSync(path)) snapshot[`sha256:${file}`] = sha256(path)
   }
@@ -830,7 +831,8 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
   const environment = environmentSnapshot(root)
   const targetSha256 = options.journeyTarget ? sha256(resolve(root, options.journeyTarget)) : null
   const exactBatch = options.suite === 'journeys'
-  const reportPath = resolve(root, options.report ?? join('.hep-lab/evidence', `test-${Date.now()}.json`))
+  const reportPath = resolve(root, options.report ?? join('.hep/evidence', `test-${Date.now()}.json`))
+  persistentOutput(root, reportPath)
   const jsonPath = /\.json$/i.test(reportPath) ? reportPath : `${reportPath}.json`
   for (const [external, failure] of [
     [options.assistantBehaviorReport, '旅程 07 报告路径须与管理助手复核报告不同'],
@@ -987,9 +989,12 @@ export async function runTests(options: { root?: string, suite: SuiteName, repor
     const plan = suiteSteps(root, suite, { environment: testEnvironment, agent, release: releaseRef, runtimeImage,
       evidenceDir, run, targetSha256, includeMcp: !onlyInstall && (exactBatch || options.suite === 'core'), journeyTarget: options.journeyTarget, exactBatch, onlyInstall, scratchRoot })
     const stepResults: StepResult[] = [...plan.blocked]
-    for (const step of plan.steps) stepResults.push(await runStep(root, { ...step,
-      ...(isolatedEnvironment ? { env: { ...step.env, ...isolatedEnvironment } } : {}),
-      timeoutMs: options.timeoutMs ?? step.timeoutMs }, evidenceDir, 180_000, onProgress))
+    const scratch = ['smoke', 'unit', 'python', 'node', 'voice'].includes(suite) ? testScratch(root) : undefined
+    try {
+      for (const step of plan.steps) stepResults.push(await runStep(root, { ...step,
+        env: { ...step.env, ...isolatedEnvironment, ...(scratch ? { TMPDIR: scratch } : {}) },
+        timeoutMs: options.timeoutMs ?? step.timeoutMs }, evidenceDir, 180_000, onProgress))
+    } finally { if (scratch) rmSync(scratch, { recursive: true, force: true }) }
     results.push({ suite, state: stateFor(stepResults), steps: stepResults })
   }
   let research: Record<string, ResearchReceipt> = {}

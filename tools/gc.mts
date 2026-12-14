@@ -1,3 +1,4 @@
+import { cleanTmp } from './storage.mts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -7,8 +8,8 @@ import { repositoryPaths } from './hep-lab-space.mts'
 
 const worktree = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const day = 86_400_000
-const releasesPath = '.hep-lab/releases'
-const evidencePath = '.hep-lab/evidence'
+const releasesPath = '.hep/releases'
+const evidencePath = '.hep/evidence'
 const generatedArchive = /\.(?:zip|tar\.gz|tar\.zst)(?:\.sha256)?$/
 type Candidate = {
   path: string
@@ -82,7 +83,7 @@ function protectedReferences(root: string) {
   const sources: string[] = []
   const data = join(root, repositoryPaths.data)
   for (const name of ['workspace.lock.yaml', 'workspace.lock.previous.yaml']) {
-    const path = join(root, '.hep-lab', name)
+    const path = join(root, '.hep', name)
     if (existsSync(path) && realpathSync(path) === path && lstatSync(path).isFile()) sources.push(readFileSync(path, 'utf8'))
   }
   for (const path of ['evolution/runs', '.local/evaluation-staging', 'mcp/.local/runs']) recordReferences(join(data, path), sources)
@@ -91,7 +92,8 @@ function protectedReferences(root: string) {
 
 function protects(root: string, path: string, sources: string[]) {
   const relativePath = relative(root, path)
-  return sources.some(source => [path, relativePath, encodeURI(path), encodeURI(relativePath)].some(name => source.includes(name)))
+  const legacy = relativePath.replace(/^\.hep\//, '.hep-lab/')
+  return sources.some(source => [path, relativePath, legacy, join(root, legacy)].some(name => source.includes(name) || source.includes(encodeURI(name))))
 }
 
 type Offer = (parent: string, path: string, reason: string, notAfter: number) => void
@@ -150,8 +152,8 @@ export function planGc(root: string, now = Date.now(), externalReferences: strin
 export function applyGc(root: string, offered?: Candidate[], externalReferences: string[] = [], progress?: Progress) {
   root = realpathSync(root)
   const selected = offered ?? planGc(root, Date.now(), externalReferences)
-  const receiptDir = join(root, '.hep-lab/state/gc-runs')
-  for (const path of [join(root, '.hep-lab'), dirname(receiptDir), receiptDir]) {
+  const receiptDir = join(root, '.hep/state/gc-runs')
+  for (const path of [join(root, '.hep'), dirname(receiptDir), receiptDir]) {
     if (existsSync(path) && realpathSync(path) !== path) throw new Error('清理回执目录不能通过符号链接访问')
   }
   mkdirSync(receiptDir, { recursive: true, mode: 0o700 })
@@ -209,12 +211,18 @@ async function executeGc(root: string, apply: boolean, progress: Progress) {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } } })
+  const { values } = parseArgs({ options: { tmp: { type: 'boolean' }, apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('用法：tools/hep-lab gc [--dry-run | --apply]\n默认预览工作区中过期的发布制品和测试回执。')
+    console.log('用法：tools/hep-lab gc [--tmp] [--dry-run | --apply]\n--tmp 仅清理控制仓临时目录。默认预览工作区中过期的发布制品和测试回执。')
     return
   }
   if (values.apply && values['dry-run']) throw new Error('--apply 和 --dry-run 不能同时使用')
+  if (values.tmp) {
+    const result = cleanTmp(worktree, values.apply)
+    console.log(JSON.stringify(result, null, 2))
+    if (result?.failed.length) process.exitCode = 1
+    return
+  }
   const progress = (message: string) => console.error(`hep-lab gc ${message}`)
   const result = await executeGc(worktree, values.apply === true, progress)
   progress('candidates' in result

@@ -16,7 +16,7 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
     utimesSync(file, time, time)
     return file
   }
-  const releases = '.hep-lab/releases'
+  const releases = '.hep/releases'
   const zip = 'platform-bundle/platform.zip'
   function release(name, days, { status = 'completed', environment = 'lab', arch = 'amd64', pinned = false } = {}) {
     const base = join(releases, name)
@@ -34,20 +34,20 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
   const local = put('operator-kept.zip', 'keep')
   rmSync(outdated)
   symlinkSync(local, outdated)
-  const old = put('.hep-lab/evidence/test-1.json', { suite: 'smoke', results: [] }, ago(31))
-  const linked = put('.hep-lab/evidence/run-linked.json', { suite: 'smoke', results: [] }, ago(45))
+  const old = put('.hep/evidence/test-1.json', { suite: 'smoke', results: [] }, ago(31))
+  const linked = put('.hep/evidence/run-linked.json', { suite: 'smoke', results: [] }, ago(45))
   const reference = join(root, repositoryPaths.data, 'evolution/runs/run-fixture/cases/example/trial/evidence/link.json')
   mkdirSync(dirname(reference), { recursive: true })
   symlinkSync(linked, reference)
   const lockKept = release('locked', 13)
-  put('.hep-lab/workspace.lock.previous.yaml', { release: '.hep-lab/releases/locked' })
+  put('.hep/workspace.lock.previous.yaml', { release: '.hep/releases/locked' })
   const pinnedFile = release('pinned-file', 14)
   const digest = put(join(releases, 'pinned-file', zip + '.sha256'), 'fixture digest', ago(15))
   writeFileSync(pinnedFile + '.pin', '')
-  const young = put('.hep-lab/evidence/test-2.json', { suite: 'smoke', results: [] }, ago(1))
-  const keptEvidence = put('.hep-lab/evidence/incident.json', { evidence: 'manual details' }, ago(60))
+  const young = put('.hep/evidence/test-2.json', { suite: 'smoke', results: [] }, ago(1))
+  const keptEvidence = put('.hep/evidence/incident.json', { evidence: 'manual details' }, ago(60))
   assert.deepEqual(planGc(root).map(item => item.path),
-    ['.hep-lab/evidence/test-1.json', join(releases, 'failed', zip), join(releases, 'old-arm', zip)])
+    ['.hep/evidence/test-1.json', join(releases, 'failed', zip), join(releases, 'old-arm', zip)])
   assert.ok(existsSync(failed) && existsSync(old))
   const applied = applyGc(root)
   assert.deepEqual(applied.failed, [])
@@ -59,7 +59,7 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
 
 test('已预览的结果在删除时重新验证 Run 引用和 pin', t => {
   const root = temporaryDirectory(t, 'hep-gc-recheck-')
-  const old = join(root, '.hep-lab/evidence/old.json')
+  const old = join(root, '.hep/evidence/old.json')
   mkdirSync(dirname(old), { recursive: true })
   writeFileSync(old, '{"suite":"smoke","results":[]}')
   utimesSync(old, new Date(1_000), new Date(1_000))

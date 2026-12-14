@@ -34,7 +34,7 @@ test('业务来源只在本机非回环 IPv4 属于 172.16.*.* 时优先内网',
 })
 function fixture(t) {
   const temp = temporaryDirectory(t, 'hep-context-test-'), root = join(temp, 'lab')
-  mkdirSync(join(root, '.hep-lab'), { recursive: true }); writeFileSync(join(root, 'AGENTS.md'), 'development\n')
+  mkdirSync(join(root, '.hep'), { recursive: true }); writeFileSync(join(root, 'AGENTS.md'), 'development\n')
   const repositories = {}
   for (const [key, name] of Object.entries(names)) {
     const source = join(temp, name); mkdirSync(source)
@@ -49,7 +49,7 @@ function fixture(t) {
   writeFileSync(join(pack, 'SKILL.md'), '---\nname: demo\ndescription: shared test method\n---\nRead references/detail.md\n')
   writeFileSync(join(pack, 'references/detail.md'), 'resource\n'); writeFileSync(join(pack, 'scripts/run'), '#!/bin/sh\nexit 0\n'); chmodSync(join(pack, 'scripts/run'), 0o755)
   const config = { schema_version: 1, mode: 'symlink', repositories, skills: [{ name: 'demo', repository: 'workspace', path: 'skills/demo', scope: 'test task' }] }
-  const configPath = join(root, '.hep-lab/sources.json'); save(configPath, config)
+  const configPath = join(root, '.hep/sources.json'); save(configPath, config)
   return { temp, root, pack, target, config, configPath }
 }
 
@@ -180,7 +180,7 @@ test('首次克隆固定提交，真实包资源与可执行权限可达；重�
     assert.equal(existsSync(join(f.root, names[key])), false)
   }
   assert.equal(readFileSync(join(f.target, 'references/detail.md'), 'utf8'), 'resource\n')
-  const manifest = join(f.root, '.hep-lab/manifest.json'), runtime = join(f.root, 'hep-lab.yaml')
+  const manifest = join(f.root, '.hep/state/manifest.json'), runtime = join(f.root, '.hep/state/hep-lab.yaml')
   const runtimeValue = JSON.parse(readFileSync(runtime, 'utf8'))
   assert.equal(runtimeValue.repositories.data.path, join(f.root, repositoryPaths.data))
   assert.equal(runtimeValue.repositories.business_agents.path, join(f.root, repositoryPaths.business_agents))
@@ -335,7 +335,7 @@ test('跨仓来源包来源提交可追踪；缺少上下文不生成投影', as
   const source = join(f.root, repositoryPaths.platform, 'shared/demo'); cpSync(f.pack, source, { recursive: true })
   f.config.skills[0] = { ...f.config.skills[0], repository: 'platform', path: 'shared/demo' }; save(f.configPath, f.config)
   sync(f.root)
-  const skill = JSON.parse(readFileSync(join(f.root, '.hep-lab/manifest.json'))).skills[0]
+  const skill = JSON.parse(readFileSync(join(f.root, '.hep/state/manifest.json'))).skills[0]
   assert.equal(skill.source_commit, f.config.repositories.platform.commit); assert.equal(skill.source_dirty, true)
   rmSync(join(f.root, repositoryPaths.data, 'AGENTS.md'))
   assert.equal(verify(f.root).valid, false); assert.throws(() => sync(f.root), /缺少研发上下文/)
@@ -356,7 +356,7 @@ test('控制仓忽略独立四仓，拒绝 gitlink 和子仓文件入索引且�
   const f = fixture(t)
   git(f.root, 'init', '-b', 'main')
   assert.equal(boundaryIssues(f.root).length, 4)
-  writeFileSync(join(f.root, '.gitignore'), Object.values(repositoryPaths).map(name => `/${name}/`).join('\n') + '\n.hep-lab/manifest.json\nhep-lab.yaml\n.agents/skills/\n')
+  writeFileSync(join(f.root, '.gitignore'), Object.values(repositoryPaths).map(name => `/${name}/`).join('\n') + '\n.hep/state/manifest.json\n.hep/state/hep-lab.yaml\n.agents/skills/\n')
   await initialize(f.root)
   assert.deepEqual(boundaryIssues(f.root), [])
   const business = join(f.root, repositoryPaths.business_agents), head = git(business, 'rev-parse', 'HEAD')
@@ -439,7 +439,7 @@ test('doctor 盘点管理工作区根与 Git 元数据，保留任务目录并�
   mkdirSync(join(temporary, '00000000-0000-4000-8000-000000000000/tmp'), { recursive: true })
   mkdirSync(join(tasks, '00000000-0000-4000-8000-000000000000/out'), { recursive: true })
   writeFileSync(join(tasks, '00000000-0000-4000-8000-000000000000/out/result.txt'), 'task data')
-  const original = readFileSync(join(f.root, '.hep-lab/manifest.json'))
+  const original = readFileSync(join(f.root, '.hep/state/manifest.json'))
   const ready = await doctor(f.root)
   assert.equal(ready.valid, true, JSON.stringify(ready.issues))
   assert.equal(Object.keys(ready.repository_inventory).length, 5)
@@ -455,7 +455,7 @@ test('doctor 盘点管理工作区根与 Git 元数据，保留任务目录并�
   const result = await doctor(f.root)
   assert.equal(result.valid, false)
   assert.deepEqual(result.manager_workspace.unexpected.map(item => item.path).sort(), ['.local/unowned', 'ignored.csv'])
-  assert.deepEqual(readFileSync(join(f.root, '.hep-lab/manifest.json')), original)
+  assert.deepEqual(readFileSync(join(f.root, '.hep/state/manifest.json')), original)
   assert.equal(readFileSync(join(manager, 'ignored.csv'), 'utf8'), 'local export')
   rmSync(tasks, { recursive: true })
   symlinkSync(f.temp, tasks)
@@ -471,7 +471,7 @@ test('verify 在子仓 HEAD 与工作区锁不匹配时列出期望与实际提�
   const platform = join(f.root, repositoryPaths.platform)
   const head = git(platform, 'rev-parse', 'HEAD')
   const expected = 'a'.repeat(40)
-  save(join(f.root, '.hep-lab/workspace.lock.yaml'), { schemaVersion: 1, repositories: { platform: { commit: expected } } })
+  save(join(f.root, '.hep/workspace.lock.yaml'), { schemaVersion: 1, repositories: { platform: { commit: expected } } })
   const result = verify(f.root)
   assert.equal(result.valid, false)
   assert.ok(result.issues.some(item => item.includes('platform') && item.includes(head) && item.includes(expected)))
@@ -480,10 +480,10 @@ test('verify 在子仓 HEAD 与工作区锁不匹配时列出期望与实际提�
 test('平台 Bootstrap 从控制仓入口装载来源锁并接受已有控制工作树', t => {
   const root = temporaryDirectory(t, 'hep-control-bootstrap-')
   const source = join(root, 'control-source'), destination = join(root, 'lab with spaces')
-  mkdirSync(join(source, '.hep-lab'), { recursive: true })
+  mkdirSync(join(source, '.hep'), { recursive: true })
   mkdirSync(join(source, 'tools'))
   git(source, 'init', '-b', 'verification')
-  save(join(source, '.hep-lab/workspace.lock.yaml'), { schemaVersion: 1 })
+  save(join(source, '.hep/workspace.lock.yaml'), { schemaVersion: 1 })
   const entry = join(source, 'tools/hep-lab')
   writeFileSync(entry, '#!/bin/sh\nprintf "%s\\n" "$HEP_LAB_ROOT" "$1 $2" "${HARNESS_ASSET_ROOT:-unset}"\n', { mode: 0o755 })
   git(source, 'add', '.')
@@ -531,4 +531,24 @@ test('workspace sync 物化并复用已登记来源的业务检查版本包', as
   assert.equal(readlinkSync(current), sourceCommit)
   assert.equal(execFileSync(join(current, 'bin/hep-check'), ['--version'], { encoding: 'utf8' }).trim(), 'hep-check 1.2.3')
   assert.equal(sync(f.root).business_check_package.changed, false)
+})
+
+test('控制仓原生 Skill 是唯一源码，切换投影方式或移出清单不会覆盖或删除它', async t => {
+  const f = fixture(t)
+  cpSync(f.pack, f.target, { recursive: true })
+  f.config.skills[0].path = '.agents/skills/demo'
+  f.config.skills[0].targets = ['workspace', 'data']
+  save(f.configPath, f.config)
+  await initialize(f.root)
+  const target = join(f.root, repositoryPaths.data, '.agents/skills/demo')
+  assert.equal(realpathSync(target), f.target)
+  assert.equal(lstatSync(f.target).isDirectory(), true)
+  writeFileSync(join(f.target, 'references/detail.md'), 'edit')
+  sync(f.root, 'copy')
+  assert.equal(readFileSync(join(target, 'references/detail.md'), 'utf8'), 'edit')
+  assert.deepEqual(verify(f.root).skills, ['demo'])
+  f.config.skills = []
+  save(f.configPath, f.config)
+  assert.throws(() => sync(f.root), /未管理/)
+  assert.equal(readFileSync(join(f.target, 'references/detail.md'), 'utf8'), 'edit')
 })

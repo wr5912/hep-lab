@@ -66,7 +66,7 @@ hep_env_use_python() {
     unset PYTHONHOME PYTHONPATH
   fi
   case "$selected_python" in
-    "$HEP_LAB_ROOT"/.local/toolchain/python/*) unset PYTHONHOME PYTHONPATH ;;
+    "$HEP_LAB_ROOT"/.hep/toolchain/python/*) unset PYTHONHOME PYTHONPATH ;;
   esac
   if ! "$selected_python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
     echo "hep-lab: HEP_PYTHON 必须是 Python 3.10 或更新版本：$selected_python" >&2

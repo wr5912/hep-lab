@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-. "$tools_dir/hep-env.sh" --inherit
+if [[ "${1:-}" == migrate-layout ]]; then
+  hep_migrate_layout=1
+  . "$tools_dir/hep-env.sh" --node-only --inherit
+else
+  . "$tools_dir/hep-env.sh" --inherit
+fi
 exec "$HEP_NODE" "$tools_dir/hep-lab-space.mts" "$@"

@@ -27,7 +27,7 @@ const commandGitRaw = (path: string, args: string[]) => execFileSync(
 ).replace(/\s+$/, '')
 
 function readConfig(root: string): Config {
-  const path = join(root, '.hep-lab/sources.json')
+  const path = join(root, '.hep/sources.json')
   if (!existsSync(path)) throw Error(`缺少来源清单：${path}`)
   const config = applyWorkspaceLock(root, JSON.parse(readFileSync(path, 'utf8')))
   for (const key of Object.keys(names)) if (!config.repositories?.[key]?.url) throw Error(`来源清单缺少仓库：${key}`)
@@ -190,6 +190,18 @@ function printState(state: RepositoryState) {
   if (state.error) console.log(`  error: ${state.error}`)
 }
 
+function reportDelivery(result: RepositoryState[], json = false) {
+  const checked = result.map(checkDelivery)
+  if (json) console.log(JSON.stringify(checked, null, 2))
+  else for (const state of checked) {
+    printState(state)
+    console.log(`  remote_commit: ${state.remoteCommit ?? 'unknown'} (${state.checkedRef} 实时查询)`)
+    console.log(`  delivery_check: ${state.checkIssues.length ? 'pending' : 'ok'}`)
+    for (const issue of state.checkIssues) console.log(`    ${issue}`)
+  }
+  if (checked.some(state => state.checkIssues.length)) process.exitCode = 1
+}
+
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -206,15 +218,7 @@ function main() {
   if (command === 'status' || command === 'show') {
     const result = listRepositories(root)
     if (values.check) {
-      const checked = result.map(checkDelivery)
-      if (values.json) console.log(JSON.stringify(checked, null, 2))
-      else for (const state of checked) {
-        printState(state)
-        console.log(`  remote_commit: ${state.remoteCommit ?? 'unknown'} (${state.checkedRef} 实时查询)`)
-        console.log(`  delivery_check: ${state.checkIssues.length ? 'pending' : 'ok'}`)
-        for (const issue of state.checkIssues) console.log(`    ${issue}`)
-      }
-      if (checked.some(state => state.checkIssues.length)) process.exitCode = 1
+      reportDelivery(result, values.json)
       return
     }
     if (values.json) console.log(JSON.stringify(result, null, 2))

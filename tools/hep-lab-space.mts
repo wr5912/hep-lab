@@ -1,3 +1,4 @@
+import { autoClean, directory, storageInventory } from './storage.mts'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
@@ -197,7 +198,8 @@ function writeJson(path: string, value: unknown, mode = 0o644) {
   if (existsSync(path) && readFileSync(path, 'utf8') === content) return false
   mkdirSync(dirname(path), { recursive: true })
   const temporary = `${path}.${randomUUID()}.tmp`
-  writeFileSync(temporary, content, { mode }); renameSync(temporary, path)
+  try { writeFileSync(temporary, content, { mode }); renameSync(temporary, path) }
+  finally { rmSync(temporary, { force: true }) }
   return true
 }
 function projectionTargets(skill: Skill): SkillTarget[] {
@@ -208,7 +210,7 @@ function projectionTargets(skill: Skill): SkillTarget[] {
 }
 
 export function loadSources(root: string): Config {
-  const config = applyWorkspaceLock(root, json(join(root, '.hep-lab/sources.json')) as Config)
+  const config = applyWorkspaceLock(root, json(join(root, '.hep/sources.json')) as Config)
   if (config.schema_version !== 1 || !['symlink', 'copy'].includes(config.mode) || !Array.isArray(config.skills)) throw Error('工作区来源清单版本或格式无效')
   for (const key of Object.keys(names)) if (!config.repositories[key]?.url) throw Error(`缺少仓库来源：${key}`)
   const seen = new Set<string>()
@@ -290,11 +292,22 @@ export function status(root: string) {
   }))
   return { command: 'status', repositories, boundary_issues: boundaryIssues(root) }
 }
+function checkUnmanagedSkills(root: string, previous: any, skills: { name: string, mode: string }[], conflicts: string[]) {
+  const known = new Set((previous?.skills ?? []).filter((item: any) => item.mode !== 'source' && item.target === `.agents/skills/${item.name}`).map((item: any) => item.name))
+  for (const item of skills) if (item.mode === 'source') known.add(item.name)
+  const targetDir = join(root, '.agents/skills')
+  for (const name of existsSync(targetDir) ? readdirSync(targetDir) : []) {
+    if (known.has(name)) continue
+    const location = `.agents/skills/${name}`
+    if (!conflicts.some(item => item.includes(location))) conflicts.push(`未管理的 Skill 目标：${location}`)
+  }
+}
+
 export function plan(root: string, mode?: 'symlink' | 'copy') {
   const config = load(root)
   const repositories = repositoryStates(root, config)
-  const previous = existsSync(join(root, '.hep-lab/manifest.json')) ? json(join(root, '.hep-lab/manifest.json')) : null
-  const previousModes = [...new Set((previous?.skills ?? []).map((item: any) => item.mode))]
+  const previous = existsSync(join(root, '.hep/state/manifest.json')) ? json(join(root, '.hep/state/manifest.json')) : null
+  const previousModes = [...new Set((previous?.skills ?? []).filter((item: any) => item.mode !== 'source').map((item: any) => item.mode))]
   const selectedMode = mode ?? (previousModes.length === 1 ? previousModes[0] as 'copy' | 'symlink' : config.mode)
   let workspace = { commit: null as string | null, dirty: true }
   try { workspace = { commit: git(root, ['rev-parse', 'HEAD']), dirty: Boolean(git(root, ['--no-optional-locks', 'status', '--porcelain'])) } } catch {}
@@ -302,7 +315,7 @@ export function plan(root: string, mode?: 'symlink' | 'copy') {
     const sourceRoot = skill.repository === 'workspace' ? root : join(root, repositoryPaths[skill.repository as keyof typeof repositoryPaths])
     const source = inside(sourceRoot, skill.path)
     if (!existsSync(join(source, 'SKILL.md'))) throw Error(`Skill 源包缺失：${source}`)
-    if (lstatSync(source).isSymbolicLink()) throw Error(`Skill 来源必须是唯一源目录：${source}`)
+    if (realpathSync(source) !== source) throw Error(`Skill 来源必须是唯一源目录：${source}`)
     const text = readFileSync(join(source, 'SKILL.md'), 'utf8')
     if (!new RegExp(`^name: ${skill.name}\\s*$`, 'm').test(text) || !/^description: .+/m.test(text)) throw Error(`Skill 元数据不匹配：${source}`)
     const source_hash = hashPackage(source)
@@ -311,33 +324,35 @@ export function plan(root: string, mode?: 'symlink' | 'copy') {
       const base = targetRepo === 'workspace' ? root : join(root, repositoryPaths[targetRepo])
       const directory = targetRepo === 'platform_manager_dsh_home' ? '.codex/skills' : '.agents/skills'
       const target = join(base, directory, skill.name), link_target = relative(dirname(target), source)
-      return { ...skill, source: relative(root, source), source_commit: owner.commit, source_dirty: owner.dirty, source_hash, target: relative(root, target), mode: selectedMode, target_hash: selectedMode === 'symlink' ? `link:${link_target}` : source_hash, link_target: selectedMode === 'symlink' ? link_target : null }
+      const mode = source === target ? 'source' : selectedMode
+      return { ...skill, source: relative(root, source), source_commit: owner.commit, source_dirty: owner.dirty, source_hash, target: relative(root, target), mode, target_hash: mode === 'symlink' ? `link:${link_target}` : source_hash, link_target: mode === 'symlink' ? link_target : null }
     })
   })
   const conflicts: string[] = [], changes: any[] = []
   // 先检查所有目标归属和改动，再执行任何覆盖。
   for (const old of previous?.skills ?? []) {
-    const path = inside(root, old.target), actual = targetHash(path)
+    if (old.mode === 'source' || skills.some(item => item.source === old.target)) continue
+    const path = inside(root, old.target)
+    const allowed = ['', ...Object.values(repositoryPaths)].some(repo =>
+      old.target === join(repo, repo === names.platform_manager_dsh_home ? '.codex/skills' : '.agents/skills', old.name))
+    if (!allowed || !/^[a-z0-9-]+$/.test(old.name) || (exists(dirname(path)) && realpathSync(dirname(path)) !== dirname(path))) throw Error(`非法投影路径：${old.target}`)
+    const actual = targetHash(path)
     if (actual !== null && actual !== old.target_hash) conflicts.push(`投影已被手工修改：${old.target}`)
     if (!skills.some(item => item.target === old.target)) changes.push({ name: old.name, action: 'remove', old })
   }
   for (const item of skills) {
+    if (item.mode === 'source') continue
     const old = previous?.skills?.find((entry: any) => entry.target === item.target), actual = targetHash(join(root, item.target))
     if (!old && actual !== null) conflicts.push(`目标不属于同步器，保留现有文件：${item.target}`)
     if (!equal(old, item) || actual !== item.target_hash || (item.mode === 'symlink' && !existsSync(join(root, item.target)))) changes.push({ name: item.name, action: old ? 'update' : 'add', old: old ?? null, next: item })
   }
-  const known = new Set((previous?.skills ?? []).filter((item: any) => item.target === `.agents/skills/${item.name}`).map((item: any) => item.name))
-  const targetDir = join(root, '.agents/skills')
-  for (const name of existsSync(targetDir) ? readdirSync(targetDir) : []) {
-    if (known.has(name)) continue
-    const location = `.agents/skills/${name}`
-    if (!conflicts.some(item => item.includes(location))) conflicts.push(`未管理的 Skill 目标：${location}`)
-  }
+  checkUnmanagedSkills(root, previous, skills, conflicts)
   const desired = { schema_version: 1, generator: `hep-lab-space/${version}`, workspace, repositories, skills }
   const { generated_at: _time, ...previousContent } = previous ?? {}
   return { desired, previous, changes, conflicts, context_issues: [...contextIssues(root), ...boundaryIssues(root), ...managerWorkspaceIssues(root)], manifest_changed: !equal(desired, previousContent) }
 }
 export function sync(root: string, mode?: 'symlink' | 'copy') {
+  directory(root, '.hep/state', true)
   ensureManagerWorkspaceMarker(root)
   const state = plan(root, mode)
   if (state.conflicts.length) throw Error(state.conflicts.join('\n'))
@@ -348,13 +363,16 @@ export function sync(root: string, mode?: 'symlink' | 'copy') {
     // 来源变化但链接目标相同，无需重建链接。
     if (targetHash(target) === item.target_hash) continue
     mkdirSync(dirname(target), { recursive: true })
-    if (item.mode === 'symlink') symlinkSync(item.link_target, temporary, 'dir')
-    else cpSync(join(root, item.source), temporary, { recursive: true, preserveTimestamps: true })
-    rmSync(target, { recursive: true, force: true }); renameSync(temporary, target)
+    if (realpathSync(dirname(target)) !== dirname(target)) throw Error(`非法投影路径：${item.target}`)
+    try {
+      if (item.mode === 'symlink') symlinkSync(item.link_target, temporary, 'dir')
+      else cpSync(join(root, item.source), temporary, { recursive: true, preserveTimestamps: true })
+      rmSync(target, { recursive: true, force: true }); renameSync(temporary, target)
+    } finally { rmSync(temporary, { recursive: true, force: true }) }
   }
-  if (state.manifest_changed) writeJson(join(root, '.hep-lab/manifest.json'), { ...state.desired, generated_at: new Date().toISOString() })
+  if (state.manifest_changed) writeJson(join(root, '.hep/state/manifest.json'), { ...state.desired, generated_at: new Date().toISOString() })
   const repositories = Object.fromEntries(Object.entries(state.desired.repositories).map(([key, value]) => [key, { url: value.url, ...(value.ref ? { ref: value.ref } : {}), commit: value.commit, path: join(root, value.path) }]))
-  const runtimePath = join(root, 'hep-lab.yaml')
+  const runtimePath = join(root, '.hep/state/hep-lab.yaml')
   let previousRuntime: any
   try { previousRuntime = json(runtimePath) } catch { previousRuntime = null }
   const runtime = { schema_version: 1, initializer_version: 2, created_at: previousRuntime?.created_at ?? new Date().toISOString(), repositories, paths: { dsh_home: join(root, names.platform_manager_dsh_home), business_agents_root: join(root, repositoryPaths.business_agents), manager_workspace_root: join(root, managerWorkspaceName) } }
@@ -364,6 +382,34 @@ export function sync(root: string, mode?: 'symlink' | 'copy') {
     changes: state.changes, manager_workspace_root: join(root, managerWorkspaceName), repositories: state.desired.repositories,
     ...(checkPackage ? { business_check_package: checkPackage } : {}) }
 }
+async function cloneRepository(root: string, key: string, name: string, repo: Repo, path: string, index: number) {
+  const temporary = join(directory(root, '.tmp/work', true), `clone-${key}-${randomUUID()}.tmp`)
+  let lastError: unknown
+  const urls = cloneUrls(repo)
+  for (const [attempt, url] of urls.entries()) {
+    try {
+      console.error(`hep-lab: [${index}/4] 克隆 ${name}（来源 ${attempt + 1}/${urls.length}）：${publicGitText(url)}`)
+      await gitTransfer(undefined, ['clone', '--no-checkout', '--', url, temporary])
+      const target = repo.commit ?? `origin/${repo.ref ?? 'main'}`
+      try { git(temporary, ['cat-file', '-e', `${target}^{commit}`]) } catch { console.error(`hep-lab: 补充获取 ${name} 目标提交 ${target}`); await gitTransfer(temporary, ['fetch', '--no-tags', 'origin', target]) }
+      console.error(`hep-lab: 检出 ${name}：${target}`)
+      git(temporary, ['checkout', '--detach', target])
+      registerMirrors(temporary, repo)
+      configureCommitIdentity(temporary)
+      mkdirSync(dirname(path), { recursive: true })
+      renameSync(temporary, path)
+      console.error(`hep-lab: [${index}/4] 仓库已就绪 ${name}（${git(path, ['rev-parse', '--short', 'HEAD'])}）`)
+      lastError = undefined
+      break
+    } catch (error) {
+      if ((error as Error & { cause?: { code?: string } }).cause?.code === 'ABORT_ERR') throw error
+      lastError = error; console.error(`hep-lab: ${name} 来源失败：${publicGitText((error as Error).message)}${attempt + 1 < urls.length ? '；正在尝试下一来源' : ''}`)
+    }
+    finally { rmSync(temporary, { recursive: true, force: true }) }
+  }
+  if (lastError) throw lastError
+}
+
 export async function initialize(root: string, allowFloating = false, mode?: 'symlink' | 'copy') {
   const config = load(root)
   const boundaries = boundaryIssues(root)
@@ -387,31 +433,7 @@ export async function initialize(root: string, allowFloating = false, mode?: 'sy
     const repo = config.repositories[key], path = join(root, name)
     index++
     if (exists(path)) { registerMirrors(path, repo); configureCommitIdentity(path); console.error(`hep-lab: [${index}/4] 复用已有仓库 ${name}，保留当前工作树`); continue }
-    const temporary = join(root, `.hep-lab/clone-${key}-${randomUUID()}.tmp`)
-    let lastError: unknown
-    const urls = cloneUrls(repo)
-    for (const [attempt, url] of urls.entries()) {
-      try {
-        console.error(`hep-lab: [${index}/4] 克隆 ${name}（来源 ${attempt + 1}/${urls.length}）：${publicGitText(url)}`)
-        await gitTransfer(undefined, ['clone', '--no-checkout', '--', url, temporary])
-        const target = repo.commit ?? `origin/${repo.ref ?? 'main'}`
-        try { git(temporary, ['cat-file', '-e', `${target}^{commit}`]) } catch { console.error(`hep-lab: 补充获取 ${name} 目标提交 ${target}`); await gitTransfer(temporary, ['fetch', '--no-tags', 'origin', target]) }
-        console.error(`hep-lab: 检出 ${name}：${target}`)
-        git(temporary, ['checkout', '--detach', target])
-        registerMirrors(temporary, repo)
-        configureCommitIdentity(temporary)
-        mkdirSync(dirname(path), { recursive: true })
-        renameSync(temporary, path)
-        console.error(`hep-lab: [${index}/4] 仓库已就绪 ${name}（${git(path, ['rev-parse', '--short', 'HEAD'])}）`)
-        lastError = undefined
-        break
-      } catch (error) {
-        if ((error as Error & { cause?: { code?: string } }).cause?.code === 'ABORT_ERR') throw error
-        lastError = error; console.error(`hep-lab: ${name} 来源失败：${publicGitText((error as Error).message)}${attempt + 1 < urls.length ? '；正在尝试下一来源' : ''}`)
-      }
-      finally { rmSync(temporary, { recursive: true, force: true }) }
-    }
-    if (lastError) throw lastError
+    await cloneRepository(root, key, name, repo, path, index)
   }
   for (const path of [root, ...Object.values(repositoryPaths).map(name => join(root, name))]) configureCheckHooks(path)
   console.error('hep-lab: 正在同步共享 Skill 与工作区上下文')
@@ -472,6 +494,19 @@ function managerInventory(root: string) {
   const unexpected = entries.filter(item => item.expected !== item.type)
   return { path: workspace, baseline, entries, unexpected }
 }
+function inspectStorage(root: string, issues: string[], warnings: string[]) {
+  let storage
+  try {
+    storage = storageInventory(root)
+    for (const name of storage.unexpected) {
+      const stale = ['.hep-lab', '.local', '.pytest_cache', 'hep-lab.yaml', 'skills', 'tests'].includes(name)
+      if (stale && existsSync(join(root, 'tools/hep-lab'))) issues.push(`旧布局残留：${name}`)
+      else warnings.push(`工作区根目录未登记：${name}`)
+    }
+  } catch (error) { issues.push((error as Error).message) }
+  return storage
+}
+
 export async function doctor(root: string, environment?: string) {
   const issues: string[] = []
   const warnings: string[] = []
@@ -482,6 +517,7 @@ export async function doctor(root: string, environment?: string) {
   let verification: ReturnType<typeof verify> | undefined
   try { verification = verify(root); issues.push(...verification.issues); warnings.push(...verification.warnings) }
   catch (error) { issues.push((error as Error).message) }
+  const storage = inspectStorage(root, issues, warnings)
   const manager_workspace = managerInventory(root)
   for (const item of manager_workspace.unexpected) {
     issues.push(`${managerWorkspaceName}/${item.path} 类型为 ${item.type}，${item.expected ? `应为 ${item.expected}` : '超出工作区根布局'}`)
@@ -502,11 +538,29 @@ export async function doctor(root: string, environment?: string) {
     } catch (error) { issues.push(`无法核对打包输入：${(error as Error).message}`) }
   }
   return { command: 'doctor', valid: issues.length === 0, issues, warnings, repositories: verification?.repositories,
-    manager_workspace_root: manager_workspace.path, manager_workspace, repository_inventory, package_inputs }
+    manager_workspace_root: manager_workspace.path, manager_workspace, storage, repository_inventory, package_inputs }
 }
+function printUsage() {
+  console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，从私有安装开始，逐阶段交接并在首个未通过阶段停下。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单独验收 01：test journeys --journey 01 [--release <与当前源码一致的候选包>]，省略时构建当前源码候选包，并复用可用的镜像和依赖缓存。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON> [--agent ID]，默认验证 security-operations-expert-mock。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
+  console.log('workspace migrate-layout [--dry-run | --apply] 预览或迁移旧工作区的本地文件')
+  console.log('阶段 01 和同批验收可加 --scratch-root <目录>，指定安装时临时解包的位置。')
+  console.log('单独验收 05：test journeys --journey 05 --handoff <04通过报告JSON>，冻结适用范围并执行同一候选的基线评测。')
+  console.log('单独验收 06：test journeys --journey 06 --handoff <05通过报告JSON> [--feedback-review <业务复核JSON> --holdout <独立冻结目录>]，核对原生反馈、用例复核与补充基线。')
+  console.log('单独验收 07：test journeys --journey 07 --handoff <06通过报告JSON> [--candidate-program-root <准备好的本机候选程序根>] [--assistant-behavior-report <同次私有安装的管理助手复核JSON>]，核对问题归属、开发集与独立留出集。')
+  console.log('接续 07 使用 --resume-diagnosis <上次的 diagnosis-pair 证据目录>，回查已通过的 Run，只补跑缺失或失败的对照组。')
+  console.log('08 开发复验　test journeys --journey 08 --handoff <07通过报告或无需优化的06通过报告>。可选 --holdout <独立冻结目录> 用于核对清单。')
+  console.log('接续 08 使用 --resume-regression <上次失败的 regression 证据目录>，回读已封存的开发 Run，再执行缺失的部分。')
+  console.log('08 独立复核　使用 07 冻结的程序，在隔离工作区用 tools/test/regression-independent-journey.mts prepare-assets 准备用例，再分别执行基线、候选和留出。')
+  console.log('08 汇总验收　在同一个 --handoff 上加 --regression-proof <复核证据索引JSON>，回读实际评测和复核结论。')
+  console.log('单独验收 09：test journeys --journey 09 --handoff <08通过报告JSON> [--variant-evidence <同批生成、装载和 Run 索引JSON>]，回查固定低算力变体和等效性证据。')
+  console.log('单独验收 10：test journeys --journey 10 --handoff <08或09通过报告JSON> [--standalone-archive <离线ZIP>] [--delivery-recovery-evidence <回退证据索引JSON>]，核对同一冻结版本的托管与独立交付。')
+  console.log('单独验收 11：test journeys --journey 11 --handoff <10通过报告JSON> [--component-update-evidence <同批离线更新 result.json>] [--operations-evidence <运维证据索引JSON>]，接续经过交付验收的托管与独立实例。')
+  console.log('单独验收 12：test journeys --journey 12 --handoff <11通过报告JSON> [--iteration-evidence <演进证据索引JSON>]，核对反馈采纳、全量回归、重新交付及回退。')
+}
+
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-    root: { type: 'string' }, mode: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
+    apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, root: { type: 'string' }, mode: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
     report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' }, journey: { type: 'string' }, 'journey-target': { type: 'string' }, handoff: { type: 'string' },
     chain: { type: 'boolean' }, 'scratch-root': { type: 'string' }, 'feedback-review': { type: 'string' }, holdout: { type: 'string' }, 'standalone-archive': { type: 'string' },
     'assistant-behavior-report': { type: 'string' }, 'candidate-program-root': { type: 'string' }, 'resume-diagnosis': { type: 'string' },
@@ -517,22 +571,18 @@ async function main() {
   const command = positionals[0]
   if (values.help || !command) {
     const { suiteNames } = await import('./test/runner.mts')
-    console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep-lab/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，从私有安装开始，逐阶段交接并在首个未通过阶段停下。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单独验收 01：test journeys --journey 01 [--release <与当前源码一致的候选包>]，省略时构建当前源码候选包，并复用可用的镜像和依赖缓存。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON> [--agent ID]，默认验证 security-operations-expert-mock。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
-    console.log('阶段 01 和同批验收可加 --scratch-root <目录>，指定安装时临时解包的位置。')
-    console.log('单独验收 05：test journeys --journey 05 --handoff <04通过报告JSON>，冻结适用范围并执行同一候选的基线评测。')
-    console.log('单独验收 06：test journeys --journey 06 --handoff <05通过报告JSON> [--feedback-review <业务复核JSON> --holdout <独立冻结目录>]，核对原生反馈、用例复核与补充基线。')
-    console.log('单独验收 07：test journeys --journey 07 --handoff <06通过报告JSON> [--candidate-program-root <准备好的本机候选程序根>] [--assistant-behavior-report <同次私有安装的管理助手复核JSON>]，核对问题归属、开发集与独立留出集。')
-    console.log('接续 07 使用 --resume-diagnosis <上次的 diagnosis-pair 证据目录>，回查已通过的 Run，只补跑缺失或失败的对照组。')
-    console.log('08 开发复验　test journeys --journey 08 --handoff <07通过报告或无需优化的06通过报告>。可选 --holdout <独立冻结目录> 用于核对清单。')
-    console.log('接续 08 使用 --resume-regression <上次失败的 regression 证据目录>，回读已封存的开发 Run，再执行缺失的部分。')
-    console.log('08 独立复核　使用 07 冻结的程序，在隔离工作区用 tools/test/regression-independent-journey.mts prepare-assets 准备用例，再分别执行基线、候选和留出。')
-    console.log('08 汇总验收　在同一个 --handoff 上加 --regression-proof <复核证据索引JSON>，回读实际评测和复核结论。')
-    console.log('单独验收 09：test journeys --journey 09 --handoff <08通过报告JSON> [--variant-evidence <同批生成、装载和 Run 索引JSON>]，回查固定低算力变体和等效性证据。')
-    console.log('单独验收 10：test journeys --journey 10 --handoff <08或09通过报告JSON> [--standalone-archive <离线ZIP>] [--delivery-recovery-evidence <回退证据索引JSON>]，核对同一冻结版本的托管与独立交付。')
-    console.log('单独验收 11：test journeys --journey 11 --handoff <10通过报告JSON> [--component-update-evidence <同批离线更新 result.json>] [--operations-evidence <运维证据索引JSON>]，接续经过交付验收的托管与独立实例。')
-    console.log('单独验收 12：test journeys --journey 12 --handoff <11通过报告JSON> [--iteration-evidence <演进证据索引JSON>]，核对反馈采纳、全量回归、重新交付及回退。')
+    printUsage()
     return
   }
+  if (command === 'migrate-layout') {
+    if (positionals.length !== 1 || Object.keys(values).some(key => !['root', 'dry-run', 'apply'].includes(key)) || (values.apply && values['dry-run'])) throw Error('使用 migrate-layout [--dry-run | --apply]')
+    const { migrateLayout } = await import('./migrate-layout.mts')
+    const result = migrateLayout(resolve(values.root ?? join(import.meta.dirname, '..')), values.apply)
+    console.log(JSON.stringify(result, null, 2))
+    if (!result.valid) process.exitCode = 1
+    return
+  }
+  if (values.apply || values['dry-run']) throw Error('--apply 和 --dry-run 仅用于 migrate-layout')
   if (command === 'test') {
     const { isSuite, runTests, suiteNames, writeTestProgress } = await import('./test/runner.mts')
     if (positionals.length !== 2) throw Error(`使用 test <${[...suiteNames, 'core', 'journeys'].join('|')}>`)
@@ -540,6 +590,7 @@ async function main() {
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
     const timeoutMs = values['timeout-ms'] === undefined ? undefined : Number(values['timeout-ms'])
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1000)) throw Error('--timeout-ms 必须是大于等于 1000 的整数')
+    autoClean(root)
     const result = await runTests({ root, suite: positionals[1], report: values.report, timeoutMs, environment: values.environment, agent: values.agent,
       release: values.release, runtimeImage: values['runtime-image'], journey: values.journey, journeyTarget: values['journey-target'], handoff: values.handoff,
       chain: values.chain, scratchRoot: values['scratch-root'], feedbackReview: values['feedback-review'], holdout: values.holdout, standaloneArchive: values['standalone-archive'],
@@ -578,6 +629,7 @@ async function main() {
   if (values.mode && !['symlink', 'copy'].includes(values.mode)) throw Error('--mode 只能是 symlink 或 copy')
   if (values.mode && !['init', 'sync', 'diff'].includes(command)) throw Error('当前命令不支持 --mode')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..')), mode = values.mode as 'symlink' | 'copy' | undefined
+  if (command === 'init' || command === 'sync') autoClean(root)
   const result = command === 'status' ? status(root) : command === 'init' ? await initialize(root, values['allow-floating-ref'], mode) : command === 'sync' ? sync(root, mode) : command === 'diff' ? plan(root, mode) : command === 'verify' ? verify(root) : await doctor(root, values.environment)
   console.log(JSON.stringify(result, null, 2))
   if ('valid' in result && !result.valid) process.exitCode = 1

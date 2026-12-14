@@ -58,7 +58,7 @@ const [evidenceScope, driverName] = connection ? ['connection-gui', 'connection-
   : homeOnly ? ['home-gui', 'gui-driver.mjs']
   : ['gui', 'gui-driver.mjs']
 const evidence = output ? resolve(root, output) : feedbackJourneyFile ? join(dirname(feedbackJourneyFile), '06-browser')
-  : join(root, '.hep-lab/evidence', evidenceScope, new Date().toISOString().replace(/[:.]/g, '-'))
+  : join(root, '.hep/evidence', evidenceScope, new Date().toISOString().replace(/[:.]/g, '-'))
 mkdirSync(evidence, { recursive: !feedbackJourneyFile, mode: 0o700 })
 const driver = fileURLToPath(new URL(`./${driverName}`, import.meta.url))
 // 浏览器来自锁定工具镜像或显式选择的标准 Runtime。

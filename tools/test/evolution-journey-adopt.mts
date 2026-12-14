@@ -63,7 +63,7 @@ function freezeOtherFiles(repository: string) {
 function privateRepository(source: Handoff) {
   const { data, program } = source.platform
   const repository = resolve(data, '..', 'business-agents')
-  const fromEvidence = relative(join(root, '.hep-lab/evidence'), repository)
+  const fromEvidence = relative(join(root, '.hep/evidence'), repository)
   assert.ok(!fromEvidence.startsWith('..' + sep) && !fromEvidence.startsWith(sep) && fromEvidence.includes('/offline-install/home/hep-lab/manager-workspace/')
     && realpathSync(repository) === repository && lstatSync(join(repository, '.git')).isDirectory()
     && git(repository, 'rev-parse', '--show-toplevel').trim() === repository, '反馈采纳仅允许 11 同批隔离安装自有的业务 Git 仓')

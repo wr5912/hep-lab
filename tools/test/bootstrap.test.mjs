@@ -133,7 +133,7 @@ function metadata(f, server, overrides = {}) {
   writeFileSync(join(f.lab, 'tools/bootstrap-versions.sh'), lines.join('\n') + '\n')
 }
 
-const cachePath = (f, kind) => join(f.lab, '.local/toolchain', kind, kind === 'node' ? '24.19.0' : '3.12.11', `linux-${process.arch}`, 'bin', kind === 'node' ? 'node' : 'python3')
+const cachePath = (f, kind) => join(f.lab, '.hep/toolchain', kind, kind === 'node' ? '24.19.0' : '3.12.11', `linux-${process.arch}`, 'bin', kind === 'node' ? 'node' : 'python3')
 function selection(result, node, python) {
   assert.equal(result.status, 0, result.stderr)
   const value = JSON.parse(result.stdout)
@@ -174,8 +174,8 @@ function repositories(f) {
     git(path, 'commit', '-qm', '创建测试来源')
     repositories[key] = { url: path, ref: 'main', commit: git(path, 'rev-parse', 'HEAD') }
   }
-  mkdirSync(join(f.lab, '.hep-lab'), { recursive: true })
-  writeFileSync(join(f.lab, '.hep-lab/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', repositories, skills: [] }))
+  mkdirSync(join(f.lab, '.hep'), { recursive: true })
+  writeFileSync(join(f.lab, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', repositories, skills: [] }))
   return { repositories, paths, git }
 }
 
@@ -202,7 +202,7 @@ printf '%s' "$PYTHONHOME"`
   assert.equal(checked.status, 0, checked.stderr)
   assert.equal(checked.stdout, polluted, '探针不输出内容，也不改写调用者的环境')
   assert.deepEqual(server.requests, [])
-  assert.equal(existsSync(join(f.lab, '.local/toolchain')), false)
+  assert.equal(existsSync(join(f.lab, '.hep/toolchain')), false)
 })
 
 test('显式异名解释器优先，含空格路径生效且保留系统工具和用户文件', async t => {
@@ -241,11 +241,11 @@ test('全新环境无 Node 和 Python 时自动下载安装，重复生效和离
   selection(await run(t, f, sourceProbe()), cachePath(f, 'node'), cachePath(f, 'python'))
   assert.ok(server.requests.includes('/node.tar.gz'))
   assert.ok(server.requests.includes('/python.tar.gz'))
-  const downloaded = [...server.requests], cache = snapshot(join(f.lab, '.local/toolchain'))
+  const downloaded = [...server.requests], cache = snapshot(join(f.lab, '.hep/toolchain'))
   const twice = sourceProbe().replace('source tools/hep-env.sh', 'source tools/hep-env.sh\nsource tools/hep-env.sh')
   selection(await run(t, f, twice, { HEP_OFFLINE: '1' }), cachePath(f, 'node'), cachePath(f, 'python'))
   assert.deepEqual(server.requests, downloaded, '新进程和重复 source 不应重新下载已验证运行时')
-  assert.deepEqual(snapshot(join(f.lab, '.local/toolchain')), cache)
+  assert.deepEqual(snapshot(join(f.lab, '.hep/toolchain')), cache)
   assert.deepEqual(snapshot(f.systemBin), beforeBin, '不覆盖 PATH 中的系统文件')
   assert.deepEqual(snapshot(f.home), beforeHome, '运行时安装只写工作区缓存')
 })
@@ -510,7 +510,7 @@ test('系统 Python 缺 ensurepip 时测试入口下载完整 Python 并创建�
   assert.equal(result.status, 0, result.stderr)
   const marker = result.stdout.split('\n').find(line => line.startsWith('HEP_TEST_VENV='))
   assert.ok(marker, result.stdout)
-  const actual = JSON.parse(marker.slice('HEP_TEST_VENV='.length)), venv = join(f.lab, '.local/pytest')
+  const actual = JSON.parse(marker.slice('HEP_TEST_VENV='.length)), venv = join(f.lab, '.hep/toolchain/venvs/pytest')
   assert.equal(actual.selected, join(venv, 'bin/python'))
   assert.equal(actual.python.executable, actual.selected)
   assert.equal(actual.python.prefix, venv)
@@ -518,7 +518,7 @@ test('系统 Python 缺 ensurepip 时测试入口下载完整 Python 并创建�
   assert.equal(actual.python.user_site, false)
   assert.ok(origin.requests.includes('/python.tar.gz'))
   assert.ok(!origin.requests.includes('/node.tar.gz'))
-  assert.equal(existsSync(join(f.lab, '.local/pytest-lfx')), false)
+  assert.equal(existsSync(join(f.lab, '.hep/toolchain/venvs/pytest-lfx')), false)
   assert.equal(existsSync(join(f.lab, 'harness-engineering-platform')), false)
 })
 

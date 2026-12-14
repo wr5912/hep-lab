@@ -1,8 +1,1 @@
-- id: C-REV-01
-  path: tools/release.mts
-  reason: 准生产分支现有签发入口同时承担候选身份与旅程证据核验，暂保留一个超长函数和一层额外嵌套，待拆分校验路径后移除豁免。
-  expires: 2026-12-09
-- id: C-REV-01
-  path: tools/hep-lab-repos.mts
-  reason: 主线加入按端点选择和故障回退逻辑，短期保留合并后的嵌套与分支，待独立收敛拉取流程。
-  expires: 2026-12-11
+[]

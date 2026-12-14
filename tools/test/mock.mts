@@ -61,7 +61,7 @@ export async function main() {
   for (const server of manager.servers) {
     assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(server.specUrl || server.url).hostname), `Mock 验收仅调用本地服务：${server.id}`)
   }
-  const directory = join(root, '.hep-lab/evidence/mock', new Date().toISOString().replace(/[:.]/g, '-'))
+  const directory = join(root, '.hep/evidence/mock', new Date().toISOString().replace(/[:.]/g, '-'))
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const report: any = { at: new Date().toISOString(), base, state: 'running', servers: [], failures: [] }
   const account = read(join(data, '.local/credentials/admin.json'))

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { testScratch } from '../storage.mts'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { baselineReviewEvidenceNames } from './baseline-journey-review.mts'
 import { checkpointEvidence, firstRequiredToolsProof } from './journey-checks.mts'
@@ -165,7 +165,7 @@ function withOriginRepeatFiles<T>(input: RegressionHandoff, repeats: Development
   const postgres = store('mode')
   assert.equal(typeof postgres, 'boolean', '评测仓未返回确定的存储方式')
   if (!postgres) return readFiles(data)
-  const projection = mkdtempSync(join(tmpdir(), 'hep-regression-view-'))
+  const projection = testScratch()
   try {
     const saved = store('view', '--destination', projection, ...ids.flatMap(id => ['--run', id]), ...(listing ? ['--listing'] : []))
     assert.deepEqual(saved.missing, [], '评测 PostgreSQL 归档缺少本次开发复验')

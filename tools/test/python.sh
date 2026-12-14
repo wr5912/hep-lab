@@ -6,8 +6,9 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 . "$ROOT/tools/hep-env.sh" --inherit
 
 # 测试依赖留在隔离环境，解释器生效仍由统一环境入口负责。
-test_python="$ROOT/.local/pytest/bin/python"
+test_python="$ROOT/.hep/toolchain/venvs/pytest/bin/python"
 test_base="$HEP_PYTHON"
+export PYTHONDONTWRITEBYTECODE=1
 if [[ -x "$test_python" ]]; then hep_env_use_python "$test_python"; fi
 if [[ ! -x "$test_python" ]] || ! "$test_python" -c 'import sys, site, pip; assert sys.prefix != sys.base_prefix; assert not site.ENABLE_USER_SITE' >/dev/null 2>&1; then
   if ! "$test_base" -c 'import ensurepip, venv' >/dev/null 2>&1; then
@@ -16,7 +17,7 @@ if [[ ! -x "$test_python" ]] || ! "$test_python" -c 'import sys, site, pip; asse
       test_base=$(hep_bootstrap_runtime python) || exit 2
     fi
   fi
-  (unset PYTHONHOME PYTHONPATH; "$test_base" -m venv --clear "$ROOT/.local/pytest")
+  (unset PYTHONHOME PYTHONPATH; "$test_base" -m venv --clear "$ROOT/.hep/toolchain/venvs/pytest")
 fi
 hep_env_use_python "$test_python"
 "$HEP_PYTHON" -m pip install --disable-pip-version-check -r "$ROOT/tools/test/requirements.txt"
@@ -26,7 +27,7 @@ if [[ "${1:-}" == "--run" ]]; then
   exec "$@"
 fi
 
-DEFAULT_LFX_PYTHON="$ROOT/.local/pytest-lfx/bin/python"
+DEFAULT_LFX_PYTHON="$ROOT/.hep/toolchain/venvs/pytest-lfx/bin/python"
 LFX_PYTHON="$DEFAULT_LFX_PYTHON"
 if [[ "${1:-}" == "--lfx-python" ]]; then
   [[ $# -ge 2 ]] || { echo "用法：tools/test/python.sh [--lfx-python <已安装 LFX 和 pytest 的 Python>] [pytest 参数…]" >&2; exit 2; }
@@ -53,16 +54,24 @@ if [[ ! -x "$LFX_PYTHON" ]]; then
 fi
 LFX_PYTHON="$(CDPATH= cd -- "$(dirname -- "$LFX_PYTHON")" && pwd -P)/$(basename -- "$LFX_PYTHON")"
 
+for path in "$ROOT/.tmp" "$ROOT/.tmp/cache" "$ROOT/.tmp/cache/pytest" "$ROOT/.tmp/cache/pytest"/{home,data,business,lfx}; do
+  [[ ! -L "$path" ]] || { echo "pytest 缓存目录不能是链接：$path" >&2; exit 1; }
+done
+
 # 各仓单独收集，避免同名 Skill 测试模块互相覆盖。
 "$ROOT/harness-engineering-platform/platform/test.sh" test-python "$@"
 cd "$ROOT/platform-manager-dsh-home"
-"$HEP_PYTHON" -m pytest -q tests "$@"
-"$HEP_PYTHON" -m pytest -q .agents/skills/kev-training/scripts/tests "$@"
-"$HEP_PYTHON" -m pytest -q .agents/skills/reviewing-agent-skills/tests "$@"
+cache="$ROOT/.tmp/cache/pytest/home"
+"$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" tests "$@"
+"$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" .agents/skills/kev-training/scripts/tests "$@"
+"$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" .agents/skills/reviewing-agent-skills/tests "$@"
 cd "$ROOT/manager-workspace/harness-engineering-platform-data"
-"$HEP_PYTHON" -m pytest -q mcp/tests "$@"
+cache="$ROOT/.tmp/cache/pytest/data"
+"$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" mcp/tests "$@"
 cd "$ROOT/manager-workspace/business-agents"
-"$HEP_PYTHON" -m pytest -q tools agents/security-operations-expert/tests "$@"
+cache="$ROOT/.tmp/cache/pytest/business"
+"$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" tools agents/security-operations-expert/tests "$@"
 cd "$ROOT/harness-engineering-platform/platform/mcp/lfx"
-"$LFX_PYTHON" -m pytest -q test_runtime.py \
+cache="$ROOT/.tmp/cache/pytest/lfx"
+"$LFX_PYTHON" -m pytest -q -o "cache_dir=$cache" test_runtime.py \
   "$ROOT/manager-workspace/harness-engineering-platform-data/mcp/compositions/asset-discovery/tests/test_lfx.py" "$@"

@@ -33,7 +33,7 @@ assert.match(values.agent!, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, '--agent 必须是业�
 assert.ok(!values.instance || !values['write-fixture'], '--instance 与 --write-fixture 不可同时使用')
 assert.ok(!values['preserve-session'] || values.instance, '--preserve-session 需要 --instance')
 assert.ok(!values['reasoning-effort'] || !values.instance, '--reasoning-effort 仅用于新管理会话')
-const evidence = resolve(values.output || join(root, '.hep-lab/evidence/assistant', new Date().toISOString().replace(/[:.]/g, '-')))
+const evidence = resolve(values.output || join(root, '.hep/evidence/assistant', new Date().toISOString().replace(/[:.]/g, '-')))
 mkdirSync(evidence, { recursive: true, mode: 0o700 })
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', checks: [], transport: [], session_id: null, request_id: randomUUID(), scope: values['write-fixture'] ? '真实管理模型、平台读取及临时 Harness 单个文件的创建/编辑/回读/删除；不验证业务任务或外部系统效果' : '真实管理模型、只读平台工具；不验证业务模型任务或外部系统效果' }
 const digest = (content: string | Buffer) => createHash('sha256').update(content).digest('hex')

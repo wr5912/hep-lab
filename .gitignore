@@ -2,14 +2,18 @@
 /manager-workspace/harness-engineering-platform-data/
 /platform-manager-dsh-home/
 /manager-workspace/business-agents/
-/hep-lab.yaml
-/.agents/skills/
-/.hep-lab/manifest.json
-/.hep-lab/evidence/
-/.hep-lab/operations/
-/.hep-lab/state/
-/.hep-lab/releases
+/.tmp/
+# Migrating machines can still have private working copies and local state here.
+/.hep-lab/
 /.local/
+/.pytest_cache/
+/hep-lab.yaml
+/.hep/state/
+/.hep/evidence/
+/.hep/operations/
+/.hep/releases/
+/.hep/toolchain/
+/.hep/workspace.lock.previous.yaml
 # Disposable management task files.
 /manager-workspace/.tmp/
 # Legacy task files and other local files.

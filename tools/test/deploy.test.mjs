@@ -11,7 +11,7 @@ import { temporaryDirectory } from '../../harness-engineering-platform/platform/
 function workspace(t) {
   const root = temporaryDirectory(t, 'hep-deploy-selection-')
   const release = (name, { arch = 'amd64', status = 'completed', at = name, paths = ['platform-bundle/platform.zip'] } = {}) => {
-    const directory = join(root, '.hep-lab/releases', name)
+    const directory = join(root, '.hep/releases', name)
     mkdirSync(directory, { recursive: true })
     writeFileSync(join(directory, 'release.manifest.yaml'), JSON.stringify({ status, finishedAt: at, artifacts: paths.map(path => ({ path })) }))
     writeFileSync(join(directory, 'config.snapshot.json'), JSON.stringify({ arch }))

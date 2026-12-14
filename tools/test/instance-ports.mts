@@ -15,7 +15,7 @@ if (values.help) { console.log('tools/with-env.sh node tools/test/instance-ports
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..'), program = resolve(process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform'))
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
 const runId = 'ports-uat-' + Date.now().toString(36), a = runId, b = runId
-const directory = resolve(values.output || join(root, '.hep-lab/evidence/instance-ports', runId)), privateData = join(directory, 'data'), business = join(directory, 'business-agents')
+const directory = resolve(values.output || join(root, '.hep/evidence/instance-ports', runId)), privateData = join(directory, 'data'), business = join(directory, 'business-agents')
 assert.ok(!existsSync(directory), '验收目录已经存在，请选择新目录以保留原始证据')
 const agentId = 'zz-test-' + randomUUID().replaceAll('-', '').slice(0, 16), agent = join(business, 'agents', agentId), timeoutMs = Number(values['timeout-ms'])
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000)

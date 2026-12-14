@@ -1,3 +1,4 @@
+import { autoClean, persistentOutput } from './storage.mts'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from 'node:fs'
@@ -100,7 +101,7 @@ export function frozenSourceDigest(repositories: unknown, configSnapshotSha256: 
 function candidateLock(root: string, repositories: ReturnType<typeof repositorySnapshot>) {
   const lock = readWorkspaceLock(root)
   if (lock?.schemaVersion !== 1) throw Error('正式候选需要已提交的工作区锁')
-  if (readFileSync(join(root, '.hep-lab/workspace.lock.yaml'), 'utf8').trim() !== git(root, ['show', `${repositories.workspace.commit}:.hep-lab/workspace.lock.yaml`])) {
+  if (readFileSync(join(root, '.hep/workspace.lock.yaml'), 'utf8').trim() !== git(root, ['show', `${repositories.workspace.commit}:.hep/workspace.lock.yaml`])) {
     throw Error('正式候选的工作区锁与控制仓提交不同')
   }
   for (const [key, source] of Object.entries(repositories)) {
@@ -276,7 +277,7 @@ export async function main(argv = process.argv.slice(2)) {
     'sources-only': { type: 'boolean' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
   } })
   if (values.help || !positionals.length) {
-    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n开发打包可通过 --accept-risk 明确记录放行。正式签发使用 --release-candidate，要求五仓干净、工作区锁与目标环境一致，并提供 --resilience-report <通过的 JSON 报告>。\n默认输出：.hep-lab/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
+    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n开发打包可通过 --accept-risk 明确记录放行。正式签发使用 --release-candidate，要求五仓干净、工作区锁与目标环境一致，并提供 --resilience-report <通过的 JSON 报告>。\n默认输出：.hep/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
     return
   }
   const [command] = positionals
@@ -287,11 +288,11 @@ export async function main(argv = process.argv.slice(2)) {
       throw Error('使用 lock --sources-only [--dry-run]')
     }
     const existing = readWorkspaceLock(root)
-    if (existing?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep-lab/workspace.lock.yaml')
+    if (existing?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep/workspace.lock.yaml')
     const repositories = repositorySnapshot(root)
     const lock = { ...existing, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD' }
     if (values['dry-run']) console.log(JSON.stringify(lock, null, 2))
-    else { save(join(root, '.hep-lab/workspace.lock.yaml'), lock); console.log('.hep-lab/workspace.lock.yaml') }
+    else { save(join(root, '.hep/workspace.lock.yaml'), lock); console.log('.hep/workspace.lock.yaml') }
     return
   }
   if (positionals.length !== 1 || !['lock', 'package'].includes(command) || !values.environment) throw Error('使用 lock|package --environment <环境>')
@@ -311,7 +312,7 @@ export async function main(argv = process.argv.slice(2)) {
     // 绝对资源路径属于本地计划，不写进可移植的来源锁。
     delete lock.platform; delete lock.agent
     if (values['dry-run']) console.log(JSON.stringify(lock, null, 2))
-    else { save(join(root, '.hep-lab/workspace.lock.yaml'), lock); console.log('.hep-lab/workspace.lock.yaml') }
+    else { save(join(root, '.hep/workspace.lock.yaml'), lock); console.log('.hep/workspace.lock.yaml') }
     return
   }
   await packageWithPlan(root, { ...values, environment: values.environment }, plan, evidence!, frozen && { repositories: frozen, lock })
@@ -348,7 +349,8 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
     warnings.push(warning)
     console.error(`hep-lab warning: ${warning}`)
   }
-  const releases = join(root, '.hep-lab/releases'), out = resolve(root, values.output ?? join(releases, new Date().toISOString().replace(/[:.]/g, '-')))
+  const releases = join(root, '.hep/releases'), out = resolve(root, values.output ?? join(releases, new Date().toISOString().replace(/[:.]/g, '-')))
+  persistentOutput(root, out)
   const steps = commands(root, plan, out, kind, values.agent, frozen?.repositories)
   const sourceMode = frozen ? 'committed' : 'working-tree'
   const checkSource = () => {
@@ -360,6 +362,7 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
   if (values['dry-run']) { console.log(JSON.stringify({ out, steps, resilience, sourceMode, ...(frozen ? { buildChecks: candidateBuildChecks } : {}) }, null, 2)); return }
   if (existsSync(out)) throw Error(`发布目录已存在，请使用新的 release-id：${out}`)
   checkSource()
+  autoClean(root)
   mkdirSync(join(out, 'logs'), { recursive: true, mode: 0o700 })
   mkdirSync(join(out, 'evidence'), { mode: 0o700 })
   const repositories = frozen?.repositories ?? repositorySnapshot(root)

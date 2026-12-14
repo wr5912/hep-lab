@@ -23,7 +23,7 @@ function replaceEvidence(report, path) {
 
 function fixture(t) {
   const root = temporaryDirectory(t, 'hep-release-')
-  const release = join(root, '.hep-lab/releases/candidate')
+  const release = join(root, '.hep/releases/candidate')
   const manifestPath = join(release, 'release.manifest.yaml')
   const zipPath = join(release, 'platform-bundle/platform.zip')
   const reportPath = join(root, 'journeys.json')

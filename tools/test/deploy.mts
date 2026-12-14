@@ -1,3 +1,4 @@
+import { persistentOutput, testScratch } from '../storage.mts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -42,7 +43,7 @@ function processEnvironment(pid: number) {
 
 /** 只选择完整发布中的本机平台 ZIP；默认选择不等于宣称其包含当前工作树。 */
 export function selectRelease(workspace: string, explicit?: string, hostArch = arch) {
-  const releases = join(workspace, '.hep-lab/releases')
+  const releases = join(workspace, '.hep/releases')
   const locate = (path: string) => {
     let directory = path.endsWith('.zip') || path.endsWith('release.manifest.yaml') ? dirname(path) : path
     for (let level = 0; level < 3; level++, directory = dirname(directory)) {
@@ -174,7 +175,7 @@ with zipfile.ZipFile(archive) as bundle:
 export async function main(argv = process.argv.slice(2)) {
   const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'journey-install': { type: 'boolean' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'resume-components': { type: 'string' }, 'component-asset-plan': { type: 'string' }, 'scratch-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('node tools/test/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--journey-install --match-environment <环境>] [--timeout-ms 1800000]\n默认取 .hep-lab/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--journey-install 对显式批次的本次私有安装注入平台进程与 PostgreSQL 故障，验证恢复与数据保留。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用 DeepSeek Flash 1017 会话，推理关闭。默认不调用模型、不配置自启动、不管理既有平台。没有合适发布返回 blocked/退出2。')
+    console.log('node tools/test/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--journey-install --match-environment <环境>] [--timeout-ms 1800000]\n默认取 .hep/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--journey-install 对显式批次的本次私有安装注入平台进程与 PostgreSQL 故障，验证恢复与数据保留。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用 DeepSeek Flash 1017 会话，推理关闭。默认不调用模型、不配置自启动、不管理既有平台。没有合适发布返回 blocked/退出2。')
     console.log('--resume-components <01通过报告> 同时需要 --business-component ZIP 与 --data-component ZIP。接续原私有隔离平台，逐一更新并回退，保留平台和 PostgreSQL；独立记录本次命令与原安装证据。')
     console.log('--component-asset-plan JSON 用于接续组件验收，在实际装载及回退时核对同批标记资产。')
     return
@@ -191,7 +192,8 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const resumed = resume ? readComponentResume(root, resume) : undefined
   const id = `deploy-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
-  const evidence = resolve(values.output || join(root, '.hep-lab/evidence/deploy', id))
+  const evidence = resolve(values.output || join(root, '.hep/evidence/deploy', id))
+  persistentOutput(root, evidence)
   assert.ok(!existsSync(evidence), `证据目录必须是新的：${evidence}`)
   mkdirSync(evidence, { recursive: true, mode: 0o700 })
   const report: any = { at: new Date().toISOString(), id, state: 'running', arch, checks: [], commands: [], warnings: [],
@@ -217,7 +219,7 @@ export async function main(argv = process.argv.slice(2)) {
   const onInterrupt = () => interrupt('SIGINT'), onTerminate = () => interrupt('SIGTERM')
   process.on('SIGINT', onInterrupt); process.on('SIGTERM', onTerminate)
   const home = resumed?.paths.home ?? join(evidence, 'home'), installation = join(home, 'hep-lab')
-  const temporary = values['scratch-root'] ? mkdtempSync(join(realpathSync(values['scratch-root']), 'hep-offline-install-')) : join(evidence, 'tmp')
+  const temporary = values['scratch-root'] ? mkdtempSync(join(realpathSync(values['scratch-root']), 'hep-offline-install-')) : testScratch(root)
   const program = join(installation, 'harness-engineering-platform'), data = join(installation, 'manager-workspace/harness-engineering-platform-data')
   const manager = join(installation, 'platform-manager-dsh-home')
   for (const path of [home, temporary, join(home, '.config'), join(home, '.cache'), join(home, '.local/share'), join(home, '.runtime'), join(evidence, 'commands')]) mkdirSync(path, { recursive: true, mode: 0o700 })

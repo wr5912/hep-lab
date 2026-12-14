@@ -29,7 +29,7 @@ hep_runtime_python_compatible() {
 hep_bootstrap_runtime() (
   # 下载、解压及发布只写工作区私有缓存；不会修改调用者的环境或系统目录。
   umask 077
-  local task_kind="${1:-}" task_root task_os task_machine task_arch task_prefix task_binary
+  local task_kind="${1:-}" task_root task_os task_machine task_arch task_prefix task_binary task_dir
   local task_version task_url task_fallback task_expected task_cache task_stamp task_work='' task_actual task_hash_tool task_tool task_old_python=''
   local task_downloaded task_verified=0 task_source=0
   local -a task_urls
@@ -56,12 +56,19 @@ hep_bootstrap_runtime() (
   if [[ ! "$task_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$task_expected" =~ ^[0-9a-f]{64}$ || -z "$task_url" ]]; then
     printf 'hep-lab: %s 官方发行包数据无效，请核对 tools/bootstrap-versions.sh\n' "$task_kind" >&2; return 1
   fi
-  task_cache="$task_root/.local/toolchain/$task_kind/$task_version/linux-${task_arch,,}"
+  task_cache="$task_root/.hep/toolchain/$task_kind/$task_version/linux-${task_arch,,}"
+  if [[ "${hep_migrate_layout:-}" = 1 && ! -e "$task_root/.hep/toolchain" && -d "$task_root/.local/toolchain" ]]; then
+    task_cache="$task_root/.local/toolchain/$task_kind/$task_version/linux-${task_arch,,}"
+  fi
   task_stamp=''
   if [ -f "$task_cache/.bootstrap-sha256" ]; then IFS= read -r task_stamp < "$task_cache/.bootstrap-sha256" || :; fi
   if [ "$task_stamp" = "$task_expected" ] && "hep_runtime_${task_kind}_compatible" "$task_cache/bin/$task_binary"; then
     printf 'hep-lab: 复用 %s %s 缓存：%s\n' "$task_kind" "$task_version" "$task_cache" >&2
     printf '%s\n' "$task_cache/bin/$task_binary"; return 0
+  fi
+  if [[ "$task_cache" == "$task_root/.local/"* ]]; then
+    echo 'hep-lab: 旧工具链不兼容，请使用兼容的 Node.js 运行迁移' >&2
+    return 1
   fi
   if [ "${HEP_OFFLINE:-0}" = 1 ]; then
     printf 'hep-lab: 离线环境没有可用的 %s 缓存，请先在联网环境运行同一入口准备\n' "$task_kind" >&2; return 1
@@ -81,8 +88,11 @@ hep_bootstrap_runtime() (
     done
     if [ -z "$task_old_python" ]; then printf 'hep-lab: 下载解释器需要 curl、wget 或已有 Python 3 标准库\n' >&2; return 1; fi
   fi
-  mkdir -p -- "$task_root/.local/toolchain/$task_kind/$task_version" || return 1
-  task_work="$(mktemp -d "$task_root/.local/toolchain/.bootstrap-$task_kind.XXXXXX")" || return 1
+  mkdir -p -- "$task_root/.hep/toolchain/$task_kind/$task_version" || return 1
+  for task_dir in "$task_root/.tmp" "$task_root/.tmp/work"; do
+    [ ! -L "$task_dir" ] && mkdir -p -m 700 -- "$task_dir" || return 1
+  done
+  task_work="$(mktemp -d "$task_root/.tmp/work/bootstrap-$task_kind.XXXXXX")" || return 1
   trap 'rm -rf -- "$task_work"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
