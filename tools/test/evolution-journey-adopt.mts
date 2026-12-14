@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
+import { managedState, ownsPort } from '../../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../package.mts'
 import { openPrivatePlatform } from './configuration.mts'
 import type { readEvolutionHandoff } from './evolution-journey-handoff.mts'
@@ -99,11 +100,9 @@ function approvedProjection(source: Handoff, path: string) {
   const bytes = readFileSync(evaluation)
   assert.ok(realpathSync(evaluation) === evaluation && sha256(bytes) === evaluationSha256
     && sha256(git(checkout, 'show', candidate.sha + ':' + evaluationPath)) === evaluationSha256)
-  const parser = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
-  assert.ok(parser, '先通过工作区环境加载 Python')
-  const parsed = JSON.parse(execFileSync(parser, ['-B', '-c',
-    'import json,sys\nfrom pathlib import Path\nsys.path.insert(0,sys.argv[1])\nfrom evaluation_contract import load_evaluation\nprint(json.dumps(load_evaluation(Path(sys.argv[2])),ensure_ascii=False))',
-    join(source.platform.program, 'runtime/research'), evaluation], { encoding: 'utf8', timeout: 15_000 }))
+  const load = createRequire(join(source.platform.program, 'package.json'))
+  const { parseEvaluationDocument } = load('@harness-engineering-platform/hep-evaluation/contract')
+  const parsed = parseEvaluationDocument(bytes.toString('utf8'))
   const row = parsed.catalog.find((entry: any) => entry.case_id === caseId)
   const value = parsed.cases[caseId]
   assert.ok(row?.scene === '资产详情查询' && row.fast === false && value?.title === '单项资产只读摘要遵守字段范围'

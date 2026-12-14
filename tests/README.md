@@ -3,12 +3,18 @@
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test smoke
-./tools/hep-lab workspace test core --report .hep-lab/evidence/core.json
+./tools/hep-lab workspace test core --report .hep/evidence/core.json
 ```
 
 命令使用工作区的 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM`、`HARNESS_PYTHON` 和 `PATH`。可用 `--timeout-ms N` 限制单步耗时，`--agent ID` 为独立包套件指定业务智能体。使用 `test mock` 可在已配置本地 Mock 服务的隔离平台上验证真实 HTTP、MCP 工具和资源调用。
 
+本机单元回归可运行 `./tools/hep-lab workspace test unit`，此入口和平台的类型检查、组合合同测试使用 Node 环境。`test node` 调度插件、Runtime 和原生 LFX 验收。H03 原生 LFX 用例由 Node 运行，使用已准备的锁定 LFX 解释器执行 Graph 和 Component。部署、研究和业务回归仍按实际依赖准备测试环境。
+
+隔离工作区、协议样本、组合 Loader 和报告 Loader 由程序仓的 `tests/support/` 提供。控制仓和数据仓的测试从选定的程序根装载这些文件。
+
 `core` 运行公共回归套件。`evaluation-feedback` 可单独验证原生反馈、证据范围、去重、人工确认和用例写入，指定隔离目标时还会在浏览器中验证「评测反馈」页签。端到端验收使用下列 12 个阶段和逐阶段完成条件。
+
+按用户可见功能选择验证时，查阅[平台功能验证目录](features/README.md)。
 
 ## 01～12 核心用户旅程
 
@@ -34,12 +40,14 @@ source ./tools/hep-env.sh --inherit
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 01 \
-  --report .hep-lab/evidence/journey-01.json
+  --report .hep/evidence/journey-01.json
 ```
 
 终端通过标准错误实时显示构建和验收进度。标准输出保留最终 JSON，可重定向保存。
 
 01 先为当前五仓工作树构建新的平台 ZIP。构建复用通过身份校验的 Runtime、镜像构建层和离线依赖。提供 `--release` 时可复验具有 01 来源回执、且五仓代码仍与回执一致的候选包。
+
+当前 ZIP 的内嵌清单用 `package.deployLayout=tooling-deploy-v1` 声明部署工具归属。验收核对工具入口、安装脚本、包声明和公开启动器，拒绝混入旧工具目录。读取历史介质时按该介质的 schema v1 原清单选择旧布局，续跑时从原安装树执行同批工具。
 
 驱动在报告目录下创建私有安装、HOME 和 PostgreSQL。管理端和业务网关分别监听本机 Docker bridge 的独立端口，以便后续托管实例访问平台的 MCP 出口。驱动用同一安装完成启动、登录、数据读取、平台进程和数据库恢复，再核对网关监听、原会话和工作区身份，保存交接回执并停止本次测试启动的服务。
 
@@ -48,8 +56,8 @@ source ./tools/hep-env.sh --inherit
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 02 \
-  --handoff .hep-lab/evidence/journey-01.json \
-  --report .hep-lab/evidence/journey-02.json
+  --handoff .hep/evidence/journey-01.json \
+  --report .hep/evidence/journey-02.json
 ```
 
 02 接续通过验收的 01 私有安装。保持 01 原报告、同次证据目录和安装目录可读。配置驱动通过产品入口保存并回读标准镜像、管理助手模型、MCP 分组、权限和运行参数，并在本次私有平台执行真实模型与本机 Mock 只读工具请求。交接回执记录实际工作区、已验证的配置和依赖身份，供 03 使用。
@@ -59,8 +67,8 @@ source ./tools/hep-env.sh --inherit
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 03 \
-  --handoff .hep-lab/evidence/journey-02.json \
-  --report .hep-lab/evidence/journey-03.json
+  --handoff .hep/evidence/journey-02.json \
+  --report .hep/evidence/journey-03.json
 ```
 
 03 承接同批私有安装与 02 的配置回执。先使本机 `mock_service` 的资产服务可从 Docker 私网访问，再通过平台入口隔离本次 Mock 测试的 MCP 来源。驱动使用 `security-operations-expert-mock`，记录创建预览、实例启停重启、实际装载的 Harness 和原生业务会话结果，通过后将运行中的专用实例交给 04。配置和实例都保留在本次私有安装中。
@@ -72,41 +80,42 @@ source ./tools/hep-env.sh --inherit
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 04 \
-  --handoff .hep-lab/evidence/journey-03.json \
-  --report .hep-lab/evidence/journey-04.json
+  --handoff .hep/evidence/journey-03.json \
+  --report .hep/evidence/journey-04.json
 ```
 
-驱动沿 03 回执接续私有 Mock 开发实例，通过平台预览、保存、回读及构建 Harness，发起重载、重启并核对原生会话和实际装载，验证拒绝过期修改后的恢复。通过后将固定候选、业务能力范围和初始用例交给 05。
+驱动沿 03 回执接续私有 Mock 开发实例，通过平台预览、保存、回读及构建 Harness，发起重载、重启并核对原生会话和实际装载，验证拒绝过期修改后的恢复。通过后向 05 交接固定候选、业务能力范围和原生评测目录，包含当前 `fast` 用例集合、评测文件摘要及参考用例回读。
 
 ### 05 单独验收
 
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 05 \
-  --handoff .hep-lab/evidence/journey-04.json \
-  --report .hep-lab/evidence/journey-05.json
+  --handoff .hep/evidence/journey-04.json \
+  --report .hep/evidence/journey-05.json
 ```
 
-驱动核对 04 固定候选的完整用例目录，逐项确认本轮适用条件。浏览器启动使用同一份已冻结的集合与输入。服务端受理后驱动丢弃浏览器回执，核对刷新后只查询原 Run、切换版本不丢焦点，以及原记录链接可达。之后单独验证接口重复提交返回同一 Run，并核对封存输入、逐例轨迹、资源统计和独立业务复核。交接回执保留环境范围和逐能力缺口。
+驱动核对 04 固定候选的完整用例目录，逐项确认当前 Mock `fast` 用例的适用条件。隔离接线缺少适用用例时，驱动保存 `baseline-coverage.json` 并阻塞提交。浏览器启动使用同一份已冻结的适用用例与输入。服务端受理后驱动丢弃浏览器回执，核对刷新后只查询原 Run、切换版本不丢焦点，以及原记录链接可达。之后单独验证接口重复提交返回同一 Run，并核对封存输入、逐例轨迹、资源统计和独立业务复核。交接回执保留环境范围和逐能力缺口。
 
 ### 06 单独验收
 
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 06 \
-  --handoff .hep-lab/evidence/journey-05.json \
-  --report .hep-lab/evidence/journey-06.json
+  --handoff .hep/evidence/journey-05.json \
+  --holdout <独立冻结目录> \
+  --report .hep/evidence/journey-06.json
 ```
 
-06 核对 05 的同批候选、封存基线、独立复核和完整资源计量。试用回执关联原生评分、所选轮次和授权 Trace。业务复核人根据 `feedback-for-review.json` 确认预期后，用 `--feedback-review <复核JSON>` 继续原试用。正式交接还需要开发与独立留出的分集回执，以及原版本的补充基线。
+06 核对 05 的同批候选、封存基线、独立复核和完整资源计量。试用回执关联原生评分、所选轮次和授权 Trace。当前 Mock 快评可按已封存用例和原生反馈实际输入核对证据关联。正式快评试用仍缺原生试用和复核接线，驱动会在启动旧试用前报告阻塞。验收前由独立验收上下文冻结留出目录。正式交接核对开发与留出的分集和原版本的补充基线。历史人工复核可用 `--feedback-review <复核JSON>` 继续原试用。
 
 ### 07 单独验收
 
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 07 \
-  --handoff .hep-lab/evidence/journey-06.json \
-  --report .hep-lab/evidence/journey-07.json
+  --handoff .hep/evidence/journey-06.json \
+  --report .hep/evidence/journey-07.json
 ```
 
 07 使用 06 的同批正式报告，核对业务确认、已冻结的开发集以及原版本的补充基线。独立留出在优化流程仅提供编号和冻结摘要。受控优化须绑定可复现的问题与本轮授权范围。
@@ -135,8 +144,8 @@ source ./tools/hep-env.sh --inherit
 ```bash
 source ./tools/hep-env.sh --inherit
 "$HEP_NODE" tools/test/optimization-diagnosis-pair.mts \
-  --handoff .hep-lab/evidence/journey-04.json \
-  --output .hep-lab/evidence/journey-07-diagnosis-pair
+  --handoff .hep/evidence/journey-04.json \
+  --output .hep/evidence/journey-07-diagnosis-pair
 ```
 
 ### 08 单独验收
@@ -144,12 +153,23 @@ source ./tools/hep-env.sh --inherit
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 08 \
-  --handoff .hep-lab/evidence/journey-07.json \
+  --handoff .hep/evidence/journey-07.json \
   --holdout <独立冻结目录> \
-  --report .hep-lab/evidence/journey-08.json
+  --report .hep/evidence/journey-08.json
 ```
 
 08 核对同批交接、两侧固定版本和用例分集。留出目录内的 `manifest.json` 和 `evaluation.md` 与 06 记录的编号和 SHA-256 对应。06 已正式通过且确认无需优化时，可直接传入 06 报告，两侧使用同一固定 Harness 分别执行。关键场景以独立 Run 重复验证。
+
+独立验收上下文使用同批私有协调器，执行原版、候选和留出三臂。已有运行目录只复用通过完整核验的臂。复核真实原件后，驱动从开发复验、三臂和独立判定生成正式 `--regression-proof` 索引。
+
+```bash
+"$HEP_NODE" tools/test/regression-independent-journey.mts run-all \
+  --handoff <06或07通过报告> --setup <私有协调器目录> \
+  --holdout <同批独立冻结目录> --output <三臂证据目录> --execute
+"$HEP_NODE" tools/test/regression-independent-journey.mts seal-proof \
+  --handoff <同一前序报告> --setup <同一协调器目录> --runs <三臂证据目录> \
+  --development-report <08开发复验报告> --review <独立验收结论> --output <正式索引JSON>
+```
 
 本批两条隔离 Mock 留出的局部复核可用 `tools/test/regression-holdout-probe.mts --handoff <04报告> --holdout <留出目录> --output <新证据目录>`。加 `--execute` 才运行模型。
 
@@ -158,44 +178,44 @@ source ./tools/hep-env.sh --inherit
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 09 \
-  --handoff .hep-lab/evidence/journey-08.json \
-  --report .hep-lab/evidence/journey-09.json
+  --handoff .hep/evidence/journey-08.json \
+  --report .hep/evidence/journey-09.json
 ```
 
-09 从同批通过的 08 报告核对冻结父版、用例、真实轨迹和资源基线。算力路线和预算须绑定该父版。没有算力优化需求时，08 可直接交接给 10。
+09 从同批通过的 08 报告核对冻结父版、用例、真实轨迹和资源基线。本地正式验收走纯代码低算力变体，业务执行的模型调用和 Token 预算均为零，无需 GPU 或训练服务器。未指定 `--variant-evidence` 时，驱动在同批私有平台生成或恢复原变体，核对固定登记和实际装载，执行一个固定本地 Mock 资产查询，再按该实例 ID 清理。登记、原生调用与计量、清理分别留存回执。接续完整验收时由 `--variant-evidence` 提供全量配对、独立留出、异常和稳定性证据。没有算力优化需求时，08 可直接交接给 10。
 
 ### 10 单独验收
 
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 10 \
-  --handoff .hep-lab/evidence/journey-09.json \
-  --report .hep-lab/evidence/journey-10.json
+  --handoff .hep/evidence/journey-09.json \
+  --report .hep/evidence/journey-10.json
 ```
 
-未选算力变体时使用同批通过的 08 报告。托管与独立交付使用同一评测版本，分别回查对应镜像、实际装载资产及业务、模型、MCP 和回退回执。
+未选算力变体时使用同批通过的 08 报告。托管与独立交付使用同一评测版本，分别回查对应镜像、实际装载资产及业务、模型、MCP 和回退回执。已有同版本离线包可用 `--standalone-archive` 复用。离线资源就绪时，默认在本次证据目录生成固定候选的独立介质，校验随包摘要和同批安装器后再运行。
 
 ### 11 单独验收
 
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 11 \
-  --handoff .hep-lab/evidence/journey-10.json \
-  --report .hep-lab/evidence/journey-11.json
+  --handoff .hep/evidence/journey-10.json \
+  --report .hep/evidence/journey-11.json
 ```
 
-11 以同批 10 交接中最终装载的托管、独立实例为运维对象。
+11 以同批 10 交接中最终装载的托管、独立实例为运维对象。组件更新的回执按阶段回读原生会话文件，核对起始基线，并封存这些文件的摘要。
 
 ### 12 单独验收
 
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --journey 12 \
-  --handoff .hep-lab/evidence/journey-11.json \
-  --report .hep-lab/evidence/journey-12.json
+  --handoff .hep/evidence/journey-11.json \
+  --report .hep/evidence/journey-12.json
 ```
 
-12 从 11 的正式运行记录读取可回查输入，按需求类型回到 04、06、07 或 09。验收还需执行相应开发、全量回归、再交付、受控切换与回退。
+12 从 11 的正式运行记录读取可回查输入，按需求类型回到 04、06、07 或 09。验收还需执行相应开发、全量回归、再交付、受控切换与回退。再交付驱动的 `--adoption` 接收本批正式采纳目录，在切换后自动生成供 `--iteration-evidence` 读取的 `continuation-input.json`。同一命令在上次切换已经完成时可复用原输出目录，核对三段回执后补封存索引。
 
 ### 安全运营 Mock 的 MCP 接线预检
 
@@ -205,10 +225,16 @@ source ./tools/hep-env.sh --inherit
 source ./tools/hep-env.sh --inherit
 "$HEP_NODE" tools/test/journey-mcp-preflight.mts \
   --host-mock-root "$HOME/work/mock_service" \
-  --output .hep-lab/evidence/mock-mcp-preflight.json
+  --output .hep/evidence/mock-mcp-preflight.json
 ```
 
 报告记录各来源的目录摘要、组合的固定发布版本、分组缺项和临时 Runtime 投影摘要。分组的 `gaps` 用于判断本机运行态接线，`fixtureGaps` 也采纳进程内 Host Mock 接口合同的核验结果。预检记录资产 9106 的只读回执和主机路由必要字段。发现接线缺项时生成 `blocked` 报告并返回退出码 1。项目仍按下文流程取同批各阶段的执行证据。
+
+### 旅程验收的 MCP 上游
+
+旅程使用已登记的 MCP 服务及分组。开跑前启动 `mock_service` 中对应端口的服务，核对本地健康检查和工具目录。知识库 `ai-knowledge` 使用 `127.0.0.1:18140/mcp/ai-knowledge`。
+
+使用 [旅程 MCP 地址切换](../tools/test/journey-mcp-loopback.mts)读取平台管理接口的有效配置，将 MCP 服务地址中的 `172.16.138.*` 主机临时改为 `127.0.0.1`。协议、端口、路径和服务 ID 沿用原登记。回读当前地址与运行投影后执行验证。结束、失败或取消时复原原地址，并回读 MCP 服务和分组配置。隔离安装时在当批平台上执行这项切换。
 
 ### 01～12 整批验收
 
@@ -217,10 +243,19 @@ source ./tools/hep-env.sh --inherit
 ```bash
 source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test journeys --chain --release <已完成发布目录> \
-  --report .hep-lab/evidence/journeys.json
+  --holdout <独立冻结目录> \
+  --report .hep/evidence/journeys.json
 ```
 
 命令使用一次私有安装，逐阶段验证原始报告、交接摘要和运行身份，遇到首个未通过阶段停止。整批报告保留各阶段的结果与 SHA-256。用 `--journey-target` 指向既有隔离平台可执行分项诊断。各目标架构分别保留安装包摘要和实际运行回执。
+
+补齐停点所需证据后，在同一候选包和同一报告路径上续跑。阶段 06 使用预先冻结的 `--holdout`，历史人工复核可继续输入 `--feedback-review`。阶段 08 可传入 `--regression-proof`，后续阶段也可传入对应的独立证据。调度器重新计算已通过阶段的原报告和检查项摘要，复核连续交接，再从第一个未通过阶段开始。每次继续前的汇总保存在 `chain-attempts/`，原单项回执仍位于各自的运行证据目录。
+
+```bash
+./tools/hep-lab workspace test journeys --chain --resume-chain \
+  --release <原候选包> --report <原整批报告> \
+  --holdout <独立冻结目录>
+```
 
 JSON、HTML、Markdown 摘要及逐步骤日志保存同次运行的结果。报告副本和证据写到 `<报告名>.logs/<运行ID>/`，旧报告仍可按原路径回查。报告和日志避免记录凭据原值。
 
@@ -232,16 +267,18 @@ JSON、HTML、Markdown 摘要及逐步骤日志保存同次运行的结果。报
 
 ```bash
 source ./tools/hep-env.sh --inherit
-./tools/hep-lab release --release <候选批次目录> --report .hep-lab/evidence/journeys.json
+./tools/hep-lab release --release <候选批次目录> --report .hep/evidence/journeys.json
 ```
 
-签发核对五仓提交、架构、目标环境、Runtime、平台 ZIP、原始报告和同次证据摘要，并在候选目录写入 `evidence/journey-acceptance.json`。用于验收的候选安装包由 `package` 生成。每次正式签发均要求 12 条旅程通过。
+签发核对五仓提交、工作区锁、架构、目标环境、Runtime、平台 ZIP、原始报告和同次证据摘要，并在候选目录写入 `evidence/journey-acceptance.json`。候选打包时生成 `C-CFG-02/03/04` 的原始检查记录，签发再核对其程序提交、检查器版本和执行范围。每次正式签发均要求 12 条旅程通过并回查各阶段的原始报告。
 
 ### 临时验收环境的清理
 
+- 离线安装和同批组件复验会先核对已登记的旧批暂存，再为本次解包登记独立目录。安装前按 ZIP 清单分别检查解包盘和安装盘的空间及文件节点。安装退出时回收已登记且无引用的解包目录，回执随验收报告保存。阶段 02–12 继续读取原安装 HOME、PostgreSQL 和同批报告。
+- 手动盘点使用 `./tools/hep-lab gc --operations --dry-run`，加 `--apply` 重新核对并回收到期或失去进程的已登记暂存。旧式 `RESOURCE.json` 批次按原归属单独复核。`./tools/hep-lab platform doctor storage --control-root "$PWD"` 查看验收目录逻辑容量和所在文件系统的可用空间。
 - 开始前记录本批次目录、所用源码与配置摘要、预估空间。创建进程、容器和卷时补记其标识。使用当前源码验收时，优先隔离构建输出、HOME、数据库和端口，并复用可校验的只读依赖。需要复制整套依赖时，在验收记录里写明原因和实际占用。同批后续阶段复用仍需交接的临时环境。
-- 成功、失败或取消时，先把所需报告、日志、摘要和复跑依据保存在临时环境之外，并确认可读。再按本批资源记录停止服务、解除挂载，回收本批创建且已无引用的容器、卷、解包目录和构建暂存。已登记的 Git 临时工作树从各所属仓用 `git worktree remove` 移除，普通验收副本按登记路径定向删除。保留其他批次、共享缓存、发布包和原始证据。
-- 验收脚本应让退出清理覆盖成功、失败和取消。异常中断后，续跑前先核对上次目录及残留进程、挂载和卷。收尾时用 `du -sh` 核对 `.hep-lab/operations/` 的剩余占用，把已回收资源和残留写入报告。确需保留用于后续阶段或排障时，记录具体路径、占用、引用方、用途和回收日期。
+- 成功、失败或取消时，先把所需报告、日志、摘要和复跑依据保存在临时环境之外，并确认可读。再按登记的 Docker 容器、镜像、网络与卷的身份停止服务、解除挂载，回收本批创建且已无引用的对象、解包目录和构建暂存。清理网络与镜像前一并核对已停止容器的配置。已登记的 Git 临时工作树从各所属仓用 `git worktree remove` 移除，普通验收副本按登记路径定向删除。保留其他批次、共享缓存、发布包和原始证据。
+- 验收脚本应让退出清理覆盖成功、失败和取消。异常中断后，续跑前先核对上次目录及残留进程、挂载和卷。收尾时用 `du -sh` 核对 `.hep/operations/` 的剩余占用，把已回收资源和残留写入报告。确需保留用于后续阶段或排障时，记录具体路径、占用、引用方、用途和回收日期。
 
 ### 评测与迭代的驱动输入
 

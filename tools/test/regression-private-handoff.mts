@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { linkSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { checkProgramOrigin } from './baseline-journey-run.mts'
 import { baselineReviewEvidenceNames } from './baseline-journey-review.mts'
@@ -130,7 +130,8 @@ function readKeyRepeats(root: string, path: string, input: ReturnType<typeof rea
   return repeats
 }
 
-type RegressionArm = 'baseline' | 'candidate' | 'holdout'
+export const regressionArms = ['baseline', 'candidate', 'holdout'] as const
+export type RegressionArm = typeof regressionArms[number]
 
 type DevelopmentRepeats = { caseIds: string[]; runs: any[] }
 
@@ -288,22 +289,70 @@ export function verifyPrivateDevelopmentReview(result: any, runId: string, caseI
   '全量配对的开发集出现未经复核的失败')
 }
 
-export function readPrivateRegressionProof(root: string, file: string, input: ReturnType<typeof readRegressionHandoff>) {
-  const binding = read(file)
+export function verifyIndependentRegressionArm(setup: string, directory: string, arm: RegressionArm, input: RegressionHandoff) {
+  privateDirectory(directory)
+  const { config, assets, sha256: digest } = readPrivateAssessmentAssets(setup, input)
+  const result = attestRun(config.data, directory, arm, input, digest, arm === 'holdout' ? assets.heldout : assets.paired)
+  assert.equal(result.sealed.privateExecution?.setupSha256, privateRegressionSetupDigest(setup), '已完成臂的隔离环境与当前准备回执不同')
+  return result
+}
+
+export function privateRegressionSetupDigest(setup: string) {
+  return sha256(Buffer.concat(['setup.json', 'current-coordinator.json', 'managed-preflight.json', 'model-policy-proof.json']
+    .map(name => readFileSync(checkpointEvidence(setup, name)))))
+}
+
+type RegressionProofBinding = {
+  parentReportSha256: string, originWorkspaceId: string, setup: string, review: string, reviewSha256?: string, developmentReport: string,
+} & Record<RegressionArm, string>
+
+export function readPrivateRegressionProof(root: string, file: string, input: RegressionHandoff) {
+  return verifyPrivateRegressionProof(root, file, read(file), input)
+}
+
+export function sealPrivateRegressionProof(root: string, input: RegressionHandoff,
+  paths: { setup: string, runs: string, review: string, developmentReport: string, output: string }) {
+  const setup = resolve(root, paths.setup)
+  const runs = resolve(root, paths.runs)
+  const output = resolve(root, paths.output)
+  const review = resolve(root, paths.review)
+  const binding: RegressionProofBinding = { parentReportSha256: input.sha256, originWorkspaceId: input.workspaceId,
+    setup, baseline: join(runs, 'baseline'), candidate: join(runs, 'candidate'), holdout: join(runs, 'holdout'),
+    review, reviewSha256: sha256(readFileSync(review)), developmentReport: resolve(root, paths.developmentReport) }
+  const proofs = verifyPrivateRegressionProof(root, output, binding, input)
+  const parent = dirname(output)
+  const temporary = mkdtempSync(join(parent, '.regression-proof-'))
+  const bytes = Buffer.from(JSON.stringify(binding, null, 2) + '\n')
+  try {
+    const file = join(temporary, 'proof.json')
+    writeFileSync(file, bytes, { mode: 0o600, flag: 'wx' })
+    try { linkSync(file, output) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const existing = lstatSync(output)
+      assert.ok(existing.isFile() && realpathSync(output) === output && existing.uid === process.getuid?.()
+        && !(existing.mode & 0o077) && readFileSync(output).equals(bytes), '已有索引与本次复核绑定不同')
+    }
+  } finally { rmSync(temporary, { recursive: true }) }
+  return { file: output, sha256: sha256(bytes), checkpoints: Object.keys(proofs) }
+}
+
+function verifyPrivateRegressionProof(root: string, file: string, binding: RegressionProofBinding, input: RegressionHandoff) {
   assert.equal(binding.parentReportSha256, input.sha256)
   assert.equal(binding.originWorkspaceId, input.workspaceId)
   const { source, optimization, workspaceId, releaseId, archiveSha256 } = input
   const setup = resolve(root, binding.setup)
   const { config: { data }, descriptor, assets: { binding: assetBinding, heldout, paired },
     sha256: assessmentAssetsSha256 } = readPrivateAssessmentAssets(setup, input)
-  const setupSha256 = sha256(Buffer.concat(['setup.json', 'current-coordinator.json', 'managed-preflight.json', 'model-policy-proof.json']
-    .map(name => readFileSync(checkpointEvidence(setup, name)))))
+  const setupSha256 = privateRegressionSetupDigest(setup)
   const cases = [...optimization.developmentCaseIds, ...optimization.holdoutCaseIds]
   const readiness = input.route === 'optimized' ? input.optimization.toolReadiness : undefined
   const baseline = attestRun(data, resolve(root, binding.baseline), 'baseline', input, assessmentAssetsSha256, paired)
   const candidate = attestRun(data, resolve(root, binding.candidate), 'candidate', input, assessmentAssetsSha256, paired)
   const reserved = attestRun(data, resolve(root, binding.holdout), 'holdout', input, assessmentAssetsSha256, heldout)
-  const review = read(resolve(dirname(file), binding.review))
+  const reviewBytes = readFileSync(resolve(dirname(file), binding.review))
+  if (binding.reviewSha256 !== undefined) assert.equal(sha256(reviewBytes), binding.reviewSha256, '独立复核报告在签出后发生变化')
+  const review = JSON.parse(reviewBytes.toString('utf8'))
   assert.ok(review.parentReportSha256 === input.sha256 && review.holdoutEvaluationSha256 === optimization.holdoutEvaluationSha256
     && typeof review.reviewedBy === 'string' && review.reviewedBy.trim(), '缺少独立评测者的逐用例复核')
   const arms = [baseline, candidate, reserved]

@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { researchReceipts, runTests, summarizeJourneys } from './runner.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { harnessReloadCheckpoint, installationCheckpoints, instanceLifecycleCheckpoint, readInstanceHandoff, validateCheckpointReceipts } from './journey-checks.mts'
-import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/tests/support/testkit.mts'
 
 function workspace(t, source) {
   const root = temporaryDirectory(t, 'hep-runner-')
@@ -38,6 +38,100 @@ test('步骤日志完整保存开头与结尾，不因输出超过200KB截断', 
   assert.ok(log.includes('\nfirst\n'))
   assert.ok(log.endsWith('\nlast\n'))
   assert.ok(log.length > 250000)
+})
+
+test('管理 HOME 单元套件发现并执行登记的 TypeScript 测试', t => {
+  const root = workspace(t, '')
+  const manager = join(root, 'platform-manager-dsh-home')
+  mkdirSync(join(manager, '.hep'), { recursive: true })
+  writeFileSync(join(manager, '.hep/checks.json'), JSON.stringify({ test_suites: { unit: ['*.test.mts'] } }))
+  writeFileSync(join(manager, 'native.test.mts'), `import test from 'node:test'
+test('原生 TypeScript 测试', () => {
+  const receipt: string = 'registered-mts-executed'
+  console.log(receipt)
+})
+`)
+
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  const cli = fileURLToPath(new URL('../hep-lab-space.mts', import.meta.url))
+  const completed = spawnSync(process.execPath, [cli, 'test', 'unit', '--root', root, '--report', 'report.json'],
+    { env, encoding: 'utf8', timeout: 15_000 })
+  assert.ifError(completed.error)
+  const result = JSON.parse(completed.stdout)
+  const step = result.results[0].steps.find(item => item.name === 'manager-skill-tests')
+  assert.equal(step?.state, 'pass')
+  assert.match(step.command, /native\.test\.mts/)
+  assert.match(readFileSync(join(root, step.log), 'utf8'), /registered-mts-executed/)
+})
+
+test('实例套件执行已应用 Profile 启动回归，必验文件缺失时阻断', t => {
+  const root = workspace(t, '')
+  const program = join(root, 'harness-engineering-platform')
+  const files = ['tests/platform/lifecycle.test.mjs', 'platform/test/applied-platform.test.mjs',
+    'packages/client/hep-platform-client/tests/instances-client.test.mjs']
+  writeFileSync(join(root, 'tools/test/instance-ports.mts'), 'console.log("fixture-instance-ports")')
+  for (const file of files) {
+    const path = join(program, file)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, `console.log(${JSON.stringify('fixture-executed=' + file)})`)
+  }
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  const cli = fileURLToPath(new URL('../hep-lab-space.mts', import.meta.url))
+  const run = report => {
+    const completed = spawnSync(process.execPath, [cli, 'test', 'instance', '--root', root, '--report', report],
+      { env, encoding: 'utf8', timeout: 15_000 })
+    assert.ifError(completed.error)
+    return JSON.parse(completed.stdout).results[0].steps.find(item => item.name === 'instance-tests')
+  }
+  const step = run('instance.json')
+  assert.equal(step?.state, 'pass')
+  const log = readFileSync(join(root, step.log), 'utf8')
+  for (const file of files) assert.ok(log.includes(`fixture-executed=${file}`), file)
+
+  unlinkSync(join(program, files[1]))
+  const blocked = run('incomplete.json')
+  assert.equal(blocked?.state, 'blocked')
+  assert.match(blocked.reason, /applied-platform\.test\.mjs/)
+})
+
+test('部署套件经稳定启动器读取计划，并从部署工具包运行回归', t => {
+  const root = workspace(t, '')
+  const program = join(root, 'harness-engineering-platform')
+  const tests = join(program, 'packages/tooling/hep-deploy/test')
+  mkdirSync(tests, { recursive: true })
+  mkdirSync(join(program, 'platform'), { recursive: true })
+  writeFileSync(join(root, 'tools/test/deploy.mts'), 'console.log("fixture-install")')
+  writeFileSync(join(program, 'platform/dsh-deploy'),
+    '#!/bin/sh\n[ "$1" = release-plan ] || exit 1\nprintf "%s\\n" fixture-release-plan\n', { mode: 0o700 })
+  for (const name of ['deploy', 'install', 'verify']) {
+    writeFileSync(join(tests, `${name}.test.mjs`), `import test from 'node:test'
+test('tooling-${name}', () => {
+  if (process.cwd() !== ${JSON.stringify(program)}) throw new Error('部署回归的工作目录不正确')
+  console.log('tooling-${name}-executed')
+})
+`)
+  }
+
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  const cli = fileURLToPath(new URL('../hep-lab-space.mts', import.meta.url))
+  const completed = spawnSync(process.execPath, [cli, 'test', 'deploy', '--root', root, '--report', 'report.json'],
+    { env, encoding: 'utf8', timeout: 15_000 })
+  assert.ifError(completed.error)
+  assert.equal(completed.status, 0, completed.stderr)
+  const { steps } = JSON.parse(completed.stdout).results[0]
+  const plan = steps.find(step => step.name === 'release-plan')
+  assert.equal(plan?.state, 'pass')
+  assert.match(plan.command, /platform\/dsh-deploy/)
+  const step = steps.find(step => step.name === 'deploy-tests')
+  assert.equal(step?.state, 'pass')
+  const log = readFileSync(join(root, step.log), 'utf8')
+  for (const name of ['deploy', 'install', 'verify']) {
+    assert.ok(log.includes(`packages/tooling/hep-deploy/test/${name}.test.mjs`))
+    assert.ok(log.includes(`tooling-${name}-executed`))
+  }
 })
 
 test('测试命令实时进度走 stderr，验证步骤只解析 stdout 的 JSON', t => {
@@ -241,6 +335,23 @@ test('单独验收 01 先准备当前源码候选包，再只运行私有安装�
   assert.equal(chain.evidenceSha256[proof], createHash('sha256').update(readFileSync(join(archivedRoot, proof))).digest('hex'))
   assert.match(chain.journeys[1].reason, /缺少旅程 02.*驱动/)
   assert.match(chain.journeys[2].reason, /旅程 02 受阻/)
+  const originalChain = readFileSync(join(root, 'chain.json'))
+  const continuation = { root, suite: 'journeys', chain: true, resumeChain: true, release, report: 'chain.json' }
+  const resumed = await runTests(continuation, () => assert.fail('续跑不能重新准备阶段 01'))
+  assert.equal(resumed.state, 'blocked')
+  assert.equal(resumed.runId, chain.runId)
+  assert.equal(resumed.evidence, chain.evidence)
+  assert.deepEqual(resumed.journeyChain[0], chain.journeyChain[0])
+  assert.notEqual(resumed.journeyChain[1].runId, chain.journeyChain[1].runId)
+  assert.equal(resumed.evidenceSha256[proof], chain.evidenceSha256[proof])
+  const previous = join(archivedRoot, resumed.resumedFrom.report)
+  assert.ok(readFileSync(previous).equals(originalChain))
+  assert.equal(resumed.resumedFrom.sha256, createHash('sha256').update(originalChain).digest('hex'))
+  writeFileSync(join(archivedRoot, proof), 'evidence changed')
+  const invalidContinuation = await runTests(continuation, () => assert.fail('已通过的前序证据被改动后不能重新准备阶段 01'))
+  assert.equal(invalidContinuation.state, 'fail')
+  assert.match(invalidContinuation.journeys[0].reason, /证据摘要变化/)
+  assert.equal(invalidContinuation.journeys[1].state, 'blocked')
   await assert.rejects(runTests({ root, suite: 'journeys', journey: '02', scratchRoot }), /--scratch-root 仅用于/)
 
   const wrongEnvironment = await runTests({ ...options, release, environment: 'other', report: 'wrong-env.json' }, createCandidate)
@@ -868,21 +979,30 @@ test('评测反馈套件使用平台已登记的反馈回归入口', async t => 
   assert.deepEqual(result.results[0].steps.map(step => step.name), ['evaluation-feedback-regression'])
 })
 
-test('Node 套件的跨语言测试统一经过现有 Python 测试环境入口', async t => {
+test('Node 套件按实际依赖准备 Python 测试环境', async t => {
   const root = workspace(t, '')
   mkdirSync(join(root, 'harness-engineering-platform/platform'), { recursive: true })
   writeFileSync(join(root, 'tools/test/python.sh'), 'export HEP_RUNNER_TEST_PYTHON_READY=1\nshift\nexec "$@"\n')
-  writeFileSync(join(root, 'harness-engineering-platform/platform/test.sh'), '#!/bin/bash\nif [[ "$1" != check && "${HEP_RUNNER_TEST_PYTHON_READY:-}" != 1 ]]; then exit 9; fi\necho "$1"\n', { mode: 0o755 })
+  writeFileSync(join(root, 'harness-engineering-platform/platform/test.sh'), `#!/bin/bash
+case "$1" in
+  check|test-plugin|test-lfx-native|test-runtime) [[ -z "\${HEP_RUNNER_TEST_PYTHON_READY:-}" ]] || exit 9 ;;
+  test-deploy|test-research) [[ "\${HEP_RUNNER_TEST_PYTHON_READY:-}" == 1 ]] || exit 9 ;;
+  *) exit 8 ;;
+esac
+echo "$1"
+`, { mode: 0o755 })
   mkdirSync(join(root, 'manager-workspace/business-agents'), { recursive: true })
   mkdirSync(join(root, 'manager-workspace/business-agents/tools'))
   writeFileSync(join(root, 'manager-workspace/business-agents/tools/with-env.sh'), '#!/bin/bash\n[[ "$1" == pnpm && "$2" == test ]] || exit 8\nexec "${HEP_NODE:-node}" --test test.mjs\n', { mode: 0o755 })
   writeFileSync(join(root, 'manager-workspace/business-agents/test.mjs'), 'import test from "node:test";import assert from "node:assert/strict";test("业务测试使用统一Python环境",()=>assert.equal(process.env.HEP_RUNNER_TEST_PYTHON_READY,"1"))')
   const result = await runTests({ root, suite: 'node', runtimeImage: 'sha256:fixture-runtime', report: 'report.json' })
   assert.equal(result.state, 'pass')
-  assert.equal(result.results[0].steps.length, 6)
+  assert.equal(result.results[0].steps.length, 7)
+  assert.match(result.results[0].steps.find(step => step.name === 'lfx-native-tests').command, /platform\/test\.sh" "test-lfx-native"$/)
   assert.match(result.results[0].steps.find(step => step.name === 'runtime-node-tests').command, /--image.*sha256:fixture-runtime/)
   assert.equal(result.options.runtimeImage, 'sha256:fixture-runtime')
-  for (const step of result.results[0].steps.slice(1)) assert.ok(step.command.includes('tools/test/python.sh'))
+  assert.deepEqual(result.results[0].steps.filter(step => step.command.includes('tools/test/python.sh')).map(step => step.name),
+    ['deploy-node-tests', 'research-node-tests', 'business-tests'])
 })
 
 test('core 的导出来源不会缩窄全部 active Agent 验收', async t => {
@@ -907,10 +1027,22 @@ test('core 的导出来源不会缩窄全部 active Agent 验收', async t => {
 test('本地单元套件执行工作区登记的组合合同并提供平台依赖', async t => {
   const root = workspace(t, '')
   const program = join(root, 'harness-engineering-platform')
-  const bootstrap = join(program, 'platform/mcp/security-operations')
+  const bootstrap = join(program, 'tests/support')
   const data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  mkdirSync(join(program, 'platform'), { recursive: true })
   mkdirSync(bootstrap, { recursive: true })
   mkdirSync(join(data, '.hep'), { recursive: true })
+  mkdirSync(join(data, 'mcp'))
+  writeFileSync(join(data, 'mcp/package.json'), '{"name":"fixture-data-tools","private":true}\n')
+  writeFileSync(join(data, 'mcp/pnpm-lock.yaml'), "lockfileVersion: '9.0'\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\nimporters:\n  .: {}\n")
+  const manager = join(root, 'platform-manager-dsh-home')
+  const skill = join(manager, 'skills/reviewing-agent-skills/scripts')
+  mkdirSync(skill, { recursive: true })
+  mkdirSync(join(manager, '.hep'), { recursive: true })
+  writeFileSync(join(skill, 'package.json'), '{"name":"fixture-manager-skill","private":true}\n')
+  writeFileSync(join(skill, 'pnpm-lock.yaml'), readFileSync(join(data, 'mcp/pnpm-lock.yaml')))
+  writeFileSync(join(manager, '.hep/checks.json'), JSON.stringify({ test_suites: { unit: ['skill.test.mjs'] } }))
+  writeFileSync(join(manager, 'skill.test.mjs'), `import assert from 'node:assert/strict'; assert.equal(process.cwd(), ${JSON.stringify(manager)})\n`)
   writeFileSync(join(program, 'platform/test.sh'), '#!/bin/bash\n[[ "$1" == test-unit || "$1" == test-composition-contract ]]\n', { mode: 0o755 })
   writeFileSync(join(bootstrap, 'composition-fixtures.mjs'), 'globalThis.fixtureBootstrap = true')
   writeFileSync(join(data, '.hep/checks.json'), JSON.stringify({ test_suites: { unit: ['contract.test.mjs'] } }))
@@ -924,7 +1056,10 @@ test('本地单元套件执行工作区登记的组合合同并提供平台依�
     })`)
   const result = await runTests({ root, suite: 'unit', report: 'report.json' })
   assert.equal(result.state, 'pass')
-  assert.deepEqual(result.results[0].steps.map(step => step.name), ['platform-unit-tests', 'platform-composition-tests', 'composition-contract-tests'])
+  assert.deepEqual(result.results[0].steps.map(step => step.name),
+    ['platform-unit-tests', 'platform-composition-tests', 'data-tool-dependencies', 'composition-contract-tests',
+      'manager-skill-dependencies', 'manager-skill-tests'])
+  assert.match(result.results[0].steps[2].command, /--offline.*--frozen-lockfile.*--ignore-scripts/)
 })
 
 test('编排运行套件使用登记的程序和数据根', async t => {

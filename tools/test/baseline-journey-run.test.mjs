@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
-import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
+import { checkProgramOrigin, executeBaselineRun, executionProgram, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { firstRequiredToolsProof, verifyBaselineToolSource } from './journey-checks.mts'
 
@@ -76,7 +76,7 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hep-eval-program-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const adapter = join(root, 'runtime/adapters/dsh-container')
-  const fileNames = ['dsh-eval', 'dsh-dev', 'dsh-eval-api.mjs', 'dsh-eval-common.mjs', 'evaluation-wait.mts', 'mcp-fixture.mts',
+  const fileNames = ['dsh-eval', 'dsh-eval-api.mjs', 'dsh-eval-common.mjs', 'evaluation-wait.mts', 'mcp-fixture.mts',
     'run_record.py', 'scenario_analysis.py', 'harness-runtime.mts', 'workspace_paths.py', 'business.ts',
     'dsh-dev.mts', 'instance-execution.mts', 'instance-compose.mts', 'instance.compose.json', 'instance-workspace.mts',
     'verification.compose.yaml', 'managed-compose.mts', 'standalone-instance.mts', 'standalone-compose.mts', 'sdk-input.mts',
@@ -179,6 +179,55 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
   writeFileSync(join(root, parser), parser)
   writeFileSync(join(adapter, 'instance_startup.py'), 'changed')
   await assert.rejects(executeBaselineRun(async () => assert.fail('摘要漂移时不得提交评测'), selected, save, options), /启动前本机执行程序已变化/)
+
+  const h06 = 'packages/host/hep-evaluation'
+  const contract = `${h06}/lib/contract.js`
+  const parserSources = ['runtime/research/evaluation_contract.mts', `${h06}/src/contract.ts`, contract]
+  mkdirSync(join(root, h06), { recursive: true })
+  writeFileSync(join(root, h06, 'package.json'), JSON.stringify({ exports: { './contract': './lib/contract.js' } }))
+  writeFileSync(join(adapter, 'evaluation_asset.py'), 'evaluation_asset.py')
+  for (const path of parserSources) {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), path)
+  }
+  const current = executionProgram(root, commit)
+  for (const path of parserSources) assert.equal(current.implementation[path], hash(path))
+  assert.equal(current.implementation['evaluation_asset.py'], hash('evaluation_asset.py'))
+  assert.throws(() => checkProgramOrigin(current, { program_origin: { root, commit },
+    evaluation_implementation: { ...current.implementation, [contract]: '0'.repeat(64) } }), /实际评测执行文件摘要.*hep-evaluation\/lib\/contract\.js/)
+  rmSync(join(root, contract))
+  assert.throws(() => executionProgram(root, commit), /hep-evaluation\/lib\/contract\.js/)
+})
+
+test('按目标程序同一清单冻结 TypeScript 评测、启动和重载，捕获来源漂移和缺件', t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hep-journey-implementation-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q', root])
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
+  git('-c', 'user.email=fixture@example.invalid', '-c', 'user.name=fixture', 'commit', '-q', '--allow-empty', '-m', 'fixture')
+  const commit = git('rev-parse', 'HEAD')
+  const adapter = join(root, 'runtime/adapters/dsh-container')
+  mkdirSync(adapter, { recursive: true })
+  const manifest = join(adapter, 'evaluation-implementation.mts')
+  const entries = ['dsh-eval.mts', 'managed-instance-up.mts', 'managed-instance-reload.mts', 'managed-launch-assembly.mts']
+  const putManifest = names => writeFileSync(manifest, `export function evaluationImplementationFiles() { return ${JSON.stringify(names.map(name => [name, join(adapter, name)]))} }`)
+  for (const name of entries) writeFileSync(join(adapter, name), name)
+  putManifest(entries)
+  const frozen = executionProgram(root, commit)
+  assert.deepEqual(frozen.implementation, Object.fromEntries(entries.map(name => [name, createHash('sha256').update(name).digest('hex')])))
+  const changed = 'managed-launch-assembly.mts'
+  writeFileSync(join(adapter, changed), 'replacement-source')
+  const replacement = executionProgram(root, commit)
+  assert.notEqual(replacement.implementation[changed], frozen.implementation[changed])
+  assert.throws(() => checkProgramOrigin(frozen, { program_origin: { root, commit }, evaluation_implementation: replacement.implementation }),
+    /实际评测执行文件摘要.*managed-launch-assembly/)
+  for (const required of entries.slice(0, 3)) {
+    putManifest(entries.filter(name => required !== name))
+    assert.throws(() => executionProgram(root, commit), error => error.message.includes('未登记实际入口：' + required))
+  }
+  putManifest(entries)
+  rmSync(join(adapter, 'managed-instance-reload.mts'))
+  assert.throws(() => executionProgram(root, commit), /managed-instance-reload\.mts/)
 })
 
 test('首轮必需工具回读同次原始输入锁，终止时优先保留已记载的主因', async () => {
@@ -245,6 +294,20 @@ test('首轮必需工具回读同次原始输入锁，终止时优先保留已�
   await assert.rejects(execute, /固定运行服务在启动时停止/)
   assert.equal(saved.get('baseline-status.json').failureReason, status.failure_reason)
   assert.deepEqual(calls, ['agents/eval/start', 'agents/eval/start', 'agents/eval/status'])
+
+  const controller = new AbortController()
+  const stop = new Error('验收调用方已退出')
+  const observed = []
+  const interrupted = async (method, payload, signal) => {
+    if (method !== 'agents/eval/status') return platform(method, payload)
+    observed.push(payload.run_id)
+    controller.abort(stop)
+    assert.equal(signal?.reason, stop, '原有 Run 的在途查询应随验收调用方一起停止')
+    signal.throwIfAborted()
+  }
+  await assert.rejects(executeBaselineRun(interrupted, frozen, () => {}, { ...options, signal: controller.signal, timeoutMs: 20 }),
+    error => error === stop)
+  assert.deepEqual(observed, [runId], '退出后不能重新查询或重新下发 Run')
 })
 
 test('首轮就绪证据覆盖每个实际会话并绑定封存的原始轨迹摘要', () => {

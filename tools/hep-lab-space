@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-. "$tools_dir/hep-env.sh" --inherit
+case "${1:-}:${2:-}" in
+  :|--help:*|migrate-layout:*|test:--help|test:unit) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
+  *) . "$tools_dir/hep-env.sh" --inherit ;;
+esac
 exec "$HEP_NODE" "$tools_dir/hep-lab-space.mts" "$@"

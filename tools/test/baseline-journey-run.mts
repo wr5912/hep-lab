@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 
-type PlatformCall = (method: string, payload?: unknown) => Promise<any>
+type PlatformCall = (method: string, payload?: unknown, signal?: AbortSignal) => Promise<any>
 type Save = (filename: string, value: unknown) => void
 type Model = { provider: string; model: string; reasoningEffort?: string }
 type Fixture = { schema_version: 1; mode: 'mock'; connections: Array<{
@@ -39,9 +39,12 @@ const states = new Set(['completed', 'failed', 'cancelled'])
 const uncertainRpcCodes = new Set(['observation_unknown', 'cleanup_failed', 'run_read_failed', 'unavailable'])
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 const adapter = 'runtime/adapters/dsh-container'
+const evaluationPackage = 'packages/host/hep-evaluation'
+const evaluationContractFiles = ['evaluation_asset.py', 'runtime/research/evaluation_contract.mts',
+  `${evaluationPackage}/src/contract.ts`, `${evaluationPackage}/lib/contract.js`] as const
 export const publishedAssetTool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const implementationFiles = [
-  'dsh-eval', 'dsh-dev', 'dsh-eval-api.mjs', 'dsh-eval-common.mjs', 'evaluation-wait.mts', 'mcp-fixture.mts',
+  'dsh-eval', 'dsh-eval-api.mjs', 'dsh-eval-common.mjs', 'evaluation-wait.mts', 'mcp-fixture.mts',
   'run_record.py', 'scenario_analysis.py', 'harness-runtime.mts', 'workspace_paths.py', 'business.ts',
   'runtime/research/evaluation_contract.py', 'platform/plugin/lib/dsh-eval-common.mjs', 'platform/plugin/lib/evaluation-wait.mjs',
 ] as const
@@ -51,6 +54,15 @@ const startupFiles = [
   'install-location.mts',
 ] as const
 
+function evaluationContractArtifacts(root: string) {
+  const path = join(root, evaluationPackage, 'package.json')
+  if (!existsSync(path)) return []
+  const entry = JSON.parse(readFileSync(path, 'utf8')).exports?.['./contract']
+  if (entry === undefined) return []
+  assert.equal(entry, './lib/contract.js', '评测用例合同须使用 H06 的固定公开制品')
+  return evaluationContractFiles
+}
+
 export function executionProgram(root: string, commit: string) {
   assert.ok(isAbsolute(root) && realpathSync(root) === root && lstatSync(root).isDirectory(), '评测程序根须为已核对的本机真实目录')
   assert.match(commit, commitPattern, '指定执行程序根时必须冻结其 Git 提交')
@@ -59,12 +71,35 @@ export function executionProgram(root: string, commit: string) {
   assert.equal(git('HEAD'), commit, '本机执行程序提交与已冻结候选不同')
   const lifecycle = existsSync(join(root, adapter, 'dsh-dev.mts')) ? startupFiles : []
   const startupBudget = existsSync(join(root, adapter, 'instance_startup.py')) ? ['instance_startup.py'] : []
-  const implementation = Object.fromEntries([...implementationFiles, ...lifecycle, ...startupBudget].map(name => {
-    const file = join(root, /^(platform|runtime)\//.test(name) ? name : `${adapter}/${name}`)
-    assert.ok(lstatSync(file).isFile() && realpathSync(file) === file, `评测执行文件不属于已冻结程序：${name}`)
+  const entries = existsSync(join(root, adapter, 'dsh-eval.mts')) ? targetImplementationFiles(root)
+    : [...implementationFiles, ...evaluationContractArtifacts(root), ...lifecycle, ...startupBudget].map(name =>
+      [name, join(root, /^(packages|platform|runtime)\//.test(name) ? name : `${adapter}/${name}`)] as const)
+  const implementation = Object.fromEntries(entries.map(([name, file]) => {
+    const path = relative(root, file)
+    assert.ok(path && !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)
+      && lstatSync(file).isFile() && realpathSync(file) === file, `评测执行文件不属于已冻结程序：${name}`)
     return [name, hash(readFileSync(file))]
   }))
   return { root, commit, implementation }
+}
+
+function targetImplementationFiles(root: string): Array<[string, string]> {
+  const entry = join(root, adapter, 'evaluation-implementation.mts')
+  assert.ok(lstatSync(entry).isFile() && realpathSync(entry) === entry, '评测实现清单不属于已冻结程序')
+  const output = execFileSync(process.execPath, ['--input-type=module', '-e',
+    "import { pathToFileURL } from 'node:url'; const [path, root] = process.argv.slice(1); const target = await import(pathToFileURL(path).href); process.stdout.write(JSON.stringify(target.evaluationImplementationFiles(root)))",
+    entry, root], { cwd: root, encoding: 'utf8', timeout: 8000 })
+  const files: Array<[string, string]> = JSON.parse(output)
+  assert.ok(Array.isArray(files) && files.length && files.every(item => Array.isArray(item) && item.length === 2
+    && typeof item[0] === 'string' && !!item[0] && typeof item[1] === 'string' && isAbsolute(item[1]))
+    && new Set(files.map(([name]) => name)).size === files.length, '目标程序返回了无效的评测实现清单')
+  const listed = new Map(files)
+  const startup = existsSync(join(root, adapter, 'managed-instance-up.mts'))
+    ? ['managed-instance-up.mts', 'managed-instance-reload.mts'] : []
+  for (const name of ['dsh-eval.mts', ...startup]) {
+    assert.equal(listed.get(name), join(root, adapter, name), `目标程序清单未登记实际入口：${name}`)
+  }
+  return files
 }
 
 export function checkProgramOrigin(expected: ReturnType<typeof executionProgram>, source: any) {
@@ -134,7 +169,8 @@ export async function freezeBaselineRun(platform: PlatformCall, input: BaselineS
   assert.match(response.run_id, runPattern)
   assert.equal(response.run_created, false, '预览不得创建 Run')
   if (program) {
-    assert.equal(response.command?.[1], join(program.root, adapter, 'dsh-eval'), '评测预览未使用已冻结程序入口')
+    const runner = program.implementation['dsh-eval.mts'] ? 'dsh-eval.mts' : 'dsh-eval'
+    assert.equal(response.command?.[1], join(program.root, adapter, runner), '评测预览未使用已冻结程序入口')
     assert.deepEqual(executionProgram(program.root, program.commit), program, '预览期间本机执行程序已变化')
   }
   assert.equal(result.source_id, request.source)
@@ -195,13 +231,22 @@ function checkedReceipt(receipt: any, frozen: Frozen) {
     fixtureSha256: receipt.mcp_fixture?.sha256 as string | undefined }
 }
 
+async function readRunStatus(platform: PlatformCall, runId: string, deadline: number, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const timeout = AbortSignal.timeout(Math.max(1, deadline - Date.now()))
+  const result = await platform('agents/eval/status', { run_id: runId }, signal ? AbortSignal.any([signal, timeout]) : timeout)
+    .catch(() => undefined)
+  signal?.throwIfAborted()
+  return result
+}
+
 async function recoverFromStatus(platform: PlatformCall, frozen: Frozen, submissionError: unknown, signal?: AbortSignal) {
   const deadline = Date.now() + 25_000
   do {
-    signal?.throwIfAborted()
-    const observed = await platform('agents/eval/status', { run_id: frozen.preview.runId }).catch(() => undefined)
+    const observed = await readRunStatus(platform, frozen.preview.runId, deadline, signal)
     if (observed?.run_created) return checkedReceipt(observed, frozen)
-    await delay(1500, undefined, { signal })
+    const remaining = deadline - Date.now()
+    if (remaining > 0) await delay(Math.min(1500, remaining), undefined, { signal })
   } while (Date.now() < deadline)
   const message = submissionError instanceof Error ? submissionError.message.split('\n', 1)[0] : String(submissionError)
   throw Object.assign(inconclusive(`Run ${frozen.preview.runId} 的提交状态待核对，应查询原 Run（${message}）`), { cause: submissionError })
@@ -229,8 +274,7 @@ async function waitForSeal(platform: PlatformCall, runId: string, options: Execu
   const start = Date.now(), deadline = start + (options.timeoutMs ?? 780_000)
   let nextProgress = start
   do {
-    options.signal?.throwIfAborted()
-    const status = await platform('agents/eval/status', { run_id: runId }).catch(() => undefined)
+    const status = await readRunStatus(platform, runId, deadline, options.signal)
     if (status) {
       assert.equal(status.run_id, runId, '轮询回执不能切换 Run')
       if (states.has(status.status) && status.process_finished === true) return status
@@ -239,7 +283,8 @@ async function waitForSeal(platform: PlatformCall, runId: string, options: Execu
       options.onProgress?.(`等待基线 Run ${runId} 封存，已等待 ${Math.round((Date.now() - start) / 1000)} 秒`)
       nextProgress = Date.now() + 20_000
     }
-    await delay(2000, undefined, { signal: options.signal })
+    const remaining = deadline - Date.now()
+    if (remaining > 0) await delay(Math.min(2000, remaining), undefined, { signal: options.signal })
   } while (Date.now() < deadline)
   throw inconclusive(`Run ${runId} 尚未返回可核对的封存状态，应查询原 Run`)
 }

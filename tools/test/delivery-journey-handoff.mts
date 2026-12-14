@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { businessIdentity, businessIdentityPath } from '../../harness-engineering-platform/platform/plugin/src/business-identity.ts'
+import { businessIdentity, businessIdentityPath } from '../../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { checkpointEvidence, readPassedJourneyReport, scopedDriverCheckpoints, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { readVariantHandoff, variantJourneyCheckpoints } from './variant-journey-handoff.mts'
 

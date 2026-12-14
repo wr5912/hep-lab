@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { testScratch } from '../storage.mts'
 import { dirname, join, resolve } from 'node:path'
 
 /** 测试只物化本次固定的无害 Harness，不改业务清单或当前 Git 分支。 */
@@ -43,7 +43,7 @@ export function createEphemeralAgent(repository: string, options: { pin?: boolea
       writeFileSync(target, bytes + '\n', { flag: 'wx', mode: 0o644 })
     }
     if (options.pin) {
-      const scratch = mkdtempSync(join(tmpdir(), 'hep-ephemeral-index-'))
+      const scratch = testScratch()
       try {
         const env = { ...process.env, GIT_INDEX_FILE: join(scratch, 'index'),
           GIT_AUTHOR_NAME: 'HEP Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',

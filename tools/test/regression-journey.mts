@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { isDeepStrictEqual } from 'node:util'
-import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
+import { managedState, ownsPort } from '../../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../package.mts'
 import { deriveFixture, verifyBaselineCatalog, verifyLiveMcp, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { startBaselineMock, verifyBaselineMockService } from './baseline-journey-mock.mts'

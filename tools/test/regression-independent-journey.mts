@@ -5,7 +5,7 @@ import { linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
+import { managedState, ownsPort } from '../../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../package.mts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
@@ -15,7 +15,8 @@ import { openPrivatePlatform } from './configuration.mts'
 import { checkpointEvidence, firstRequiredToolsProof } from './journey-checks.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { baselineRegressionMcpTools, readRegressionHandoff, regressionMcpTools } from './regression-journey-handoff.mts'
-import { independentAssetBinding, readPrivateAssessmentAssets, readPrivateRegressionSetup, withinDirectory } from './regression-private-handoff.mts'
+import { independentAssetBinding, privateRegressionSetupDigest, readPrivateAssessmentAssets, readPrivateRegressionSetup, regressionArms, sealPrivateRegressionProof,
+  verifyIndependentRegressionArm, withinDirectory, type RegressionArm } from './regression-private-handoff.mts'
 import { preparePrivateRegressionRun } from './regression-private-run.mts'
 import { resolveRegressionCredential, verifyEvaluationHomeControls } from './regression-private-workspace.mts'
 import { firstRequestHasTool, verifyAssetReadOnlySupport } from './read-only-support.mts'
@@ -38,18 +39,17 @@ export function prepareRegressionAssets(input: ReturnType<typeof readRegressionH
   if (lstatSync(join(setup, 'assessment-assets.json'), { throwIfNoEntry: false })) readPrivateAssessmentAssets(setup, input)
   const program = config.candidateProgram
   assert.ok(typeof program === 'string' && realpathSync(program) === program && withinDirectory(setup, program), '独立评测程序须位于独立工作区')
-  const parser = 'runtime/research/evaluation_contract.py'
+  const parser = 'packages/host/hep-evaluation/lib/contract.js'
   const expectedParser = input.optimization.candidate.executionProgram?.implementation[parser]
   assert.ok(expectedParser && sha256(readFileSync(checkpointEvidence(program, parser))) === expectedParser, '独立评测解析器与交接的冻结程序不同')
-  const python = process.env.HEP_PYTHON
-  assert.ok(python, '请先通过工作区入口加载 Python 环境')
+  const node = process.env.HEP_NODE || process.execPath
   const args = ['--data', config.data, '--program', program, '--holdout', holdout, '--origin', binding.originWorkspaceId,
     '--source', binding.sourceId, '--holdout-sha256', binding.holdoutEvaluationSha256,
     '--holdout-manifest-sha256', binding.holdoutManifestSha256, '--handoff-sha256', binding.parentReportSha256,
     ...binding.holdoutCaseIds.flatMap(id => ['--holdout-case', id])]
   const stage = (extra: string[]) => {
     try {
-      return JSON.parse(execFileSync(python, [join(root, 'tools/test/regression-independent-asset.py'), ...args, ...extra],
+      return JSON.parse(execFileSync(node, [join(root, 'tools/test/regression-independent-asset.mts'), ...args, ...extra],
         { cwd: setup, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
     } catch {
       throw new Error('独立评测资产未能冻结，请核对 06 清单、文件权限和用例原件')
@@ -71,8 +71,8 @@ export function prepareRegressionAssets(input: ReturnType<typeof readRegressionH
   return persisted.assets
 }
 
-async function independentRegressionRun(handoff: string, setup: string, arm: 'baseline' | 'candidate' | 'holdout', output: string, execute: boolean) {
-  const input = readRegressionHandoff(root, handoff)
+async function independentRegressionRun(input: ReturnType<typeof readRegressionHandoff>, setup: string, arm: RegressionArm,
+  output: string, execute: boolean) {
   const { source, optimization, workspaceId: origin, sha256: handoffDigest } = input
   const toolReadiness = input.route === 'optimized' ? input.optimization.toolReadiness : undefined
   const original = source.source
@@ -93,14 +93,12 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
       && state.host === base.hostname && state.port === Number(base.port) && ownsPort(state.pid, state.host, state.port),
     '独立评测协调器与真实监听或启动回执不一致')
   }
-  const setupDigest = () => sha256(Buffer.concat(['setup.json', 'current-coordinator.json', 'managed-preflight.json', 'model-policy-proof.json']
-    .map(name => readFileSync(checkpointEvidence(setup, name)))))
-  const setupSha256 = setupDigest()
+  const setupSha256 = privateRegressionSetupDigest(setup)
   stable()
   const { platform } = await openPrivatePlatform(base, data, workspaceId)
   const verifyEnvironment = async () => {
     stable()
-    assert.equal(setupDigest(), setupSha256, '独立评测的准备回执发生改变')
+    assert.equal(privateRegressionSetupDigest(setup), setupSha256, '独立评测的准备回执发生改变')
     assert.equal(readPrivateAssessmentAssets(setup, input).sha256, assessmentAssetsSha256, '独立评测的冻结资产回执发生改变')
     const [mcp, control] = await Promise.all([platform('mcp/configuration'), platform('mcp/control/status')])
     assert.equal(control.configuration?.enabled, true, '独立托管评测需要启用业务运行控制')
@@ -140,7 +138,7 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
   try {
     const run = await preparePrivateRegressionRun({ data, environment: { ...process.env,
       HARNESS_PLATFORM_SERVICE_ROOT: coordinatorRoot, ...modelEnvironment }, workspaceId, originWorkspaceId: origin,
-      python: process.env.HEP_PYTHON!, modelPolicyPath, reviewPolicySha256: policyProof.reviewPolicyDigest, program,
+      node: process.env.HEP_NODE || process.execPath, modelPolicyPath, reviewPolicySha256: policyProof.reviewPolicyDigest, program,
       source: selected.sourceId, sourceRef: selected.sourceRef, candidateSha256: selected.candidateSha256,
       asset: { manifestSha256: asset.manifest_sha256, evaluationSha256: asset.evaluation_sha256 },
       caseIds, model, reviewer, imageId: config.image, imageFingerprint: config.imageFingerprint,
@@ -194,16 +192,48 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
   }
 }
 
+export async function runIndependentRegressionArms(output: string,
+  execute: (arm: RegressionArm, directory: string) => Promise<void>, reuse: (arm: RegressionArm, directory: string) => void) {
+  if (!lstatSync(output, { throwIfNoEntry: false })) mkdirSync(output, { mode: 0o700 })
+  const identity = lstatSync(output)
+  assert.ok(identity.isDirectory() && realpathSync(output) === output && identity.uid === process.getuid?.()
+    && !(identity.mode & 0o077), '三臂回执须使用私有实体目录')
+  for (const arm of regressionArms) {
+    const path = join(output, arm)
+    if (lstatSync(path, { throwIfNoEntry: false })) reuse(arm, path)
+    else await execute(arm, path)
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2)
-  if (args[0] === 'prepare-assets') {
+  if (args[0] === 'prepare-assets' || args[0] === 'run-all') {
     const { values } = parseArgs({ args: args.slice(1), options: { handoff: { type: 'string' }, setup: { type: 'string' },
-      holdout: { type: 'string' }, development: { type: 'string' } } })
-    assert.ok(values.handoff && values.setup && values.holdout, 'prepare-assets 需要 --handoff、--setup 和 --holdout')
-    const input = readRegressionHandoff(root, values.handoff)
-    const assets = prepareRegressionAssets(input, resolve(root, values.setup), resolve(root, values.holdout),
-      values.development ? resolve(root, values.development) : undefined)
-    console.log(JSON.stringify(assets))
+      holdout: { type: 'string' }, development: { type: 'string' }, output: { type: 'string' }, execute: { type: 'boolean' } } })
+    const { handoff, setup, holdout, development, output, execute } = values
+    assert.ok(handoff && setup && holdout, '冻结独立资产需要 --handoff、--setup 和 --holdout')
+    assert.ok(args[0] === 'run-all' ? output && execute : !output && !execute, '三臂独立执行使用 run-all --output <运行目录> --execute')
+    const input = readRegressionHandoff(root, handoff)
+    const setupDirectory = resolve(root, setup)
+    const assets = prepareRegressionAssets(input, setupDirectory, resolve(root, holdout),
+      development ? resolve(root, development) : undefined)
+    if (args[0] === 'prepare-assets') console.log(JSON.stringify(assets))
+    else {
+      const directory = resolve(root, output!)
+      const armed = (arm: RegressionArm, path: string) => { verifyIndependentRegressionArm(setupDirectory, path, arm, input) }
+      await runIndependentRegressionArms(directory, (arm, path) => independentRegressionRun(input, setupDirectory, arm, path, true), armed)
+      console.log(JSON.stringify({ state: 'observed', directory, arms: regressionArms }))
+    }
+    return
+  }
+  if (args[0] === 'seal-proof') {
+    const { values } = parseArgs({ args: args.slice(1), options: { handoff: { type: 'string' }, setup: { type: 'string' },
+      runs: { type: 'string' }, review: { type: 'string' }, 'development-report': { type: 'string' }, output: { type: 'string' } } })
+    const { handoff, setup, runs, review, 'development-report': developmentReport, output } = values
+    assert.ok(handoff && setup && runs && review && developmentReport && output,
+      'seal-proof 需要 --handoff、--setup、--runs、--review、--development-report 和 --output')
+    const input = readRegressionHandoff(root, handoff)
+    console.log(JSON.stringify(sealPrivateRegressionProof(root, input, { setup, runs, review, developmentReport, output })))
     return
   }
   const { values } = parseArgs({ args, options: { handoff: { type: 'string' }, setup: { type: 'string' }, arm: { type: 'string' },
@@ -211,7 +241,7 @@ async function main() {
   const { handoff, setup, arm, output, execute } = values
   assert.ok(handoff && setup && output && (arm === 'baseline' || arm === 'candidate' || arm === 'holdout'),
     '08 独立执行需要 --handoff、--setup、--arm baseline|candidate|holdout 和 --output')
-  await independentRegressionRun(handoff, resolve(root, setup), arm, resolve(root, output), Boolean(execute))
+  await independentRegressionRun(readRegressionHandoff(root, handoff), resolve(root, setup), arm, resolve(root, output), Boolean(execute))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

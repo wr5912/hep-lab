@@ -8,8 +8,49 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { preparePrivateRegressionRun } from './regression-private-run.mts'
 import { verifyEvaluationHomeControls } from './regression-private-workspace.mts'
-import { prepareRegressionAssets } from './regression-independent-journey.mts'
-import { readPrivateAssessmentAssets, verifyPrivateDevelopmentReview } from './regression-private-handoff.mts'
+import { prepareRegressionAssets, runIndependentRegressionArms } from './regression-independent-journey.mts'
+import { readPrivateAssessmentAssets, sealPrivateRegressionProof, verifyPrivateDevelopmentReview } from './regression-private-handoff.mts'
+
+test('08 无人执行依次准备全部三臂，停止后可沿用已核验的完成臂', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'hep-regression-arms-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const calls = []
+  const output = join(root, 'arms')
+  const execute = async (arm, path) => {
+    calls.push(arm)
+    assert.equal(path, join(output, arm))
+    mkdirSync(path)
+    if (arm === 'candidate') throw Error('独立候选中断')
+  }
+  const reuse = arm => {
+    calls.push('resume:' + arm)
+    if (arm === 'candidate') throw Error('候选尚无封存原件')
+  }
+  await assert.rejects(runIndependentRegressionArms(output, execute, reuse), /独立候选中断/)
+  assert.deepEqual(calls, ['baseline', 'candidate'])
+  calls.length = 0
+  await assert.rejects(runIndependentRegressionArms(output, execute, reuse), /候选尚无封存原件/)
+  assert.deepEqual(calls, ['resume:baseline', 'resume:candidate'])
+  rmSync(join(output, 'candidate'), { recursive: true })
+  calls.length = 0
+  await runIndependentRegressionArms(output, async arm => { calls.push(arm) }, reuse)
+  assert.deepEqual(calls, ['resume:baseline', 'candidate', 'holdout'])
+})
+
+test('08 自动索引拒绝缺失私有原件，保留旧版索引', t => {
+  const root = mkdtempSync(join(tmpdir(), 'hep-regression-proof-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const output = join(root, 'proof.json')
+  const input = { sha256: 'a'.repeat(64), workspaceId: 'workspace-origin' }
+  const options = { setup: join(root, 'private'), runs: join(root, 'runs'), review: join(root, 'assessment.json'),
+    developmentReport: join(root, 'development.json'), output }
+  writeFileSync(options.review, '{}')
+  assert.throws(() => sealPrivateRegressionProof(root, input, options), /private/)
+  assert.equal(existsSync(output), false)
+  writeFileSync(output, '前次有效索引')
+  assert.throws(() => sealPrivateRegressionProof(root, input, options), /private/)
+  assert.equal(readFileSync(output, 'utf8'), '前次有效索引')
+})
 
 test('08 按需源码诊断对照只复核真实的业务结果和本次冻结的工具证据', () => {
   const caseId = 'U-ASSET-002', runId = 'run-paired', sessionId = 'session-paired'
@@ -45,10 +86,10 @@ test('08 独立准备同时支持 06 和 07 冻结交接，重复准备保留同
     rmSync(root, { recursive: true, force: true })
   })
   const holdout = join(root, 'reviewer-input'), development = join(root, 'development.md')
-  for (const directory of [setup, data, holdout, join(candidateProgram, 'runtime/research'), program]) {
+  const parserPath = 'packages/host/hep-evaluation/lib/contract.js'
+  for (const directory of [setup, data, holdout, join(candidateProgram, 'packages/host/hep-evaluation/lib'), program]) {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
   }
-  const parserPath = 'runtime/research/evaluation_contract.py'
   const parser = readFileSync(fileURLToPath(new URL('../../harness-engineering-platform/' + parserPath, import.meta.url)))
   writeFileSync(join(candidateProgram, parserPath), parser)
   const image = 'sha256:' + '9'.repeat(64), imageFingerprint = 'sha256:' + '8'.repeat(64)
@@ -179,9 +220,11 @@ function fixture(t, trialStatus) {
       authorization_sha256: '6'.repeat(64) } }
   const policy = join(data, 'model-policy.json')
   writeFileSync(policy, '{}', { mode: 0o600 })
-  const names = ['dsh-eval', 'dsh-eval-api.mjs', 'run_record.py']
+  const names = ['dsh-eval.mts', 'dsh-eval-api.mjs', 'run-record.mts']
+  const requireImport = "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); const __dirname = import.meta.dirname"
   writeFileSync(join(adapter, names[1]), '')
   writeFileSync(join(adapter, names[2]), trialStatus ? `
+    ${requireImport}
     const { readFileSync } = require('node:fs')
     const run_id = process.argv.at(-1), run_path = 'evolution/runs/' + run_id
     const read = name => JSON.parse(readFileSync(run_path + '/' + name, 'utf8'))
@@ -192,6 +235,7 @@ function fixture(t, trialStatus) {
       cases: [{ case_id: trial.case_id, trials: [trial], raw_evidence }] }))
   ` : '')
   writeFileSync(join(adapter, names[0]), [
+    requireImport,
     "const assert = require('node:assert/strict')",
     "const args = process.argv.slice(2), arg = flag => args[args.indexOf(flag) + 1]",
     "assert.equal(process.env.HEP_EVALUATION_PG_ENABLED, 'false')",
@@ -211,7 +255,7 @@ function fixture(t, trialStatus) {
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Fixture')
   const model = { provider: 'deepseek-official', model: 'test-model' }
   return { data, workspaceId, originWorkspaceId, source, sourceRef, imageId, imageFingerprint, sourceDiagnosis, caseIds, model, reviewer: model,
-    candidateSha256: '7'.repeat(64), asset: { manifestSha256, evaluationSha256 }, python: process.execPath,
+    candidateSha256: '7'.repeat(64), asset: { manifestSha256, evaluationSha256 }, node: process.execPath,
     environment: { ...process.env, HEP_ENV_ACTIVE: '1' }, modelPolicyPath: policy,
     program: { root: programRoot, commit: git('rev-parse', 'HEAD'), implementation: Object.fromEntries(names.map(name =>
       [name, createHash('sha256').update(readFileSync(join(adapter, name))).digest('hex')])) } }

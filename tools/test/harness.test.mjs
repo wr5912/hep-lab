@@ -4,10 +4,17 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
-import { businessSource } from '../../harness-engineering-platform/platform/plugin/src/agents/business-source.ts'
-import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
+import { businessSource } from '../../harness-engineering-platform/packages/host/hep-assets/src/source.ts'
+import { temporaryDirectory } from '../../harness-engineering-platform/tests/support/testkit.mts'
+
+test('Harness 验收入口装载当前程序合同并显示帮助', () => {
+  const command = fileURLToPath(new URL('./harness.mts', import.meta.url))
+  const output = execFileSync(process.execPath, [command, '--help'], { encoding: 'utf8' })
+  assert.match(output, /--mode harness\|resilience\|image\|all/)
+})
 
 test('临时业务源可固定到独立提交，原分支及索引保持', t => {
   const root = temporaryDirectory(t, 'hep-ephemeral-agent-')

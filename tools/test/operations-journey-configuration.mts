@@ -7,8 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
-import { withHttpClient } from '../../harness-engineering-platform/platform/plugin/src/mcp/client-http.ts'
+import { managedState, ownsPort } from '../../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../package.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { openPrivatePlatform } from './configuration.mts'
@@ -145,9 +144,10 @@ export function readModelScopeEvidence(directory: string, source: ModelScopeSour
 /** 两个临时地址只转发真实本地 Mock 的同一个只读操作，可暂缓 A 的一次响应。 */
 export async function startMirrors(upstream: URL) {
   assert.equal(upstream.href, 'http://' + dockerBridgeAddress() + ':18087/mcp/', '验收镜像只允许本机固定 Mock 上游')
-  const [{ McpServer, createMcpHandler }, { toNodeHandler }] = await Promise.all([
+  const [{ McpServer, createMcpHandler }, { toNodeHandler }, { withHttpClient }] = await Promise.all([
     import(pathToFileURL(require.resolve('@modelcontextprotocol/server')).href),
     import(pathToFileURL(require.resolve('@modelcontextprotocol/node')).href),
+    import('../../harness-engineering-platform/packages/host/hep-mcp/lib/client-http.js'),
   ])
   const connection = (signal: AbortSignal) => ({ id: sourceId, url: upstream.href, platformSignal: signal,
     platformFetch(input: RequestInfo | URL, init?: RequestInit) {

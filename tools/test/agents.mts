@@ -26,7 +26,7 @@ const state = json(join(data, '.local/platform-service/state.json')), base = new
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeoutMs = Number(values['timeout-ms'])
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少 1000 的整数')
-const runId = `zz-test-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`, directory = resolve(values.output || join(root, '.hep-lab/evidence/agents', runId))
+const runId = `zz-test-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`, directory = resolve(values.output || join(root, '.hep/evidence/agents', runId))
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const report: any = { at: new Date().toISOString(), run_id: runId, state: 'running', base: base.href, agents: [], transport: [],
   scope: '标准 Runtime 装载、临时实例与原生问答' }

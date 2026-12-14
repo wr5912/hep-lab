@@ -66,7 +66,7 @@ hep_env_use_python() {
     unset PYTHONHOME PYTHONPATH
   fi
   case "$selected_python" in
-    "$HEP_LAB_ROOT"/.local/toolchain/python/*) unset PYTHONHOME PYTHONPATH ;;
+    "$HEP_LAB_ROOT"/.hep/toolchain/python/*|"$HEP_LAB_ROOT"/.local/toolchain/python/*) unset PYTHONHOME PYTHONPATH ;;
   esac
   if ! "$selected_python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
     echo "hep-lab: HEP_PYTHON 必须是 Python 3.10 或更新版本：$selected_python" >&2
@@ -175,12 +175,12 @@ if [ -n "${HEP_PNPM:-}" ]; then
   [ -f "$HEP_PNPM" ] && [ -x "$HEP_PNPM" ] || { echo "hep-lab: HEP_PNPM 指向的文件不可执行：$HEP_PNPM" >&2; return 2 2>/dev/null || exit 2; }
 else
   HEP_PNPM="$HARNESS_PROGRAM_ROOT/runtime/pnpm/bin/pnpm"
-  if { [ ! -x "$HEP_PNPM" ] || [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; } && [ -f "$HARNESS_PROGRAM_ROOT/platform/build-env.mts" ]; then
+  if { [ ! -x "$HEP_PNPM" ] || [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; } && [ -f "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/build/build-env.mts" ]; then
     HEP_PNPM=$(HEP_NODE="$HEP_NODE" PATH="$(dirname -- "$HEP_NODE"):$PATH" "$HEP_NODE" --input-type=module -e '
       const { pathToFileURL } = await import("node:url")
-      const { preparedPnpm } = await import(pathToFileURL(process.argv[1]))
-      process.stdout.write(typeof preparedPnpm === "function" ? preparedPnpm(process.argv[2]) ?? "" : "")
-    ' "$HARNESS_PROGRAM_ROOT/platform/build-env.mts" "$HARNESS_PROGRAM_ROOT")
+      const { preparedPnpm, preparedNativePnpm } = await import(pathToFileURL(process.argv[1]))
+      process.stdout.write(preparedPnpm?.(process.argv[2]) ?? preparedNativePnpm?.(process.argv[2]) ?? "")
+    ' "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/build/build-env.mts" "$HARNESS_PROGRAM_ROOT")
   fi
   if [ ! -x "$HEP_PNPM" ]; then HEP_PNPM=$(command -v pnpm || true); fi
   if [ -n "$HEP_PNPM" ] && [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; then HEP_PNPM=; fi
@@ -189,13 +189,14 @@ HEP_PNPM=$(hep_env_absolute "${HEP_PNPM:-}")
 
 export HEP_NODE HARNESS_NODE="$HEP_NODE"
 if [ -z "$hep_env_tool_scope" ]; then export HEP_PYTHON HARNESS_PYTHON="$HEP_PYTHON"; fi
-unset hep_env_tool_scope
 if [ -n "${HEP_PNPM:-}" ] && [ -x "$HEP_PNPM" ]; then export HEP_PNPM; fi
 hash -r 2>/dev/null || true
 export HEP_ENV_ACTIVE=1 HEP_ENV_VERSION=1
-export PATH="$(dirname "$HEP_NODE")${HEP_PYTHON:+:$(dirname "$HEP_PYTHON")}${HEP_PNPM:+:$(dirname "$HEP_PNPM")}:$PATH"
+hep_env_python_path=
+if [ -z "$hep_env_tool_scope" ] && [ -n "${HEP_PYTHON:-}" ]; then hep_env_python_path=":$(dirname "$HEP_PYTHON")"; fi
+export PATH="$(dirname "$HEP_NODE")$hep_env_python_path${HEP_PNPM:+:$(dirname "$HEP_PNPM")}:$PATH"
 if [ -f "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" ]; then
-  . "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" || return 2
+  . "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" "$hep_env_tool_scope" || return 2
   hep_env_proxy "$@" || return 2
 elif [ "${1:-}" != --inherit ]; then
   if [ -n "${HEP_DOWNLOAD_PROXY:-}" ]; then
@@ -204,3 +205,4 @@ elif [ "${1:-}" != --inherit ]; then
     echo '[hep-env] 下载代理：已关闭；平台与智能体运行直连' >&2
   fi
 fi
+unset hep_env_tool_scope hep_env_python_path

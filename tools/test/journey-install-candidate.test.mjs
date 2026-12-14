@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
-import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/tests/support/testkit.mts'
 import { repositoryPaths } from '../hep-lab-space.mts'
 import { frozenSourceDigest } from '../package.mts'
 import { prepareInstallCandidate } from './journey-install-candidate.mts'
@@ -36,8 +36,8 @@ function fixture(t) {
     write(join(directory, 'README.md'), key)
     if (key !== 'workspace') repositories[key] = { url: directory, ref: 'main' }
   }
-  write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep-lab/releases/\n/.hep-lab/evidence/\n')
-  write(join(root, '.hep-lab/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
+  write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep/releases/\n/.hep/evidence/\n')
+  write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
   write(join(root, repositoryPaths.data, '.gitignore'), '/.local/\n')
   const heads = Object.fromEntries(Object.entries(paths).map(([key, path]) => {
     const directory = join(root, path)
@@ -62,7 +62,7 @@ function fixture(t) {
     }))
     write(log, 'fixture pack log\n')
   }
-  const options = (name, values = {}) => ({ root, evidenceDir: join(root, '.hep-lab/evidence', name), ...values })
+  const options = (name, values = {}) => ({ root, evidenceDir: join(root, '.hep/evidence', name), ...values })
   return { root, options, pack, builds }
 }
 
@@ -174,7 +174,7 @@ test('显式候选缺少来源回执或 ZIP 与同大小校验值不符时阻断
 
 test('01 直接校验正式候选的提交快照和制品，无须开发候选回执', async t => {
   const { root, options, pack } = fixture(t)
-  const release = join(root, '.hep-lab/releases/committed')
+  const release = join(root, '.hep/releases/committed')
   await pack({ output: release, environment: defaultEnvironment, log: join(release, 'pack.log') })
   const manifestPath = join(release, 'release.manifest.yaml')
   const snapshotPath = join(release, 'config.snapshot.json')

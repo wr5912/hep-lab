@@ -4,10 +4,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { businessAgentsRoot, instanceContainerName, instanceStateRoot } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { instanceContainerName } from '../../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
+import { businessAgentsRoot } from '../../harness-engineering-platform/packages/host/hep-context/contracts/workspace.ts'
+import { instanceStateRoot } from '../../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
 import { parseArgs } from 'node:util'
-import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
+import { instanceOperation } from '../../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
 import { interruptImageSwitch, publicImageSwitchReceipt, selectedImageMatchesInspection } from './image-support.mts'
 
 const { values } = parseArgs({ options: { 'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
@@ -19,7 +21,7 @@ if (values.help) {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const program = resolve(process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform'))
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
-const runId = `runtime-uat-${Date.now().toString(36)}`, directory = resolve(values.output || join(root, '.hep-lab/evidence/image', runId))
+const runId = `runtime-uat-${Date.now().toString(36)}`, directory = resolve(values.output || join(root, '.hep/evidence/image', runId))
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const write = (path: string, value: unknown) => { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 }) }
@@ -53,8 +55,9 @@ async function command(executable: string, args: string[], options: { cwd?: stri
     })
   })
 }
-const cliArgs = (action: string, args: string[] = [], target = data) => [join(program, 'platform/deploy/cli.mts'), `runtime-image-${action}`, '--data-root', target, ...args]
-const cli = async (action: string, args: string[] = [], target = data): Promise<any> => JSON.parse(await command(process.execPath, cliArgs(action, args, target)))
+const deploy = join(program, 'platform/dsh-deploy')
+const cliArgs = (action: string, args: string[] = [], target = data) => [`runtime-image-${action}`, '--data-root', target, ...args]
+const cli = async (action: string, args: string[] = [], target = data): Promise<any> => JSON.parse(await command(deploy, cliArgs(action, args, target)))
 const docker = (...args: string[]) => command('docker', args)
 const inspect = async (id: string) => JSON.parse(await docker('image', 'inspect', id))[0]
 const registryFile = join(data, '.local/runtime-images/registry.json')
@@ -183,7 +186,7 @@ async function verifyBusySession(target: any) {
     }
     check('原生session/list实际确认本次会话在运行', busy, { session_id: report.session_id, running: busy?.running })
     const before = await running(), failed: any = {}
-    await command(process.execPath, cliArgs('update-instance', updateArgs(target)), { allowFailure: true, result: failed })
+    await command(deploy, cliArgs('update-instance', updateArgs(target)), { allowFailure: true, result: failed })
     report.busy_switch = failed
     check('真实在途任务阻止镜像切换且原容器保持', failed.code !== 0 && /在途会话/.test(failed.stderr)
       && (await running()).Id === before.Id && read(manifestPath).image_id === before.Image, failed)
@@ -205,7 +208,7 @@ async function verifyBusySession(target: any) {
 
 async function verifyInterruptedSwitch(target: any) {
   const path = join(instanceDirectory, 'runtime-image-switch.json')
-  const interrupted = await interruptImageSwitch({ executable: process.execPath,
+  const interrupted = await interruptImageSwitch({ executable: deploy,
     args: cliArgs('update-instance', updateArgs(target)), cwd: program, env: process.env,
     receiptFile: path, imageId: target.id, timeoutMs: Math.min(timeoutMs, 30_000) })
   report.interrupted_process = interrupted; save()
@@ -228,7 +231,7 @@ async function verifyMixedInstanceFailure(success: any, failure: any) {
   const marker = join(peer.home!, `${runId}-peer.json`)
   write(marker, { run_id: runId, purpose: '启动失败自动恢复仍须保留的专用用户资产' })
   const retained = retainedFile(marker), failed: any = {}
-  const [switched] = await Promise.all([update(success), command(process.execPath,
+  const [switched] = await Promise.all([update(success), command(deploy,
     cliArgs('update-instance', updateArgs(failure, peer.name)), { allowFailure: true, result: failed })])
   const afterManifest = read(peerManifestPath), peerAfter = await inspectInstance(peer.name, afterManifest)
   const saved = publicImageSwitchReceipt(read(join(instances, peer.name, 'runtime-image-switch.json')))
@@ -248,7 +251,7 @@ async function verifyInvalidImageInputs() {
   const privateBefore = readFileSync(metadataRegistry)
   const corrupt = join(directory, 'truncated-runtime.tar'), failure: any = {}
   writeFileSync(corrupt, Buffer.from('private truncated Docker archive\n'))
-  await command(process.execPath, cliArgs('import', ['--archive', corrupt], metadataData), { allowFailure: true, result: failure })
+  await command(deploy, cliArgs('import', ['--archive', corrupt], metadataData), { allowFailure: true, result: failure })
   report.corrupt_archive = failure
   check('损坏Docker归档明确失败且不改变现场与私有默认登记', failure.code !== 0 && readFileSync(registryFile).equals(before)
     && readFileSync(metadataRegistry).equals(privateBefore), failure)
@@ -261,7 +264,7 @@ async function verifyInvalidImageInputs() {
   unverifiedFixtures.push(pseudo); report.unverified_fixtures = unverifiedFixtures; save()
   const listed = await cli('list', [], metadataData), row = listed.items.find((item: any) => item.id === pseudo), actual = await inspect(pseudo)
   const selected: any = {}
-  const selectedResult = JSON.parse(await command(process.execPath, cliArgs('select', ['--image', pseudoTag], metadataData), { result: selected }))
+  const selectedResult = JSON.parse(await command(deploy, cliArgs('select', ['--image', pseudoTag], metadataData), { result: selected }))
   check('缺指纹镜像提示差异但可在私有工作区选择，现场默认保持', row && row.standard === false && row.warnings.length > 0
     && selectedResult.warnings?.length > 0 && selectedImageMatchesInspection(selectedResult, actual)
     && read(metadataRegistry).selected?.id === pseudo && readFileSync(registryFile).equals(before), { row, selected, result: selectedResult })
@@ -270,7 +273,7 @@ async function verifyInvalidImageInputs() {
     `LABEL org.harness-engineering-platform.dsh.image-build-fingerprint=${original.fingerprint}`, archive)
   unverifiedFixtures.push(opposite); save()
   const info = await inspect(opposite), selection: any = {}
-  const selectionResult = JSON.parse(await command(process.execPath, cliArgs('select', ['--image', opposite, '--arch', original.arch], metadataData), { result: selection }))
+  const selectionResult = JSON.parse(await command(deploy, cliArgs('select', ['--image', opposite, '--arch', original.arch], metadataData), { result: selection }))
   check('相反架构镜像仅提醒并在私有工作区记录实际ID与架构，现场默认保持', info.Architecture === wrongArch
     && selectionResult.warnings?.some((text: string) => /架构/.test(text)) && selectedImageMatchesInspection(selectionResult, info)
     && read(metadataRegistry).selected?.id === opposite && readFileSync(registryFile).equals(before), { actual_arch: info.Architecture, selection, result: selectionResult })
@@ -467,7 +470,7 @@ async function verifyRuntimeGui(target: any) {
   if (!archive) {
     const candidate = join(program, '.local/deploy-assets', original.arch, 'images/dsh-runtime.tar')
     if (existsSync(candidate)) {
-      const imageModule = await import('../../harness-engineering-platform/platform/deploy/image.mts')
+      const imageModule = await import('../../harness-engineering-platform/packages/tooling/hep-deploy/image.mts')
       try { if (imageModule.inspectImageArchive(candidate, target.tag || target.id).id === target.id) archive = candidate } catch { /* 仅导入身份匹配的既有归档。 */ }
     }
   }

@@ -4,7 +4,8 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { harnessMcpConnections, isPlatformGroupReference } from '../../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
+import { isPlatformGroupReference } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/connections.ts'
+import { harnessMcpConnections } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/harness-connections.ts'
 import { projectMcpFixture, type McpFixture } from '../../harness-engineering-platform/runtime/adapters/dsh-container/mcp-fixture.mts'
 import { nativePatchSchema } from '../../harness-engineering-platform/runtime/adapters/dsh-container/native-mcp-seed.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
@@ -25,7 +26,10 @@ type Models = { provider: string; model: string; reasoningEffort: string }
 type BaselineHandoff = {
   workspaceId: string
   candidate: { commit: string; sourceId: string; platformDigest: string; evaluationSha256: string }
-  evaluation: { path: string; sha256: string; caseIds: string[]; authoredCase: { id: string } }
+  evaluation: { path: string; sha256: string; caseIds: string[] } & (
+    { selection: 'fast'; fastCaseIds: string[]; referenceCase: { id: string } }
+    | { selection?: undefined; authoredCase: { id: string } }
+  )
   coverage: { applicableCaseIds: string[]; declaredByHarness: Record<string, string[]> }
   environment: { base: string; model: Models; mcpRevision: string; effectiveControlSha256: string }
 }
@@ -77,24 +81,37 @@ const reviews: Record<string, Review> = {
   'U-ASSET-004': ['different-executor', ['asset-detail-read'], '资产详情已接入，仍需按本用例独立复核答复字段和完整回执泄露，现有复核器只检查资产身份与调用次数。'],
 }
 
-function reviewCatalog(catalog: Entry[], handoff: BaselineHandoff) {
+export function reviewCatalog(catalog: Entry[], { evaluation, coverage }: Pick<BaselineHandoff, 'evaluation' | 'coverage'>) {
   assert.ok(Array.isArray(catalog) && catalog.length > 0, '固定候选缺少评测用例')
-  assert.deepEqual(catalog.map(row => row.id), handoff.evaluation.caseIds, '固定候选用例 ID 与 04 报告不一致')
+  assert.deepEqual(catalog.map(row => row.id), evaluation.caseIds, '固定候选用例 ID 与 04 报告不一致')
   assert.equal(new Set(catalog.map(row => row.id)).size, catalog.length, '固定候选用例 ID 重复')
+  const fastCaseIds = evaluation.selection === 'fast' ? catalog.filter(row => row.tier === 'fast').map(row => row.id) : undefined
+  if (evaluation.selection === 'fast') {
+    assert.ok(fastCaseIds?.length, '固定候选缺少快评用例')
+    assert.deepEqual(fastCaseIds, evaluation.fastCaseIds, '固定候选快评用例与 04 报告不一致')
+  }
   const cases = catalog.map(({ id, title, scene, tier, has_input }) => {
-    const caseReview: Review | undefined = id === handoff.evaluation.authoredCase.id
-      ? ['applicable', ['asset-detail-read'], '固定资产 9106 的本机 Mock 单轮只读查询。']
-      : id === mockAssetFollowup.id
-      ? ['applicable', ['asset-detail-read'], '同会话只读查询一次，第二轮只复述原回执。']
-      : Object.hasOwn(reviews, id) ? reviews[id] : undefined
-    assert.ok(caseReview && typeof title === 'string' && title && typeof scene === 'string' && has_input,
+    const knownReview = Object.hasOwn(reviews, id) ? reviews[id] : undefined
+    let caseReview: Review | undefined
+    if (evaluation.selection === 'fast') {
+      caseReview = tier === 'fast' ? knownReview ?? ['missing-dependency', [], '本轮缺少已核验的执行接线和复核条件。']
+        : ['outside-scope', knownReview?.[1] ?? [], '当前 Mock 基线只选快评档位。']
+    } else if (id === evaluation.authoredCase.id) {
+      caseReview = ['applicable', ['asset-detail-read'], '固定资产 9106 的本机 Mock 单轮只读查询。']
+    } else if (id === mockAssetFollowup.id) {
+      caseReview = ['applicable', ['asset-detail-read'], '同会话只读查询一次，第二轮只复述原回执。']
+    } else {
+      caseReview = knownReview
+    }
+    assert.ok(caseReview && typeof title === 'string' && title && typeof scene === 'string' && scene
+      && ['fast', 'full'].includes(tier) && has_input === true,
       `存在未评审或无输入的用例 ${id}`)
     const [disposition, capabilities, reason] = caseReview
     return { id, title, scene, tier, disposition, capabilities, reason }
   })
   const applicableCaseIds = cases.filter(row => row.disposition === 'applicable').map(row => row.id)
-  assert.deepEqual(applicableCaseIds, handoff.coverage.applicableCaseIds, '适用集与已冻结候选对应的 04 安全验证范围不一致')
-  const capabilities = new Set([...Object.values(handoff.coverage.declaredByHarness).flat(), ...cases.flatMap(row => row.capabilities)])
+  assert.deepEqual(applicableCaseIds, coverage.applicableCaseIds, '适用集与已冻结候选对应的 04 安全验证范围不一致')
+  const capabilities = new Set([...Object.values(coverage.declaredByHarness).flat(), ...cases.flatMap(row => row.capabilities)])
   const capabilityCoverage = [...capabilities].sort().map(id => {
     const covering = cases.filter(row => row.capabilities.includes(id))
     const applicable = covering.filter(row => row.disposition === 'applicable').map(row => row.id)
@@ -103,7 +120,7 @@ function reviewCatalog(catalog: Entry[], handoff: BaselineHandoff) {
       pendingCaseIds: pending,
       gap: pending.length ? '目录中的部分或全部用例缺少本轮执行条件' : applicable.length ? null : '固定目录无明确的对应正式用例' }
   })
-  return { cases, applicableCaseIds, capabilityCoverage }
+  return { cases, applicableCaseIds, capabilityCoverage, ...(fastCaseIds ? { fastCaseIds } : {}) }
 }
 
 function readOnlyOpenApi(spec: any, url: URL) {
@@ -223,11 +240,12 @@ export async function verifyBaselineCatalog({ platform, target, handoff }: Basel
   assert.equal(target.base.href, environment.base)
   const bridge = dockerBridgeAddress()
   assert.equal(target.base.hostname, bridge, '05 只使用 04 的本机私有平台')
-  const [detail, authored, followup, mcp, control, models] = await Promise.all([
+  const reference = evaluation.selection === 'fast' ? evaluation.referenceCase : evaluation.authoredCase
+  const hasHistoricalFollowup = evaluation.selection === undefined && evaluation.caseIds.includes(mockAssetFollowup.id)
+  const [detail, referenceReadback, followup, mcp, control, models] = await Promise.all([
     platform('agents/detail', { agent_id: agentId, source_id: sourceId }),
-    platform('agents/cases/read', { experiment_id: sourceId, case_id: evaluation.authoredCase.id }),
-    evaluation.caseIds.includes(mockAssetFollowup.id)
-      ? platform('agents/cases/read', { experiment_id: sourceId, case_id: mockAssetFollowup.id }) : null,
+    platform('agents/cases/read', { experiment_id: sourceId, case_id: reference.id }),
+    hasHistoricalFollowup ? platform('agents/cases/read', { experiment_id: sourceId, case_id: mockAssetFollowup.id }) : null,
     platform('mcp/configuration'), platform('mcp/control/status'), platform('models/list'),
   ])
   assert.ok(detail.id === agentId && detail.source_id === sourceId && detail.commit === candidate.commit && detail.dirty === false
@@ -236,9 +254,9 @@ export async function verifyBaselineCatalog({ platform, target, handoff }: Basel
   assert.ok(detail.evaluation?.path === evaluation.path && detail.evaluation.sha256 === evaluation.sha256
     && typeof detail.evaluation.content === 'string' && sha256(detail.evaluation.content) === evaluation.sha256,
   '平台回读的评测原文与 04 固定摘要不一致')
-  assert.ok(authored?.sha256 === evaluation.sha256 && isDeepStrictEqual(authored.case, evaluation.authoredCase),
-    '平台中固定的初始用例与 04 交接不一致')
-  if (evaluation.caseIds.includes(mockAssetFollowup.id)) {
+  assert.ok(referenceReadback?.path === evaluation.path && referenceReadback.sha256 === evaluation.sha256
+    && isDeepStrictEqual(referenceReadback.case, reference), '平台中固定的参考用例与 04 交接不一致')
+  if (hasHistoricalFollowup) {
     assert.ok(followup?.sha256 === evaluation.sha256 && isDeepStrictEqual(followup.case, mockAssetFollowup), '双轮用例偏离固定只读 Mock 合同')
   }
   const model = environment.model

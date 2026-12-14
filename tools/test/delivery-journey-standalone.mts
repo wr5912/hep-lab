@@ -9,9 +9,9 @@ import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseEnv, promisify } from 'node:util'
-import { inspectImageArchive } from '../../harness-engineering-platform/platform/deploy/image.mts'
-import { collectEntries, sha256File } from '../../harness-engineering-platform/platform/deploy/manifest.mts'
-import { withHttpClient } from '../../harness-engineering-platform/platform/plugin/src/mcp/client-http.ts'
+import { inspectImageArchive } from '../../harness-engineering-platform/packages/tooling/hep-deploy/image.mts'
+import { collectEntries, sha256File } from '../../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { deployToolRoot } from './deploy-tool-path.mts'
 import { standaloneInstallRoot } from '../../harness-engineering-platform/runtime/adapters/dsh-container/install-location.mts'
 import { publicOutput } from '../package.mts'
 import { privateAccountEnvironment } from './account-home.mts'
@@ -20,7 +20,7 @@ import { deepSeekFlash1017 } from './configuration-settings.mts'
 import type { inspectStandaloneMedia } from './delivery-journey-artifact.mts'
 import { fixedDeliverySource } from './delivery-journey-hosted.mts'
 import { confirmCodeOnlyAssetTurn } from './instance-journey-native.mts'
-import { isCodeOnlyModelRoute } from '../../harness-engineering-platform/platform/plugin/src/workflows/code-only-route.ts'
+import { isCodeOnlyModelRoute } from '../../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { resolveRegressionCredential } from './regression-private-workspace.mts'
 
@@ -82,8 +82,8 @@ export function standaloneMockMcp(declared: readonly string[], endpoint: string)
 async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: Source, endpoint: string) {
   const identity = fixedDeliverySource(sourceId)
   const [{ inspectAgentSnapshot }, { harnessMcpConnections }] = await Promise.all([
-    import(pathToFileURL(join(program, 'platform/deploy/agent/snapshot.mts')).href),
-    import(pathToFileURL(join(program, 'platform/plugin/src/mcp/connections.ts')).href),
+    import(pathToFileURL(join(deployToolRoot(program), 'agent/snapshot.mts')).href),
+    import(pathToFileURL(join(program, 'packages/host/hep-mcp/contracts/harness-connections.ts')).href),
   ])
   const snapshot = inspectAgentSnapshot({ programRoot: program, assetRoot: data, agentId, experimentId: sourceId, arch, mode: 'offline' })
   assert.ok(snapshot.git.commit === identity.tag && !snapshot.git.dirty
@@ -322,6 +322,7 @@ async function configureStandaloneModel({ scratch, target, cli, command }: Stand
 }
 
 async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, codeOnly = false) {
+  const { withHttpClient } = await import('../../harness-engineering-platform/packages/host/hep-mcp/lib/client-http.js')
   const mcp = new URL(`mcp/servers/${sourceServer}/v2`, entry)
   const signal = AbortSignal.timeout(15_000)
   await withHttpClient({ id: sourceServer, url: mcp.href, headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],

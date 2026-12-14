@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, statfsSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
+import { managedState, ownsPort } from '../../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../package.mts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
@@ -144,13 +144,14 @@ async function main() {
   const detail = await platform('agents/business/detail', { source })
   assert.ok(detail.source_id === source && detail.commit === candidate.candidateCommit && detail.repository === resolve(data, '../business-agents') && detail.dirty === false)
   const credential = await resolveRegressionCredential(prior.source.instance.program, prior.source.source.configuration.manager)
-  const asset = JSON.parse(execFileSync(process.env.HEP_PYTHON, [join(root, 'tools/test/regression-independent-asset.py'), ...args],
+  const node = process.env.HEP_NODE || process.execPath
+  const asset = JSON.parse(execFileSync(node, [join(root, 'tools/test/regression-independent-asset.mts'), ...args],
     { cwd: setup, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
   assert.deepEqual(asset.case_ids.toSorted(), scope.all.toSorted())
   save('assessment-asset.json', asset)
   const progress = (message: string) => console.error('12 候选全量 ' + message)
   const frozen = await preparePrivateRegressionRun({ data, environment: { ...process.env, HARNESS_PLATFORM_SERVICE_ROOT: program.root, ...credential },
-    workspaceId, originWorkspaceId: origin, python: process.env.HEP_PYTHON, program, modelPolicyPath, reviewPolicySha256: policy.reviewPolicyDigest,
+    workspaceId, originWorkspaceId: origin, node, program, modelPolicyPath, reviewPolicySha256: policy.reviewPolicyDigest,
     source, sourceRef: `git:${candidate.candidateCommit}`, candidateSha256: String(detail.digest).replace(/^sha256:/, ''),
     asset: { manifestSha256: asset.manifest_sha256, evaluationSha256: asset.evaluation_sha256 }, caseIds: scope.all,
     model, reviewer, imageId: config.image, imageFingerprint: config.imageFingerprint, sourceDiagnosis: 'on-failure', requiredMcpTools: [publishedAssetTool] }, { onProgress: progress })

@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { names, repositoryPaths, gitCommandArgs } from '../hep-lab-space.mts'
 import { listRepositories, pullRepositories } from '../hep-lab-repos.mts'
-import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/tests/support/testkit.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const commit = path => git(path, 'rev-parse', 'HEAD')
@@ -49,10 +49,10 @@ function fixture(t) {
   }
 
   setupGit(rootSource)
-  mkdirSync(join(rootSource, '.hep-lab'), { recursive: true })
+  mkdirSync(join(rootSource, '.hep'), { recursive: true })
   writeFileSync(join(rootSource, '.gitignore'), `${Object.values(repositoryPaths).map(name => `/${name}/`).join('\n')}\n`)
   writeFileSync(join(rootSource, 'AGENTS.md'), 'test context\n')
-  writeFileSync(join(rootSource, '.hep-lab/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', repositories: repositorySources, skills: [] }, null, 2) + '\n')
+  writeFileSync(join(rootSource, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', repositories: repositorySources, skills: [] }, null, 2) + '\n')
   git(rootSource, 'add', '.')
   git(rootSource, 'commit', '-qm', 'initial')
 
@@ -208,9 +208,9 @@ test('拉取按环境选择双端，优先端失败时回退，不覆盖非快�
   const repo = f.sources.business_agents
   repo.url = mirror
   repo.internal_url = source
-  const configPath = join(f.root, '.hep-lab/sources.json')
+  const configPath = join(f.root, '.hep/sources.json')
   writeFileSync(configPath, JSON.stringify({ repositories: f.sources }))
-  git(f.root, 'add', '.hep-lab/sources.json')
+  git(f.root, 'add', '.hep/sources.json')
   git(f.root, 'commit', '-qm', 'configure mirrors')
   const interfaces = t.mock.method(os, 'networkInterfaces', () => ({}))
   git(business, 'config', 'user.email', 'outside@example.invalid')

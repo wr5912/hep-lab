@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { constants, createReadStream, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { constants, createReadStream, lstatSync, readFileSync, realpathSync, rmSync, statSync, statfsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { testScratch } from '../storage.mts'
 import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parseEnv } from 'node:util'
-import { sha256File, type FileEntry } from '../../harness-engineering-platform/platform/deploy/manifest.mts'
+import { parseEnv, promisify } from 'node:util'
+import { sha256File, type FileEntry } from '../../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { deployToolRoot } from './deploy-tool-path.mts'
 
 const require = createRequire(new URL('../../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
 const digest = /^[a-f0-9]{64}$/
@@ -21,13 +23,42 @@ const files = [
 type File = typeof files[number]
 type MediaSource = { agentId: string; sourceId: string; sourceCommit: string; candidateSha256: string; arch: 'amd64' | 'arm64' }
 type ExportPreview = { files: Array<{ path: string; sha256: string }>; image?: { id: string; fingerprint: string } }
+type StandaloneExport = {
+  programRoot: string; assetRoot: string; agentId: string; experimentId: string; arch: MediaSource['arch']; mode: 'offline';
+  out: string; expectedCandidateSha256: string; expectedImageId: string
+}
+
+export async function buildStandaloneMedia(input: StandaloneExport) {
+  const { selectAgentRuntime } = await import(pathToFileURL(join(deployToolRoot(input.programRoot), 'agent/prepare.mts')).href)
+  const runtime = selectAgentRuntime(input)
+  assert.equal(runtime.image.id, input.expectedImageId, '打包镜像与固定预览不一致')
+  const imageBytes = runtime.archive ? statSync(runtime.archive).size : runtime.image.size
+  assert.ok(Number.isSafeInteger(imageBytes) && imageBytes > 0, '无法核对离线镜像的实际体积')
+  // 镜像 TAR 原样写入 ZIP。没有缓存时还需同时保存现场导出的 TAR。
+  const minimumBytes = imageBytes * (runtime.archive ? 1 : 2)
+  const capacity = statfsSync(input.out)
+  assert.ok(capacity.bavail * capacity.bsize > minimumBytes, `独立包空间不足，镜像预计至少占用 ${minimumBytes} 字节`)
+  const { stdout } = await promisify(execFile)(join(input.programRoot, 'platform/dsh-deploy'), [
+    'agent-pack', '--program-root', input.programRoot, '--data-root', input.assetRoot,
+    '--agent-id', input.agentId, '--source', input.experimentId, '--arch', input.arch, '--mode', input.mode,
+    '--expected-candidate-sha256', input.expectedCandidateSha256, '--expected-image-id', input.expectedImageId,
+    '--out', input.out, '--evidence-dir', join(input.out, 'export-evidence'),
+  ], { cwd: input.programRoot, encoding: 'utf8', timeout: 720_000, maxBuffer: 4 * 1024 * 1024 })
+  const result = JSON.parse(stdout)
+  const { archive, sha256, size } = result
+  assert.ok(typeof archive === 'string' && isAbsolute(archive) && dirname(archive) === input.out && archive.endsWith('.zip')
+    && digest.test(sha256) && Number.isSafeInteger(size) && size > 0
+    && fileStamp(archive)[2] === size && result.agentId === input.agentId && result.experimentId === input.experimentId
+    && result.arch === input.arch && result.mode === input.mode, '自动生成的独立包不属于本次交付')
+  return { archive: archive as string, sha256: sha256 as string, size: size as number }
+}
 
 /** 独立包在冻结 Git 来源上补齐制品，两个摘要分别锚定来源和实际导出内容。 */
 export async function verifyStandaloneExportSource(input: {
   programRoot: string; assetRoot: string; agentId: string; experimentId: string; arch: 'amd64' | 'arm64'; mode: 'offline';
 }, expected: { sourceCommit: string; candidateSha256: string }, preview: ExportPreview & { candidateSha256: string }) {
   const [{ inspectAgentSnapshot }, { candidateDigest }] = await Promise.all([
-    import(pathToFileURL(join(input.programRoot, 'platform/deploy/agent/snapshot.mts')).href),
+    import(pathToFileURL(join(deployToolRoot(input.programRoot), 'agent/snapshot.mts')).href),
     import(pathToFileURL(join(input.programRoot, 'platform/plugin/src/tasks/files.ts')).href),
   ])
   const snapshot = inspectAgentSnapshot(input)
@@ -178,16 +209,17 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
 
 /** 用同批安装程序原有打包逻辑复现入口。仅临时生成启动文件，无需重新归档镜像。 */
 export async function verifyStandaloneProgram(program: string, medium: Awaited<ReturnType<typeof inspectStandaloneMedia>>) {
+  const tooling = deployToolRoot(program)
   const [{ writeRuntimeEntrypoint }, { writeZipInstaller }] = await Promise.all([
-    import(pathToFileURL(join(program, 'platform/deploy/agent/runtime/compact.mts')).href),
-    import(pathToFileURL(join(program, 'platform/deploy/fsutil.mts')).href),
+    import(pathToFileURL(join(tooling, 'agent/runtime/compact.mts')).href),
+    import(pathToFileURL(join(tooling, 'fsutil.mts')).href),
   ])
-  const scratch = mkdtempSync(join(tmpdir(), 'hep-delivery-program-'))
+  const scratch = testScratch()
   try {
     writeRuntimeEntrypoint(scratch, program, medium.arch)
     writeZipInstaller(scratch, 'agent', program)
     for (const name of runtimeFiles) {
-      const path = name === 'runtime/bootstrap-docker.sh' ? join(program, 'platform/deploy/bootstrap-docker.sh') : join(scratch, name)
+      const path = name === 'runtime/bootstrap-docker.sh' ? join(tooling, 'bootstrap-docker.sh') : join(scratch, name)
       assert.equal(sha256File(path), medium.programFiles[name], `独立离线介质的 ${name} 源于不同程序或运行解释器`)
     }
     assert.equal(sha256File(join(scratch, 'install.sh')), medium.installerSha256, '独立离线介质安装器与同批程序不一致')

@@ -1,1 +1,4 @@
-[]
+- id: C-DATA-01
+  path: .hep/plans/harness-architecture-v4.1/requirements.jsonl
+  reason: 重装续跑按完整的 5861 条需求矩阵和现有 SHA-256 核对，保留已经引用的原始字节。
+  expires: '2026-12-28'

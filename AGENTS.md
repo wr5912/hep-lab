@@ -18,11 +18,11 @@
 
 平台通过业务仓的版本化资产合同消费 Harness。Schema、业务专属实现和行为测试由业务仓维护，通用装载、调度和发布由平台仓维护。业务仓的提交检查从可查版本的工具或本仓入口执行。见 [ADR-0006](harness-engineering-platform/docs/adr/0006-business-asset-contract.md)。
 
-工作区入口为 `tools/hep-lab workspace`：`init` 准备四个子仓，`sync` 物化允许的共享 Skill，`diff` 查看漂移，`verify --fast` 核对五仓锁和上下文，`doctor` 定位环境问题。共享 Skill 源码位于 `skills/`，清单位于 `.hep-lab/sources.json`；生成的 `.agents/skills/` 不直接编辑。平台完整运行检查使用程序仓的 `platform/hep platform status` 与 `platform/hep test ...`。
+工作区入口为 `tools/hep-lab workspace`：`init` 准备四个子仓，`sync` 物化允许的共享 Skill，`diff` 查看漂移，`verify --fast` 核对五仓锁和上下文，`doctor` 定位环境问题。共享 Skill 源码位于 `skills/`，清单位于 `.hep/sources.json`；生成的 `.agents/skills/` 不直接编辑。平台完整运行检查使用程序仓的 `platform/hep platform status` 与 `platform/hep test ...`。
 
 `./tools/hep-lab-repos status` 一次查看控制仓和四个子仓的本地 Git 状态；`--json` 输出结构化结果。`pull` 更新五仓，`pull --dry-run` 预览更新。
 
-五仓提交、镜像和配置摘要统一锁在 `.hep-lab/workspace.lock.yaml`；来源地址与 Skill 清单仍在 `sources.json`。统一打包使用 `tools/hep-lab package`，只委托程序仓 `platform/dsh-deploy`；环境配置唯一来源为数据仓 `config/deployment.yaml`，发布产物写入忽略的 `.hep-lab/releases/<id>/`。
+五仓提交、镜像和配置摘要统一锁在 `.hep/workspace.lock.yaml`；来源地址与 Skill 清单仍在 `sources.json`。统一打包使用 `tools/hep-lab package`，只委托程序仓 `platform/dsh-deploy`；环境配置唯一来源为数据仓 `config/deployment.yaml`，发布产物写入忽略的 `.hep/releases/<id>/`。
 
 【判断】项目正式发布必须使用 `tools/hep-lab release` 核对同批 01 至 12 核心用户旅程和全部必验检查通过。签发所需的验收证据见 [旅程合同](tools/test/journey-contract.mts)。
 
@@ -36,7 +36,7 @@
 
 五仓提交说明见 C-COMMIT-01。标题写明动作和对象，正文简要说明新增特性或修复的问题表现、根因、影响范围及关键验证结果。跨仓变更还要注明各仓职责、提交依赖和未验证边界。提交标题避免“更新代码”“修复问题”等泛化备注。提交前逐仓检查暂存 diff，推送后核对各仓 `main` 的远端 SHA。
 
-五仓交付从上述真实工作树完成提交与推送。临时验收环境在 `.hep-lab/operations/` 按批次登记。成功、失败或取消均须保存证据、回收本批资源并核对剩余占用。需续跑的资源记录用途和回收日期。见[临时验收环境的清理](tests/README.md#临时验收环境的清理)。推送后运行 `./tools/hep-lab-repos status --check`，核实原工作树干净且提交与远端目标一致。存在运行实例挂载、并行改动或分支分歧时，保留现场，报告具体仓库、远端已推送的版本和本地未同步的原因，直到解决后再将五仓交付标为完成。
+五仓交付从上述真实工作树完成提交与推送。临时验收环境在 `.hep/operations/` 按批次登记。成功、失败或取消均须保存证据、回收本批资源并核对剩余占用。需续跑的资源记录用途和回收日期。见[临时验收环境的清理](tests/README.md#临时验收环境的清理)。推送后运行 `./tools/hep-lab-repos status --check`，核实原工作树干净且提交与远端目标一致。存在运行实例挂载、并行改动或分支分歧时，保留现场，报告具体仓库、远端已推送的版本和本地未同步的原因，直到解决后再将五仓交付标为完成。
 
 测试智能体和临时数据不进入 `main`，使用 `zz-test-` 前缀和 `ephemeral` 保留类。完成任务前运行 `hep check`，失败时先修复或登记附理由、期限的豁免。
 

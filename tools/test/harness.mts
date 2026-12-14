@@ -6,15 +6,15 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
-import { instanceContainerName } from '../../harness-engineering-platform/platform/plugin/src/workspace.ts'
-import { setEnvironment } from '../../harness-engineering-platform/platform/env/config.mts'
-import { corePostgresImage, corePostgresPaths, corePostgresResources, initializeCorePostgres, purgeCorePostgres } from '../../harness-engineering-platform/platform/store/core.mts'
-import { activateInstanceDatabase, importInstances, planInstanceImport } from '../../harness-engineering-platform/platform/store/instances.mts'
-import { readInstanceRegistration } from '../../harness-engineering-platform/platform/store/registration.mts'
-import { prepareResilienceProgram } from '../../harness-engineering-platform/platform/test/resilience-program.mts'
-import { inspectImage, inspectImageArchive } from '../../harness-engineering-platform/platform/deploy/image.mts'
-import { sha256File } from '../../harness-engineering-platform/platform/deploy/manifest.mts'
-import { workspaceLocalPath } from '../../harness-engineering-platform/platform/paths.mts'
+import { instanceContainerName } from '../../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
+import { setEnvironment } from '../../harness-engineering-platform/packages/host/hep-context/contracts/environment.ts'
+import { corePostgresImage, corePostgresPaths, corePostgresResources, initializeCorePostgres, purgeCorePostgres } from '../../harness-engineering-platform/packages/tooling/hep-deploy/postgres-core.mts'
+import { loadProgramInstanceBackend, readInstanceRegistration } from '../../harness-engineering-platform/packages/host/hep-persistence-postgres/contracts/instance-registration.ts'
+import { prepareResilienceProgram } from '../../harness-engineering-platform/tests/support/resilience-program.mts'
+import { inspectImage, inspectImageArchive } from '../../harness-engineering-platform/packages/tooling/hep-deploy/image.mts'
+import { sha256File } from '../../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { deployToolRoot } from './deploy-tool-path.mts'
+import { workspaceLocalPath } from '../../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 
 const { values } = parseArgs({ options: {
   output: { type: 'string' }, mode: { type: 'string', default: 'all' },
@@ -51,7 +51,7 @@ if (values.plan) {
   process.exit(0)
 }
 const runId = 'harness-uat-' + Date.now().toString(36) + '-' + randomUUID().slice(0, 8)
-const directory = resolve(values.output || join(root, '.hep-lab/evidence/harness', runId))
+const directory = resolve(values.output || join(root, '.hep/evidence/harness', runId))
 const write = (path: string, content: string | Buffer) => {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   writeFileSync(path, content, { mode: 0o600 })
@@ -217,6 +217,7 @@ async function configureDatabase() {
   const initialized = await initializeCorePostgres(privateProgram, data, image)
   assert.equal(initialized.location, 'local', '只使用本次 PostgreSQL')
   assert.equal(initialized.status.state, 'ready')
+  const { activateInstanceDatabase, importInstances, planInstanceImport } = await loadProgramInstanceBackend(privateProgram, 'registry', { requireDeclaredEntry: true })
   const { source_digest: digest } = planInstanceImport(data)
   await importInstances(data, context.appUrlFile, digest)
   await activateInstanceDatabase(data, context.appUrlFile, digest)
@@ -424,12 +425,12 @@ try {
     await cleanup(); report.cleanup_recovered_at = new Date().toISOString()
   } else {
     const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
-    const expected = JSON.parse((await command(process.env.HEP_PYTHON || 'python3', [
-      join(program, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', 'linux/' + arch])).stdout)
+    const expected = JSON.parse((await command(process.env.HEP_NODE || process.execPath, [
+      join(program, 'runtime/adapters/dsh-container/image-identity.mts'), '--image-identity-for', 'linux/' + arch])).stdout)
     const selected = JSON.parse((await docker('image', 'inspect', values.image || expected.tag)).stdout)[0]
     const fingerprint = selected.Config.Labels['org.harness-engineering-platform.dsh.image-build-fingerprint']
     if (values.image) {
-      const { inspectRuntimeImage } = await import(pathToFileURL(join(program, 'platform/deploy/runtime-image.mts')).href)
+      const { inspectRuntimeImage } = await import(pathToFileURL(join(deployToolRoot(program), 'runtime-image.mts')).href)
       assert.match(selected.Id, /^sha256:[a-f0-9]{64}$/)
       let { image } = inspectRuntimeImage(program, data, selected.Id, 'lab', arch)
       if (!image.standard && process.env.HARNESS_ASSET_ROOT) {

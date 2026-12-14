@@ -1,8 +1,64 @@
 import { readConfiguredCatalog } from './configuration-mcp.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
-import { probeFeedbackReadiness, verifyConfigurationForInstance } from './configuration.mts'
+import { openPrivatePlatform, probeFeedbackReadiness, verifyConfigurationForInstance } from './configuration.mts'
+
+test('封存回读在临时故障后只查询原 Run，权限拒绝和缺失原件立即报错', async t => {
+  const data = await mkdtemp(join(tmpdir(), 'hep-sealed-evidence-'))
+  t.after(() => rm(data, { recursive: true, force: true }))
+  const credentials = join(data, '.local/credentials')
+  await mkdir(credentials, { recursive: true })
+  await writeFile(join(credentials, 'admin.json'), JSON.stringify({ username: 'fixture', password: 'fixture' }), { mode: 0o600 })
+  const observed = []
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1')
+    if (url.pathname === '/hep/login') {
+      request.resume()
+      response.writeHead(303, { 'set-cookie': 'fixture=session; Path=/hep' }).end()
+    } else if (url.pathname === '/hep/harness-platform/inventory') {
+      const chunks = []
+      for await (const chunk of request) chunks.push(chunk)
+      const { rpcId } = JSON.parse(Buffer.concat(chunks).toString())
+      response.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ rpcId, result: { ok: true, value: { root: data, workspace: { id: 'fixture' } } } }))
+    } else {
+      const record = { method: request.method, url: url.pathname, run: url.searchParams.get('run_id'),
+        path: url.searchParams.get('path') ?? '', cookie: request.headers.cookie }
+      observed.push(record)
+      const queries = observed.filter(item => item.path === record.path).length
+      if (record.path.endsWith('/pending.json') && queries === 1) {
+        response.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'run_not_sealed' } }))
+      } else if (record.path.endsWith('/pending.json') && queries === 2) response.writeHead(503).end()
+      else if (record.path.endsWith('/conflict.json')) {
+        response.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'conflict' } }))
+      }
+      else if (record.path.endsWith('/missing.json')) response.writeHead(404).end()
+      else if (record.path.endsWith('/private.json')) response.writeHead(403).end()
+      else response.writeHead(200, { 'content-type': 'text/plain' }).end('同一 Run 的封存原件')
+    }
+  })
+  server.listen(0, '127.0.0.1')
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+
+  const { downloadRunEvidence } = await openPrivatePlatform(new URL(`http://127.0.0.1:${server.address().port}/hep/`), data, 'fixture')
+  const run = 'run-00000000-0000-4000-8000-000000000001'
+  const path = `evolution/runs/${run}/pending.json`
+  assert.equal(await downloadRunEvidence(run, path), '同一 Run 的封存原件')
+  await assert.rejects(downloadRunEvidence(run, `evolution/runs/${run}/conflict.json`), /HTTP 409/)
+  await assert.rejects(downloadRunEvidence(run, `evolution/runs/${run}/missing.json`), /HTTP 404/)
+  await assert.rejects(downloadRunEvidence(run, `evolution/runs/${run}/private.json`), /HTTP 403/)
+  const request = { method: 'GET', url: '/hep/api/harness-platform/runs/download', run, path, cookie: 'fixture=session' }
+  assert.deepEqual(observed, [request, request, request, ...['conflict', 'missing', 'private'].map(name => (
+    { ...request, path: `evolution/runs/${run}/${name}.json` }
+  ))])
+})
 
 test('02 提前只读检查反馈存储，不把实际反馈写入证据', async () => {
   const result = await probeFeedbackReadiness(async (method, body, signal) => {

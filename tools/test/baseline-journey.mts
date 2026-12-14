@@ -58,6 +58,9 @@ async function main() {
     begin('coverage-and-freeze')
     const previous = parent.source.instance
     assert.equal(previous.agentId, 'security-operations-expert-mock', '05 仅接续批准的本机 Mock 候选')
+    if (development.evaluation.selection !== 'fast') {
+      throw Object.assign(new Error('当前 05 需要包含快评目录的 04 交接'), { blocked: true })
+    }
     const active = await activateHandoff(parent.source.source.source)
     assert.equal(active.base.href, development.environment.base)
     assert.equal(active.imageId, development.instance.imageId)
@@ -79,11 +82,16 @@ async function main() {
       return { mcpRevision: mcp.revision, effectiveControlSha256: digest(access.configuration),
         modelRevision: models.business_model_revision, model, reviewer }
     }
+    const { fixtureInput, ...catalog } = await verifyBaselineCatalog({ platform, target, handoff: development })
+    assert.equal(catalog.complete, true, '全部冻结用例须有逐项适用性判断')
+    if (!catalog.applicableCaseIds.length) {
+      save('baseline-coverage.json', catalog)
+      throw Object.assign(new Error('当前 Mock 资产详情接线缺少适用的快评用例，逐项缺口已保存'), { blocked: true })
+    }
     const environment = await checkEnvironment()
     const imageRole = execFileSync('docker', ['image', 'inspect', '--format',
       '{{index .Config.Labels "io.hep.runtime-role"}}', active.imageId], { encoding: 'utf8', timeout: 10_000 }).trim()
     assert.ok(['managed', 'standalone'].includes(imageRole), '04 的标准镜像缺少可核验的 Runtime 用途')
-    const { fixtureInput, ...catalog } = await verifyBaselineCatalog({ platform, target, handoff: development })
     let fixture: Awaited<ReturnType<typeof deriveFixture>> | undefined
     if (imageRole === 'standalone') {
       mock = await startBaselineMock()
@@ -100,8 +108,6 @@ async function main() {
     await verifyPublication()
     const publicCoverage = { ...catalog, ...(fixture ? { mcpProjection: fixture.mcpProjection } : {}) }
     save('baseline-coverage.json', publicCoverage)
-    assert.equal(catalog.complete, true, '全部冻结用例须有逐项适用性判断')
-    assert.ok(catalog.applicableCaseIds.length, '当前环境缺少已核对的适用用例')
     const programCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: active.program, encoding: 'utf8', timeout: 8000 }).trim()
     const frozen = await freezeBaselineRun(platform, {
       source: development.candidate.sourceId, sourceRef: `git:${development.candidate.commit}`, candidateDigest: development.candidate.platformDigest,
@@ -149,7 +155,7 @@ async function main() {
 
     begin('evidence-and-review')
     const review = reviewBaseline({ run, frozen: { ...frozen, reviewer: environment.reviewer },
-      onlyPublishedAsset: true }, development.evaluation.authoredCase.id)
+      onlyPublishedAsset: true }, development.evaluation.referenceCase.id)
     const reviewReason = review.state === 'pass' ? undefined : review.reasons?.join('。') || '基线缺少完整的判定、资源或原始轨迹'
     record(review, [], review.state, reviewReason)
 

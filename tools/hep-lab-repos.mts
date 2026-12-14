@@ -27,7 +27,7 @@ const commandGitRaw = (path: string, args: string[]) => execFileSync(
 ).replace(/\s+$/, '')
 
 function readConfig(root: string): Config {
-  const path = join(root, '.hep-lab/sources.json')
+  const path = join(root, '.hep/sources.json')
   if (!existsSync(path)) throw Error(`缺少来源清单：${path}`)
   const config = applyWorkspaceLock(root, JSON.parse(readFileSync(path, 'utf8')))
   for (const key of Object.keys(names)) if (!config.repositories?.[key]?.url) throw Error(`来源清单缺少仓库：${key}`)

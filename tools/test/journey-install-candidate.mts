@@ -193,7 +193,7 @@ export async function prepareInstallCandidate(options: CandidateOptions, runPack
 
   const environment = options.environment ?? (process.arch === 'arm64' ? 'lab' : 'acceptance-amd64')
   const candidateId = `journey-01-${source.sourceSha256.slice(0, 12)}-${randomUUID().slice(0, 8)}`
-  const parent = join(root, '.hep-lab/releases')
+  const parent = join(root, '.hep/releases')
   const output = join(parent, candidateId)
   const temporaryLog = join(parent, `.${candidateId}.log`)
   const log = join(options.evidenceDir, 'candidate-build.log')

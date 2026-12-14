@@ -4,11 +4,12 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { repositoryPaths } from './hep-lab-space.mts'
+import { reconcileOperations } from './test/operation-registry.mts'
 
 const worktree = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const day = 86_400_000
-const releasesPath = '.hep-lab/releases'
-const evidencePath = '.hep-lab/evidence'
+const releasesPath = '.hep/releases'
+const evidencePath = '.hep/evidence'
 const generatedArchive = /\.(?:zip|tar\.gz|tar\.zst)(?:\.sha256)?$/
 type Candidate = {
   path: string
@@ -27,6 +28,7 @@ type Release = {
   artifacts: string[]
 }
 type Progress = (message: string) => void
+type ReadReferences = () => Promise<string[]>
 
 function document(path: string) {
   try {
@@ -81,8 +83,8 @@ function recordReferences(root: string, sources: string[]) {
 function protectedReferences(root: string) {
   const sources: string[] = []
   const data = join(root, repositoryPaths.data)
-  for (const name of ['workspace.lock.yaml', 'workspace.lock.previous.yaml']) {
-    const path = join(root, '.hep-lab', name)
+  for (const name of ['.hep/workspace.lock.yaml', '.hep/workspace.lock.previous.yaml', '.hep-lab/workspace.lock.yaml', '.hep-lab/workspace.lock.previous.yaml']) {
+    const path = join(root, name)
     if (existsSync(path) && realpathSync(path) === path && lstatSync(path).isFile()) sources.push(readFileSync(path, 'utf8'))
   }
   for (const path of ['evolution/runs', '.local/evaluation-staging', 'mcp/.local/runs']) recordReferences(join(data, path), sources)
@@ -147,11 +149,11 @@ export function planGc(root: string, now = Date.now(), externalReferences: strin
   return [...selected.values()].sort((a, b) => a.path.localeCompare(b.path))
 }
 
-export function applyGc(root: string, offered?: Candidate[], externalReferences: string[] = [], progress?: Progress) {
+export async function applyGc(root: string, offered?: Candidate[], readReferences: ReadReferences = async () => [], progress?: Progress) {
   root = realpathSync(root)
-  const selected = offered ?? planGc(root, Date.now(), externalReferences)
-  const receiptDir = join(root, '.hep-lab/state/gc-runs')
-  for (const path of [join(root, '.hep-lab'), dirname(receiptDir), receiptDir]) {
+  const selected = offered ?? planGc(root, Date.now(), await readReferences())
+  const receiptDir = join(root, '.hep/state/gc-runs')
+  for (const path of [join(root, '.hep'), dirname(receiptDir), receiptDir]) {
     if (existsSync(path) && realpathSync(path) !== path) throw new Error('清理回执目录不能通过符号链接访问')
   }
   mkdirSync(receiptDir, { recursive: true, mode: 0o700 })
@@ -163,6 +165,7 @@ export function applyGc(root: string, offered?: Candidate[], externalReferences:
   let lastProgress = performance.now()
   progress?.(`已核对 ${selected.length} 个清理候选，开始逐一复核`)
   for (const candidate of selected) {
+    const externalReferences = await readReferences()
     const path = join(root, candidate.path)
     try {
       if (!planGc(root, Date.now(), externalReferences).some(current => current.path === candidate.path)) throw new Error('归属、保留期或引用已经变化')
@@ -191,31 +194,75 @@ function preview(candidates: Candidate[]) {
   }
 }
 
-async function executeGc(root: string, apply: boolean, progress: Progress) {
+function programFile(path: string) {
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) return undefined
+  if (!info.isFile() || realpathSync(path) !== path) throw new Error(`程序合同必须是所选程序根中的实体文件：${path}`)
+  return path
+}
+
+function packageExports(root: string): Record<string, unknown> {
+  const path = programFile(join(root, 'package.json'))
+  return path ? JSON.parse(readFileSync(path, 'utf8')).exports ?? {} : {}
+}
+
+function gcContractFiles(programRoot: string) {
+  const tooling = join(programRoot, 'packages/tooling/hep-deploy')
+  const exports = packageExports(tooling)
+  const audit = programFile(join(tooling, 'gc-audit.mts'))
+  const references = programFile(join(tooling, 'gc-references.mts'))
+  if (audit || references || exports['./gc-audit'] !== undefined || exports['./gc-references'] !== undefined) {
+    if (!audit || !references || exports['./gc-audit'] !== './gc-audit.mts' || exports['./gc-references'] !== './gc-references.mts') {
+      throw new Error('当前程序的回收审计或 Run 引用公开合同缺失')
+    }
+    return { audit, references }
+  }
+  const legacy = join(programRoot, 'platform/store')
+  const persistence = join(programRoot, 'packages/host/hep-persistence-postgres')
+  const persisted = packageExports(persistence)['./evaluation-references']
+  if (persisted !== undefined && persisted !== './contracts/evaluation-references.ts') throw new Error('历史程序的 Run 引用公开合同无效')
+  return { audit: programFile(join(legacy, 'gc-audit.mts')),
+    references: programFile(persisted ? join(persistence, persisted) : join(legacy, 'gc-references.mts')) }
+}
+
+export async function executeGc(root: string, apply: boolean, progress: Progress) {
+  root = realpathSync(root)
   progress('正在查找符合保留规则的制品和测试回执')
   const programRoot = join(root, repositoryPaths.platform), dataRoot = join(root, repositoryPaths.data)
-  const module = join(programRoot, 'platform/store/gc-audit.mts')
-  if (!existsSync(module) || !existsSync(join(dataRoot, 'workspace.json'))) return apply ? applyGc(root, undefined, [], progress) : preview(planGc(root))
-  const { withGcAudit } = await import(pathToFileURL(module).href) as typeof import('../harness-engineering-platform/platform/store/gc-audit.mts')
+  if (!existsSync(programRoot) && !existsSync(dataRoot)) return apply ? applyGc(root, undefined, undefined, progress) : preview(planGc(root))
   const workspace = document(join(dataRoot, 'workspace.json'))
   if (!/^workspace-[a-zA-Z0-9-]+$/.test(workspace?.id ?? '') || realpathSync(dataRoot) !== dataRoot) throw Error('工作区归属无法核对')
-  const source = join(programRoot, 'platform/store/gc-references.mts')
-  const references = existsSync(source) ? (await import(pathToFileURL(source).href)).postgresRunReferences : undefined
-  const read = async (): Promise<string[]> => references ? references(programRoot, dataRoot) : []
+  const { audit, references } = gcContractFiles(programRoot)
+  if (!audit || !references) throw Error('无法读取程序的回收审计与 Run 引用合同')
+  const { withGcAudit } = await import(pathToFileURL(audit).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/gc-audit.mts')
+  const { postgresRunReferences } = await import(pathToFileURL(references).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/gc-references.mts')
+  if (typeof withGcAudit !== 'function' || typeof postgresRunReferences !== 'function') throw Error('程序没有完整的回收审计和 PostgreSQL Run 引用入口')
+  const read: ReadReferences = async () => {
+    const documents = await postgresRunReferences(programRoot, dataRoot)
+    if (!Array.isArray(documents) || documents.some(text => typeof text !== 'string')) throw Error('PostgreSQL Run 引用的返回值无效')
+    return documents
+  }
   progress('正在核对工作区和数据库中的制品引用')
   const candidates = planGc(root, Date.now(), await read())
   return withGcAudit({ programRoot, dataRoot, scope: `${workspace.id}:control-files`, apply, candidates },
-    async () => apply ? applyGc(root, candidates, await read(), progress) : preview(candidates))
+    async () => apply ? applyGc(root, candidates, read, progress) : preview(candidates))
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } } })
+  const { values } = parseArgs({ options: { apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
+    operations: { type: 'boolean' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('用法：tools/hep-lab gc [--dry-run | --apply]\n默认预览工作区中过期的发布制品和测试回执。')
+    console.log('用法：tools/hep-lab gc [--operations] [--dry-run | --apply]\n默认预览过期发布制品和测试回执。--operations 预览已登记的验收暂存。')
     return
   }
   if (values.apply && values['dry-run']) throw new Error('--apply 和 --dry-run 不能同时使用')
   const progress = (message: string) => console.error(`hep-lab gc ${message}`)
+  if (values.operations) {
+    const result = reconcileOperations(worktree, { apply: values.apply === true })
+    console.log(JSON.stringify({ mode: values.apply ? 'apply' : 'dry-run', ...result }, null, 2))
+    if (result.failed.length) process.exitCode = 1
+    return
+  }
   const result = await executeGc(worktree, values.apply === true, progress)
   progress('candidates' in result
     ? `预览完成，共 ${result.candidates.length} 个候选`

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -106,6 +107,41 @@ function parseCommandReceipt(raw: string) {
   }
 }
 
+type RetentionStage = { name: string; verification: string; eventCount: number }
+
+/** 冷启动和回滚均以原生会话原件复核已有记录，随组件回执输出文件摘要。 */
+export function readComponentSessionRetention(directory: string, installation: string | undefined,
+  session: { id: string; title: string }, stages: readonly RetentionStage[]) {
+  assert.ok(typeof session.id === 'string' && session.id.startsWith('session-')
+    && typeof session.title === 'string' && session.title.length > 0 && stages.length > 0, '组件更新缺少原生会话身份或阶段')
+  const baseline = 'session-events-before.json'
+  const read = (root: string, path: string) => {
+    const bytes = readFileSync(checkpointEvidence(root, path))
+    const events = JSON.parse(bytes.toString('utf8'))
+    assert.ok(Array.isArray(events) && events.length > 0 && events.every((event, index) =>
+      Number.isSafeInteger(event?.seq) && (index === 0 || events[index - 1].seq < event.seq))
+      && events.some(event => event.type === 'session/title' && event.data?.title === session.title), `组件更新原生会话事件异常：${path}`)
+    return { sha256: sha256(bytes), events, indexed: new Map(events.map(event => [event.seq, event])) }
+  }
+  const before = read(directory, baseline)
+  const original = installation ? read(installation, baseline) : undefined
+  assert.ok(!original || original.events.every(event => isDeepStrictEqual(before.indexed.get(event.seq), event)),
+    '组件演练前会话没有保留原安装事件')
+  const seen = new Set<number>()
+  const receipts = stages.map(({ name, verification, eventCount }) => {
+    const match = /^deployment-verify-(\d+)$/.exec(verification)
+    const ordinal = match ? Number(match[1]) + 1 : Number.NaN
+    assert.ok(Number.isSafeInteger(ordinal) && !seen.has(ordinal), `组件阶段的原生会话证据序号无效或重复：${name}`)
+    seen.add(ordinal)
+    const file = `session-events-${ordinal}.json`
+    const observed = read(directory, file)
+    assert.equal(observed.events.length, eventCount, `组件阶段原生会话事件数量不符：${name}`)
+    assert.ok(before.events.every(event => isDeepStrictEqual(observed.indexed.get(event.seq), event)), `组件阶段没有保留会话基线：${name}`)
+    return { name, file, sha256: observed.sha256, eventCount }
+  })
+  return { sessionId: session.id, beforeSha256: before.sha256, ...(original ? { originalBaselineSha256: original.sha256 } : {}), stages: receipts }
+}
+
 /** 正式运维阶段复核同批安装介质和实际执行日志。Git 推进只证明候选写入。 */
 export function readComponentUpdateEvidence(root: string, file: string, expected: ComponentEvidenceIdentity) {
   const path = resolve(root, file), directory = dirname(path)
@@ -179,6 +215,7 @@ export function readComponentUpdateEvidence(root: string, file: string, expected
   }
 
   const roots = [program, manager, data, join(dirname(data), 'business-agents')]
+  const sessionStages: RetentionStage[] = []
   const verifyComponent = (component: typeof componentNames[number]) => {
     const status = report.component_updates?.[component], stage = `${component}独立更新`, label = `component-${component}`
     const index = component === 'business-agents' ? 3 : 2
@@ -221,12 +258,14 @@ export function readComponentUpdateEvidence(root: string, file: string, expected
       const live = parseCommandReceipt(log(command!))
       const probe = commands[commands.indexOf(command!) + 1]
       const recorded = checked(`${observation}状态属于本次安装且就绪`)?.detail
+      const sessionCheck = checked(`${observation}原生标题事件及已有事件保持`)
       requireEvidence(live.status === 'running' && live.programRoot === program && live.dataRoot === data
         && Number.isSafeInteger(live.pid) && live.pid > 0 && typeof live.birth === 'string' && live.birth && recorded?.pid === live.pid
         && probe?.code === 0 && /^deployment-verify-\d+$/.test(probe.label) && probe.executable === join(program, 'platform/hep')
         && isDeepStrictEqual(probe.args, ['deploy', 'verify', '--prefix', program, '--data-root', data, '--url', live.publicUrl || live.url, '--json'])
         && parseCommandReceipt(log(probe)).onlineVerified === true && checked(`${observation}私有安装密码认证`)
-        && checked(`${observation}真实清单RPC绑定私有数据根`) && checked(`${observation}原生标题事件及已有事件保持`), `缺少 ${observation} 实际启动、登录、核心 RPC 或会话保留证据`)
+        && checked(`${observation}真实清单RPC绑定私有数据根`) && sessionCheck, `缺少 ${observation} 实际启动、登录、核心 RPC 或会话保留证据`)
+      sessionStages.push({ name: observation, verification: probe.label, eventCount: sessionCheck.detail?.events })
       return { pid: live.pid, birth: live.birth, ...(live.dataExtensionGeneration ? { dataExtensionGeneration: live.dataExtensionGeneration } : {}) }
     })
     requireEvidence(startup.pid === states[0].pid && startup.birth === states[0].birth
@@ -243,6 +282,10 @@ export function readComponentUpdateEvidence(root: string, file: string, expected
       && final.pid === resume.platform.after.pid && final.birth === resume.platform.after.birth,
     '继续组件更新所记录的前后实际进程与命令回执不一致')
   }
+  requireEvidence(report.session_id === installationReport.session_id && report.session_title === installationReport.session_title,
+    '组件更新的原生会话身份与安装证据不一致')
+  const sessionRetention = readComponentSessionRetention(directory, source ? dirname(source.installationEvidence) : undefined,
+    { id: report.session_id, title: report.session_title }, sessionStages)
   let assets
   if (report.component_asset_plan) {
     requireEvidence(Boolean(source), '实际组件标记验收须接续正式 01 私有安装')
@@ -300,7 +343,7 @@ export function readComponentUpdateEvidence(root: string, file: string, expected
     }
     assets = { original: initial.original, mounted, extensionGeneration: plan.data.generation, observationSha256: observationHashes }
   }
-  return { archiveSha256, releaseId, environment, reportPath: path, reportSha256: sha256(bytes), components, commandLogSha256: logHashes,
+  return { archiveSha256, releaseId, environment, reportPath: path, reportSha256: sha256(bytes), components, commandLogSha256: logHashes, sessionRetention,
     ...(assets ? { assets } : {}),
     ...(source ? { installationReportSha256: source.sha256, installationSha256: resume.installationSha256,
       installCommandLogSha256: resume.installCommandLogSha256, workspaceId } : {}) }

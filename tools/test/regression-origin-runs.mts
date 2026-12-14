@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, realpathSync, rmSync } from 'node:fs'
+import { testScratch } from '../storage.mts'
 import { join } from 'node:path'
 import { checkpointEvidence, type readBaselineHandoff } from './journey-checks.mts'
 
@@ -31,7 +31,7 @@ export function withOriginRunFiles<T>(origin: ReturnType<typeof readBaselineHand
   const postgres = store('mode')
   assert.equal(typeof postgres, 'boolean', '评测仓未返回确定的存储方式')
   if (!postgres) return readFiles(data)
-  const projection = mkdtempSync(join(tmpdir(), 'hep-regression-view-'))
+  const projection = testScratch()
   try {
     const saved = store('view', '--destination', projection, ...ids.flatMap(id => ['--run', id]), ...(listing ? ['--listing'] : []))
     assert.deepEqual(saved.missing, [], '评测 PostgreSQL 归档缺少同批指定的 Run')

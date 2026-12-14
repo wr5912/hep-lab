@@ -402,6 +402,13 @@ export function readBaselineHandoff(root: string, file: string) {
   const catalogIds = evaluation?.caseIds
   const classification = Array.isArray(coverage?.applicableCaseIds) && Array.isArray(coverage?.pendingAssessmentCaseIds)
     ? [...coverage.applicableCaseIds, ...coverage.pendingAssessmentCaseIds] : []
+  const fastCaseIds = evaluation?.fastCaseIds
+  const selectionMatches = Array.isArray(coverage?.applicableCaseIds) && (evaluation?.selection === 'fast'
+    ? Array.isArray(catalogIds) && Array.isArray(fastCaseIds) && fastCaseIds.length > 0
+      && new Set(fastCaseIds).size === fastCaseIds.length && fastCaseIds.every(id => catalogIds.includes(id))
+      && evaluation.referenceCase?.id === fastCaseIds[0] && evaluation.referenceCase.tier === 'fast'
+      && coverage.applicableCaseIds.every((id: string) => fastCaseIds.includes(id))
+    : evaluation?.selection === undefined && coverage.applicableCaseIds.includes(evaluation?.authoredCase?.id))
   if (handoff.runId !== source.runId || handoff.parentReportSha256 !== source.sha256 || handoff.releaseId !== releaseId
     || handoff.archiveSha256 !== archiveSha256 || handoff.workspaceId !== workspaceId
     || instance?.name !== previous.instance.name || instance.sourceId !== expectedSource || instance.entry !== previous.entry
@@ -419,7 +426,7 @@ export function readBaselineHandoff(root: string, file: string) {
     || evaluation.sourceId !== expectedSource || evaluation.path !== `agents/${previous.agentId}/evaluation.md`
     || !Array.isArray(catalogIds) || !catalogIds.length || catalogIds.some(id => typeof id !== 'string' || !id)
     || new Set(catalogIds).size !== catalogIds.length || !isDeepStrictEqual(classification.toSorted(), catalogIds.toSorted())
-    || !coverage.applicableCaseIds?.includes(evaluation.authoredCase?.id)) {
+    || !selectionMatches) {
     throw new Error('旅程 04 固定候选、用例目录或实际开发验证与交接证据不一致')
   }
   return { path, runId, releaseId, archiveSha256, workspaceId, sha256, environment, development: handoff, source }

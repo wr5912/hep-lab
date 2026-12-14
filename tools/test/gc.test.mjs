@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { applyGc, planGc } from '../gc.mts'
+import { applyGc, executeGc, planGc } from '../gc.mts'
 import { repositoryPaths } from '../hep-lab-space.mts'
-import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../../harness-engineering-platform/tests/support/testkit.mts'
 
-test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品', t => {
+test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品', async t => {
   const root = temporaryDirectory(t, 'hep-gc-')
   const ago = days => new Date(Date.now() - days * 86_400_000)
   function put(path, content, time = ago(5)) {
@@ -16,7 +16,7 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
     utimesSync(file, time, time)
     return file
   }
-  const releases = '.hep-lab/releases'
+  const releases = '.hep/releases'
   const zip = 'platform-bundle/platform.zip'
   function release(name, days, { status = 'completed', environment = 'lab', arch = 'amd64', pinned = false } = {}) {
     const base = join(releases, name)
@@ -34,22 +34,22 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
   const local = put('operator-kept.zip', 'keep')
   rmSync(outdated)
   symlinkSync(local, outdated)
-  const old = put('.hep-lab/evidence/test-1.json', { suite: 'smoke', results: [] }, ago(31))
-  const linked = put('.hep-lab/evidence/run-linked.json', { suite: 'smoke', results: [] }, ago(45))
+  const old = put('.hep/evidence/test-1.json', { suite: 'smoke', results: [] }, ago(31))
+  const linked = put('.hep/evidence/run-linked.json', { suite: 'smoke', results: [] }, ago(45))
   const reference = join(root, repositoryPaths.data, 'evolution/runs/run-fixture/cases/example/trial/evidence/link.json')
   mkdirSync(dirname(reference), { recursive: true })
   symlinkSync(linked, reference)
   const lockKept = release('locked', 13)
-  put('.hep-lab/workspace.lock.previous.yaml', { release: '.hep-lab/releases/locked' })
+  put('.hep-lab/workspace.lock.previous.yaml', { release: '.hep/releases/locked' })
   const pinnedFile = release('pinned-file', 14)
   const digest = put(join(releases, 'pinned-file', zip + '.sha256'), 'fixture digest', ago(15))
   writeFileSync(pinnedFile + '.pin', '')
-  const young = put('.hep-lab/evidence/test-2.json', { suite: 'smoke', results: [] }, ago(1))
-  const keptEvidence = put('.hep-lab/evidence/incident.json', { evidence: 'manual details' }, ago(60))
+  const young = put('.hep/evidence/test-2.json', { suite: 'smoke', results: [] }, ago(1))
+  const keptEvidence = put('.hep/evidence/incident.json', { evidence: 'manual details' }, ago(60))
   assert.deepEqual(planGc(root).map(item => item.path),
-    ['.hep-lab/evidence/test-1.json', join(releases, 'failed', zip), join(releases, 'old-arm', zip)])
+    ['.hep/evidence/test-1.json', join(releases, 'failed', zip), join(releases, 'old-arm', zip)])
   assert.ok(existsSync(failed) && existsSync(old))
-  const applied = applyGc(root)
+  const applied = await applyGc(root)
   assert.deepEqual(applied.failed, [])
   assert.equal(applied.removedBytes, 2 * Buffer.byteLength('fixture archive') + Buffer.byteLength('{"suite":"smoke","results":[]}'))
   assert.equal(existsSync(oldArm), false)
@@ -57,17 +57,99 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
   for (const rest of [building, pinned, another, young, keptEvidence, local, outdated, lockKept, linked, pinnedFile, digest]) assert.ok(existsSync(rest))
 })
 
-test('已预览的结果在删除时重新验证 Run 引用和 pin', t => {
+test('已预览的结果在删除时重新验证 Run 引用和 pin', async t => {
   const root = temporaryDirectory(t, 'hep-gc-recheck-')
-  const old = join(root, '.hep-lab/evidence/old.json')
+  const old = join(root, '.hep/evidence/old.json')
   mkdirSync(dirname(old), { recursive: true })
   writeFileSync(old, '{"suite":"smoke","results":[]}')
   utimesSync(old, new Date(1_000), new Date(1_000))
   const candidates = planGc(root)
   assert.equal(candidates.length, 1)
   writeFileSync(old + '.pin', '')
-  const result = applyGc(root, candidates)
+  const result = await applyGc(root, candidates)
   assert.equal(result.failed.length, 1)
   assert.equal(result.removedBytes, 0)
   assert.ok(existsSync(old))
+})
+
+function fixtureFile(root, name, contents) {
+  const path = join(root, name)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, contents)
+  return path
+}
+
+function expiredEvidence(root, name) {
+  const path = fixtureFile(root, `.hep/evidence/${name}.json`, '{"suite":"smoke","results":[]}')
+  utimesSync(path, new Date(1_000), new Date(1_000))
+  return path
+}
+
+function gcWorkspace(t, layout) {
+  const root = temporaryDirectory(t, 'zz-test-control-gc-')
+  const program = join(root, repositoryPaths.platform)
+  fixtureFile(root, join(repositoryPaths.data, 'workspace.json'), '{"schemaVersion":1,"id":"workspace-gc-fixture"}')
+  const protectedEvidence = expiredEvidence(root, 'protected')
+  const expiring = expiredEvidence(root, 'expiring')
+  const audited = 'export async function withGcAudit(context, execute) { return { ...await execute(), scope: context.scope } }\n'
+  const read = `export async function postgresRunReferences() { return [${JSON.stringify(protectedEvidence)}] }\n`
+  const legacy = 'platform/store/'
+  let references
+  if (layout === 'current') {
+    const tooling = 'packages/tooling/hep-deploy/'
+    fixtureFile(program, tooling + 'package.json', JSON.stringify({ exports: { './gc-audit': './gc-audit.mts', './gc-references': './gc-references.mts' } }))
+    fixtureFile(program, tooling + 'gc-audit.mts', audited)
+    references = fixtureFile(program, tooling + 'gc-references.mts', read)
+  } else {
+    fixtureFile(program, legacy + 'gc-audit.mts', audited)
+    if (layout === 'historical') references = fixtureFile(program, legacy + 'gc-references.mts', read)
+    else {
+      fixtureFile(program, legacy + 'gc-references.mts', 'export const releaseLocks = () => []\n')
+      const persistence = 'packages/host/hep-persistence-postgres/'
+      fixtureFile(program, persistence + 'package.json', JSON.stringify({ exports: { './evaluation-references': './contracts/evaluation-references.ts' } }))
+      references = fixtureFile(program, persistence + 'contracts/evaluation-references.ts', read)
+    }
+  }
+  return { root, protectedEvidence, expiring, references }
+}
+
+for (const layout of ['current', 'transition', 'historical']) {
+  test(`控制仓回收从 ${layout} 程序根读取 PostgreSQL Run 引用`, async t => {
+    const { root, protectedEvidence, expiring } = gcWorkspace(t, layout)
+    const plan = await executeGc(root, false, () => {})
+    assert.deepEqual(plan.candidates.map(candidate => candidate.path), ['.hep/evidence/expiring.json'])
+    const report = await executeGc(root, true, () => {})
+    assert.deepEqual(report.deleted, ['.hep/evidence/expiring.json'])
+    assert.equal(report.scope, 'workspace-gc-fixture:control-files')
+    assert.equal(existsSync(protectedEvidence), true)
+    assert.equal(existsSync(expiring), false)
+  })
+}
+
+test('当前回收入口缺少 Run 引用契约或读取失败时保留本地文件', async t => {
+  const { root, protectedEvidence, expiring, references } = gcWorkspace(t, 'current')
+  const legacy = join(root, repositoryPaths.platform, 'platform/store')
+  fixtureFile(legacy, 'gc-audit.mts', 'export async function withGcAudit(context, execute) { return execute() }\n')
+  fixtureFile(legacy, 'gc-references.mts', 'export async function postgresRunReferences() { return [] }\n')
+  writeFileSync(references, 'export async function postgresRunReferences() { throw Error("数据库暂时不可读") }\n')
+  await assert.rejects(executeGc(root, true, () => {}), /数据库暂时不可读/)
+  unlinkSync(references)
+  await assert.rejects(executeGc(root, true, () => {}), /回收审计或 Run 引用公开合同缺失/)
+  assert.equal(existsSync(protectedEvidence), true)
+  assert.equal(existsSync(expiring), true)
+})
+
+test('每次删除前重新读取 PostgreSQL Run 引用，失效时停止后续回收', async t => {
+  const root = temporaryDirectory(t, 'zz-test-control-gc-race-')
+  const before = expiredEvidence(root, 'a'), middle = expiredEvidence(root, 'b'), after = expiredEvidence(root, 'c')
+  const candidates = planGc(root)
+  let reads = 0
+  await assert.rejects(applyGc(root, candidates, async () => {
+    reads++
+    if (reads === 3) throw Error('运行引用读取中断')
+    return reads === 2 ? [middle] : []
+  }), /运行引用读取中断/)
+  assert.equal(existsSync(before), false)
+  assert.equal(existsSync(middle), true)
+  assert.equal(existsSync(after), true)
 })

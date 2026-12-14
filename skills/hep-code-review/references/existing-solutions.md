@@ -12,7 +12,7 @@
 | 打包和依赖图 | esbuild、现有制品清单，模块边界交给 dependency-cruiser |
 | 路径、环境与版本锁 | `platform/paths.mts`、`platform/env`、工作区来源锁与 `platform/dsh` 的锁定版本读取 |
 | 日志与凭据 | 现有 `platform/plugin/src/redact.ts` 与域内受管 `_FILE` 引用 |
-| 测试 | `platform/testkit`、node:test、pytest 和 `tools/hep-lab test` |
+| 测试 | `tests/support`、node:test、pytest 和 `tools/hep-lab test` |
 | 后台任务 | 平台 `background()`，沿实际模块日志和失败回执查看 |
 | 进程监督与容器 | systemd，既有 Compose 封装、静态模板和隔离环境 |
 

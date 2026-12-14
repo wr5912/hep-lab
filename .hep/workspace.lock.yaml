@@ -5,7 +5,7 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "680efa7ff9e0402acfba5edefa1340fa9f79eb5b"
+      "commit": "4492644079e3f410126a3dbdb2d51c42a5922d61"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -17,13 +17,13 @@
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "49375e0451dac3551bb5ec4bebddc260fe3537c0"
+      "commit": "b3214b4a32e06828d8cd103bf9a3371a59e6b6ad"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "d72d51ad9f91496ae4897cb7bb9dd2ba3a06af0f"
+      "commit": "17b7cc102688d90a22a4c48f775cd56ee178ba3d"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
@@ -43,19 +43,26 @@
   "arch": "amd64",
   "warnings": [],
   "image": {
-    "id": "sha256:a1bab092bf9f859817503cf89663fa33e4109d4ea8dd316951fddc575714b802",
-    "tag": "hep_standard_image:ddac96760-amd64-1989ba1289da",
-    "fingerprint": "sha256:1989ba1289da2d8e9450b04c80cb48705132626c2ab9230c257786e178c80bf1",
+    "id": "sha256:bf8c5bf30e7d41d27a79a840c0298f651fce438fbc0e279bdd618374f7914fd5",
+    "tag": "hep_standard_image:bb6cdc382-managed-amd64-9c2f17c8dcbc",
+    "fingerprint": "sha256:9c2f17c8dcbc0df39f6d20886087c94cfc31c0fc5001372ff842cc0e2a4d7592",
+    "arch": "amd64",
+    "role": "managed"
+  },
+  "agentImage": {
+    "id": "sha256:fa3cd64e6c46040200546e65b6b8173bce133dafdca0ba6b4b33365d0e9f8a59",
+    "tag": "hep_standard_image:bb6cdc382-amd64-2e7344e62c6f",
+    "fingerprint": "sha256:2e7344e62c6fcf872a7b25a12ad74a8c0d668f72bc08a186594766ec94683624",
     "arch": "amd64",
     "role": "standalone"
   },
   "runtime": {
     "ref": "program:runtime/adapters/dsh-container/source.lock.json",
-    "sha256": "40e85fc704e2bbd24f79345681d2999324450c28ea8b7f3ee36d926e45271b75"
+    "sha256": "cc8d65c69e780e32642e993a57d8532784b894adcce2d5f2ccf2e20617905735"
   },
   "config": {
     "path": "manager-workspace/harness-engineering-platform-data/config/deployment.yaml",
-    "sha256": "2f7df584553ff2630a5cd20137cdbb4f39c2eb165c362ceba67f7fff99f03100",
+    "sha256": "53769670323d6133505aaef74c44bc2439dce3f0d02af48bab3444203b9e53d0",
     "references": [
       {
         "name": "businessModel",
@@ -65,7 +72,7 @@
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "ca901670d1667372181d10df6af4206e0a5cdddf1872727509da529078054d09"
+        "sha256": "965dcd63c9198d447a2f78d0b8e52f9c6e17c591af187d7fe95996d554230f2f"
       },
       {
         "name": "repositories",

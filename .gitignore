@@ -4,12 +4,20 @@
 /manager-workspace/business-agents/
 /hep-lab.yaml
 /.agents/skills/
-/.hep-lab/manifest.json
-/.hep-lab/evidence/
-/.hep-lab/operations/
-/.hep-lab/state/
-/.hep-lab/releases
+/.tmp/
+/.hep/state/
+/.hep/evidence/
+/.hep/operations/
+/.hep/releases/
+/.hep/toolchain/
+/.hep/workspace.lock.previous.yaml
+# 历史本地资料保留原路径，直到显式迁移。
+/.hep-lab/
 /.local/
+/.pytest_cache/
+node_modules/
+/.ruff_cache/
+/.code-review-graph/
 # Manager sessions, probes, user attachments and one-off exports stay local.
 /manager-workspace/.local/
 /manager-workspace/.soc-probe/

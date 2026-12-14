@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { deployToolRoot } from './deploy-tool-path.mts'
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const program = process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform')
@@ -17,11 +18,11 @@ const tools = imageIndex < 0 && existsSync(browserTools) ? JSON.parse(execFileSy
   'inspect-tools', '--arch', arch, '--json'], { encoding: 'utf8' })) : null
 const image = tools?.id ? tools : await browserRuntime()
 async function browserRuntime() {
-  const identity = JSON.parse(execFileSync(process.env.HEP_PYTHON || 'python3', [join(program, 'runtime/adapters/dsh-container/source_contract.py'),
+  const identity = JSON.parse(execFileSync(process.env.HEP_NODE || process.execPath, [join(program, 'runtime/adapters/dsh-container/image-identity.mts'),
     '--image-identity-for', `linux/${arch}`], { encoding: 'utf8' }))
   const imageTarget = imageIndex < 0 ? identity.tag : process.argv[imageIndex + 1]
   if (!imageTarget || imageTarget.startsWith('--')) throw new Error('--image 需要标准 Runtime 镜像标签或 ID')
-  const { inspectRuntimeImage } = await import(pathToFileURL(join(program, 'platform/deploy/runtime-image.mts')).href)
+  const { inspectRuntimeImage } = await import(pathToFileURL(join(deployToolRoot(program), 'runtime-image.mts')).href)
   const { image } = inspectRuntimeImage(program, data, imageTarget, 'lab', arch)
   if (!image.standard) throw new Error(`GUI 浏览器 Runtime 校验失败：${image.warnings.join('；')}`)
   return image
@@ -58,7 +59,7 @@ const [evidenceScope, driverName] = connection ? ['connection-gui', 'connection-
   : homeOnly ? ['home-gui', 'gui-driver.mjs']
   : ['gui', 'gui-driver.mjs']
 const evidence = output ? resolve(root, output) : feedbackJourneyFile ? join(dirname(feedbackJourneyFile), '06-browser')
-  : join(root, '.hep-lab/evidence', evidenceScope, new Date().toISOString().replace(/[:.]/g, '-'))
+  : join(root, '.hep/evidence', evidenceScope, new Date().toISOString().replace(/[:.]/g, '-'))
 mkdirSync(evidence, { recursive: !feedbackJourneyFile, mode: 0o700 })
 const driver = fileURLToPath(new URL(`./${driverName}`, import.meta.url))
 // 浏览器来自锁定工具镜像或显式选择的标准 Runtime。

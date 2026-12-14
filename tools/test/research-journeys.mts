@@ -519,22 +519,11 @@ async function main() {
   }
 
   function fixedEvaluationDigest(agent: string, commit: string, caseIds: string[]) {
-    // 预览总摘要还包含 Harness 和模型策略。用正式解析器核对所选结构化 Case。
-    const script = [
-      'import sys, tempfile',
-      'from pathlib import Path',
-      'sys.path.insert(0, sys.argv[1])',
-      'from evaluation_contract import evaluation_digest',
-      'with tempfile.NamedTemporaryFile() as file:',
-      '    file.write(sys.stdin.buffer.read())',
-      '    file.flush()',
-      '    print(evaluation_digest(Path(file.name), sys.argv[2:]))',
-    ].join('\n')
+    const load = createRequire(join(program, 'package.json'))
+    const { parseEvaluationDocument, evaluationExecution } = load('@harness-engineering-platform/hep-evaluation/contract')
+    const { casesDigest } = load('@harness-engineering-platform/hep-evaluation/frozen-input')
     const document = gitOutput(business, 'show', `${commit}:agents/${agent}/evaluation.md`)
-    const result = execFileSync(process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || '/usr/bin/python3.10',
-      ['-c', script, join(program, 'runtime/research'), ...caseIds], { input: document, encoding: 'utf8', timeout: 15_000 }).trim()
-    assert.match(result, /^[a-f0-9]{64}$/)
-    return result
+    return casesDigest(evaluationExecution(parseEvaluationDocument(document), caseIds))
   }
 
   async function preparePair(label: string, plan: SourcePlan & { cases?: string[] },

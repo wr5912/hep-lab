@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, globSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { publicOutput } from '../package.mts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
 import { verifyExistingDevelopmentBaseline } from './feedback-confirmed-case-replay.mts'
@@ -23,6 +23,7 @@ const mockAgent = 'security-operations-expert-mock'
 const { id: followupCaseId, inputs: fixedInputs, title, scene, expected_behavior: expectedBehavior } = reviewedCase
 type PlatformCall = Awaited<ReturnType<typeof openPrivatePlatform>>['platform']
 type BaselineHandoff = ReturnType<typeof readFeedbackHandoff>
+type NativeFeedbackProof = { feedbackId: string; traceSha256: string; selectedTurnIds: string[] }
 
 function diagnosticBrowser() {
   const executable = ['/usr/bin/chromium', '/usr/bin/google-chrome'].find(existsSync)
@@ -33,8 +34,83 @@ function diagnosticBrowser() {
   return { executable, module: join(dsh, module) }
 }
 
+async function readFastFeedbackCase(platform: PlatformCall, prior: BaselineHandoff, feedback: NativeFeedbackProof) {
+  const { candidate, evaluation } = prior.source.development
+  const { run, runId, coverage } = prior.baseline
+  const source = `business:${mockAgent}`
+  assert.ok(evaluation.selection === 'fast' && candidate.sourceId === `${source}@${candidate.commit}`
+    && run.runId === runId && run.sealed === true && run.state === 'completed' && run.cleanupComplete === true
+    && run.source === candidate.sourceId && run.evaluationDocumentSha256 === evaluation.sha256,
+  '快评反馈须接续同一 05 已封存候选')
+  const eligible: string[] = run.caseIds
+  assert.ok(Array.isArray(eligible) && eligible.length && new Set(eligible).size === eligible.length
+    && eligible.every(id => evaluation.fastCaseIds.includes(id) && coverage.applicableCaseIds.includes(id)),
+  '快评反馈关联范围只接受 05 已封存快评用例')
+  const { feedbackId, traceSha256, selectedTurnIds } = feedback
+  assert.ok(/^sha256:[a-f0-9]{64}$/.test(traceSha256) && Array.isArray(selectedTurnIds)
+    && selectedTurnIds.length && new Set(selectedTurnIds).size === selectedTurnIds.length, '缺少原生反馈轨迹身份')
+  const [listed, archived] = await Promise.all([
+    platform('agents/feedback/list', { agent_id: mockAgent, feedback_id: feedbackId }),
+    platform('agents/feedback/selected-trace', { feedback_id: feedbackId }),
+  ])
+  const [record] = listed.items
+  assert.ok(listed.items.length === 1 && record.id === feedbackId && record.agent_id === mockAgent
+    && record.source_id === candidate.sourceId && /^sha256:[a-f0-9]{64}$/.test(record.source_digest)
+    && record.rating === 'negative' && ['received', 'pending-review', 'accepted'].includes(record.state),
+  '原生反馈来源或状态与当前已封存候选不同')
+  assert.deepEqual(record.selected_turn_ids, selectedTurnIds, '原生反馈选择的轮次不同')
+  assert.ok(archived.feedback_id === feedbackId && archived.status === 'archived' && archived.trace_sha256 === traceSha256,
+    '原生反馈轨迹摘要不同')
+  assert.deepEqual(archived.trace.turns.map((turn: any) => turn.id), selectedTurnIds)
+  const anchor = archived.trace.turns.at(-1).events.at(-1)
+  assert.ok(anchor?.type === 'assistant/message' && anchor.id === record.message_id, '反馈轨迹未止于被评回复')
+  const inputs = archived.trace.turns.map((turn: any) => {
+    const users = turn.events.filter((event: any) => event.type === 'user/message')
+    assert.ok(users.length === 1 && typeof users[0].text === 'string' && users[0].text.trim()
+      && !users[0].other_blocks?.length, '快评关联只接受完整的原生文本输入')
+    return users[0].text
+  })
+  const readbacks = await Promise.all(eligible.map(caseId => platform('agents/cases/read', { experiment_id: source, case_id: caseId })))
+  for (const [index, row] of readbacks.entries()) {
+    assert.ok(row.path === evaluation.path && row.sha256 === evaluation.sha256 && row.case?.id === eligible[index]
+      && row.case.tier === 'fast', '当前快评用例与已封存目录不同')
+  }
+  const matches = readbacks.map(row => row.case).filter(row => isDeepStrictEqual(row.inputs, inputs))
+  assert.equal(matches.length, 1, '反馈轨迹未唯一匹配同批正式用例')
+  return { selected: matches[0], record, inputs, source, evaluation }
+}
+
+function fastEvidenceBody(current: Awaited<ReturnType<typeof readFastFeedbackCase>>, feedbackId: string) {
+  const { selected, record, evaluation } = current
+  return { feedback_id: feedbackId, source_digest: record.source_digest as string, case_link_kind: 'evidence' as const,
+    draft: { case_id: selected.id as string, title: selected.title as string, scene: selected.scene as string,
+      inputs: selected.inputs as string[], conditions: '', expected_behavior: selected.expected_behavior as string,
+      expected_sha256: evaluation.sha256 as string, fast: true } }
+}
+
 export async function previewFollowupCase(platform: PlatformCall,
-  prior: ReturnType<typeof readBaselineHandoff>, feedbackId: string) {
+  prior: ReturnType<typeof readBaselineHandoff>, feedbackId: string,
+  fast?: { baseline: BaselineHandoff; feedback: NativeFeedbackProof }) {
+  if (prior.development.evaluation.selection === 'fast') {
+    assert.ok(fast && feedbackId === fast.feedback.feedbackId, '当前快评需要同批 05 已封存基线及原生反馈')
+    assert.deepEqual(fast.baseline.source.development, prior.development)
+    const current = await readFastFeedbackCase(platform, fast.baseline, fast.feedback)
+    const { selected, record, inputs, evaluation } = current
+    const context = await platform('agents/feedback/candidate-context', { feedback_id: feedbackId })
+    assert.ok(context.feedback_id === feedbackId && context.feedback_state === 'pending-review'
+      && context.sha256 === evaluation.sha256 && context.candidate?.source === 'native-feedback'
+      && context.candidate.source_id === record.source_id && context.candidate.source_digest === record.source_digest
+      && context.requires_input_review === false, '原生反馈复核上下文与冻结来源不同或输入不完整')
+    assert.deepEqual(context.draft.inputs, inputs, '原生反馈输入与可信轨迹不同')
+    const body = fastEvidenceBody(current, feedbackId)
+    const preview = await platform('agents/feedback/candidate-preview', body)
+    assert.ok(preview.written === false && preview.case_link_kind === 'evidence' && preview.path === evaluation.path
+      && preview.sha256 === evaluation.sha256, '快评预览须保留原正式用例及文件摘要')
+    assert.deepEqual(preview.case, selected)
+    return { feedbackId, caseId: body.draft.case_id, conditions: '', expectation: body.draft.expected_behavior,
+      turns: body.draft.inputs.length, documentSha256: evaluation.sha256 as string, previewSha256: preview.sha256 as string,
+      written: false, body, diff: preview.diff as string, action: 'evidence' as const }
+  }
   const existing = prior.development.evaluation.caseIds.includes(followupCaseId)
   const experimentId = `business:${prior.source.instance.agentId}`
   const lookup = { experiment_id: experimentId, case_id: existing ? followupCaseId : prior.development.evaluation.authoredCase.id }
@@ -115,9 +191,39 @@ export function reviewInputs(file: string, strict: BaselineHandoff) {
 }
 
 export async function persistFollowupCase(platform: PlatformCall, prior: BaselineHandoff, proposal: Proposal,
-  feedback: { feedbackId: string; traceSha256: string }, confirmedBy: string, proposalSha256: string) {
+  feedback: { feedbackId: string; traceSha256: string; selectedTurnIds?: string[] }, confirmedBy: string, proposalSha256: string) {
   const { candidate, evaluation } = prior.source.development
   const { body, previewSha256, caseId } = proposal
+  if (evaluation.selection === 'fast') {
+    assert.ok(feedback.selectedTurnIds && confirmedBy.trim() && digest.test(proposalSha256))
+    const current = await readFastFeedbackCase(platform, prior, { ...feedback, selectedTurnIds: feedback.selectedTurnIds })
+    const { record, selected, source } = current
+    assert.ok(proposal.action === 'evidence' && proposal.written === false && caseId === selected.id
+      && proposal.feedbackId === feedback.feedbackId && previewSha256 === evaluation.sha256
+      && proposal.documentSha256 === evaluation.sha256, '快评关联须使用原 05 已封存用例及确认过的只读预览')
+    assert.deepEqual(body, fastEvidenceBody(current, feedback.feedbackId))
+    if (record.state !== 'accepted') {
+      const receipt = await platform('agents/feedback/candidate-apply', { ...body, confirm: true, expected_preview_sha256: previewSha256 })
+      assert.ok(receipt.written === false && receipt.case_link_kind === 'evidence' && receipt.path === evaluation.path
+        && receipt.sha256 === evaluation.sha256, '快评反馈只能持久化原用例的证据关联')
+      assert.deepEqual(receipt.case, selected)
+    }
+    const [detail, listed] = await Promise.all([
+      platform('agents/detail', { agent_id: mockAgent }),
+      platform('agents/feedback/list', { agent_id: mockAgent, feedback_id: feedback.feedbackId }),
+    ])
+    assert.ok(detail.source_id === source && detail.evaluation.path === evaluation.path && detail.evaluation.sha256 === evaluation.sha256
+      && sha256(detail.evaluation.content) === evaluation.sha256, '关联反馈后评测原文发生变化')
+    assert.deepEqual(detail.evaluation.parsed.case_ids, evaluation.caseIds)
+    const [accepted] = listed.items
+    assert.ok(listed.items.length === 1 && accepted.id === feedback.feedbackId && accepted.state === 'accepted'
+      && accepted.source_id === candidate.sourceId && accepted.source_digest === body.source_digest
+      && accepted.applied_case_id === caseId && accepted.case_link_kind === 'evidence', '反馈关联与持久化回读不一致')
+    return { beforeSha256: evaluation.sha256 as string, written: false, action: 'evidence' as const,
+      readback: { path: evaluation.path as string, sha256: previewSha256, caseIds: evaluation.caseIds as string[] },
+      proposalSha256, cases: [{ caseId, feedbackId: feedback.feedbackId, traceSha256: feedback.traceSha256, state: 'accepted' as const,
+        confirmedBy, conditions: '', expectedBehavior: body.draft.expected_behavior, caseLinkKind: 'evidence' as const }] }
+  }
   const { draft } = body
   const existing = evaluation.caseIds.includes(caseId)
   const source = `business:${mockAgent}`
@@ -186,7 +292,31 @@ export async function persistFollowupCase(platform: PlatformCall, prior: Baselin
 
 type Confirmed = Awaited<ReturnType<typeof persistFollowupCase>>
 
-export function reviewDevelopmentCoverage(directory: string, prior: BaselineHandoff, confirmed: Confirmed) {
+export async function confirmFrozenMockFeedback(platform: PlatformCall, prior: BaselineHandoff, packet: Buffer,
+  feedback: { feedbackId: string; traceSha256: string; state: string; selectedTurnIds: string[] }, holdout: string) {
+  const review = JSON.parse(packet.toString('utf8'))
+  const { runId, releaseId, archiveSha256, workspaceId, sha256: reportSha256, baseline } = prior
+  const { candidate, evaluation } = prior.source.development
+  assert.ok(evaluation.selection !== 'fast', '当前快评须从匹配的原生试用和同一 05 复核，不能采用历史固定用例')
+  assert.deepEqual(review.handoff, { runId, releaseId, archiveSha256, workspaceId, sha256: reportSha256 }, '自动复核须绑定同批 05')
+  assert.equal(review.baselineRunId, baseline.runId, '自动复核须引用同批原基线')
+  assert.deepEqual(review.candidate, candidate)
+  assert.equal(review.sourceEvaluationSha256, evaluation.sha256)
+  // 原始反馈在打开预览前封存，可能尚未从 received 转入 pending-review。
+  assert.ok(['received', 'pending-review'].includes(feedback.state) && /^sha256:[a-f0-9]{64}$/.test(feedback.traceSha256)
+    && feedback.selectedTurnIds.length === 2 && new Set(feedback.selectedTurnIds).size === 2, '自动复核须使用同批未处理的两轮原生反馈')
+  assert.deepEqual(review.feedback[1], feedback, '预览与原生反馈不一致')
+  const proposal: Proposal = review.proposal
+  const existing = evaluation.caseIds.includes(followupCaseId)
+  assert.ok(!existing || baseline.run.caseIds.includes(followupCaseId), '原 05 未评测已存在的固定反馈用例')
+  reviewDevelopmentCoverage(holdout, prior, { action: proposal.action, cases: [{ caseId: followupCaseId }],
+    readback: { path: `agents/${mockAgent}/evaluation.md`, sha256: proposal.previewSha256,
+      caseIds: existing ? evaluation.caseIds : [...evaluation.caseIds, followupCaseId] } })
+  return persistFollowupCase(platform, prior, proposal, feedback, 'journey-06:fixed-mock-contract', sha256(packet))
+}
+
+export function reviewDevelopmentCoverage(directory: string, prior: BaselineHandoff,
+  confirmed: Pick<Confirmed, 'action' | 'readback'> & { cases: { caseId: string }[] }) {
   const holdoutDirectory = realpathSync(directory)
   assert.equal(holdoutDirectory, directory, '独立留出须使用真实目录')
   const relativeToDevelopment = relative(dirname(prior.source.source.instance.data), holdoutDirectory)
@@ -320,6 +450,9 @@ async function main() {
   let phase = 'native-feedback'
   try {
     console.error(`阶段：${phase}`)
+    if (prior.development.evaluation.selection === 'fast') {
+      throw Object.assign(new Error('当前快评缺少同批原生试用和复核接线，已停止历史固定用例驱动'), { blocked: true })
+    }
     const active = await activateHandoff(prior.source.source.source)
     const { platform, downloadRunEvidence } = await openPrivatePlatform(active.base, active.data, workspaceId)
     await platform('agents/feedback/list', { agent_id: mockAgent, limit: 1 })
@@ -375,7 +508,14 @@ async function main() {
       save('feedback-for-review.json', { handoff: handoffIdentity, candidate: prior.development.candidate,
         sourceEvaluationSha256: prior.development.evaluation.sha256, baselineRunId: strict?.baseline.runId ?? null,
         feedback: byFeedback, trialEvidenceSha256, proposal })
-      record(phase, 'blocked', ['feedback-for-review.json'], '正式用例需业务人员核实复测条件、输入和可信预期后按该预览摘要确认')
+      if (strict && values.holdout) {
+        const packet = readFileSync(checkpointEvidence(output, 'feedback-for-review.json'))
+        confirmed = await confirmFrozenMockFeedback(platform, strict, packet, byFeedback[1], resolve(root, values.holdout))
+        save('confirm-and-persist.json', confirmed)
+        record(phase, 'pass', ['confirm-and-persist.json', 'feedback-for-review.json'])
+      } else {
+        record(phase, 'blocked', ['feedback-for-review.json'], strict ? '自动复核需要同批独立冻结的留出清单' : '独立试用不采用正式用例')
+      }
     }
     phase = 'coverage-and-split'
     const split = confirmed && strict && values.holdout ? reviewDevelopmentCoverage(resolve(root, values.holdout), strict, confirmed) : undefined
@@ -415,7 +555,7 @@ async function main() {
   } catch (error) {
     const message = publicOutput(String((error as Error).message).split('\n', 1)[0])
     const code = (error as { rpcCode?: string }).rpcCode
-    report.state = code === 'feedback_store_unavailable' ? 'blocked' : 'fail'
+    report.state = code === 'feedback_store_unavailable' || (error as { blocked?: boolean }).blocked ? 'blocked' : 'fail'
     report.failure = { message }
     save('failure.json', { phase, message })
     record(phase, report.state, ['failure.json', ...(existsSync(join(output, 'browser/result.json')) ? ['browser/result.json'] : [])], message)

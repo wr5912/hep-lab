@@ -7,15 +7,18 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { listCatalog, withHttpClient } from '../../harness-engineering-platform/platform/plugin/src/mcp/client-http.ts'
-import { readCompositions, versionConfig, type Catalog } from '../../harness-engineering-platform/platform/plugin/src/mcp/compositions.ts'
-import { COMPOSITION_SERVICE_ID, harnessMcpConnections, isPlatformGroupReference } from '../../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
-import { compositionQueries } from '../../harness-engineering-platform/platform/plugin/src/mcp/definition.ts'
-import { lfxDependencies, loadLfxBundle } from '../../harness-engineering-platform/platform/plugin/src/mcp/lfx-assets.ts'
-import { readApiDescription, structuredSchema } from '../../harness-engineering-platform/platform/plugin/src/mcp/openapi-client.ts'
-import { decode, encode, McpConfigStore, readMcpRuntimeCatalog, type McpConfiguration } from '../../harness-engineering-platform/platform/plugin/src/mcp/store.ts'
-import { limitedText } from '../../harness-engineering-platform/plugins/mcp-manager/limits.ts'
-import { migrateServiceOrigins, resolveGroupResourceAddress } from '../../harness-engineering-platform/plugins/mcp-manager/resource-address.ts'
+import { readCompositions, versionConfig, type Catalog } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/composition-catalog.ts'
+import { COMPOSITION_SERVICE_ID, isPlatformGroupReference } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/connections.ts'
+import { harnessMcpConnections } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/harness-connections.ts'
+import { compositionQueries } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/composition-queries.ts'
+import { lfxBundleDependencies, loadFrozenLfxBundle } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/lfx-frozen-assets.ts'
+import { decode, encode } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/configuration-codec.ts'
+import { McpConfigStore } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/configuration-store.ts'
+import type { McpConfiguration } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/configuration-shape.ts'
+import { readMcpRuntimeCatalog } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/runtime-catalog.ts'
+import { platformMcpConfigurationScope } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/mcp-configuration-scope.ts'
+import { limitedText } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/limits.ts'
+import { migrateServiceOrigins, resolveGroupResourceAddress } from '../../harness-engineering-platform/packages/host/hep-mcp/contracts/resource-address.ts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAgent } from './mock-asset-followup.mts'
 
@@ -52,6 +55,10 @@ export function discoveryFetch(endpoint: string) {
 }
 
 async function discoverSource(id: string, origin: string) {
+  const [{ readApiDescription, structuredSchema }, { listCatalog, withHttpClient }] = await Promise.all([
+    import('../../harness-engineering-platform/packages/host/hep-mcp/src/openapi-client.ts'),
+    import('../../harness-engineering-platform/packages/host/hep-mcp/lib/client-http.js'),
+  ])
   const identity = await endpointFetch(origin + '/health', origin + '/health')
   assert.ok(identity.ok, 'Mock 健康检查失败')
   const health = JSON.parse(await limitedText(identity, 8 * 1024))
@@ -101,6 +108,7 @@ asyncio.run(read())`
   const fixture = JSON.parse(execFileSync(join(mockRoot, '.venv/bin/python'), ['-I', '-B', '-c', probe],
     { cwd: mockRoot, timeout: 8_000, maxBuffer: 256 * 1024, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
   assert.deepEqual(fixture.health, { status: 'ok', service: 'host', simulated: true })
+  const { readApiDescription } = await import('../../harness-engineering-platform/packages/host/hep-mcp/src/openapi-client.ts')
   const api = await readApiDescription(hostSpec, async (url, stage) => {
     assert.ok(url === hostSpec && stage === 'specification', 'Host Mock 规范不允许读取外部文档')
     return fixture.spec
@@ -136,8 +144,8 @@ function fixedComposition(data: string, catalog: Catalog, compositionId: string,
     && config.engine === 'lfx' && config.flowDigest, '缺少旅程固定 LFX 版本')
   const sources = [...new Set(Object.values(config.connections ?? {}))]
   assert.ok(sources.every(id => mockPorts.has(id) || id === hostMockId), '固定组合含未批准的来源')
-  const bundle = loadLfxBundle(data, config.workflow, config, catalog)
-  const dependencies = lfxDependencies(data, config, bundle)
+  const bundle = loadFrozenLfxBundle(data, config.workflow, config.flowDigest, catalog)
+  const dependencies = lfxBundleDependencies(bundle, config)
   for (const child of dependencies) {
     const proof = fixedComposition(data, catalog, child.compositionId, child.versionId, new Set([...visited, key]))
     for (const id of proof.sources) if (!sources.includes(id)) sources.push(id)
@@ -171,7 +179,7 @@ export function verifyMockProjection(previous: McpConfiguration, candidate: McpC
     migrateServiceOrigins(previous, candidate)
     mkdirSync(join(root, 'mcp'))
     writeFileSync(join(root, 'mcp/manager.json'), JSON.stringify(encode(candidate)), { mode: 0o600 })
-    new McpConfigStore(root, () => {}, join(root, 'program')).prepareRuntimeCatalog()
+    new McpConfigStore(platformMcpConfigurationScope(root, join(root, 'program')), () => {}).prepareRuntimeCatalog()
     const projected = readMcpRuntimeCatalog(root)!
     const servers = candidate.servers.map(({ id, enabled, tools, specUrl }) => ({ id, enabled, tools, specUrl }))
     assert.deepEqual(projected, { servers, groups: candidate.groups, sharedToken: '' })

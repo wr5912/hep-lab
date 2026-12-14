@@ -1,5 +1,7 @@
 # v4.1 五仓架构整改与全功能验收
 
+本页保留 v4.1 阶段的实施计划、固定来源和证据索引。当前整改与验收入口见[工作区说明](../../../README.md)。
+
 ## 来源与已确认决策
 
 在五仓 `feat/PLATFORM-quasi-production-20261122` 上实施，起始提交见下表。架构基线取自用户指定的 `~/Downloads/harness-architecture-v4.1` 原始目录。已通读 28 篇正文与 MCP 交接附件，6,252 个非空行全部进入逐段索引。原目录与随包 manifest 有一处差异，06 号插件表第 25–54 行排版改变。原目录检查器中十组结构检查通过，长度与 SHA-256 校验报告差异。历史 ZIP 的 SHA-256 为 `3cf916bddc5080f3ed3d94bc02d64f782ef289926fe5187bdc5adfc66604c397`，仅作原始对照。
@@ -111,11 +113,11 @@ v4.1 是本轮架构整改的目标基线。仓内继续用各领域的唯一现
 
 ## 全功能验收和证据
 
-- 完整要求矩阵 `~/Downloads/harness-architecture-v4.1-progress/plan/source-directory/requirements.jsonl` 含 5,861 个逐段条目，SHA-256 为 `4b66d696b9c36b5e3a590cec91f158466322ea5503ca8abae1ed7b4ebb2713df`。本计划同目录的 `acceptance.jsonl` 枚举第 21 篇 199 项，覆盖 15 个验收组、BF01–BF32、40 条 HG 和 58 个旅程检查点。每条 HG 均须在对应实际执行点取得正例和拒绝证据，拒绝后回读对象并核对副作用。状态为 `pass`、`fail`、`blocked`、`not_executed`、`not_applicable`。不适用项须有适用范围与证据。
+- 完整要求矩阵 `~/work/hep-lab/.hep/plans/harness-architecture-v4.1/requirements.jsonl` 含 5,861 个逐段条目，SHA-256 为 `4b66d696b9c36b5e3a590cec91f158466322ea5503ca8abae1ed7b4ebb2713df`。本计划同目录的 `acceptance.jsonl` 枚举第 21 篇 199 项，覆盖 15 个验收组、BF01–BF32、40 条 HG 和 58 个旅程检查点。每条 HG 均须在对应实际执行点取得正例和拒绝证据，拒绝后回读对象并核对副作用。状态为 `pass`、`fail`、`blocked`、`not_executed`、`not_applicable`。不适用项须有适用范围与证据。
 - 使用真实 DSH、PG、Docker、浏览器、模型与第一方服务。外部边界的 Mock 使用独立 `security-operations-expert-mock`，固定提交后连接隔离的 `journey-test-*` 分组和组合。校验发布版本、环境、工具目录、请求日志和业务回执。涉及现场真实外部效果的验收以授权场景和上游回读为依据，安全验证使用隔离的合成记录及受控拒绝。
 - 本机源码旅程直接从当前五个真实工作树构建与运行，平台服务使用 `18120`。核对服务进程、平台数据根和数据库归属，在专属测试实例和测试数据中执行，报告写入验收记录目录。需要 Mock 时使用 `~/work/mock_service`，记录该仓版本、实际端点和本次请求回执。
 - 先完成源码用户旅程，随后对同一通过版本打包，执行离线安装、增量升级与回退验收。源码故障在当前工作树修复和复跑。既有候选及原始证据继续保留，供对照和独立复核。
 - 每段先运行受影响单元、接口和故障测试，再从用户真实入口完成该段代表任务。保留同一次执行的程序提交、工作区、安装制品、模型、Run ID、摘要、预期、实际事件与副作用。修改候选后重跑受影响证据，跨批只保留原始对照身份。
 - 构建前运行 `source ./tools/hep-env.sh --inherit`。按控制仓现有合同使用 `./tools/hep-lab platform test resilience`、`./tools/hep-lab package --release-candidate --environment acceptance-amd64 --resilience-report <报告>` 以及 `./tools/hep-lab workspace test journeys --chain --release <候选目录>`。用发布 `--dry-run` 核对候选与报告绑定。用户因当前没有 ARM64 环境，明确暂缓 ARM64 lab 的执行和验收。本轮执行本机 AMD64；ARM64 条目保留原编号并标注延后，待现场取得匹配的实例、镜像和候选后回归。
 - 至少留存 01–12 原报告和 58 个必验检查点，验证批次交接。08 的独立留出由未参与优化的复核上下文冻结。现场交接包含固定候选、适用验收条目、执行步骤、原件目录、摘要及回传模板。由验收助手/独立复核按文件与业务标准判断。
-- 本轮 M0 至 M6 的结果、原始报告、磁盘和保留盘点存放在 `~/Downloads/harness-architecture-v4.1-progress/`。所有必验条目及现场证据齐全时才能确认全量验收。
+- 当前工作从 [精简交接](/home/admin/HEP-v4.3-交接-20261213/README.md) 接续。所有必验条目及现场证据齐全时才能确认全量验收。

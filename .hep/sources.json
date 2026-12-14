@@ -16,7 +16,6 @@
     },
     "business_agents": {
       "url": "https://github.com/wr5912/business-agents.git",
-      "internal_url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main"
     }
   },

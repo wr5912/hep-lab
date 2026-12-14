@@ -1,0 +1,376 @@
+import { execFileSync, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import {
+  closeSync, constants, fsyncSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync,
+  readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { repositoryPaths } from '../hep-lab-space.mts'
+
+const batchName = /^hep-operation-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const resourceName = /^[a-z0-9][a-z0-9-]{0,39}$/
+const manifestName = 'operation.json'
+const stateNames = ['active', 'held', 'succeeded', 'failed', 'cancelled'] as const
+type State = typeof stateNames[number]
+type Identity = { dev: number; ino: number }
+type Lease = { pid: number; start: string; boot: string }
+type Reference = { path: string; reason: string }
+type Scratch = { name: string; base: string; baseIdentity: Identity; identity?: Identity; removedAt?: number }
+type Manifest = {
+  schemaVersion: 1
+  id: string
+  kind: string
+  lease: Lease
+  createdAt: number
+  state: State
+  archiveSha256?: string
+  release?: string
+  releaseIdentity?: Identity
+  report?: string
+  finishedAt?: number
+  retainUntil?: number
+  reason?: string
+  references: Reference[]
+  scratch: Scratch[]
+}
+type ReconcileOptions = { apply?: boolean; now?: number; isReferenced?: (path: string) => boolean }
+type Entry = { operationId: string; path: string; state: State; reason: string }
+export type OperationGcResult = { candidates: Entry[]; deleted: Entry[]; retained: Entry[]; failed: Entry[] }
+
+const missing = (error: unknown) => ['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')
+const emptyResult = (): OperationGcResult => ({ candidates: [], deleted: [], retained: [], failed: [] })
+const identity = (stat: Identity): Identity => ({ dev: stat.dev, ino: stat.ino })
+const sameIdentity = (stat: Identity | undefined, expected: Identity) => stat?.dev === expected.dev && stat.ino === expected.ino
+const optionalStat = (path: string) => lstatSync(path, { throwIfNoEntry: false })
+const uid = () => {
+  if (typeof process.getuid !== 'function') throw Error('验收批次登记要求支持用户与进程身份检查')
+  return process.getuid()
+}
+
+function isUnder(parent: string, child: string) {
+  const rest = relative(parent, child)
+  return rest !== '..' && !rest.startsWith('../') && !isAbsolute(rest)
+}
+
+const overlaps = (a: string, b: string) => isUnder(a, b) || isUnder(b, a)
+
+function checkedDirectory(path: string, privateDirectory = false) {
+  const info = lstatSync(path)
+  if (!info.isDirectory() || realpathSync(path) !== path
+    || (privateDirectory && (info.uid !== uid() || (info.mode & 0o077) !== 0))) throw Error('目录路径或所有者不符')
+  return info
+}
+
+function operationsDirectory(root: string, create: boolean, layout = '.hep') {
+  checkedDirectory(root)
+  const base = join(root, layout, 'operations')
+  for (const path of [dirname(base), base]) {
+    if (create && !optionalStat(path)) mkdirSync(path, { recursive: true, mode: 0o700 })
+    if (!optionalStat(path)) return undefined
+    checkedDirectory(path)
+  }
+  return base
+}
+
+function writeManifest(directory: string, manifest: Manifest) {
+  const temporary = join(directory, '.operation-' + randomUUID())
+  const fd = openSync(temporary, 'wx', 0o600)
+  try {
+    writeFileSync(fd, JSON.stringify(manifest, null, 2) + '\n')
+    fsyncSync(fd)
+  } finally { closeSync(fd) }
+  renameSync(temporary, join(directory, manifestName))
+  const parent = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+  try { fsyncSync(parent) } finally { closeSync(parent) }
+}
+
+function validIdentity(value: Identity | undefined) {
+  return value && Number.isSafeInteger(value.dev) && Number.isSafeInteger(value.ino)
+}
+
+function readManifest(directory: string, id: string): Manifest {
+  checkedDirectory(directory, true)
+  const path = join(directory, manifestName)
+  const stat = lstatSync(path)
+  if (!stat.isFile() || stat.uid !== uid() || (stat.mode & 0o077) || stat.nlink !== 1 || stat.size > 128 * 1024) {
+    throw Error('登记文件归属或权限不符')
+  }
+  const value = JSON.parse(readFileSync(path, 'utf8')) as Manifest
+  if (value?.schemaVersion !== 1 || value.id !== id || !resourceName.test(value.kind)) throw Error('登记文件头无效')
+  if (!stateNames.includes(value.state) || !Number.isSafeInteger(value.lease?.pid) || value.lease.pid <= 0
+    || !/^\d+$/.test(value.lease.start) || !/^[0-9a-f-]{36}$/.test(value.lease.boot)
+    || (value.state === 'held' && !Number.isFinite(value.retainUntil))) throw Error('登记的批次状态或租约无效')
+  if (!Array.isArray(value.scratch) || !value.scratch.every(validScratch)
+    || new Set(value.scratch.map(row => row.name)).size !== value.scratch.length) throw Error('登记的暂存对象无效')
+  if (!Array.isArray(value.references) || !value.references.every(row => isAbsolute(row.path) && typeof row.reason === 'string')) {
+    throw Error('登记的引用对象无效')
+  }
+  return value
+}
+
+function validScratch(row: Scratch) {
+  return resourceName.test(row.name) && isAbsolute(row.base) && validIdentity(row.baseIdentity)
+    && (row.identity === undefined || validIdentity(row.identity))
+}
+
+function withBatchLock<T>(directory: string, work: () => T): T {
+  checkedDirectory(directory, true)
+  const fd = openSync(join(directory, '.lock'), constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
+  try {
+    const stat = fstatSync(fd)
+    if (!stat.isFile() || stat.uid !== uid() || stat.nlink !== 1 || stat.mode & 0o077) throw Error('批次锁属性不符')
+    // flock 通过继承的文件描述符锁住同一文件。父进程关闭描述符或退出即释放。
+    const lock = spawnSync('flock', ['-n', '-E', '75', '-x', '3'], { stdio: ['ignore', 'ignore', 'pipe', fd], timeout: 5000 })
+    if (lock.status === 75) throw Error('批次正在由另一进程操作')
+    if (lock.status !== 0) throw Error('无法核对批次锁')
+    return work()
+  } finally { closeSync(fd) }
+}
+
+function bootId() {
+  return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
+}
+
+function processStart(pid: number) {
+  try {
+    const stat = readFileSync('/proc/' + pid + '/stat', 'utf8')
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+    if (!/^\d+$/.test(fields[19])) throw Error('进程出生标识无法核对')
+    return fields[0] === 'Z' ? undefined : fields[19]
+  } catch (error) {
+    if (!missing(error)) throw error
+    return undefined
+  }
+}
+
+function scratchPath(directory: string, manifest: Manifest, scratch: Scratch) {
+  const name = scratch.base === directory ? scratch.name : 'hep-scratch-' + manifest.id.slice('hep-operation-'.length) + '-' + scratch.name
+  return join(scratch.base, name)
+}
+
+function retainedReason(manifest: Manifest, now: number) {
+  if (manifest.state === 'active' && bootId() === manifest.lease.boot && processStart(manifest.lease.pid) === manifest.lease.start) return '批次进程仍在运行'
+  if (manifest.state === 'held' && manifest.retainUntil! > now) return manifest.reason || '同批交接仍在保留期'
+  return undefined
+}
+
+function checkedScratch(scratch: Scratch, named: string, tomb: string) {
+  if (!sameIdentity(checkedDirectory(scratch.base), scratch.baseIdentity)) throw Error('暂存父目录身份已变化')
+  const original = optionalStat(named), retired = optionalStat(tomb)
+  if (!original && !retired) return undefined
+  if (!scratch.identity || original && retired) throw Error('暂存身份登记不完整或路径冲突')
+  const actual = original ? named : tomb
+  if (!sameIdentity(checkedDirectory(actual, true), scratch.identity)) throw Error('暂存身份已变化')
+  return actual
+}
+
+function mountGuard(path: string, registered: string) {
+  for (const line of readFileSync('/proc/self/mountinfo', 'utf8').trimEnd().split('\n')) {
+    const target = line.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_, digits: string) => String.fromCharCode(parseInt(digits, 8)))
+    if (!target) throw Error('无法核对宿主机挂载点')
+    if (isUnder(path, target)) throw Error('暂存目录包含挂载点')
+  }
+  const options = { encoding: 'utf8' as const, timeout: 10000, maxBuffer: 8 * 1024 * 1024 }
+  const ids = execFileSync('docker', ['container', 'ls', '--all', '--quiet', '--no-trunc'], options).trim().split(/\s+/).filter(Boolean)
+  for (let index = 0; index < ids.length; index += 64) {
+    const output = execFileSync('docker', ['container', 'inspect', '--format', '{{json .Mounts}}', ...ids.slice(index, index + 64)], options)
+    for (const line of output.trim().split('\n')) {
+      const mounts = JSON.parse(line) as { Type?: string; Source?: string }[] | null
+      if (mounts?.some(mount => mount.Source && mountUsesScratch(mount, path, registered))) throw Error('有容器配置引用暂存目录')
+    }
+  }
+}
+
+function mountUsesScratch(mount: { Type?: string; Source?: string }, path: string, registered: string) {
+  const source = resolve(mount.Source!)
+  if (overlaps(path, source) || overlaps(registered, source)) return true
+  if (mount.Type !== 'bind') return false
+  const actual = referencePath(source)
+  return overlaps(path, actual) || overlaps(registered, actual)
+}
+
+function processUses(path: string) {
+  for (const name of readdirSync('/proc').filter(name => /^\d+$/.test(name))) {
+    const root = join('/proc', name)
+    if (optionalStat(root)?.uid !== uid()) continue
+    const pointers = ['cwd', 'root', 'exe']
+    try { pointers.push(...readdirSync(join(root, 'fd')).map(fd => 'fd/' + fd)) } catch { /* 进程退出或受内核保护。 */ }
+    for (const pointer of pointers) {
+      let target: string
+      try { target = readlinkSync(join(root, pointer)) } catch { continue }
+      if (isAbsolute(target) && isUnder(path, target.replace(/ \(deleted\)$/, ''))) return true
+    }
+    try {
+      const maps = readFileSync(join(root, 'maps'), 'utf8').split('\n')
+      if (maps.some(line => {
+        const target = /^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\/.*)$/.exec(line)?.[1]
+        return target && isUnder(path, target.replace(/ \(deleted\)$/, ''))
+      })) return true
+    } catch { /* 进程退出或受内核保护。 */ }
+  }
+  return false
+}
+
+function gitGuard(root: string, path: string) {
+  for (const repo of [root, ...Object.values(repositoryPaths).map(source => join(root, source))]) {
+    if (!optionalStat(join(repo, '.git'))) continue
+    const listing = execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: 5000 })
+    for (const line of listing.split('\n').filter(line => line.startsWith('worktree '))) {
+      const registered = line.slice('worktree '.length)
+      if (registered.startsWith('"') || isUnder(path, registered)) throw Error('暂存目录可能含已登记的 Git 工作树')
+    }
+  }
+  const directories = [path]
+  for (let next: string | undefined; (next = directories.pop());) {
+    const entries = readdirSync(next, { withFileTypes: true })
+    const names = new Set(entries.map(entry => entry.name))
+    if (names.has('.git') || names.has('.pin') || ['HEAD', 'objects', 'refs'].every(name => names.has(name))) {
+      throw Error('暂存目录含 Git 数据或保留标记')
+    }
+    for (const entry of entries) if (entry.isDirectory()) directories.push(join(next, entry.name))
+  }
+}
+
+function referencePath(path: string) {
+  try { return realpathSync(path) }
+  catch (error) {
+    if (!missing(error)) throw error
+    return path
+  }
+}
+
+function manifestsUse(root: string, named: string, own: Manifest) {
+  const hasReference = (manifest: Manifest) => [manifest.report, manifest.release, ...manifest.references.map(row => row.path)]
+    .some(path => path && (overlaps(named, path) || overlaps(named, referencePath(path))))
+  if (hasReference(own)) return true
+  for (const layout of ['.hep', '.hep-lab']) {
+    const base = operationsDirectory(root, false, layout)
+    if (!base) continue
+    for (const entry of readdirSync(base, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === own.id || !batchName.test(entry.name)) continue
+      const directory = join(base, entry.name)
+      if (optionalStat(join(directory, manifestName)) && hasReference(readManifest(directory, entry.name))) return true
+    }
+  }
+  return false
+}
+
+function guardScratch(root: string, actual: string, named: string, manifest: Manifest, options: ReconcileOptions) {
+  mountGuard(actual, named)
+  if (processUses(actual)) throw Error('正在运行的进程仍使用暂存目录')
+  gitGuard(root, actual)
+  if (manifestsUse(root, named, manifest) || options.isReferenced?.(named)) throw Error('证据、发布包或运行记录仍引用暂存目录')
+}
+
+function reconcileScratch(root: string, directory: string, manifest: Manifest, scratch: Scratch, options: ReconcileOptions, result: OperationGcResult) {
+  if (scratch.removedAt !== undefined) return
+  const named = scratchPath(directory, manifest, scratch), tomb = join(scratch.base, '.' + named.slice(scratch.base.length + 1) + '.reclaim')
+  const entry = { operationId: manifest.id, state: manifest.state, path: named, reason: '已登记且无引用的派生暂存' }
+  const held = retainedReason(manifest, options.now ?? Date.now())
+  if (held) { result.retained.push({ ...entry, reason: held }); return }
+  try {
+    const actual = checkedScratch(scratch, named, tomb)
+    if (actual) guardScratch(root, actual, named, manifest, options)
+    if (actual) result.candidates.push(entry)
+    if (!options.apply) return
+    if (actual) {
+      if (checkedScratch(scratch, named, tomb) !== actual) throw Error('暂存状态已变化')
+      if (actual === named) renameSync(named, tomb)
+      if (checkedScratch(scratch, named, tomb) !== tomb) throw Error('回收目标身份已变化')
+      rmSync(tomb, { recursive: true })
+      result.deleted.push(entry)
+    }
+    scratch.removedAt = options.now ?? Date.now()
+    writeManifest(directory, manifest)
+  } catch (error) {
+    const target = options.apply && optionalStat(tomb) ? result.failed : result.retained
+    target.push({ ...entry, reason: (error as Error).message })
+  }
+}
+
+function reconcileBatch(root: string, directory: string, id: string, options: ReconcileOptions, result: OperationGcResult) {
+  const inspect = () => {
+    const manifest = readManifest(directory, id)
+    for (const scratch of manifest.scratch) reconcileScratch(root, directory, manifest, scratch, options, result)
+  }
+  try { options.apply ? withBatchLock(directory, inspect) : inspect() }
+  catch (error) { result.retained.push({ operationId: id, state: 'active', path: directory, reason: (error as Error).message }) }
+}
+
+export function reconcileOperations(root: string, options: ReconcileOptions = {}): OperationGcResult {
+  root = resolve(root)
+  const result = emptyResult(), base = operationsDirectory(root, false)
+  if (base) for (const entry of readdirSync(base, { withFileTypes: true })) {
+    if (entry.isDirectory() && batchName.test(entry.name)) reconcileBatch(root, join(base, entry.name), entry.name, options, result)
+  }
+  const legacy = operationsDirectory(root, false, '.hep-lab')
+  if (legacy) for (const entry of readdirSync(legacy, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !batchName.test(entry.name)) continue
+    const path = join(legacy, entry.name)
+    try {
+      const manifest = readManifest(path, entry.name)
+      result.retained.push({ operationId: entry.name, path, state: manifest.state, reason: '历史批次按原路径保留' })
+    } catch (error) {
+      result.retained.push({ operationId: entry.name, path, state: 'active', reason: (error as Error).message })
+    }
+  }
+  return result
+}
+
+export function beginOperation(root: string, options: { kind: string; archiveSha256?: string; release?: string; report?: string }) {
+  root = resolve(root)
+  if (!resourceName.test(options.kind) || options.archiveSha256 && !/^[0-9a-f]{64}$/.test(options.archiveSha256)) throw Error('验收批次类型或候选摘要无效')
+  const begin = processStart(process.pid)
+  if (!begin) throw Error('无法登记当前进程身份')
+  const id = 'hep-operation-' + randomUUID(), directory = join(operationsDirectory(root, true)!, id)
+  mkdirSync(directory, { mode: 0o700 })
+  const release = options.release && resolve(root, options.release)
+  const media = release && optionalStat(release)
+  writeManifest(directory, {
+    schemaVersion: 1, id, kind: options.kind, lease: { pid: process.pid, start: begin, boot: bootId() },
+    createdAt: Date.now(), state: 'active', scratch: [], references: [],
+    archiveSha256: options.archiveSha256, release, releaseIdentity: media ? identity(media) : undefined,
+    report: options.report && resolve(root, options.report),
+  })
+  const edit = <T>(fn: (manifest: Manifest) => T) => withBatchLock(directory, () => {
+    const manifest = readManifest(directory, id)
+    if (manifest.state !== 'active' || manifest.lease.pid !== process.pid || manifest.lease.start !== processStart(process.pid)) {
+      throw Error('验收批次已关闭或当前进程不持有租约')
+    }
+    return fn(manifest)
+  })
+  return {
+    id, directory,
+    createScratch(name: string, base = directory) {
+      return edit(manifest => {
+        if (!resourceName.test(name) || manifest.scratch.some(row => row.name === name)) throw Error('暂存名称无效或已经登记')
+        base = resolve(base)
+        const row = { name, base, baseIdentity: identity(checkedDirectory(base)) } as Scratch
+        manifest.scratch.push(row)
+        writeManifest(directory, manifest)
+        const scratch = scratchPath(directory, manifest, row)
+        mkdirSync(scratch, { mode: 0o700 })
+        row.identity = identity(checkedDirectory(scratch, true))
+        writeManifest(directory, manifest)
+        return scratch
+      })
+    },
+    recordRetained(path: string, reason: string) {
+      edit(manifest => {
+        manifest.references.push({ path: resolve(root, path), reason })
+        writeManifest(directory, manifest)
+      })
+    },
+    close(state: Exclude<State, 'active'>, { retainUntil, reason }: { retainUntil?: number; reason?: string } = {}) {
+      if (!stateNames.includes(state) || state === ('active' as State)
+        || (state === 'held' && (!Number.isSafeInteger(retainUntil) || retainUntil! <= Date.now()))) throw Error('结束状态或保留期限无效')
+      edit(manifest => {
+        Object.assign(manifest, { state, retainUntil, reason, finishedAt: Date.now() })
+        writeManifest(directory, manifest)
+      })
+      const result = emptyResult()
+      reconcileBatch(root, directory, id, { apply: true }, result)
+      return result
+    },
+  }
+}

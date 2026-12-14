@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { migrateLayout } from '../migrate-layout.mts'
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'hep-layout-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const put = (path, value = path) => {
+    const file = join(root, path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, value)
+    return file
+  }
+  put('.hep/sources.json', '{}')
+  put('.hep/workspace.lock.yaml', '{"schemaVersion":1}')
+  put('tools/hep-lab', 'fixture')
+  return { root, put }
+}
+
+test('目录迁移预检只读，同盘迁移保留文件身份并留存完整回执', t => {
+  const { root, put } = fixture(t)
+  const source = put('.hep-lab/operations/legacy-output/report.txt')
+  const inode = statSync(source).ino
+  put('.local/toolchain/node/cache')
+  put('.pytest_cache/content')
+  put('.hep/operations/current/report.json')
+  put('manager-workspace/.local/tasks/task/out/a.txt', 'task')
+  put('.hep-lab/releases/frozen/release.manifest.yaml', '{}')
+  put('.hep-lab/operations/registry/operation.json', '{}')
+  const preview = migrateLayout(root, false, () => [])
+  assert.equal(preview.valid, true)
+  assert.deepEqual(preview.moves.map(item => item.to), [
+    '.hep/operations/legacy-output', '.hep/toolchain', '.tmp/cache/pytest/default',
+  ])
+  assert.deepEqual(preview.retained.map(item => item.path), ['.hep-lab/operations/registry', '.hep-lab/releases/frozen'])
+  assert.equal(existsSync(join(root, '.tmp')), false)
+  assert.equal(existsSync(join(root, '.hep/state')), false)
+
+  const result = migrateLayout(root, true, () => [])
+  assert.equal(result.valid, true)
+  assert.ok(result.receipt.startsWith(join(root, '.hep/state/migrations/')))
+  assert.equal(statSync(result.receipt).mode & 0o777, 0o600)
+  const records = readFileSync(result.receipt, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(records.map(row => row.state), ['planned', 'moving', 'moved', 'moving', 'moved', 'moving', 'moved', 'completed'])
+  assert.equal(records[2].identity.ino, statSync(dirname(join(root, '.hep/operations/legacy-output/report.txt'))).ino)
+  assert.equal(statSync(join(root, '.hep/operations/legacy-output/report.txt')).ino, inode)
+  assert.equal(existsSync(source), false)
+  assert.deepEqual(migrateLayout(root, true, () => []).moves, [])
+  assert.equal(readFileSync(join(root, 'manager-workspace/.local/tasks/task/out/a.txt'), 'utf8'), 'task')
+  assert.equal(readFileSync(join(root, '.hep/workspace.lock.yaml'), 'utf8'), '{"schemaVersion":1}')
+})
+
+test('目录迁移列出占用、目标冲突和 Git worktree，源和既有目标原位保全', t => {
+  const { root, put } = fixture(t)
+  const source = put('.hep-lab/evidence/open/held.txt')
+  const conflicting = put('.hep-lab/evidence/conflict/source.txt')
+  const target = put('.hep/evidence/conflict/target.txt')
+  put('.hep-lab/operations/linked/tree/.git', 'gitdir: /registration')
+  const result = migrateLayout(root, true, () => [source])
+  assert.equal(result.valid, false)
+  assert.match(result.blockers.join('\n'), /目标已存在.*\.hep\/evidence\/conflict/)
+  assert.match(result.blockers.join('\n'), /git worktree move.*\.hep-lab\/operations\/linked/)
+  assert.match(result.blockers.join('\n'), /有进程或挂载占用.*\.hep-lab\/evidence\/open/)
+  for (const file of [source, conflicting, target]) assert.ok(existsSync(file))
+  assert.equal(existsSync(join(root, '.hep/state')), false)
+})
+
+test('目录迁移保留现行投影，拒绝通过旧目录或目标链接写入', t => {
+  const { root, put } = fixture(t)
+  const old = put('.hep-lab/manifest.json', 'legacy')
+  const current = put('.hep/state/manifest.json', 'current')
+  const output = put('.hep-lab/evidence/raw.txt')
+  symlinkSync(dirname(current), join(root, '.hep/evidence'), 'dir')
+  const result = migrateLayout(root, true, () => [])
+  assert.equal(result.valid, false)
+  assert.match(result.blockers.join('\n'), /存储路径须为真实目录/)
+  assert.deepEqual(result.retained.map(item => item.path), ['.hep-lab/manifest.json'])
+  assert.equal(readFileSync(current, 'utf8'), 'current')
+  assert.equal(readFileSync(old, 'utf8'), 'legacy')
+  assert.ok(existsSync(output))
+})

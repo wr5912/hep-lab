@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { harnessDigest } from '../../harness-engineering-platform/platform/deploy/agent/layout.mts'
-import { zipCreate } from '../../harness-engineering-platform/platform/deploy/fsutil.mts'
-import { inspectStandaloneMedia, verifyStandaloneExportSource } from './delivery-journey-artifact.mts'
+import { harnessDigest } from '../../harness-engineering-platform/packages/tooling/hep-deploy/agent/layout.mts'
+import { zipCreate } from '../../harness-engineering-platform/packages/tooling/hep-deploy/fsutil.mts'
+import { buildStandaloneMedia, inspectStandaloneMedia, verifyStandaloneExportSource } from './delivery-journey-artifact.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { deliveryJourneyCheckpoints, readDeliveryHandoff, readVariantDeliveryProofs, verifyVariantDeliveryProofs } from './delivery-journey-handoff.mts'
 
@@ -56,7 +56,7 @@ test('10 独立导出的准备制品可以扩大装载集合，仍要核对冻�
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, body)
   }
-  writeModule('platform/deploy/agent/snapshot.mts', `export const inspectAgentSnapshot = () => (${JSON.stringify({
+  writeModule('packages/tooling/hep-deploy/agent/snapshot.mts', `export const inspectAgentSnapshot = () => (${JSON.stringify({
     git: { commit: sourceCommit, dirty: false }, candidate: join(root, 'assets'), candidateSha256: exportSha256, files,
   })})`)
   writeModule('platform/plugin/src/tasks/files.ts', `export const candidateDigest = () => ${JSON.stringify(sourceSha256)}`)
@@ -66,6 +66,42 @@ test('10 独立导出的准备制品可以扩大装载集合，仍要核对冻�
   assert.deepEqual(await verifyStandaloneExportSource(input, expected, preview), { sourceSha256, exportSha256, fileCount: 2 })
   await assert.rejects(verifyStandaloneExportSource(input, { ...expected, candidateSha256: exportSha256 }, preview), /Git 源码与实际评测不同/)
   await assert.rejects(verifyStandaloneExportSource(input, expected, { ...preview, files: preview.files.slice(0, 1) }), /文件范围/)
+})
+
+test('10 复用已准备的固定镜像自动生成独立介质，镜像变化和空间不足时不执行打包', async t => {
+  const { root, write } = fixture(t)
+  const programRoot = join(root, 'program')
+  const out = join(root, 'result')
+  mkdirSync(out)
+  const image = `sha256:${sha('a')}`, exportSha256 = sha('b')
+  const input = { programRoot, assetRoot: root, agentId: 'fixture', experimentId: `business:fixture@${'d'.repeat(40)}`,
+    arch: 'amd64', mode: 'offline', out, expectedCandidateSha256: exportSha256, expectedImageId: image }
+  const runtimeModule = join(programRoot, 'packages/tooling/hep-deploy/agent/prepare.mts')
+  mkdirSync(dirname(runtimeModule), { recursive: true })
+  const runtime = (id, size) => writeFileSync(runtimeModule, `export const selectAgentRuntime = () => ({ image: { id: ${JSON.stringify(id)}, size: ${size} } })\n`)
+  runtime(image, 16)
+  const cli = join(programRoot, 'platform/dsh-deploy')
+  mkdirSync(dirname(cli), { recursive: true })
+  writeFileSync(cli, `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path');
+const args = process.argv.slice(2), read = key => args[args.indexOf(key) + 1];
+const out = read('--out');
+fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
+const archive = path.join(out, 'fixture.zip');
+fs.writeFileSync(archive, 'fixture');
+console.log(JSON.stringify({ archive, sha256: '${sha('c')}', size: 7, agentId: read('--agent-id'), experimentId: read('--source'), arch: read('--arch'), mode: read('--mode') }));
+`, { mode: 0o700 })
+  await assert.rejects(buildStandaloneMedia({ ...input, expectedImageId: `sha256:${sha('e')}` }), /镜像与固定预览不一致/)
+  assert.equal(existsSync(join(out, 'arguments.json')), false)
+  const result = await buildStandaloneMedia(input)
+  const args = JSON.parse(readFileSync(join(out, 'arguments.json'), 'utf8'))
+  assert.equal(result.archive, join(out, 'fixture.zip'))
+  assert.equal(args[args.indexOf('--expected-candidate-sha256') + 1], exportSha256)
+  assert.equal(args[args.indexOf('--expected-image-id') + 1], image)
+  assert.equal(args[args.indexOf('--mode') + 1], 'offline')
+  write('oversize/packages/tooling/hep-deploy/agent/placeholder.json', {})
+  writeFileSync(join(root, 'oversize/packages/tooling/hep-deploy/agent/prepare.mts'), `export const selectAgentRuntime = () => ({image:{id:'${image}',size:9000000000000000}})`)
+  await assert.rejects(buildStandaloneMedia({ ...input, programRoot: join(root, 'oversize') }), /空间不足/)
 })
 
 test('10 读取已有小型离线介质，绑定实际 Harness 与正式预览并拒绝重写摘要后的漂移', async t => {

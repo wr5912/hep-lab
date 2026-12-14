@@ -121,7 +121,7 @@ function versionIdentity(value: VersionIdentity | undefined, agentId: string): v
     && commit.test(value.programCommit) && digest.test(value.executionSha256)
     && (program === undefined || program && text(program.root) && isAbsolute(program.root) && resolve(program.root) === program.root
       && program.commit === value.programCommit && program.implementation && !Array.isArray(program.implementation)
-      && digest.test(program.implementation['dsh-eval'])
+      && digest.test(program.implementation['dsh-eval.mts'] ?? program.implementation['dsh-eval'])
       && Object.values(program.implementation).every(sha => typeof sha === 'string' && digest.test(sha))))
 }
 
