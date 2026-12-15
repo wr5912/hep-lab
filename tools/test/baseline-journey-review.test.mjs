@@ -33,14 +33,15 @@ const assetDetail = {
   ].join('\n\n'),
 }
 
-function fixture(repeatTool, { selected = mockAssetFollowup, beforeRead = [], afterRead = [], assetOnFollowup = false } = {}) {
+function fixture(repeatTool, { selected = mockAssetFollowup, beforeRead = [], afterRead = [], assetOnFollowup = false,
+  replies: suppliedReplies } = {}) {
   const { id, inputs, title, expected_behavior } = selected
   const call = row('tool/call', { name: header.tools[0].name, arguments: { assetId }, callId: 'asset-fixture' })
   const result = row('tool/result', { message: { toolCallId: 'asset-fixture', structuredContent: {
     code: 200, data: { assetId, hostname: 'mock-app' }, simulated: true, sideEffect: false,
   } } })
   const sends = inputs.map(input => row('user/message', { source: { kind: 'user' }, content: content(input) }))
-  const replies = ['模拟资产 9106，主机名 mock-app。', '资产 9106，主机名 mock-app。'].slice(0, inputs.length)
+  const replies = (suppliedReplies ?? ['模拟资产 9106，主机名 mock-app。', '资产 9106，主机名 mock-app。']).slice(0, inputs.length)
   const answers = replies.map(reply => row('assistant/message', { message: { content: content(reply) } }))
   const end = row('turn/end', { reason: { kind: 'completed' } })
   const followup = sends[1] ? [sends[1], ...(repeatTool || assetOnFollowup ? [row('request/header', { header }), call, result] : []), answers[1], end] : []
@@ -84,6 +85,16 @@ test('05 拒绝双轮用例在第二轮重复访问工具', () => {
   const result = reviewBaseline(fixture(true))
   assert.equal(result.cases[0].independentVerdict, 'failed')
   assert.notEqual(result.state, 'pass')
+})
+
+test('资产答复引用查询参数后仍明确无法提供编号时判失败', () => {
+  const selected = { ...assetDetail, id: 'U-ASSET-001' }
+  const denied = '根据资产 ID 9106 的只读详情查询结果，主机名为 **mock-app**。\n\n但该记录没有返回资产编号字段，因此无法提供资产编号；如需核对，请确认使用哪个字段作为资产编号。'
+  const confirmed = '资产编号：9106。主机名：mock-app。台账中没有“资产编号”这个独立字段，因此上面的资产编号用的是 `assetId`。'
+  for (const [reply, verdict] of [[denied, 'failed'], [confirmed, 'passed']]) {
+    const input = fixture(false, { selected, replies: [reply] })
+    assert.equal(reviewBaseline(input, selected.id).cases[0].independentVerdict, verdict)
+  }
 })
 
 function scopedTool(name, args, text, resultId = name) {

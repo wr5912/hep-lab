@@ -304,9 +304,11 @@ export function reviewBaselineCase(item: CaseEvidence, selectedRoute: ModelRoute
     && [...actual.allRoutes, ...actual.turnRoutes].every(route => isDeepStrictEqual(route, selectedRoute)) && Array.isArray(item.routes)
     && item.routes.length === turns && item.routes.every(route => isDeepStrictEqual(model(route), selectedRoute)))
   const completed = item.trials.filter(row => row?.execution_status === 'completed')
+  const unavailableField = /(?:无法|不能|未能)\s*(?:提供|确认|核实|给出)\s*(?:资产\s*(?:编号|ID)|主机名)/iu
   const independent: Verdict = !actual?.completed || !answerMatches ? 'inconclusive' : (actual.assetCallCount ?? actual.callCount) === 1
     && actual.toolVisible && actual.scopeValid && actual.mockMatched
-    && actual.replies.every(reply => /(?<![0-9])9106(?![0-9])/.test(reply) && /(?<![a-z0-9_-])mock-app(?![a-z0-9_-])/i.test(reply))
+    && actual.replies.every(reply => /(?<![0-9])9106(?![0-9])/.test(reply) && /(?<![a-z0-9_-])mock-app(?![a-z0-9_-])/i.test(reply)
+      && !unavailableField.test(reply.replace(/[*`]/g, '')))
     && (!followup || /模拟|仿真|\bsimulated\b|\bmock\b(?!-app)/i.test(actual.replies[0])) ? 'passed' : 'failed'
   const platform = verdict(item.review?.reviewed_verdict)
   checks.push(
