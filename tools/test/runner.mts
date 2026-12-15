@@ -380,8 +380,10 @@ function suiteSteps(root: string, suite: SuiteName, options: { environment: stri
     addNodeTests('composition-contract-tests', registeredTestPaths(data, 'unit'), data,
       { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data }, timeoutMs: 300_000 }, [compositionFixtureLoader])
   } else if (suite === 'voice') {
-    addNodeTests('voice-local-tests', registeredTestPaths(business, 'voice'), business,
-      { env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data, HEP_TEST_STANDARD_NODE: '1' }, timeoutMs: 90_000 }, [compositionFixtureLoader])
+    const tests = nodeTests(root, registeredTestPaths(business, 'voice'))
+    if (tests.length) steps.push(commandStep('voice-local-tests', 'node', [join(root, 'tools/test/voice.mts'), ...tests],
+      { cwd: business, timeoutMs: 300_000 }))
+    else blocked.push(blockedStep('voice-local-tests', '未找到登记的语音测试文件'))
   } else if (suite === 'store') {
     steps.push(commandStep('postgres-integration-tests', join(platform, 'platform/test.sh'), ['test-store'],
       { cwd: platform, timeoutMs: 600_000, blockedExitCode: 2 }))
