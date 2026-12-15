@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,7 +11,7 @@ const base = new URL(address)
 const privateHost = /^(?:127\.0\.0\.1|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2[0-9]|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+)$/
 assert.ok(base.protocol === 'http:' && privateHost.test(base.hostname) && base.port && base.port !== '18120'
   && base.pathname === '/hep/' && !base.username && !base.password && !base.hash && !base.search, '只验收同批私有平台')
-const agent = 'security-operations-expert-mock'
+const agent = journeyAgentId
 assert.match(request.source, new RegExp(`^business:${agent}@[a-f0-9]{40}$`))
 assert.equal(preview.source, request.source)
 assert.equal(preview.inputsSha256, previewResult.inputs_sha256)

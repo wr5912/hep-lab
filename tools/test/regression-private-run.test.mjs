@@ -53,7 +53,7 @@ test('08 独立资产以 06 原件及 07 交接冻结，重复准备保留同一
   writeFileSync(join(candidateProgram, parserPath), parser)
   const image = 'sha256:' + '9'.repeat(64), imageFingerprint = 'sha256:' + '8'.repeat(64)
   const workspaceId = 'workspace-private', originId = 'workspace-origin'
-  const sourceId = 'business:security-operations-expert-mock@' + 'a'.repeat(40)
+  const sourceId = 'business:security-operations-expert@' + 'a'.repeat(40)
   const writeJson = (file, value, mode = 0o600) => writeFileSync(file, JSON.stringify(value) + '\n', { mode })
   writeJson(join(setup, 'setup.json'), { data, program, candidateProgram, workspaceId, originId, source: sourceId, image, imageFingerprint })
   writeJson(join(data, 'workspace.json'), { schemaVersion: 1, id: workspaceId,
@@ -168,7 +168,7 @@ function fixture(t, trialStatus) {
   const manifestSha256 = '1'.repeat(64), evaluationSha256 = '2'.repeat(64), inputsSha256 = '3'.repeat(64)
   const originWorkspaceId = 'workspace-origin', workspaceId = 'workspace-private'
   const imageId = 'sha256:' + '4'.repeat(64), imageFingerprint = 'sha256:' + '5'.repeat(64)
-  const sourceDiagnosis = 'on-failure', agent = 'security-operations-expert-mock', caseIds = ['U-TEST-FIXED-001']
+  const sourceDiagnosis = 'on-failure', agent = 'security-operations-expert', caseIds = ['U-TEST-FIXED-001']
   const source = 'business:' + agent + '@' + commit, sourceRef = 'git:' + commit
   const knownPreview = { experiment_id: agent, source_id: source, source_ref: sourceRef,
     preflight_scope: 'source-cases-and-model-policy', requested_mode: 'full', selection_mode: 'explicit', executor: 'api', review_mode: 'ai',

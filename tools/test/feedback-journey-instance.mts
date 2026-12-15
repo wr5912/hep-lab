@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -22,7 +23,7 @@ type Options = { onOperation?: (target: OperationTarget) => void | Promise<void>
 
 const docker = promisify(execFile)
 const yaml = createRequire(new URL('../../harness-engineering-platform/platform/plugin/package.json', import.meta.url))('js-yaml')
-const agentId = 'security-operations-expert-mock'
+const agentId = journeyAgentId
 const hash = /^[a-f0-9]{64}$/
 const digest = /^sha256:[a-f0-9]{64}$/
 const inspectedFields = '{"id":{{json .Id}},"image":{{json .Image}},"running":{{json .State.Running}},"startedAt":{{json .State.StartedAt}},"workspace":{{json (index .Config.Labels "io.hep.workspace")}},"instance":{{json (index .Config.Labels "io.hep.instance")}}}'

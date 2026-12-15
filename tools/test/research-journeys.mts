@@ -7,7 +7,7 @@ import { networkInterfaces } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { journeyContract } from './journey-contract.mts'
+import { journeyAgentId, journeyContract } from './journey-contract.mts'
 
 type Budget = { max_model_calls: number; max_tokens: number }
 type SourcePlan = { agent: string; commits: string[] }
@@ -96,7 +96,7 @@ const validCaseIds = (value: unknown): value is string[] => Array.isArray(value)
   && new Set(value).size === value.length && value.every(id => typeof id === 'string' && /^U-[A-Z0-9-]+$/.test(id))
 const gitOutput = (root: string, ...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 15_000 })
 const git = (root: string, ...args: string[]) => gitOutput(root, ...args).trim()
-const mockAgent = 'security-operations-expert-mock'
+const mockAgent = journeyAgentId
 const mockCommit = '8ff56346da971d0716a04866b27eeed221a5f891'
 const publicStatus = (status: any) => ({
   id: status.run_id, state: status.status, cleanup: status.cleanup_complete,

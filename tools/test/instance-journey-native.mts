@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
@@ -11,9 +12,10 @@ import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelRoute } from '../..
 import { measureModelUsage } from '../../harness-engineering-platform/platform/plugin/src/evaluation/model-usage.ts'
 import { waitForSessionTools } from '../../harness-engineering-platform/runtime/adapters/dsh-container/evaluation-wait.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { journeyMockUrl, localizeMcpAddresses, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
 
-const agentId = 'security-operations-expert-mock'
+const agentId = journeyAgentId
 const rawTool = 'get_soc_asset_by_asset_id'
 const toolName = `mcp__ai-soc-master__${rawTool}`
 const toolArguments = { assetId: 9106 }
@@ -50,7 +52,9 @@ type InstanceSessionContext = {
 }
 
 function mockEndpoint() {
-  return new URL(`http://${dockerBridgeAddress()}:18087/mcp/`)
+  const url = new URL(journeyMockUrl)
+  url.hostname = dockerBridgeAddress()
+  return url
 }
 
 async function readMcpConfiguration(platform: Platform): Promise<McpConfiguration> {
@@ -64,7 +68,7 @@ function stage02MockConnection(server: McpServer, mock: URL) {
   return /^zz-test-02-src-[a-f0-9]{12}$/.test(server.id) && !server.specUrl
     && Array.isArray(server.headers) && !server.headers.length && server.tools?.mode === 'selected'
     && isDeepStrictEqual([...server.tools.names].sort(), [rawTool, 'get_soc_asset_biz_systems'].sort())
-    && (server.url === 'http://127.0.0.1:18087/mcp/' || server.url === mock.href)
+    && (server.url === journeyMockUrl || server.url === mock.href)
 }
 
 function onlyMockAssetGroups(configuration: McpConfiguration['value'], mock: URL) {
@@ -79,7 +83,7 @@ function onlyMockAssetGroups(configuration: McpConfiguration['value'], mock: URL
 
 function verifyMockConnectivity(configuration: McpConfiguration, mock: URL) {
   const master = configuration.value.servers.find(server => server.id === sourceId)
-  assert.ok(master?.enabled === true && master.url === mock.href
+  assert.ok(master?.enabled === true && master.url === journeyMockUrl
     && !Object.keys(master).some(key => connectionFields.has(key) && key !== 'url' && key !== 'headers')
     && Array.isArray(master.headers) && master.headers.length === 0, '本轮资产来源必须通过不带外部凭据的原生 MCP 连接本地 Mock')
   assert.ok(master.tools?.mode === 'selected', '本轮资产来源须只开放固定的只读查询工具')
@@ -91,7 +95,7 @@ function verifyMockConnectivity(configuration: McpConfiguration, mock: URL) {
   assert.deepEqual(configuration.value.groups, onlyMockAssetGroups(configuration.value, mock), '私有验收分组仍发布固定资产查询以外的工具或资源')
 }
 
-function verifyRuntimeProjection(data: string, configuration: McpConfiguration) {
+export function verifyRuntimeProjection(data: string, configuration: McpConfiguration) {
   const projection = JSON.parse(readFileSync(join(data, 'mcp/.local/runtime/manager.json'), 'utf8'))
   const expectedServers = configuration.value.servers.map(({ id, enabled, tools, specUrl, url }) => ({
     id, enabled, ...(tools === undefined ? {} : { tools }), ...(specUrl === undefined ? {} : { specUrl }), ...(url === undefined ? {} : { url }),
@@ -155,48 +159,32 @@ export async function prepareMockConnectivity({ platform, target, installation }
   assert.ok(response.ok, 'Docker 私网的 Mock 服务未就绪')
   const health = await response.json()
   assert.ok(health.service === sourceId && health.status === 'ok' && health.simulated === true, 'Docker 私网端口未提供预期 Mock 服务')
-  const initial = await readMcpConfiguration(platform)
-  const masterIndex = initial.value.servers.findIndex(server => server.id === sourceId)
-  assert.ok(masterIndex >= 0, '私有安装未登记 Mock Harness 使用的资产来源')
-  const expectedServers = initial.value.servers.map((server, index) => {
-    if (index === masterIndex) {
-      const attributes = Object.fromEntries(Object.entries(server).filter(([field]) => !connectionFields.has(field)))
-      return { ...attributes, id: sourceId, enabled: true, url: mock.href, headers: [], tools: { mode: 'selected', names: [rawTool] } }
-    }
-    return server.enabled === false || stage02MockConnection(server, mock) ? server : { ...server, enabled: false }
+  const change = await switchJourneyMcpAddresses(platform, { installation, workspaceId: target.workspaceId }, 'mock', initial => {
+    assert.ok(initial.servers.some(server => server.id === sourceId), '私有安装未登记旅程使用的资产来源')
+    const servers = initial.servers.map(server => {
+      if (server.id === sourceId) {
+        const attributes = Object.fromEntries(Object.entries(server).filter(([field]) => !connectionFields.has(field)))
+        return { ...attributes, id: sourceId, enabled: true, url: journeyMockUrl, headers: [], tools: { mode: 'selected', names: [rawTool] } }
+      }
+      const local = localizeMcpAddresses(server)
+      return stage02MockConnection(local, mock) ? local : { ...local, enabled: false }
+    })
+    return { ...initial, servers, groups: onlyMockAssetGroups({ ...initial, servers }, mock) }
   })
-  const expectedGroups = onlyMockAssetGroups({ ...initial.value, servers: expectedServers }, mock)
-  const changed = expectedServers.flatMap((server, index) => isDeepStrictEqual(initial.value.servers[index], server) ? [] : [index])
-  const changedGroups = expectedGroups.flatMap((group, index) => isDeepStrictEqual(initial.value.groups[index], group) ? [] : [index])
-  const update = (revision: string, servers: McpServer[], groups: McpGroup[]) => platform('mcp/saveConfiguration', { revision,
-    ops: [
-      ...changed.map(index => ({ op: 'set', path: ['servers', String(index)], value: servers[index] })),
-      ...changedGroups.map(index => ({ op: 'set', path: ['groups', String(index)], value: groups[index] })),
-    ] })
-  const changedConfiguration = changed.length > 0 || changedGroups.length > 0
-  const saved = changedConfiguration ? await update(initial.revision, expectedServers, expectedGroups) : initial
   async function verify() {
     const readback = await readMcpConfiguration(platform)
     verifyMockConnectivity(readback, mock)
-    assert.ok(readback.revision === saved.revision && isDeepStrictEqual(readback.value.servers, expectedServers)
-      && isDeepStrictEqual(readback.value.groups, expectedGroups) && readback.value.sharedToken === initial.value.sharedToken
-      && isDeepStrictEqual(readback.value.sourceTokenDigests, initial.value.sourceTokenDigests), '实际读回的 MCP 配置超出了本轮改动')
+    assert.equal(readback.revision, change.readback.revision, '私有安装的 MCP 配置修订已改变')
+    assert.ok(isDeepStrictEqual(readback.value, change.readback.value), '实际读回的 MCP 配置超出了本轮改动')
     return {
-      beforeRevision: initial.revision, afterRevision: readback.revision, endpoint: mock.href,
-      runtimeProjectionRevision: verifyRuntimeProjection(target.data, readback),
-      disabledSourceIds: changed.filter(index => index !== masterIndex).map(index => expectedServers[index].id),
-      narrowedGroupIds: changedGroups.map(index => expectedGroups[index].id),
+      ...change.evidence, beforeRevision: change.snapshot.original.revision, afterRevision: readback.revision,
+      endpoint: journeyMockUrl, runtimeProjectionRevision: verifyRuntimeProjection(target.data, readback),
+      disabledSourceIds: readback.value.servers.filter(server => server.enabled === false).map(server => server.id),
+      narrowedGroupIds: readback.value.groups.filter((group, index) => !isDeepStrictEqual(group, change.snapshot.original.value.groups[index])).map(group => group.id),
       retainedSourceIds: readback.value.servers.filter(server => server.enabled !== false && server.id !== sourceId).map(server => server.id),
     }
   }
-  async function restore() {
-    await verify()
-    const restored = changedConfiguration ? await update(saved.revision, initial.value.servers, initial.value.groups) : initial
-    const readback = await readMcpConfiguration(platform)
-    assert.ok(readback.revision === restored.revision && isDeepStrictEqual(readback.value, initial.value), '已提交 MCP 恢复配置，读回内容与原配置不一致')
-    return { appliedRevision: saved.revision, restoredRevision: readback.revision }
-  }
-  return { evidence: await verify(), verify, restore }
+  return { evidence: await verify(), verify }
 }
 
 function modelRoute(config: any) {

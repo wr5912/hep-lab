@@ -11,10 +11,10 @@ import { authorAndReadback, buildAuthoredHarness, prepareHarnessAuthoring, resto
 import { authorJourneyEvaluation } from './harness-journey-cases.mts'
 import { assertHarnessOperationsSettled, captureHarnessRuntime, rollbackHarnessRuntime, runHarnessDebug, runHarnessReload } from './harness-journey-runtime.mts'
 import { readHarnessHandoff, type CheckpointReceipt } from './journey-checks.mts'
-import { journeyContract } from './journey-contract.mts'
+import { journeyAgentId, journeyContract } from './journey-contract.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const agentId = 'security-operations-expert-mock'
+const agentId = journeyAgentId
 const sourceId = `business:${agentId}`
 const progress = (message: string) => console.error(`旅程 04 ${message}`)
 const describeError = (error: unknown) => publicOutput((error instanceof Error ? error.message : String(error)).split('\n', 1)[0])

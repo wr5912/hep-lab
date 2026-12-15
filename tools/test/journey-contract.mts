@@ -7,6 +7,7 @@ export type JourneyDefinition = {
 }
 
 export const journeyContractVersion = 1
+export const journeyAgentId = 'security-operations-expert'
 
 export const journeyContract = [
   {

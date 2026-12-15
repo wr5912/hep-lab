@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mockAssetDetailPrompt, mockAssetFollowup } from './mock-asset-followup.mts'
@@ -6,7 +7,7 @@ type PlatformCall = (method: string, payload?: unknown) => Promise<any>
 type CaseEntry = { id: string; title: string; scene: string; tier: string }
 type CaseDocument = { id: string; title: string; scene: string; tier: string; inputs: string[]; expected_behavior: string }
 
-const agentId = 'security-operations-expert-mock'
+const agentId = journeyAgentId
 const evaluationPath = `agents/${agentId}/evaluation.md`
 const draft = {
   title: '按已知资产编号核对主机身份',

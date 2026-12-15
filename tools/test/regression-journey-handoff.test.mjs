@@ -123,7 +123,7 @@ test('08 原版保留超出历史用量的观察，候选和复验仍执行原�
 test('08 续跑读取原报告的同请求封存回执，保护活动 Run 和证据摘要', async t => {
   const { root, write } = fixture(t)
   const requiredMcpTools = [publishedAssetTool]
-  const source = `business:security-operations-expert-mock@${sourceRef.slice(4)}`
+  const source = `business:security-operations-expert@${sourceRef.slice(4)}`
   const caseIds = ['U-ASSET-003']
   const inputsSha256 = '1'.repeat(64), requestSha256 = '2'.repeat(64)
   const preview = { runId: leftRun, inputsSha256, requiredMcpTools }
@@ -207,7 +207,7 @@ test('08 归档从输入锁和首条原生请求重算必需工具证明', t => 
   const required = [publishedAssetTool]
   const caseId = 'U-ASSET-003', sessionId = 'session-11111111-1111-4111-8111-111111111111'
   const base = `evolution/runs/${leftRun}`, prefix = `${base}/evidence/${caseId}`
-  const source = `business:security-operations-expert-mock@${sourceRef.slice(4)}`
+  const source = `business:security-operations-expert@${sourceRef.slice(4)}`
   const lock = { run_id: leftRun, source_id: source, source_ref: sourceRef,
     evaluation_cases: [{ case_id: caseId }], required_mcp_tools: required }
   const inputsPath = `${base}/inputs.lock.json`

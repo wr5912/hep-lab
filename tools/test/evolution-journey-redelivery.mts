@@ -35,7 +35,7 @@ export function readEvolutionRegressionEvidence(directory: string, candidateFile
   const { candidate } = origin.value
   assert.ok(revision.test(candidate.sha) && typeof candidate.checkout === 'string' && /^zz-test-12-/.test(basename(candidate.checkout))
     && realpathSync(candidate.checkout) === candidate.checkout && /^zz-test-12-/.test(candidate.branch), '后继必须为固定隔离 Git 来源')
-  const sourceId = `business:security-operations-expert-mock@${candidate.sha}`
+  const sourceId = `business:security-operations-expert@${candidate.sha}`
   const applicable = [...new Set([...handoff.selection.caseIds, 'U-ASSET-004'])].toSorted()
   const observed = result.value
   assert.ok(sealed?.source === sourceId && sealed.sourceRef === `git:${candidate.sha}` && sealed.originWorkspaceId === handoff.workspaceId

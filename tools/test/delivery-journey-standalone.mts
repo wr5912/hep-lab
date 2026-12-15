@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -26,7 +27,7 @@ import { resolveRegressionCredential } from './regression-private-workspace.mts'
 
 const require = createRequire(new URL('../../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
 const run = promisify(execFile)
-const agentId = 'security-operations-expert-mock'
+const agentId = journeyAgentId
 const sourceServer = 'ai-soc-master'
 const rawTool = 'get_soc_asset_by_asset_id'
 const tool = `mcp__${sourceServer}__${rawTool}`
@@ -535,7 +536,7 @@ export function verifyInitialStandaloneObservation(edition: StandaloneEdition, o
   const codeOnly = source.computeRoute === 'code-only'
   const expectedResult = digest(JSON.stringify(result))
   assert.ok(installation?.mode === 'offline' && installation.archiveSha256 === medium.archiveSha256
-    && typeof installation.target === 'string' && /^\/var\/tmp\/hep-journey-10-[A-Za-z0-9]+\/home\/standalone\/security-operations-expert-mock$/.test(installation.target)
+    && typeof installation.target === 'string' && /^\/var\/tmp\/hep-journey-10-[A-Za-z0-9]+\/home\/standalone\/security-operations-expert$/.test(installation.target)
     && installation.project === `hep-agent-${agentId}-${digest(installation.target).slice(0, 12)}`
     && cleanup?.cleaned === true && cleanup.project === installation.project && cleanup.target === installation.target
     && sha256Pattern.test(runtime?.id) && runtime.image === medium.image.id && runtime.fingerprint === medium.image.fingerprint

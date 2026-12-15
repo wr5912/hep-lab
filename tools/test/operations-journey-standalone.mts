@@ -29,7 +29,7 @@ export function readStandaloneLifecycleEvidence(file: string, handoff: ReturnTyp
     assert.equal(sha256(raw), result.evidenceSha256?.[name], '独立运维原始回执摘要改变')
     return JSON.parse(raw.toString('utf8'))
   }
-  const trace = observeOperationsTrace(read('native-trace.json'), { agentId: 'security-operations-expert-mock', sessionId: result.sessionId,
+  const trace = observeOperationsTrace(read('native-trace.json'), { agentId: 'security-operations-expert', sessionId: result.sessionId,
     requestId: result.requestId, deliveredAt: handoff.hostedBusiness?.deliveredAt ?? 0, model: { provider: 'deepseek-official', name: 'deepseek-flash' } })
   assert.ok(trace.delivered.requestId === result.requestId && sha256(JSON.stringify(trace.events)) === result.traceSha256)
   for (const [stage, runtime] of [['initial', 'initial'], ['start', 'started'], ['restart', 'restarted'], ['recreate', 'recreated']]) {
@@ -58,13 +58,13 @@ async function main() {
   const finalized = handoff.delivery.standalone
   assert.ok(observation.state === 'pass' && runtime.id === finalized.runtimeId && runtime.image === finalized.image
     && runtime.harnessSha256 === finalized.harnessSha256 && installation.archiveSha256 === finalized.archiveSha256 && business.replyVerified
-    && /^\/var\/tmp\/hep-journey-10-[a-zA-Z0-9]+\/home\/standalone\/security-operations-expert-mock$/.test(target)
+    && /^\/var\/tmp\/hep-journey-10-[a-zA-Z0-9]+\/home\/standalone\/security-operations-expert$/.test(target)
     && realpathSync(target) === target, '独立运维只允许 10 交接的私有安装与运行代次')
   const entry = new URL(runtime.entry)
   assert.ok(entry.protocol === 'http:' && entry.hostname === '127.0.0.1' && Number(entry.port) >= 1024 && entry.port !== '18120'
     && entry.pathname === '/assistant/' && !entry.search && !entry.hash && !entry.username && !entry.password)
   const owner = sha256(target)
-  const project = `hep-agent-security-operations-expert-mock-${owner.slice(0, 12)}`
+  const project = `hep-agent-security-operations-expert-${owner.slice(0, 12)}`
   assert.equal(installation.project, project)
   const home = dirname(dirname(target)), scratch = dirname(home), nativeHome = join(target, 'state/home')
   assert.equal(realpathSync(nativeHome), nativeHome)
@@ -106,7 +106,7 @@ async function main() {
       && harnessDigest(harness.Source) === finalized.harnessSha256, '实际独立 Harness 与交付摘要不同')
     const events = await readNativeEvents(entry, business.sessionId)
     assert.ok(events, '独立实例原会话无法回读')
-    const trace = observeOperationsTrace(events, { agentId: 'security-operations-expert-mock', sessionId: business.sessionId,
+    const trace = observeOperationsTrace(events, { agentId: 'security-operations-expert', sessionId: business.sessionId,
       requestId: business.requestId, deliveredAt: handoff.hostedBusiness?.deliveredAt ?? Date.now(),
       model: { provider: business.model.provider, name: business.model.model } })
     if (original) assert.deepEqual(trace.events, original.events, '独立运行生命周期改变了已交付的原生会话')

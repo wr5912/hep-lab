@@ -66,7 +66,7 @@ test('回退资格绑定旧版本实际业务回执，引用或原始文件变�
   const scratch = mkdtempSync(join(tmpdir(), 'hep-standalone-qualification-'))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const path = join(scratch, 'hosted-business.json')
-  const source = `business:security-operations-expert-mock@${'a'.repeat(40)}`
+  const source = `business:security-operations-expert@${'a'.repeat(40)}`
   const workspaceId = 'test-workspace'
   const sourceSha256 = 'b'.repeat(64)
   const containerId = 'c'.repeat(64)
@@ -94,10 +94,10 @@ test('回退资格绑定旧版本实际业务回执，引用或原始文件变�
 })
 
 test('相同介质或跨工作区的旧版本在使用任何产品入口之前被拒绝', async () => {
-  const source = { program: '/program', data: '/data', arch: 'amd64', sourceId: `business:security-operations-expert-mock@${'a'.repeat(40)}` }
+  const source = { program: '/program', data: '/data', arch: 'amd64', sourceId: `business:security-operations-expert@${'a'.repeat(40)}` }
   const medium = { archiveSha256: 'b'.repeat(64), image: { id: 'same', fingerprint: 'same' } }
   const current = { source, medium }
-  const previous = { source: { ...source, sourceId: `business:security-operations-expert-mock@${'c'.repeat(40)}` }, medium }
+  const previous = { source: { ...source, sourceId: `business:security-operations-expert@${'c'.repeat(40)}` }, medium }
   await assert.rejects(runStandaloneRollback(current, previous, assert.fail, assert.fail), /两个不同版本/)
   await assert.rejects(runStandaloneRollback(current, { source: { ...previous.source, data: '/other' },
     medium: { ...medium, archiveSha256: 'd'.repeat(64) } }, assert.fail, assert.fail), /同批固定程序/)
@@ -113,12 +113,12 @@ test('从首次正式离线验收复用原入口，必须同时核对原生业�
     writeFileSync(path, bytes, { mode: 0o600 })
     return { path, sha256: hash(bytes) }
   }
-  const source = { sourceId: `business:security-operations-expert-mock@${'a'.repeat(40)}` }
+  const source = { sourceId: `business:security-operations-expert@${'a'.repeat(40)}` }
   const medium = { archiveSha256: 'b'.repeat(64), harnessSha256: 'c'.repeat(64),
     image: { id: `sha256:${'d'.repeat(64)}`, fingerprint: `sha256:${'e'.repeat(64)}` } }
   const exportSha256 = 'f'.repeat(64)
-  const target = '/var/tmp/hep-journey-10-BAS123/home/standalone/security-operations-expert-mock'
-  const project = `hep-agent-security-operations-expert-mock-${hash(target).slice(0, 12)}`
+  const target = '/var/tmp/hep-journey-10-BAS123/home/standalone/security-operations-expert'
+  const project = `hep-agent-security-operations-expert-${hash(target).slice(0, 12)}`
   const business = confirmStandaloneTurn(events(), request)
   const businessSha256 = hash(JSON.stringify(business.result))
   const delivery = { installation: { target, project, mode: 'offline', archiveSha256: medium.archiveSha256 },

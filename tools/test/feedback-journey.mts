@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -19,7 +20,7 @@ const replayDriver = fileURLToPath(new URL('./feedback-confirmed-case-replay.mts
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
 const sha256 = (body: string | Buffer) => createHash('sha256').update(body).digest('hex')
 const digest = /^[a-f0-9]{64}$/
-const mockAgent = 'security-operations-expert-mock'
+const mockAgent = journeyAgentId
 const { id: followupCaseId, inputs: fixedInputs, title, scene, expected_behavior: expectedBehavior } = reviewedCase
 type PlatformCall = Awaited<ReturnType<typeof openPrivatePlatform>>['platform']
 type BaselineHandoff = ReturnType<typeof readFeedbackHandoff>

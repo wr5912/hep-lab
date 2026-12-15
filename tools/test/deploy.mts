@@ -75,7 +75,7 @@ export function selectRelease(workspace: string, explicit?: string, hostArch = a
   return candidates[0]
 }
 
-async function sha256(file: string, signal?: AbortSignal) {
+export async function sha256(file: string, signal?: AbortSignal) {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(file, { signal })) hash.update(chunk)
   return hash.digest('hex')

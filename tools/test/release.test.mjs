@@ -114,6 +114,8 @@ test('正式发布复核同批单项原件与检查摘要，拒绝替换任一�
   const archiveSha256 = f.report.batch.release.archiveSha256
   const workspaceId = f.report.online.workspace
   const releaseId = f.manifest.id
+  f.report.options.agent = 'security-operations-expert'
+  const originalSha256 = 'e'.repeat(64), mockSha256 = 'd'.repeat(64)
   let previous
   const installation = bytes({ state: 'pass', arch: 'amd64', release: { id: releaseId },
     checks: [
@@ -133,10 +135,12 @@ test('正式发布复核同批单项原件与检查摘要，拒绝替换任一�
     const staged = {}
     const checkpoints = phase.checkpoints.map(check => {
       const [original] = check.evidence
-      const local = index === 0 ? 'offline-install/result.json' : `${check.id}.json`
+      const mcpSwitch = phase.id === '02' && check.id === 'models-and-mcp'
+      const local = index === 0 ? 'offline-install/result.json' : mcpSwitch ? 'configuration/models-and-mcp.json' : `${check.id}.json`
       const merged = `${childDirectory}/${local}`
       mkdirSync(dirname(join(f.evidence, merged)), { recursive: true })
-      const content = index === 0 ? installation : readFileSync(join(f.evidence, original))
+      const content = index === 0 ? installation : mcpSwitch ? bytes({ businessMock: { workspaceId, originalSha256,
+        mockSha256, readbackSha256: mockSha256 } }) : readFileSync(join(f.evidence, original))
       writeFileSync(join(f.evidence, merged), content, { mode: 0o600 })
       staged[local] = evidenceSha256[merged] = digest(content)
       check.evidence = [merged]
@@ -154,6 +158,20 @@ test('正式发布复核同批单项原件与检查摘要，拒绝替换任一�
     return { id: phase.id, runId: childRunId, report, sha256 }
   })
   f.report.evidenceSha256 = evidenceSha256
+  const restored = bytes({ state: 'pass', workspaceId, originalSha256, mockSha256,
+    readbackSha256: originalSha256, runtimeProjectionRevision: 'f'.repeat(64) })
+  const restorationFile = 'mcp-address-restoration.json'
+  writeFileSync(join(f.evidence, restorationFile), restored, { mode: 0o600 })
+  f.save()
+  await assert.rejects(f.run(), /须完成 MCP 地址恢复/)
+  f.report.mcpAddressRestore = { state: 'pass', evidence: restorationFile, sha256: digest(restored) }
+  const invalid = bytes({ ...JSON.parse(restored.toString()), originalSha256: '7'.repeat(64), readbackSha256: '7'.repeat(64) })
+  writeFileSync(join(f.evidence, restorationFile), invalid, { mode: 0o600 })
+  f.report.mcpAddressRestore.sha256 = digest(invalid)
+  f.save()
+  await assert.rejects(f.run(), /MCP 地址恢复回执与原始配置或隔离工作区不符/)
+  writeFileSync(join(f.evidence, restorationFile), restored, { mode: 0o600 })
+  f.report.mcpAddressRestore.sha256 = digest(restored)
   f.save()
   assert.equal((await f.run(true)).accepted, null)
   const stage = f.report.journeyChain[11]

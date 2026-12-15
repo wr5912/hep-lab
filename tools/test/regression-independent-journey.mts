@@ -32,7 +32,7 @@ export function prepareRegressionAssets(input: ReturnType<typeof readRegressionH
   assert.ok(realpathSync(holdout) === holdout && ![dirname(original.data), dirname(original.program), setup]
     .some(directory => withinDirectory(directory, holdout) || withinDirectory(holdout, directory)),
   '原始留出须位于开发与执行工作区之外')
-  const document = development ?? join(dirname(original.data), 'business-agents/agents/security-operations-expert-mock/evaluation.md')
+  const document = development ?? join(dirname(original.data), 'business-agents/agents/security-operations-expert/evaluation.md')
   assert.ok(realpathSync(document) === document && lstatSync(document).isFile() && !withinDirectory(holdout, document),
     '开发评测文档须使用独立于留出的普通文件')
   assert.equal(sha256(readFileSync(document)), binding.developmentEvaluationSha256, '开发用例原始文档与 06 冻结摘要不同')
@@ -173,7 +173,7 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
     if (arm !== 'holdout') {
       const developed = review.run.cases.filter(item => optimization.developmentCaseIds.includes(item.caseId))
       sameCases(developed.map(item => item.caseId), optimization.developmentCaseIds)
-      const detail = await platform('agents/detail', { agent_id: 'security-operations-expert-mock', source_id: selected.sourceId })
+      const detail = await platform('agents/detail', { agent_id: 'security-operations-expert', source_id: selected.sourceId })
       const support = verifyAssetReadOnlySupport({ data, base, workspaceId, groups: after.mcp.value.groups, candidatePath: detail.path,
         profilePatch: detail.harness.loadable_assets.profile_patch.split('/').at(-1) })
       const independent = reviewBaseline({ run: { ...review.run, cases: developed }, frozen: { ...review.frozen, caseIds: optimization.developmentCaseIds },

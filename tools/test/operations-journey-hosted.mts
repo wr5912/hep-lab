@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -71,7 +72,7 @@ export function readHostedLifecycleSource(handoff: Handoff, path: string) {
   const operationType = requested.operation as 'create' | 'restart'
   assert.match(name, /^zz-test-10-[a-z0-9-]+$/, '运维演练只允许本轮创建的 zz-test-10- 实例')
   assert.equal(source, handoff.selection.version.sourceId)
-  assert.match(source, /^business:security-operations-expert-mock@[a-f0-9]{40}$/)
+  assert.match(source, /^business:security-operations-expert@[a-f0-9]{40}$/)
   assert.equal(image, handoff.selection.image)
   assert.equal(workspaceId, handoff.workspaceId)
   assert.match(containerId, /^[a-f0-9]{64}$/)
@@ -132,7 +133,7 @@ export async function runHostedLifecycle(options: { handoff: Handoff, businessPa
     && new URL(live.publicUrl ?? live.url).href === base.href && ownsPort(live.pid, live.host, live.port), '需使用同批本机隔离平台')
   assert.ok(entry.protocol === 'http:' && entry.hostname === bridge && Number(entry.port) >= 1024 && entry.port !== '18120'
     && entry.origin !== base.origin && !entry.username && !entry.password && !entry.search && !entry.hash
-    && entry.pathname === `/agents/security-operations-expert-mock/instances/${name}/` && ownsPort(live.pid, entry.hostname, Number(entry.port)),
+    && entry.pathname === `/agents/security-operations-expert/instances/${name}/` && ownsPort(live.pid, entry.hostname, Number(entry.port)),
   '原生会话入口须属于同批隔离平台进程')
   const installed = await exec('git', ['rev-parse', '--verify', 'HEAD'], { cwd: program, timeout: 8000 })
   assert.equal(installed.stdout.trim(), handoff.selection.version.programCommit, '实际程序提交与正式评测版本不同')
@@ -165,7 +166,7 @@ export async function runHostedLifecycle(options: { handoff: Handoff, businessPa
   let runtimePort = port
   function feedbackBinding(expected: boolean) {
     const route = readGatewayProjection(data).find(item => item.name === name && item.workspace_id === workspaceId
-      && item.agent_id === 'security-operations-expert-mock' && item.source_id === source)
+      && item.agent_id === journeyAgentId && item.source_id === source)
     const control = route?.business_control as { feedback_mode?: boolean, runtime_generation?: string, source_digest?: string } | undefined
     assert.ok(control && (control.feedback_mode === true) === expected && /^[a-f0-9]{32}$/.test(control.runtime_generation ?? '')
       && digest.test(control.source_digest ?? ''), '实例实际网关反馈模式或运行绑定与本次运维计划不一致')
@@ -311,7 +312,7 @@ export async function runHostedLifecycle(options: { handoff: Handoff, businessPa
     const events = recorded('hosted-original-trace.json')
     assert.ok(initial.trace?.sessionId === sessionId && initial.trace.requestId === requestId
       && initial.trace.sha256 === sha256(JSON.stringify(events)), '删除前的原生业务 Trace 摘要与交接不一致')
-    observeOperationsTrace(events, { agentId: 'security-operations-expert-mock', sessionId, requestId,
+    observeOperationsTrace(events, { agentId: 'security-operations-expert', sessionId, requestId,
       model: { provider: model.provider, name: model.model }, deliveredAt: Date.now() })
     originalEvents = events
     save('hosted-original-trace.json', events)

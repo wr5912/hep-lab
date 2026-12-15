@@ -6,7 +6,7 @@ import { selectRelease } from './deploy.mts'
 import { operationsContinuationProofs, readOperationsContinuation } from './operations-journey-evidence.mts'
 import { deliveryJourneyCheckpoints, readDeliveryHandoff } from './delivery-journey-handoff.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, scopedDriverCheckpoints, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
-import { journeyContract } from './journey-contract.mts'
+import { journeyAgentId, journeyContract } from './journey-contract.mts'
 import { componentAssetStages, readComponentAssetPlan } from './operations-journey-component-observer.mts'
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
@@ -72,7 +72,7 @@ export function readOperationsHandoff(root: string, file: string) {
   const redeployment = JSON.parse(evidence.get('delivery/rollback-and-handoff.json')!.toString('utf8')).hosted.redeployed
   const redeployed = redeployment.business
   const agentId = source.selection.version.sourceId.split('@')[0].slice('business:'.length)
-  const hostedBusiness = (agentId === 'security-operations-expert-mock' || agentId.startsWith('zz-test-'))
+  const hostedBusiness = (agentId === journeyAgentId || agentId.startsWith('zz-test-'))
     && capabilities.mcp.server === mockServer && [mockTool, mockName].includes(capabilities.mcp.tool) && capabilities.mcp.readOnly === true
     && typeof report.finishedAt === 'string' && Number.isFinite(Date.parse(report.finishedAt))
     ? { agentId, sessionId: redeployed.sessionId as string, requestId: redeployed.requestId as string,
@@ -287,7 +287,7 @@ export function readComponentUpdateEvidence(root: string, file: string, expected
         const intent = readAsset('component-business-create-intent.json')
         const cleanup = readAsset('component-business-cleanup.json')
         mounted = proof.mounted
-        requireEvidence(mounted?.source === `business:security-operations-expert-mock@${plan.business.commit}` && mounted?.image === original.image
+        requireEvidence(mounted?.source === `business:security-operations-expert@${plan.business.commit}` && mounted?.image === original.image
           && digestPattern.test(mounted.runtimeId) && digestPattern.test(mounted.loadedDigest?.replace(/^sha256:/, ''))
           && mounted.mount === '/work/harness/workspace' && mounted.path === '/work/harness/workspace/HEP-J11-OFFLINE-ACCEPTANCE.md'
           && mounted.sha256 === plan.business.markerSha256 && intent.workspaceId === workspaceId && intent.source === mounted.source

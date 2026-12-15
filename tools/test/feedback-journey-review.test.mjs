@@ -9,7 +9,7 @@ import { verifyExistingDevelopmentBaseline } from './feedback-confirmed-case-rep
 import { persistFollowupCase, previewFollowupCase, reviewDevelopmentCoverage, reviewInputs, validateSupplementaryReplay } from './feedback-journey.mts'
 import { baselineBusinessIssues } from './journey-checks.mts'
 
-const agentId = 'security-operations-expert-mock'
+const agentId = 'security-operations-expert'
 const source = `business:${agentId}`
 const commit = 'a'.repeat(40)
 const sourceId = `${source}@${commit}`

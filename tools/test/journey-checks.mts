@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { baselineReviewEvidenceNames } from './baseline-journey-review.mts'
 import { publishedAssetTool } from './baseline-journey-run.mts'
-import { journeyContract, journeyContractVersion, type JourneyId } from './journey-contract.mts'
+import { journeyAgentId, journeyContract, journeyContractVersion, type JourneyId } from './journey-contract.mts'
 import { firstRequestHasTool } from './read-only-support.mts'
 
 export const resultStates = ['pass', 'fail', 'blocked', 'inconclusive'] as const
@@ -335,7 +335,7 @@ export function readHarnessHandoff(root: string, file: string) {
     || !Number.isSafeInteger(handoff.pid) || handoff.pid <= 1 || typeof handoff.birth !== 'string' || !handoff.birth
     || !sha256Pattern.test(handoff.postgresContainer) || !sha256Pattern.test(handoff.mcpRevision)
     || !sha256Pattern.test(handoff.controlRevision) || handoff.initialControlRevision !== configuration.controlRevision
-    || handoff.agentId !== report.options?.agent || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(handoff.agentId)
+    || handoff.agentId !== journeyAgentId || handoff.agentId !== report.options?.agent
     || !/^zz-test-03-[a-z0-9-]+$/.test(instance?.name) || instance.agent_id !== handoff.agentId
     || instance.source_id !== `business:${handoff.agentId}` || !isDeepStrictEqual(instance, lifecycle.instance)
     || instance.image_id !== configuration.imageId || instance.state !== 'running'

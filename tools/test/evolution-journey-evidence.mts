@@ -41,7 +41,7 @@ export function readEvolutionContinuation(path: string, source: Handoff, readbac
   const { sourceId, candidate, sealed, comparison } = regression
   if (adopted.approvedCandidate !== candidate.sha) {
     assert.match(adopted.approvedCandidate, /^[a-f0-9]{40}$/)
-    assert.equal(adopted.evaluationPath, 'agents/security-operations-expert-mock/evaluation.md')
+    assert.equal(adopted.evaluationPath, 'agents/security-operations-expert/evaluation.md')
     const git = (...args: string[]) => execFileSync('git', ['-C', candidate.checkout, ...args], { timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'] })
     git('merge-base', '--is-ancestor', adopted.approvedCandidate, candidate.sha)
     assert.ok(git('show', `${adopted.approvedCandidate}:${adopted.evaluationPath}`)

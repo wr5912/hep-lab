@@ -13,11 +13,12 @@ import { createStore, databaseUrlFile, readDatabaseUrl } from '../../harness-eng
 import { publicOutput } from '../package.mts'
 import { configureMcp } from './configuration-mcp.mts'
 import { configureBusinessDefault, configureImageAndAssistant, configureRuntimeAccess, observeBusinessDefault } from './configuration-settings.mts'
-import { prepareMockConnectivity } from './instance-journey-native.mts'
+import { prepareMockConnectivity, verifyRuntimeProjection } from './instance-journey-native.mts'
 import { checkEvaluationCaseBrowser } from './journey-browser.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { readConfigurationHandoff } from './journey-checks.mts'
 import { journeyContract } from './journey-contract.mts'
+import { readJourneyMcpSnapshot, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const execute = promisify(execFile)
@@ -340,6 +341,14 @@ async function main() {
     progress('核对 01 交接与在线身份')
     const target = await activateHandoff(source)
     const client = await openPrivatePlatform(target.base, target.data, workspaceId)
+    assert.ok(source.installation.journey01Details['installation-handoff'].businessOrigin, '02 需要 01 已验的私有业务网关')
+    const installation = source.installation.paths.installation
+    const mcpScope = { installation, workspaceId }
+    if (readJourneyMcpSnapshot(mcpScope)) {
+      const restored = await switchJourneyMcpAddresses(client.platform, mcpScope, 'restore')
+      verifyRuntimeProjection(target.data, restored.readback)
+      progress('已恢复上次切换前的 MCP 配置，继续验收本轮配置')
+    }
     progress('提前核对评测用例页面和反馈存储')
     const feedbackCheck = probeFeedbackReadiness(client.platform).then(feedback => {
       if (feedback.state === 'warning') progress(`后续 06 反馈存储暂不可用 · ${feedback.reason}。${feedback.action}`)
@@ -357,18 +366,10 @@ async function main() {
     console.error('阶段：models-and-mcp')
     progress('登记本机 MCP 服务和分组，验证路由')
     const group = await configureMcp({ platform: client.platform, base: target.base, workspaceId })
-    const currentMcp = await client.platform('mcp/configuration')
-    assert.equal(currentMcp.revision, group.revision, '管理助手 MCP 核对后配置已变化')
-    let businessMock: Awaited<ReturnType<Awaited<ReturnType<typeof prepareMockConnectivity>>['verify']>> | undefined
-    if (source.installation.journey01Details['installation-handoff'].businessOrigin
-      && currentMcp.value.servers.some((server: { id: string }) => server.id === 'ai-soc-master')) {
-      progress('将同一私有安装的业务资产查询接到本机 Mock')
-      const connectivity = await prepareMockConnectivity({ platform: client.platform, target: { ...target, workspaceId },
-        installation: source.installation.paths.installation })
-      businessMock = await connectivity.verify()
-      assert.equal(businessMock.beforeRevision, group.revision, '业务 Mock 配置前分组已发生变化')
-    }
-    record('models-and-mcp', { selection: setting.selection, group, ...(businessMock ? { businessMock } : {}) })
+    progress('将同一私有安装的业务资产查询接到本机 Mock')
+    const { evidence: businessMock } = await prepareMockConnectivity({ platform: client.platform, target: { ...target, workspaceId }, installation })
+    assert.equal(businessMock.beforeRevision, group.revision, '业务 Mock 配置前分组已发生变化')
+    record('models-and-mcp', { selection: setting.selection, group, businessMock })
     console.error('阶段：access-and-runtime')
     progress('写入运行参数并核对权限拒绝路径')
     const access = await configureRuntimeAccess(client)
@@ -398,7 +399,7 @@ async function main() {
       '交接时的镜像身份与已验配置不一致')
     assert.deepEqual(models.platform_default, setting.selection, '交接时的管理助手默认模型发生变化')
     assert.deepEqual(observeBusinessDefault(models), businessDefault.after, '交接时的业务默认模型或连接就绪状态发生变化')
-    assert.equal(mcp.revision, businessMock?.afterRevision ?? group.revision, '交接时的 MCP 配置版本发生变化')
+    assert.equal(mcp.revision, businessMock.afterRevision, '交接时的 MCP 配置版本发生变化')
     assert.equal(effectiveControlDigest(control.configuration), effectiveControlSha256, '交接时的有效运行权限配置发生变化')
     const versions = Object.fromEntries(report.checkpoints.map((item: any) => [item.id, sha256(readFileSync(join(output, item.evidence[0])))]))
     record('configuration-handoff', { ...report.handoff, ...identity, base: target.base.href, program: target.program, data: target.data,

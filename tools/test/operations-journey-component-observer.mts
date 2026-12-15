@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -18,7 +19,7 @@ const run = promisify(execFile)
 const digest = /^[a-f0-9]{64}$/
 const imageDigest = /^sha256:[a-f0-9]{64}$/
 const revision = /^[a-f0-9]{40}$/
-const mockAgent = 'security-operations-expert-mock'
+const mockAgent = journeyAgentId
 const marker = 'HEP-J11-OFFLINE-ACCEPTANCE'
 const extensionId = 'security-operations-compositions'
 const hash = (value: Buffer | string) => createHash('sha256').update(value).digest('hex')

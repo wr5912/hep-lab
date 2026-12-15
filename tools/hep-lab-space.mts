@@ -541,7 +541,7 @@ export async function doctor(root: string, environment?: string) {
     manager_workspace_root: manager_workspace.path, manager_workspace, storage, repository_inventory, package_inputs }
 }
 function printUsage(suiteNames: Iterable<string>) {
-  console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，从私有安装开始，逐阶段交接并在首个未通过阶段停下。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单独验收 01：test journeys --journey 01 [--release <与当前源码一致的候选包>]，省略时构建当前源码候选包，并复用可用的镜像和依赖缓存。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON> [--agent ID]，默认验证 security-operations-expert-mock。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
+  console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，默认从首个未通过的阶段续跑，添加 --restart 启动新一轮。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单独验收 01：test journeys --journey 01 [--release <与当前源码一致的候选包>]，省略时构建当前源码候选包，并复用可用的镜像和依赖缓存。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON>，固定验证 security-operations-expert。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
   console.log('workspace migrate-layout [--dry-run | --apply] 预览或迁移旧工作区的本地文件')
   console.log('阶段 01 和同批验收可加 --scratch-root <目录>，指定安装时临时解包的位置。')
   console.log('单独验收 05：test journeys --journey 05 --handoff <04通过报告JSON>，冻结适用范围并执行同一候选的基线评测。')
@@ -562,13 +562,14 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, root: { type: 'string' }, mode: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
     report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' }, journey: { type: 'string' }, 'journey-target': { type: 'string' }, handoff: { type: 'string' },
-    chain: { type: 'boolean' }, 'scratch-root': { type: 'string' }, 'feedback-review': { type: 'string' }, holdout: { type: 'string' }, 'standalone-archive': { type: 'string' },
+    chain: { type: 'boolean' }, restart: { type: 'boolean' }, 'scratch-root': { type: 'string' }, 'feedback-review': { type: 'string' }, holdout: { type: 'string' }, 'standalone-archive': { type: 'string' },
     'assistant-behavior-report': { type: 'string' }, 'candidate-program-root': { type: 'string' }, 'resume-diagnosis': { type: 'string' },
     'regression-proof': { type: 'string' }, 'resume-regression': { type: 'string' }, 'variant-evidence': { type: 'string' },
     'component-update-evidence': { type: 'string' }, 'delivery-recovery-evidence': { type: 'string' }, 'operations-evidence': { type: 'string' },
     'iteration-evidence': { type: 'string' },
   } })
   const command = positionals[0]
+  if (values.restart && command !== 'test') throw Error('--restart 仅用于 test journeys --chain')
   if (values.help || !command) {
     const { suiteNames } = await import('./test/runner.mts')
     printUsage(suiteNames)
@@ -593,7 +594,7 @@ async function main() {
     autoClean(root)
     const result = await runTests({ root, suite: positionals[1], report: values.report, timeoutMs, environment: values.environment, agent: values.agent,
       release: values.release, runtimeImage: values['runtime-image'], journey: values.journey, journeyTarget: values['journey-target'], handoff: values.handoff,
-      chain: values.chain, scratchRoot: values['scratch-root'], feedbackReview: values['feedback-review'], holdout: values.holdout, standaloneArchive: values['standalone-archive'],
+      chain: values.chain, restart: values.restart, scratchRoot: values['scratch-root'], feedbackReview: values['feedback-review'], holdout: values.holdout, standaloneArchive: values['standalone-archive'],
       assistantBehaviorReport: values['assistant-behavior-report'], candidateProgramRoot: values['candidate-program-root'],
       resumeDiagnosis: values['resume-diagnosis'],
       regressionProof: values['regression-proof'],

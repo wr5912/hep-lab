@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { journeyMockUrl as mockUrl } from './journey-mcp-addresses.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 
 type Platform = (method: string, payload?: any) => Promise<any>
@@ -18,8 +19,7 @@ type Member = { serverId: string; names: string[]; resourceUris: string[]; resou
 type Group = { id: string; members: Member[] }
 type Configuration = { revision: string; value: { servers: Server[]; groups: Group[]; sharedToken: string } }
 
-const mockOrigin = 'http://127.0.0.1:18087'
-const mockUrl = `${mockOrigin}/mcp/`
+const mockOrigin = new URL(mockUrl).origin
 const toolName = 'get_soc_asset_by_asset_id'
 const outsideTool = 'get_soc_asset_biz_systems'
 const toolArguments = { assetId: 9106 }

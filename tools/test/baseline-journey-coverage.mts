@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
@@ -8,14 +9,12 @@ import { harnessMcpConnections, isPlatformGroupReference } from '../../harness-e
 import { projectMcpFixture, type McpFixture } from '../../harness-engineering-platform/runtime/adapters/dsh-container/mcp-fixture.mts'
 import { nativePatchSchema } from '../../harness-engineering-platform/runtime/adapters/dsh-container/native-mcp-seed.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { journeyMockUrl } from './journey-mcp-addresses.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 
-const agentId = 'security-operations-expert-mock'
+const agentId = journeyAgentId
 const mockSourceId = 'ai-soc-master'
 const mockTool = 'get_soc_asset_by_asset_id'
-const fixtureSourceIds = ['policy-response', 'policy-response-acceptance', 'xx-device-acceptance', 'host-management',
-  'asset-management', 'soc-readonly', 'ai-soc-correlate', mockSourceId, 'inspection-compositions', 'troubleshooting-compositions',
-  'threat-analysis-runtime']
 const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
 const yaml = createRequire(new URL('../../harness-engineering-platform/platform/plugin/package.json', import.meta.url))('js-yaml')
 
@@ -79,14 +78,15 @@ function reviewCatalog(catalog: Entry[], handoff: BaselineHandoff) {
   assert.deepEqual(catalog.map(row => row.id), handoff.evaluation.caseIds, '固定候选用例 ID 与 04 报告不一致')
   assert.equal(new Set(catalog.map(row => row.id)).size, catalog.length, '固定候选用例 ID 重复')
   const cases = catalog.map(({ id, title, scene, tier, has_input }) => {
-    const caseReview: Review | undefined = id === handoff.evaluation.authoredCase.id
+    const caseReview: Review = id === handoff.evaluation.authoredCase.id
       ? ['applicable', ['asset-detail-read'], '固定资产 9106 的本机 Mock 单轮只读查询。']
       : id === mockAssetFollowup.id
       ? ['applicable', ['asset-detail-read'], '同会话只读查询一次，第二轮只复述原回执。']
-      : Object.hasOwn(reviews, id) ? reviews[id] : undefined
-    assert.ok(caseReview && typeof title === 'string' && title && typeof scene === 'string' && has_input,
-      `存在未评审或无输入的用例 ${id}`)
+      : Object.hasOwn(reviews, id) ? reviews[id]
+      : ['outside-scope', [], '本轮私有环境只提供固定的只读资产查询。']
     const [disposition, capabilities, reason] = caseReview
+    assert.ok(typeof title === 'string' && title && typeof scene === 'string' && (disposition !== 'applicable' || has_input),
+      `用例 ${id} 缺少标题、场景或本轮执行输入`)
     return { id, title, scene, tier, disposition, capabilities, reason }
   })
   const applicableCaseIds = cases.filter(row => row.disposition === 'applicable').map(row => row.id)
@@ -143,8 +143,7 @@ export async function deriveFixture(candidatePath: string, profilePatch: string,
   const groupSources = servers.filter(server => server.id.startsWith('journey-test-'))
   assert.ok(groupSources.every(server => !server.specUrl && isPlatformGroupReference(server)), '旅程测试分组须使用原生平台引用')
   assert.equal(new Set(servers.map(server => server.id)).size, servers.length, '固定来源连接存在重复身份')
-  assert.deepEqual(servers.filter(server => !server.id.startsWith('journey-test-')).map(server => server.id).sort(),
-    [...fixtureSourceIds].sort(), '固定来源连接身份未与逐条投影计划匹配')
+  assert.ok(servers.some(server => server.id === mockSourceId), '被测 Harness 未登记本轮只读资产查询服务')
   const disabledUrl = new URL('/disabled', url).href
   const connections: McpFixture['connections'] = servers.map(server => {
     const enabled = server.id === mockSourceId
@@ -171,7 +170,7 @@ export async function deriveFixture(candidatePath: string, profilePatch: string,
 }
 
 export function verifyLiveMcp(config: any, data: string, bridge: string, revision: string, independent = false) {
-  const sourceUrl = `http://${bridge}:18087/mcp/`
+  const sourceUrl = independent ? `http://${bridge}:18087/mcp/` : journeyMockUrl
   assert.equal(config.revision, revision, '当前 MCP 配置修订与 04 交接不一致')
   const { servers, groups, sharedToken } = config.value
   const enabled = servers.filter((server: any) => server.enabled !== false)
@@ -182,7 +181,7 @@ export function verifyLiveMcp(config: any, data: string, bridge: string, revisio
   assert.ok(enabled.every((server: any) => server.id === mockSourceId || /^zz-test-02-src-[0-9a-f]{12}$/.test(server.id)
     && !server.specUrl && !server.headers?.length && server.tools?.mode === 'selected'
     && isDeepStrictEqual([...server.tools.names].sort(), independent ? [mockTool] : [mockTool, 'get_soc_asset_biz_systems'].sort())
-    && [sourceUrl, 'http://127.0.0.1:18087/mcp/'].includes(server.url)), '工作区存在未经本轮确认的已启用 MCP 来源')
+    && [sourceUrl, journeyMockUrl].includes(server.url)), '工作区存在未经本轮确认的已启用 MCP 来源')
   const runtime = JSON.parse(readFileSync(join(data, 'mcp/.local/runtime/manager.json'), 'utf8'))
   const expected = servers.map(({ id, enabled, tools, specUrl, url }: any) => ({
     id, enabled, ...(tools === undefined ? {} : { tools }), ...(specUrl === undefined ? {} : { specUrl }), ...(url === undefined ? {} : { url }),

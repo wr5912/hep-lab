@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
@@ -5,7 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
-const agent = 'security-operations-expert-mock'
+const agent = journeyAgentId
 const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const localFeedback = '/api/business-control/evaluation-feedback'
 const nativePut = '/api/messageFeedback/put'
@@ -25,7 +26,7 @@ assert.notEqual(base.port, '18120')
 assert.match(instance, operations ? /^zz-test-10-[a-z0-9-]+$/ : /^zz-test-06-[a-z0-9-]+$/)
 assert.equal(entry.pathname, `/agents/${agent}/instances/${instance}/`)
 assert.match(workspaceId, /^workspace-[a-f0-9-]{36}$/)
-assert.match(sourceId, /^business:security-operations-expert-mock@[a-f0-9]{40}$/)
+assert.match(sourceId, /^business:security-operations-expert@[a-f0-9]{40}$/)
 assert.match(sourceDigest, digest)
 assert.match(loadedDigest, digest)
 assert.match(runtimeGeneration, /^[a-f0-9]{32}$/)

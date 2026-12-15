@@ -109,7 +109,7 @@ function checkFixture(input: BaselineSource) {
 
 /** 只为已核对的固定来源和适用用例保留预览，不创建 Run。 */
 export async function freezeBaselineRun(platform: PlatformCall, input: BaselineSource, save: Save) {
-  assert.match(input.source, /^business:security-operations-expert-mock@[0-9a-f]{40}$/)
+  assert.match(input.source, /^business:security-operations-expert@[0-9a-f]{40}$/)
   assert.equal(input.sourceRef, 'git:' + input.source.split('@')[1], '评测提交须与来源一致')
   assert.match(input.evaluationSha256, digestPattern)
   assert.match(input.imageId, imagePattern)

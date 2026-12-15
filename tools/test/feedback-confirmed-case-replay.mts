@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -17,7 +18,7 @@ import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup, mockAssetFollowupConditions as conditions, mockAssetFollowupExpectation as expectation } from './mock-asset-followup.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const agentId = 'security-operations-expert-mock'
+const agentId = journeyAgentId
 const { id: caseId, inputs, title, expected_behavior: expectedBehavior } = mockAssetFollowup
 const evaluationPath = `agents/${agentId}/evaluation.md`
 const asset = { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false }

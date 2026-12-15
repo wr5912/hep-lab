@@ -1,10 +1,65 @@
 import assert from 'node:assert/strict'
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
-import { confirmCodeOnlyAssetTurn, waitForMockAssetTool } from './instance-journey-native.mts'
+import { McpConfigStore } from '../../harness-engineering-platform/platform/plugin/src/mcp/store.ts'
+import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
+import { useFileMcpRegistries, writeMcpFixture } from '../../harness-engineering-platform/platform/testkit/mcp.mts'
+import { confirmCodeOnlyAssetTurn, verifyRuntimeProjection, waitForMockAssetTool } from './instance-journey-native.mts'
+import { journeyMockUrl, localizeMcpAddresses, readJourneyMcpSnapshot, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 
-const entry = new URL('http://127.0.0.1:18121/agents/security-operations-expert-mock/instances/zz-test-03-fixture/')
+const entry = new URL('http://127.0.0.1:18121/agents/security-operations-expert/instances/zz-test-03-fixture/')
 const sessionId = 'session-794d44cb-9328-48d2-82d8-47ba2bd7ddbd'
 const requiredTool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
+
+test('MCP 切换和失败后的恢复经配置存储回读，续跑仍能应用同一份 Mock 配置', async t => {
+  const program = useFileMcpRegistries(t)
+  const installation = temporaryDirectory(t, 'hep-journey-mcp-')
+  const data = join(installation, 'manager-workspace/harness-engineering-platform-data')
+  const scope = { installation, workspaceId: 'workspace-fixture' }
+  const original = { sharedToken: 'f'.repeat(64), servers: [
+    { id: 'master', enabled: true, url: 'http://192.0.2.10:9000/mcp/', headers: [{ name: 'Authorization', value: 'fixture' }] },
+    { id: 'api', enabled: true, specUrl: 'https://[2001:db8::1]:8443/openapi.json?region=lab',
+      managementUrl: 'https://example.invalid:8443/console', authType: 'login', loginUrl: 'https://example.invalid:9443/login',
+      loginUsername: 'fixture', loginPassword: 'fixture', loginTokenPath: 'token' },
+  ], groups: [{ id: 'managed', members: [{ serverId: 'api', names: ['list'], resourceUris: ['https://[2001:db8::1]:8443/tables'] }] }] }
+  writeMcpFixture(join(data, 'mcp/manager.json'), original)
+  const store = new McpConfigStore(data, () => {}, program)
+  const before = store.view()
+  let writes = 0
+  const platform = async (method, payload) => {
+    if (method === 'mcp/configuration') return store.view()
+    assert.equal(method, 'mcp/saveConfiguration')
+    assert.ok(readJourneyMcpSnapshot(scope), '保存前应已有恢复快照')
+    const saved = store.mutate(payload.ops, payload.revision)
+    if (++writes === 1) throw new Error('请按读回确认已提交的保存')
+    return saved
+  }
+  const change = await switchJourneyMcpAddresses(platform, scope, 'mock', value => ({ ...value, servers: [
+    { ...value.servers[0], url: journeyMockUrl, headers: [] }, { ...localizeMcpAddresses(value.servers[1]), enabled: false },
+  ], groups: [{ id: 'managed', members: [] }] }))
+  assert.equal(statSync(join(installation, '.hep/state/journey-mcp-addresses.json')).mode & 0o777, 0o600)
+  assert.equal(change.readback.value.servers[1].specUrl, 'https://127.0.0.1:8443/openapi.json?region=lab')
+  assert.equal(change.readback.value.servers[1].managementUrl, 'https://127.0.0.1:8443/console')
+  assert.equal(change.readback.value.servers[1].loginUrl, 'https://127.0.0.1:9443/login')
+  assert.equal(change.evidence.readbackSha256, change.evidence.mockSha256)
+  const projection = verifyRuntimeProjection(data, change.readback)
+  await switchJourneyMcpAddresses(platform, scope, 'mock')
+  assert.equal(writes, 1)
+
+  const restored = await switchJourneyMcpAddresses(platform, scope, 'restore')
+  assert.deepEqual(restored.readback.value, before.value)
+  assert.equal(restored.evidence.readbackSha256, change.evidence.originalSha256)
+  assert.notEqual(verifyRuntimeProjection(data, restored.readback), projection)
+  const resumed = await switchJourneyMcpAddresses(platform, scope, 'mock')
+  assert.equal(resumed.readback.revision, change.readback.revision)
+  assert.equal(verifyRuntimeProjection(data, resumed.readback), projection)
+
+  const drift = store.mutate([{ op: 'set', path: ['servers', '0', 'description'], value: 'manual update' }], resumed.readback.revision)
+  await assert.rejects(switchJourneyMcpAddresses(platform, scope, 'restore'), /同批切换之外的变更/)
+  assert.deepEqual(store.view(), drift)
+  assert.equal(writes, 3)
+})
 
 test('10 低算力验收读出图内实际 Mock 回执，用完整原生轨迹拦截隐藏模型用量', () => {
   const config = { provider: 'harness-code-only', model: 'workflow-v1', reasoningEffort: 'off' }

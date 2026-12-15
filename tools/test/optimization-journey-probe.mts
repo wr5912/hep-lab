@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -9,7 +10,7 @@ import { checkpointEvidence, readBaselineHandoff } from './journey-checks.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const agent = 'security-operations-expert-mock'
+const agent = journeyAgentId
 const assetId = 9106
 const host = 'mock-app'
 const toolName = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'

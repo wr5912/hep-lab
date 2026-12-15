@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -15,6 +16,7 @@ import { openPrivatePlatform } from './configuration.mts'
 import { deepSeekFlash1017 } from './configuration-settings.mts'
 import { waitForMockAssetTool } from './instance-journey-native.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { journeyMockUrl } from './journey-mcp-addresses.mts'
 import type { readOperationsHandoff } from './operations-journey-handoff.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -282,16 +284,17 @@ async function main() {
   assert.deepEqual(modelRoute(routeBefore.business_default), deepSeekFlash1017)
   const upstream = new URL((await verifyBaselineMockService()).upstream)
   const beginning = await platform('mcp/configuration') as Configuration
-  sourceForSwitch(beginning, upstream)
+  const original = new URL(journeyMockUrl)
+  sourceForSwitch(beginning, original)
   const output = resolve(values.output)
   mkdirSync(output, { mode: 0o700 })
   const save = (file: string, value: unknown) => writeFileSync(join(output, file), JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
   const binding = { sourceReportSha256: source.sha256, delivery: source.delivery, workspaceId: source.workspaceId, originalRevision: beginning.revision }
-  save('scope.json', { ...binding, instance: name, sourceId, originalUrl: upstream.href, execute: values.execute === true })
+  save('scope.json', { ...binding, instance: name, sourceId, originalUrl: original.href, execute: values.execute === true })
   if (!values.execute) return
 
   const mirrors = await startMirrors(upstream)
-  let currentUrl = upstream, configuration = beginning
+  let currentUrl = original, configuration = beginning
   const changes: Array<{ old: string; next: string; at: number }> = []
   async function switchTo(target: URL) {
     const view = await platform('mcp/configuration') as Configuration
@@ -326,7 +329,7 @@ async function main() {
   }
   async function create() {
     const created = await native(entry, 'session/create', {})
-    assert.ok(/^session-[a-z0-9-]+$/i.test(created.sessionId) && created.agentPreset === 'security-operations-expert-mock')
+    assert.ok(/^session-[a-z0-9-]+$/i.test(created.sessionId) && created.agentPreset === journeyAgentId)
     await waitForMockAssetTool(entry, created.sessionId)
     return created.sessionId as string
   }
@@ -370,7 +373,7 @@ async function main() {
     save('mcp-and-business-model.json', { ...binding, turns, changes, ledger: mirrors.observed })
   } finally {
     try {
-      if (currentUrl.href !== upstream.href) await switchTo(upstream)
+      if (currentUrl.href !== original.href) await switchTo(original)
       assert.equal(configuration.revision, beginning.revision, '确认恢复原 MCP 配置修订')
       restored = true
       console.error('已核对 MCP 恢复原地址和配置修订。')

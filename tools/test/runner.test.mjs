@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { researchReceipts, runTests, summarizeJourneys } from './runner.mts'
+import { researchReceipts, runJourneyChain, runTests, summarizeJourneys } from './runner.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
+import { openJourneyProgress } from './journey-progress.mts'
 import { harnessReloadCheckpoint, installationCheckpoints, instanceLifecycleCheckpoint, readInstanceHandoff, validateCheckpointReceipts } from './journey-checks.mts'
 import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
@@ -144,7 +145,7 @@ test('单独验收 01 先准备当前源码候选包，再只运行私有安装�
   const release = 'fixture-release'
   const folder = join(root, release, 'platform-bundle')
   mkdirSync(folder, { recursive: true })
-  const archiveSha256 = 'd'.repeat(64)
+  const archiveSha256 = createHash('sha256').update('fixture').digest('hex')
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
   writeFileSync(join(root, release, 'release.manifest.yaml'), JSON.stringify({ id: release, status: 'completed', artifacts: [{ path: 'platform-bundle/platform.zip', sha256: archiveSha256 }] }))
   writeFileSync(join(root, release, 'config.snapshot.json'), JSON.stringify({ arch, environment: 'private-fixture' }))
@@ -241,6 +242,20 @@ test('单独验收 01 先准备当前源码候选包，再只运行私有安装�
   assert.equal(chain.evidenceSha256[proof], createHash('sha256').update(readFileSync(join(archivedRoot, proof))).digest('hex'))
   assert.match(chain.journeys[1].reason, /缺少旅程 02.*驱动/)
   assert.match(chain.journeys[2].reason, /旅程 02 受阻/)
+  const chainOptions = { root, suite: 'journeys', chain: true, release, scratchRoot, report: 'chain.json' }
+  const resumed = await runTests(chainOptions, () => assert.fail('续跑不重新准备候选'))
+  assert.equal(resumed.runId, chain.runId)
+  assert.deepEqual(resumed.journeyChain[0], chain.journeyChain[0])
+  assert.notEqual(resumed.journeyChain[1].runId, chain.journeyChain[1].runId)
+  writeFileSync(join(folder, 'platform.zip'), 'changed')
+  const changed = await runTests(chainOptions, () => assert.fail('候选 ZIP 变化后不得执行'))
+  assert.equal(changed.state, 'blocked')
+  assert.match(changed.journeys[0].reason, /候选平台 ZIP 的实际摘要/)
+  writeFileSync(join(folder, 'platform.zip'), 'fixture')
+  const restarted = await runTests({ ...chainOptions, restart: true }, createCandidate)
+  assert.notEqual(restarted.runId, chain.runId)
+  assert.notEqual(restarted.journeyChain[0].runId, chain.journeyChain[0].runId)
+  assert.equal(JSON.parse(readFileSync(join(archivedRoot, 'stages/01.json'), 'utf8')).runId, chain.journeyChain[0].runId)
   await assert.rejects(runTests({ root, suite: 'journeys', journey: '02', scratchRoot }), /--scratch-root 仅用于/)
 
   const wrongEnvironment = await runTests({ ...options, release, environment: 'other', report: 'wrong-env.json' }, createCandidate)
@@ -315,6 +330,63 @@ test('同批验收缺候选时保存十二阶段卡点且不运行任何驱动',
   assert.equal(result.journeys.length, 12)
   assert.ok(result.journeys.every(row => row.state === 'blocked' && /--release/.test(row.reason)))
   await assert.rejects(runTests({ root, suite: 'journeys', chain: true, journeyTarget: 'other.json' }), /--chain/)
+})
+
+test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留前次回执', async t => {
+  const root = workspace(t, '')
+  const logs = join(root, 'chain.logs')
+  const batch = { id: 'resume-fixture', archiveSha256: 'd'.repeat(64), manifestSha256: 'a'.repeat(64), environment: 'lab', arch: 'amd64' }
+  const workspaceId = 'workspace-private'
+  const calls = []
+  const first = openJourneyProgress(logs, false)
+  const evidence = join(logs, first.runId)
+  const execute = passConfiguration => async (id, file, handoff) => {
+    calls.push(id)
+    const spec = journeyContract[Number(id) - 1]
+    const runId = randomUUID()
+    const child = file.replace(/\.json$/, '.logs/') + runId
+    const state = id === '01' || id === '02' && passConfiguration ? 'pass' : 'fail'
+    const proof = id === '01' ? 'offline-install/result.json' : 'example.json'
+    const value = id === '01' ? { state, arch: batch.arch, release: { id: batch.id }, checks: installationChecks(batch.archiveSha256),
+      journey01: ['process-recovery', 'database-recovery', 'installation-handoff'].map(id => ({ id, state, evidence: ['result.json'] })),
+      journey01Details: { 'installation-handoff': { releaseId: batch.id, archiveSha256: batch.archiveSha256, workspaceId } } } : { state }
+    const proofBytes = JSON.stringify(value)
+    mkdirSync(join(child, id === '01' ? 'offline-install' : ''), { recursive: true })
+    writeFileSync(join(child, proof), proofBytes)
+    const source = handoff && readFileSync(handoff)
+    const reference = source && { report: handoff, runId: JSON.parse(source.toString()).runId, workspaceId,
+      releaseId: batch.id, archiveSha256: batch.archiveSha256, sha256: createHash('sha256').update(source).digest('hex') }
+    const report = { runId, state, suite: 'journeys', journeyScope: id, schemaVersion: 3, journeyContractVersion,
+      evidence: child, batch: { release: batch }, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), results: [],
+      ...(id === '02' ? { configurationHandoff: reference } : {}),
+      journeys: [{ id, title: spec.title, state, checkpoints: spec.checkpoints.map(item => ({ id: item.id, state, evidence: [proof] })) }],
+      evidenceSha256: { [proof]: createHash('sha256').update(proofBytes).digest('hex') } }
+    writeFileSync(file, JSON.stringify(report))
+    writeFileSync(join(child, 'report.json'), JSON.stringify(report))
+    return report
+  }
+  first.bind(batch)
+  assert.throws(() => openJourneyProgress(logs, false), /正在写入/)
+  try { assert.equal((await runJourneyChain(root, evidence, first.startedAt, batch, undefined, execute(false))).state, 'fail') }
+  finally { first.release() }
+  assert.deepEqual(calls, ['01', '02'])
+  const prior = readFileSync(join(evidence, 'stages/01.json'), 'utf8')
+  const resumed = openJourneyProgress(logs, false)
+  assert.equal(resumed.runId, first.runId)
+  try {
+    assert.throws(() => resumed.bind({ ...batch, manifestSha256: 'b'.repeat(64) }), /续跑候选包或环境已变化/)
+    resumed.bind(batch)
+    const result = await runJourneyChain(root, evidence, resumed.startedAt, batch, undefined, execute(true), undefined, resumed.resume)
+    assert.deepEqual(result.journeys.slice(0, 3).map(row => row.state), ['pass', 'pass', 'fail'])
+    assert.deepEqual(calls, ['01', '02', '02', '03'])
+  } finally { resumed.release() }
+  const restarted = openJourneyProgress(logs, true)
+  try {
+    assert.notEqual(restarted.runId, first.runId)
+    assert.equal(restarted.resume, false)
+    restarted.bind(batch)
+    assert.equal(readFileSync(join(evidence, 'stages/01.json'), 'utf8'), prior)
+  } finally { restarted.release() }
 })
 
 test('单独验收 02 复用 01 同批工作区，只运行配置驱动并严格核对回执', async t => {
@@ -499,7 +571,7 @@ test('单独验收 03 至 05 接续同批配置、实例和候选，拒绝替换
   const blocked = JSON.parse(readFileSync(join(root, 'missing-business-source/result.json'), 'utf8'))
   assert.equal(blocked.state, 'blocked')
   assert.equal(blocked.checkpoints[0].id, 'selection-and-preview')
-  assert.match(blocked.checkpoints[0].reason, /缺少旅程 03 所需的 Mock 智能体 security-operations-expert-mock/)
+  assert.match(blocked.checkpoints[0].reason, /缺少旅程 03 所需的业务智能体 security-operations-expert/)
   await assert.rejects(runTests({ ...options, report: options.handoff }), /报告路径须与 02 交接报告不同/)
   const receipt = { journey: '03', state: 'pass', handoff: configuration,
     checkpoints: journeyContract[2].checkpoints.map(check => pass(check.id, ['proof.json'])) }
@@ -523,19 +595,20 @@ test('单独验收 03 至 05 接续同批配置、实例和候选，拒绝替换
   const result = JSON.parse(completed.stdout)
   assert.equal(result.journeyScope, '03')
   assert.equal(result.instanceHandoff.runId, configuredRun)
-  assert.equal(result.options.agent, 'security-operations-expert-mock')
+  assert.equal(result.options.agent, 'security-operations-expert')
   assert.equal(result.options.offlineInstall, false)
   assert.deepEqual(result.results.map(row => row.suite), ['instance'])
   assert.deepEqual(result.journeys.map(row => row.id), ['03'])
   assert.ok(result.journeys[0].checkpoints.every(item => item.state === 'pass'))
   assert.match(result.evidenceSha256['instance/proof.json'], /^[0-9a-f]{64}$/)
   const args = JSON.parse(readFileSync(join(root, result.results[0].steps[0].log), 'utf8').trim().split('\n').at(-1))
-  assert.deepEqual(args, ['--handoff', join(root, options.handoff), '--agent', 'security-operations-expert-mock', '--output', join(root, result.evidence, 'instance')])
+  assert.deepEqual(args, ['--handoff', join(root, options.handoff), '--agent', 'security-operations-expert', '--output', join(root, result.evidence, 'instance')])
   assert.match(completed.stderr, /核对业务智能体来源并预览创建/)
   assert.doesNotMatch(completed.stderr, /仅保留在日志的私有内容/)
 
   setDriver({ ...receipt, handoff: { ...configuration, runId: installedRun } })
-  const otherRun = await runTests({ ...options, report: 'wrong-stage-run.json', agent: 'explicit-fixture' })
+  await assert.rejects(runTests({ ...options, report: 'wrong-agent.json', agent: 'explicit-fixture' }), /固定使用 security-operations-expert/)
+  const otherRun = await runTests({ ...options, report: 'wrong-stage-run.json' })
   assert.equal(otherRun.state, 'fail')
   assert.match(otherRun.journeys[0].reason, /同批工作区交接不符/)
   assert.ok(otherRun.journeys[0].checkpoints.every(check => /同批工作区交接不符/.test(check.reason)))
@@ -549,7 +622,7 @@ test('单独验收 03 至 05 接续同批配置、实例和候选，拒绝替换
   const instanceRun = 'b0e6c24d-86b1-4304-8185-96f92b2dd8b2'
   const instanceEvidence = `instance.logs/${instanceRun}`
   mkdirSync(join(root, instanceEvidence, 'instance'), { recursive: true })
-  const agentId = 'security-operations-expert-mock'
+  const agentId = 'security-operations-expert'
   const sessionId = 'session-b0e6c24d-86b1-4304-8185-96f92b2dd8b3', requestId = installedRun
   const asset = { verification: 'runtime-observer', digest: 'sha256:' + 'a'.repeat(64), container_id: 'b'.repeat(64) }
   const instance = { name: 'zz-test-03-private', agent_id: agentId, source_id: `business:${agentId}`, image_id: image.id,

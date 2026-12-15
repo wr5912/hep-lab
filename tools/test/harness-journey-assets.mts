@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
@@ -9,7 +10,7 @@ type BuildReceipt = Record<string, any> & { esm_sha256: string, build_digest: st
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const digest = /^[a-f0-9]{64}$/
-const mockAgentId = 'security-operations-expert-mock'
+const mockAgentId = journeyAgentId
 const harnessPath = 'harness.yaml'
 const workspaceInstructions = 'dsh/workspace/AGENTS.md'
 const readOnlyMockTool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'

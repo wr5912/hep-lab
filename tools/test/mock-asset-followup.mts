@@ -1,10 +1,9 @@
+import { journeyAgentId } from './journey-contract.mts'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const mockAgent = 'security-operations-expert-mock'
-
-export function hasMockHarness(installation: string) {
-  return existsSync(join(installation, 'manager-workspace/business-agents/agents', mockAgent, 'harness.yaml'))
+export function hasJourneyHarness(installation: string) {
+  return existsSync(join(installation, 'manager-workspace/business-agents/agents', journeyAgentId, 'harness.yaml'))
 }
 
 /** 固定只读 Mock 的验收输入。03 和 04 使用同一条自然的单轮请求。 */

@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -13,7 +14,7 @@ import { checkpointEvidence, readBaselineHandoff, readPassedJourneyReport } from
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 
-const agent = 'security-operations-expert-mock'
+const agent = journeyAgentId
 const caseId = 'U-ASSET-004'
 const evaluationPath = `agents/${agent}/evaluation.md`
 const harnessPath = `agents/${agent}/dsh/workspace/AGENTS.md`

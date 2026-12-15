@@ -79,7 +79,7 @@ def stage(args):
     if (not re.fullmatch(r"workspace-[a-zA-Z0-9-]+", workspace["id"]) or workspace["id"] == args.origin
             or origin != args.origin or not isinstance(approvals, dict)):
         raise ValueError("独立工作区与交接来源的登记不一致")
-    if not re.fullmatch(r"business:security-operations-expert-mock@[a-f0-9]{40}", args.source):
+    if not re.fullmatch(r"business:security-operations-expert@[a-f0-9]{40}", args.source):
         raise ValueError("当前留出仅适用冻结的本地 Mock 业务来源")
     holdout_manifest = private_file(args.holdout / "manifest.json", readonly=True)
     holdout = private_file(args.holdout / "evaluation.md", readonly=True)

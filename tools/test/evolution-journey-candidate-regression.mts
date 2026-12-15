@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -19,7 +20,7 @@ import { verifyAssetReadOnlySupport } from './read-only-support.mts'
 import { preparePrivateRegressionRun } from './regression-private-run.mts'
 import { resolveRegressionCredential, verifyEvaluationHomeControls } from './regression-private-workspace.mts'
 
-const agent = 'security-operations-expert-mock'
+const agent = journeyAgentId
 const addedCase = 'U-ASSET-004'
 const sha256 = (content: Buffer) => createHash('sha256').update(content).digest('hex')
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
@@ -96,7 +97,7 @@ async function main() {
     : undefined
   const candidate = qualification?.candidate ?? original
   const source = `business:${agent}@${candidate.candidateCommit}`
-  assert.match(source, /^business:security-operations-expert-mock@[a-f0-9]{40}$/)
+  assert.match(source, /^business:security-operations-expert@[a-f0-9]{40}$/)
   const sharedEvaluation = checkpointEvidence(candidate.checkout, `agents/${agent}/evaluation.md`)
   assert.equal(sha256(readFileSync(sharedEvaluation)), candidate.evaluationSha256)
   const pair = values.pair ? resolve(root, values.pair) : undefined

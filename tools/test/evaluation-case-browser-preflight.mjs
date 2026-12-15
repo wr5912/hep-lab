@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
@@ -9,7 +10,7 @@ const base = new URL(address)
 const localBridge = /^172\.(?:1[6-9]|2[0-9]|3[01])\.\d+\.\d+$/
 assert.ok(base.protocol === 'http:' && (base.hostname === '127.0.0.1' || localBridge.test(base.hostname))
   && base.port && base.port !== '18120' && base.pathname === '/hep/' && !base.username && !base.password && !base.search && !base.hash)
-assert.equal(agentId, 'security-operations-expert-mock')
+assert.equal(agentId, journeyAgentId)
 assert.equal(caseId, 'U-ASSET-002')
 const source = `business:${agentId}`
 const report = { state: 'fail', source, caseId, blockedActions: 0, phase: 'browser' }

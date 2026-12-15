@@ -12,7 +12,7 @@ import { firstRequiredToolsProof } from './journey-checks.mts'
 test('开发对照预览必须回显冻结策略，正式基线保持原请求', async () => {
   const commit = 'a'.repeat(40)
   const source = {
-    source: `business:security-operations-expert-mock@${commit}`, sourceRef: `git:${commit}`,
+    source: `business:security-operations-expert@${commit}`, sourceRef: `git:${commit}`,
     evaluationSha256: 'b'.repeat(64), imageId: `sha256:${'c'.repeat(64)}`, cases: ['U-ASSET-001'],
     model: { provider: 'deepseek-official', model: 'deepseek-flash' },
   }
@@ -84,7 +84,7 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
     '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', '最小执行程序夹具')
   const commit = git('rev-parse', 'HEAD')
   const source = {
-    source: `business:security-operations-expert-mock@${commit}`, sourceRef: `git:${commit}`, programRoot: root, programCommit: commit,
+    source: `business:security-operations-expert@${commit}`, sourceRef: `git:${commit}`, programRoot: root, programCommit: commit,
     evaluationSha256: 'b'.repeat(64), imageId: `sha256:${'c'.repeat(64)}`, cases: ['U-ASSET-002'],
     model: { provider: 'deepseek-official', model: 'deepseek-flash' },
   }
@@ -160,7 +160,7 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
 
 test('首轮必需工具回读同次原始输入锁，终止时优先保留已记载的主因', async () => {
   const runId = 'run-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
-  const source = `business:security-operations-expert-mock@${'a'.repeat(40)}`
+  const source = `business:security-operations-expert@${'a'.repeat(40)}`
   const sourceRef = `git:${'a'.repeat(40)}`
   const caseIds = ['U-ASSET-002']
   const requiredMcpTools = [publishedAssetTool]
@@ -290,7 +290,7 @@ test('托管基线检查分组发布的工具，拒绝虚拟编排入口', t => 
   const projectionRevision = 'b'.repeat(64)
   const tool = 'get_soc_asset_by_asset_id'
   const servers = [{
-    id: 'ai-soc-master', url: 'http://172.17.0.1:18087/mcp/',
+    id: 'ai-soc-master', url: 'http://127.0.0.1:18087/mcp/',
     enabled: true, headers: [], tools: { mode: 'selected', names: [tool] },
   }]
   const sharedToken = 'fixture-token'

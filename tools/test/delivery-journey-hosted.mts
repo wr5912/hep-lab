@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -115,7 +116,7 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
     && loaded?.source_id === source && loaded.container_id === container.id && loaded.digest === instance.asset_status.current_digest,
   '托管实际容器、来源或运行代次与创建回执不符')
   save('hosted-runtime.json', { name, source, workspaceId, port: plan.port, image: container.image, containerId: container.id, loadedDigest: loaded.digest,
-    model, entry: new URL(`/agents/security-operations-expert-mock/instances/${name}/`, businessOrigin).href })
+    model, entry: new URL(`/agents/security-operations-expert/instances/${name}/`, businessOrigin).href })
   const snapshots = new Map<string, unknown>()
   const business = await probeInstanceSession({ platform, target: { base, data, workspaceId, businessOrigin, imageId: selection.image },
     instance: { name, source_id: source }, modelSelection: model, progress,
@@ -134,7 +135,7 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
 /** 10 的普通固定版本和嵌套变体共享同一来源解析器。 */
 export function fixedDeliverySource(source: string) {
   const selected = businessIdentity(source)
-  assert.ok(source.startsWith('business:') && selected.id === 'security-operations-expert-mock'
+  assert.ok(source.startsWith('business:') && selected.id === journeyAgentId
     && /^[a-f0-9]{40}$/.test(selected.tag ?? '') && source === businessSelector(selected), '交付只接受本机 Mock 的规范固定业务源码')
   return { ...selected, tag: selected.tag! }
 }

@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -205,7 +206,7 @@ export async function runDiagnosisPair(source: ReturnType<typeof readBaselineHan
   const { development, workspaceId } = source
   const { candidate, instance, evaluation } = development
   const { data, program, agentId } = source.source.instance
-  assert.equal(agentId, 'security-operations-expert-mock')
+  assert.equal(agentId, journeyAgentId)
   const base = new URL(development.environment.base)
   assert.ok(base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && Number(base.port) >= 1024
     && base.pathname === '/hep/' && !base.username && !base.password && !base.search && !base.hash, '配对只能使用 04 交接的本机隔离平台')

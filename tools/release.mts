@@ -5,8 +5,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { selectRelease } from './test/deploy.mts'
-import { readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from './test/journey-checks.mts'
-import { journeyContract, journeyContractVersion } from './test/journey-contract.mts'
+import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from './test/journey-checks.mts'
+import { journeyAgentId, journeyContract, journeyContractVersion } from './test/journey-contract.mts'
 import { assertCandidateIdentity, frozenSourceDigest } from './package.mts'
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -140,6 +140,7 @@ function bindJourneyEvidence(root: string, evidenceDirectory: string, expectedEv
   { report, finished, archiveSha256 }: ReturnType<typeof readJourneyReport>, manifest: ReturnType<typeof readReleaseCandidate>['manifest']) {
   if (report.journeyChain === undefined) return
   assert.ok(Array.isArray(report.journeyChain) && report.journeyChain.length === journeyContract.length, '同批报告须保留 12 份单项原件')
+  assert.equal(report.options?.agent, journeyAgentId, '同批报告的业务智能体与旅程合同不符')
   let previousFinished = Date.parse(report.startedAt)
   let previous: ReturnType<typeof readPassedJourneyReport> | undefined
   let installation: ReturnType<typeof readConfigurationHandoff> | undefined
@@ -171,6 +172,24 @@ function bindJourneyEvidence(root: string, evidenceDirectory: string, expectedEv
     expectedEvidence.set(name, entry.sha256)
     expectedEvidence.set(relative(evidenceDirectory, join(child.directory, 'report.json')), entry.sha256)
   }
+  bindMcpAddressRestoration(evidenceDirectory, expectedEvidence, report)
+}
+
+function bindMcpAddressRestoration(evidenceDirectory: string, expectedEvidence: Map<string, string>, report: ReturnType<typeof readJourneyReport>['report']) {
+  const switchPath = `stages/02.logs/${report.journeyChain[1].runId}/configuration/models-and-mcp.json`
+  const models = report.journeys[1].checkpoints.find((check: { id: string }) => check.id === 'models-and-mcp')
+  assert.ok(models?.evidence.includes(switchPath), '同批旅程须保留 MCP 地址切换回执')
+  const { businessMock } = JSON.parse(readFileSync(checkpointEvidence(evidenceDirectory, switchPath), 'utf8'))
+  const restore = report.mcpAddressRestore
+  const name = 'mcp-address-restoration.json'
+  assert.ok(restore?.state === 'pass' && restore.evidence === name && digestPattern.test(restore.sha256), '同批旅程须完成 MCP 地址恢复')
+  const evidence = JSON.parse(readFileSync(checkpointEvidence(evidenceDirectory, name), 'utf8'))
+  assert.ok(businessMock && evidence.state === 'pass' && evidence.workspaceId === report.online.workspace && evidence.workspaceId === businessMock.workspaceId
+    && digestPattern.test(evidence.originalSha256) && evidence.originalSha256 === businessMock.originalSha256
+    && digestPattern.test(evidence.mockSha256) && evidence.mockSha256 === businessMock.mockSha256 && evidence.mockSha256 === businessMock.readbackSha256
+    && evidence.readbackSha256 === evidence.originalSha256
+    && digestPattern.test(evidence.runtimeProjectionRevision), 'MCP 地址恢复回执与原始配置或隔离工作区不符')
+  expectedEvidence.set(name, restore.sha256)
 }
 
 export async function acceptRelease(options: { root: string; release: string; report: string; dryRun?: boolean; progress?: (message: string) => void }) {

@@ -138,7 +138,7 @@ export async function preparePrivateRegressionRun(input: PrivateRunInput, option
     && directory.uid === process.getuid?.() && !(directory.mode & 0o077), '留出评测必须使用当前评测者的私有数据目录')
   assert.ok(/^workspace-[A-Za-z0-9-]+$/.test(workspaceId) && /^workspace-[A-Za-z0-9-]+$/.test(originWorkspaceId)
     && workspaceId !== originWorkspaceId, '留出工作区须独立于开发工作区')
-  assert.match(source, /^business:security-operations-expert-mock@[a-f0-9]{40}$/)
+  assert.match(source, /^business:security-operations-expert@[a-f0-9]{40}$/)
   assert.equal(sourceRef, `git:${source.split('@')[1]}`)
   for (const sha of [asset.manifestSha256, asset.evaluationSha256, candidateSha256]) assert.match(sha, hex)
   if (reviewPolicySha256 !== undefined) assert.match(reviewPolicySha256, hex)

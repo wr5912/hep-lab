@@ -229,7 +229,7 @@ test('托管生命周期只接受上游同次固定业务回执及保留的创�
   const root = mkdtempSync(join(tmpdir(), 'hep-operations-hosted-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const id = 'a'.repeat(40)
-  const source = `business:security-operations-expert-mock@${id}`
+  const source = `business:security-operations-expert@${id}`
   const name = 'zz-test-10-owned', workspaceId = 'workspace-owned', image = `sha256:${'b'.repeat(64)}`
   const loadedDigest = `sha256:${'c'.repeat(64)}`, containerId = 'd'.repeat(64)
   const handoff = { workspaceId, selection: { image, imageFingerprint: `sha256:${'e'.repeat(64)}`, version: {
@@ -300,7 +300,7 @@ test('组件标记计划必须绑定正式 01、两份介质和原始业务 Trac
   const medium = name => ({ archive: put(`${name}.zip`, name), sha256: hash(name), commit: 'c'.repeat(40), generation: 'd'.repeat(64), markerSha256: 'e'.repeat(64) })
   const events = JSON.stringify([{ type: 'user/message', seq: 1, data: { source: { rpcId: 'initial-request' } } }])
   const body = { schemaVersion: 1, releaseId: handoff.releaseId, archiveSha256: handoff.archiveSha256, workspaceId: handoff.workspaceId, sourceReportSha256: handoff.sha256,
-    business: medium('business'), data: medium('data'), original: { name: 'zz-test-10-original', source: `business:security-operations-expert-mock@${'c'.repeat(40)}`,
+    business: medium('business'), data: medium('data'), original: { name: 'zz-test-10-original', source: `business:security-operations-expert@${'c'.repeat(40)}`,
       image: `sha256:${'e'.repeat(64)}`, containerId: 'f'.repeat(64), sessionId: 'session-original', requestId: 'initial-request', homeIdentity: '1:2',
       model: { provider: 'fixture', model: 'fixture' }, mcpRevision: 'f'.repeat(64), trace: put('original-trace.json', events), traceSha256: hash(events) } }
   const plan = put('plan.json', JSON.stringify(body))

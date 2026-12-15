@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -9,7 +10,7 @@ import { instanceOperation } from '../../harness-engineering-platform/platform/p
 import { probeInstanceSession } from './instance-journey-native.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 
-const mockAgent = 'security-operations-expert-mock'
+const mockAgent = journeyAgentId
 const mockSource = `business:${mockAgent}`
 const mockTool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const sha256 = /^sha256:[a-f0-9]{64}$/

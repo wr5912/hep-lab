@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -15,7 +16,7 @@ import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const agent = 'security-operations-expert-mock'
+const agent = journeyAgentId
 const experiment = 'business:' + agent
 const evaluationPath = 'agents/' + agent + '/evaluation.md'
 const caseId = 'U-ASSET-004'
@@ -87,7 +88,7 @@ function approvedProjection(source: Handoff, path: string) {
   assert.equal(git(checkout, 'rev-parse', candidate.sha + '^{tree}').trim(), candidate.tree)
   assert.equal(git(checkout, 'rev-parse', candidate.sha + '^').trim(), proof.parent)
   const original = source.selection.version.sourceId
-  assert.match(original, /^business:security-operations-expert-mock@[0-9a-f]{40}$/)
+  assert.match(original, /^business:security-operations-expert@[0-9a-f]{40}$/)
   git(checkout, 'merge-base', '--is-ancestor', original.split('@')[1], candidate.sha)
   const evaluation = join(checkout, evaluationPath)
   const bytes = readFileSync(evaluation)

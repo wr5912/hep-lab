@@ -14,7 +14,7 @@ import { reviewBaseline } from './baseline-journey-review.mts'
 import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
 import { openPrivatePlatform } from './configuration.mts'
 import { checkpointEvidence, firstRequiredToolsProof, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
-import { journeyContractVersion } from './journey-contract.mts'
+import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 import { firstRequestHasTool, verifyAssetReadOnlySupport } from './read-only-support.mts'
@@ -199,7 +199,7 @@ async function main() {
   assert.ok(base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && base.pathname === '/hep/'
     && Number(base.port) >= 1024 && !base.username && !base.password && !base.search && !base.hash
     && data === configured.data && program === configured.program && base.href === configured.base
-    && realpathSync(data) === data && agentId === 'security-operations-expert-mock', '须接续同批私有只读 Mock 平台')
+    && realpathSync(data) === data && agentId === journeyAgentId, '须接续同批私有只读 Mock 平台')
   const processIdentity = () => {
     const state = managedState(data, program)
     assert.ok(state?.phase === 'running' && state.host === base.hostname && state.port === Number(base.port)

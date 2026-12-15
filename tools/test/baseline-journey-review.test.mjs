@@ -183,7 +183,7 @@ test('07 续跑仅接回在线仍封存的同请求 Run，拒绝未完成或不�
   mkdirSync(stage)
   const save = (name, value) => writeFileSync(join(stage, name), JSON.stringify(value))
   const runId = 'run-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
-  const sourceRef = `git:${'1'.repeat(40)}`, source = `business:security-operations-expert-mock@${'1'.repeat(40)}`
+  const sourceRef = `git:${'1'.repeat(40)}`, source = `business:security-operations-expert@${'1'.repeat(40)}`
   const imageId = `sha256:${hash('image')}`
   const preview = { runId, inputsSha256: hash('inputs'), imageId, sourceDiagnosis: mode }
   const caseIds = [mockAssetFollowup.id]
@@ -251,7 +251,7 @@ test('07 策略续跑只补缺失或失败侧，并保护已预留或执行中�
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const mode = 'on-failure', runId = 'run-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
   const freshId = 'run-11111111-1111-4111-8111-111111111111'
-  const source = `business:security-operations-expert-mock@${'1'.repeat(40)}`
+  const source = `business:security-operations-expert@${'1'.repeat(40)}`
   const preview = { runId, inputsSha256: hash('inputs'), requiredMcpTools: [publishedAssetTool] }
   const fresh = { preview: { ...preview, runId: freshId }, request: { source }, requestSha256: hash('request') }
   const stage = join(directory, mode)

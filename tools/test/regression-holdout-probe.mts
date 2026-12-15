@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -122,7 +123,7 @@ async function main() {
   const handoff = readBaselineHandoff(root, values.handoff)
   const { development, workspaceId } = handoff
   const { program, data, agentId } = handoff.source.instance
-  assert.equal(agentId, 'security-operations-expert-mock')
+  assert.equal(agentId, journeyAgentId)
   assert.ok(data.endsWith('/offline-install/home/hep-lab/manager-workspace/harness-engineering-platform-data'))
   const base = new URL(development.environment.base)
   assert.ok(base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && Number(base.port) >= 1024

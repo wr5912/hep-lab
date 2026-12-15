@@ -1,3 +1,4 @@
+import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -8,7 +9,7 @@ import { reviewAssetSummary } from './evolution-journey-minimization.mts'
 import { checkpointEvidence } from './journey-checks.mts'
 import { mockAssetDetailPrompt, mockAssetFollowup } from './mock-asset-followup.mts'
 
-const agent = 'security-operations-expert-mock'
+const agent = journeyAgentId
 const caseId = 'U-ASSET-004'
 export const publicAssetIdentityCase = 'U-ASSET-003'
 const moduleName = 'mock-asset-summary-delivery.mjs'
