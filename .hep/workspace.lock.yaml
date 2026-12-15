@@ -5,19 +5,19 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "3a97035e597134ae6a40ccc53695d1c70efc3887"
+      "commit": "1a7e5b1c540b7dfc69249036e7ce611aa248e47e"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "https://github.com/wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "03a582ed2b74dcf22a95503536205f2b1c072562"
+      "commit": "99c3be0b9b443f25e8294c3e201b1c039df9fdc3"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "34ee391d898aa46c6713cb187a15e1abbb899a53"
+      "commit": "43cc52bcd6f5bd4b65fc8ef3e13143b1eafea6da"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "adc7984cb9a9c66578e7d6c828675436653e0191"
+      "commit": "1484031caa09b488132435fcf2ff57bf667ccf9a"
     }
   },
   "assetContract": {
