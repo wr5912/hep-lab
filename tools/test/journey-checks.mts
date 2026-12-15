@@ -507,7 +507,12 @@ export function readFeedbackHandoff(root: string, file: string) {
   if (preview.requiredMcpTools !== undefined || sealed.requiredMcpTools !== undefined || evidence.has(toolsFile)) {
     const firstRequests = read('required-tools-first-request')
     const actual = firstRequests.cases
-    if (frozen.imageRole !== 'managed' || !isDeepStrictEqual(preview.requiredMcpTools, [publishedAssetTool])
+    const publication = frozen.publishedMock
+    const boundToPublication = publication === undefined ? frozen.imageRole === 'managed'
+      : sha256Pattern.test(publication?.mcpRevision) && publication.mcpRevision === frozen.environment?.mcpRevision
+        && sha256Pattern.test(publication.runtimeProjectionRevision)
+        && publication.runtimeProjectionRevision === frozen.coverage?.environment?.runtimeProjectionRevision
+    if (!boundToPublication || preview.fixtureSha256 !== undefined || !isDeepStrictEqual(preview.requiredMcpTools, [publishedAssetTool])
       || !isDeepStrictEqual(sealed.requiredMcpTools, preview.requiredMcpTools)
       || firstRequests.runId !== run || !isDeepStrictEqual(firstRequests.requiredMcpTools, preview.requiredMcpTools)
       || !phase.checkpoints.find((check: CheckpointReceipt) => check.id === 'full-baseline')?.evidence?.includes(toolsFile)

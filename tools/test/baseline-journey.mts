@@ -6,8 +6,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { publicOutput } from '../package.mts'
-import { deriveFixture, verifyBaselineCatalog, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
-import { startBaselineMock, verifyBaselineMockService } from './baseline-journey-mock.mts'
+import { verifyBaselineCatalog, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
+import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { reviewBaseline } from './baseline-journey-review.mts'
 import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
@@ -52,7 +52,6 @@ async function main() {
     report.checkpoints.push({ id: phase, state, evidence: [file, ...evidence], ...(reason ? { reason } : {}) })
     save('result.json', report)
   }
-  let mock: Awaited<ReturnType<typeof startBaselineMock>> | undefined
 
   try {
     begin('coverage-and-freeze')
@@ -84,23 +83,17 @@ async function main() {
       '{{index .Config.Labels "io.hep.runtime-role"}}', active.imageId], { encoding: 'utf8', timeout: 10_000 }).trim()
     assert.ok(['managed', 'standalone'].includes(imageRole), '04 的标准镜像缺少可核验的 Runtime 用途')
     const { fixtureInput, ...catalog } = await verifyBaselineCatalog({ platform, target, handoff: development })
-    let fixture: Awaited<ReturnType<typeof deriveFixture>> | undefined
-    if (imageRole === 'standalone') {
-      mock = await startBaselineMock()
-      fixture = await deriveFixture(fixtureInput.candidatePath, fixtureInput.profilePatch, target.data, mock.specUrl, fixtureInput.bridge)
-    }
-    const localMock = mock?.identity ?? await verifyBaselineMockService()
+    // 基线沿用同批平台发布的 Mock 服务，镜像用途仅作为运行身份记录。
+    const localMock = await verifyBaselineMockService()
+    const publishedMock = { mcpRevision: environment.mcpRevision, runtimeProjectionRevision: catalog.environment.runtimeProjectionRevision }
     const verifyPublication = async () => {
-      if (imageRole === 'managed') {
-        const config = await platform('mcp/configuration')
-        assert.equal(verifyMcpAssetPublication(config, target.data, fixtureInput.bridge, environment.mcpRevision),
-          catalog.environment.runtimeProjectionRevision, '04 发布的只读 Mock 投影发生变化')
-        assert.deepEqual(await verifyBaselineMockService(), localMock, '04 发布的只读 Mock 身份发生变化')
-      }
+      const config = await platform('mcp/configuration')
+      assert.equal(verifyMcpAssetPublication(config, target.data, fixtureInput.bridge, environment.mcpRevision),
+        catalog.environment.runtimeProjectionRevision, '04 发布的只读 Mock 投影发生变化')
+      assert.deepEqual(await verifyBaselineMockService(), localMock, '04 发布的只读 Mock 身份发生变化')
     }
     await verifyPublication()
-    const publicCoverage = { ...catalog, ...(fixture ? { mcpProjection: fixture.mcpProjection } : {}) }
-    save('baseline-coverage.json', publicCoverage)
+    save('baseline-coverage.json', catalog)
     assert.equal(catalog.complete, true, '全部冻结用例须有逐项适用性判断')
     assert.ok(catalog.applicableCaseIds.length, '当前环境缺少已核对的适用用例')
     const programCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: active.program, encoding: 'utf8', timeout: 8000 }).trim()
@@ -108,12 +101,11 @@ async function main() {
       source: development.candidate.sourceId, sourceRef: `git:${development.candidate.commit}`, candidateDigest: development.candidate.platformDigest,
       evaluationSha256: development.evaluation.sha256, imageId: active.imageId,
       imageFingerprint: parent.source.source.configuration.imageFingerprint, programCommit,
-      cases: catalog.applicableCaseIds, model: environment.model, mcpFixture: fixture?.mcpFixture, mockEndpoint: mock?.specUrl,
-      ...(imageRole === 'managed' ? { requiredMcpTools: [publishedAssetTool] } : {}),
+      cases: catalog.applicableCaseIds, model: environment.model,
+      requiredMcpTools: [publishedAssetTool],
     }, save)
-    assert.equal(frozen.preview.fixtureSha256, fixture?.mcpProjection.fixtureSha256, '实际评测预览的 MCP 投影与本地已核验映射不同')
-    record({ candidate: development.candidate, coverage: publicCoverage, environment, preview: frozen.preview,
-      localMock, imageRole }, ['baseline-coverage.json', 'baseline-preview.json'])
+    record({ candidate: development.candidate, coverage: catalog, environment, preview: frozen.preview,
+      localMock, imageRole, publishedMock }, ['baseline-coverage.json', 'baseline-preview.json'])
 
     begin('full-baseline')
     const browserRuntime = await lockedBrowser(active.program, active.arch)
@@ -127,8 +119,7 @@ async function main() {
         }, browserRuntime)
         save('baseline-browser-recovery.json', { ...receipt, browserRuntime })
       },
-      ...(imageRole === 'managed' ? { publishedMock: { data: target.data, mcpRevision: environment.mcpRevision,
-        runtimeProjectionRevision: catalog.environment.runtimeProjectionRevision } } : {}),
+      publishedMock: { data: target.data, ...publishedMock },
       verifyEnvironment: async () => {
         assert.deepEqual(await checkEnvironment(), environment, '评测预览后运行配置发生变化')
         await verifyPublication()
@@ -141,7 +132,7 @@ async function main() {
       save('required-tools-first-request.json', firstRequiredToolsProof(run, frozen.preview.requiredMcpTools))
       runEvidence.push('required-tools-first-request.json')
     }
-    record({ ...run.sealed, ...(mock ? { mockObservations: mock.observations() } : {}) }, runEvidence,
+    record(run.sealed, runEvidence,
       executed ? 'pass' : 'fail', executionReason)
 
     begin('repeated-submit')
@@ -151,7 +142,7 @@ async function main() {
 
     begin('evidence-and-review')
     const review = reviewBaseline({ run, frozen: { ...frozen, reviewer: environment.reviewer },
-      onlyPublishedAsset: imageRole === 'managed' }, development.evaluation.authoredCase.id)
+      onlyPublishedAsset: true }, development.evaluation.authoredCase.id)
     const reviewReason = review.state === 'pass' ? undefined : review.reasons?.join('。') || '基线缺少完整的判定、资源或原始轨迹'
     record(review, [], review.state, reviewReason)
 
@@ -168,7 +159,7 @@ async function main() {
       await verifyPublication()
       record({ ...identity, parentReportSha256: parent.sha256, runId: run.runId, developmentRunId: parent.runId,
         candidate: development.candidate, evaluation: development.evaluation, run: run.sealed,
-        resources: review.resources, outcomes: review.cases, coverage: publicCoverage, environment,
+        resources: review.resources, outcomes: review.cases, coverage: catalog, environment,
         instance: development.instance, knownIssues: review.reasons ?? [], mock: localMock })
       report.state = 'pass'
     }
@@ -183,10 +174,6 @@ async function main() {
       report.checkpoints.push({ id: phase, state: report.state, reason: message, evidence })
     }
   } finally {
-    if (mock) {
-      save('mock-observations.json', { ...mock.identity, observations: mock.observations() })
-      await mock.close()
-    }
     save('result.json', report)
   }
   console.log(JSON.stringify({ state: report.state, evidence: output, failure: report.failure }))
