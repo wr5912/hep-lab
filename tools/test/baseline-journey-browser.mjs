@@ -33,8 +33,17 @@ function checkControls(payload) {
   assert.deepEqual(payload.cases?.toSorted(), request.cases.toSorted())
 }
 
-function checkReceipt(receipt) {
-  assert.equal(receipt?.ok, true, '查询或提交未取得预期回执')
+async function checkReceipt(response, { method, rpcId }) {
+  assert.ok(response.ok(), `${method} HTTP ${response.status()}`)
+  const envelope = await response.json()
+  assert.equal(envelope.rpcId, rpcId, `${method} 回执身份不一致`)
+  const receipt = envelope.result
+  if (receipt?.ok !== true) {
+    const code = /^[a-z0-9_-]{1,64}$/i.test(receipt?.error?.code ?? '') ? receipt.error.code : 'missing_receipt'
+    const message = typeof receipt?.error?.message === 'string'
+      ? receipt.error.message.trim().replace(/\s*\r?\n\s*/gu, ' / ').slice(-1200) : ''
+    throw new Error(`${method} HTTP ${response.status()} ${code}${message ? ` ${message}` : ''}`)
+  }
   assert.equal(receipt.value.run_id, preview.runId)
   assert.equal(receipt.value.run_created, true)
   assert.equal(receipt.value.source, request.source)
@@ -65,7 +74,7 @@ try {
         assert.equal(rpc.payload.run_id, preview.runId)
         // 只补齐该批次已冻结、页面没有输入项的环境参数。
         const accepted = await route.fetch({ timeout: 95_000, postData: JSON.stringify({ ...rpc, payload: { ...request, run_id: preview.runId } }) })
-        checkReceipt((await accepted.json()).result)
+        await checkReceipt(accepted, rpc)
         report.acceptedBeforeAbort = true
         return await route.abort('failed')
       }
@@ -74,7 +83,7 @@ try {
         if (!recovering) return await route.abort('failed')
         await release.promise
         const observed = await route.fetch()
-        checkReceipt((await observed.json()).result)
+        await checkReceipt(observed, rpc)
         return await route.fulfill({ response: observed })
       }
       if (rpc?.method === 'agents/eval/cancel' && rpc.payload?.run_id === preview.runId) {
@@ -82,7 +91,7 @@ try {
       }
       await route.continue()
     } catch (error) {
-      report.routeError = String(error.message).split('\n', 1)[0]
+      report.routeError ??= String(error.message).split('\n', 1)[0]
       await route.abort('failed').catch(() => {})
     }
   })

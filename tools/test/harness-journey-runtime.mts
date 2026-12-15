@@ -28,6 +28,7 @@ type Target = { base: URL; gatewayOrigin: string; program: string; data: string;
 type SourceFile = { path: string; sha256: string }
 type Fixture = { toolName: string; probePath: string; marker: string; prompt: string; fixtureId?: string;
   files?: (SourceFile & { before: { sha256: string | null } })[];
+  rebuiltOutputs?: (SourceFile & { before: { sha256: string | null } })[];
   emittedPath?: string; manifest?: { sha256: string | null }; pendingBuild?: { receipt?: { esm_sha256: string } };
   read?(path: string): Promise<{ sha256: string | null }> }
 type Context = { platform(method: string, payload?: unknown): Promise<any>; target: Target; handoff: Handoff; fixture: Fixture;
@@ -61,7 +62,7 @@ async function loadedClosure(handoff: Handoff, expectedDigest: string) {
 
 function expectedHarnessEdits(fixture: Fixture) {
   assert.ok(fixture.files?.length && fixture.emittedPath && fixture.pendingBuild?.receipt?.esm_sha256, '缺少本轮受控构建输入和制品摘要')
-  return [...fixture.files, { path: fixture.emittedPath, before: { sha256: null }, sha256: fixture.pendingBuild.receipt.esm_sha256 }]
+  return [...fixture.files, ...(fixture.rebuiltOutputs ?? []), { path: fixture.emittedPath, before: { sha256: null }, sha256: fixture.pendingBuild.receipt.esm_sha256 }]
     // 工作区文档内容通过已锁定的构建输入与 ESM 产物验证。
     .filter(file => !file.path.startsWith('dsh/workspace/docs/')).map((file) => {
       assert.match(file.path, /^dsh\/(?:workspace|managed)\/[.\w/-]+$/)
@@ -344,8 +345,8 @@ export async function rollbackHarnessRuntime(context: Context, baseline: Awaited
     && operations.some(operation => operation.operation === 'reload' && operation.observedAssetDigest === loaded),
     '无法把实际装载归属于本轮候选，原实例状态需核对')
   assert.ok(fixture.read && fixture.files && fixture.emittedPath && fixture.manifest, '缺少本轮编辑前的资产快照')
-  const restoredFiles = [...fixture.files.map(file => ({ path: file.path, sha256: file.before.sha256 })),
-    { path: fixture.emittedPath, sha256: null }, { path: 'harness.yaml', sha256: fixture.manifest.sha256 }]
+  const restoredFiles = [...fixture.files, ...(fixture.rebuiltOutputs ?? [])].map(file => ({ path: file.path, sha256: file.before.sha256 })).concat([
+    { path: fixture.emittedPath, sha256: null }, { path: 'harness.yaml', sha256: fixture.manifest.sha256 }])
   const [pending, candidate, ...files] = await Promise.all([observe(context, 'pending_reload', loaded), loadedClosure(handoff, loaded),
     ...restoredFiles.map(file => fixture.read!(file.path))])
   verifyCandidateClosure(fixture, baseline.closure, candidate)

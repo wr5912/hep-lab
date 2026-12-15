@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { publicOutput } from '../package.mts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
-import { authorAndReadback, buildAuthoredHarness, prepareHarnessAuthoring, restoreAuthoredHarness } from './harness-journey-assets.mts'
+import { authorAndReadback, buildAuthoredHarness, prepareHarnessAuthoring, rebuildDeclaredHarnessAssets, restoreAuthoredHarness } from './harness-journey-assets.mts'
 import { authorJourneyEvaluation } from './harness-journey-cases.mts'
 import { assertHarnessOperationsSettled, captureHarnessRuntime, rollbackHarnessRuntime, runHarnessDebug, runHarnessReload } from './harness-journey-runtime.mts'
 import { readHarnessHandoff, type CheckpointReceipt } from './journey-checks.mts'
@@ -147,9 +147,10 @@ async function main() {
     begin('build-and-reload')
     progress('构建、回读产物并核对实际重载与重启')
     const build = await buildAuthoredHarness(fixture)
-    save('managed-build.json', build)
+    const declaredAssets = await rebuildDeclaredHarnessAssets(fixture)
+    save('managed-build.json', { ...build, declaredAssets })
     const runtime = await runHarnessReload({ ...common, previous, assetBuild: build })
-    record({ build, runtime }, ['managed-build.json', 'runtime-operations.json', 'runtime-stale-reload.json'])
+    record({ build, declaredAssets, runtime }, ['managed-build.json', 'runtime-operations.json', 'runtime-stale-reload.json'])
 
     begin('debug-and-recover')
     record(await runHarnessDebug({ ...common, runtime }), ['business-native-readiness.json', 'business-native-turn.json', 'workflow-request.json', 'workflow-observation.json'])

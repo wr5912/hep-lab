@@ -1,12 +1,15 @@
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 type Platform = (method: string, payload?: any) => Promise<any>
 type Asset = { path: string, kind: string, content?: string, sha256: string | null, editable: boolean }
 type Edit = { path: string, content: string | null, expected_sha256: string | null }
 type AuthoredFile = { path: string, before: Asset, content: string, sha256: string }
+type GeneratedFile = { path: string, before: Asset, sha256: string }
 type BuildReceipt = Record<string, any> & { esm_sha256: string, build_digest: string, output_path: string }
+type BuildWrite = { receipt: BuildReceipt, outputBefore: Asset, manifestBefore: Asset, harnessBefore: Record<string, any> }
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const digest = /^[a-f0-9]{64}$/
@@ -115,7 +118,8 @@ export async function prepareHarnessAuthoring({ platform, agentId, runId }: {
   const files: AuthoredFile[] = planned.map(([path, before, content]) => ({ path, before, content, sha256: hash(content) }))
   return { platform, read, source, agentId, fixtureId, entryPath, emittedPath, skillPath, knowledgePath, probePath,
     marker, label, toolName: readOnlyMockTool, prompt, manifest, output, originalHarness: detail.harness, files,
-    owned: new Map<string, { before: Asset, sha256: string }>(), pendingBuild: {} as { receipt?: BuildReceipt } }
+    owned: new Map<string, { before: Asset, sha256: string }>(), rebuiltOutputs: [] as GeneratedFile[],
+    pendingBuild: {} as { receipt?: BuildReceipt, write?: BuildWrite } }
 }
 
 export type HarnessAuthoring = Awaited<ReturnType<typeof prepareHarnessAuthoring>>
@@ -163,16 +167,27 @@ function buildReceipt(value: any): BuildReceipt {
 }
 
 async function ownedBuildFiles(fixture: HarnessAuthoring) {
-  const expected = fixture.pendingBuild.receipt
-  if (!expected) return null
-  const [output, manifest] = await Promise.all([fixture.read(fixture.emittedPath), fixture.read(harnessPath)])
-  if (manifest.sha256 === fixture.manifest.sha256) return { output, manifest, sameManifest: true }
-  const actual = await fixture.platform('agents/business/detail', { source: fixture.source })
-  const expectedHarness = { ...fixture.originalHarness,
-    asset_builds: { ...fixture.originalHarness.asset_builds, [fixture.entryPath]: expected } }
-  assert.deepEqual(actual.harness, expectedHarness, '构建后的 Harness 声明含有未归属本次构建的更改')
-  assert.equal((await fixture.read(harnessPath)).sha256, manifest.sha256, '构建回执验证期间 Harness 又变化')
-  return { output, manifest, sameManifest: false }
+  const write = fixture.pendingBuild.write
+  if (!write) return null
+  const { receipt, outputBefore, manifestBefore, harnessBefore } = write
+  const [output, manifest] = await Promise.all([fixture.read(receipt.output_path), fixture.read(harnessPath)])
+  if (output.sha256 === receipt.esm_sha256 && output.sha256 !== outputBefore.sha256) {
+    fixture.owned.set(receipt.output_path, { before: outputBefore, sha256: receipt.esm_sha256 })
+    if (receipt.output_path !== fixture.emittedPath) {
+      fixture.rebuiltOutputs.push({ path: receipt.output_path, before: outputBefore, sha256: receipt.esm_sha256 })
+    }
+  }
+  const sameManifest = manifest.sha256 === manifestBefore.sha256
+  if (!sameManifest) {
+    const actual = await fixture.platform('agents/business/detail', { source: fixture.source })
+    const expectedHarness = { ...harnessBefore,
+      asset_builds: { ...harnessBefore.asset_builds, [receipt.entry_path]: receipt } }
+    assert.deepEqual(actual.harness, expectedHarness, '构建后的 Harness 声明含有未归属本次构建的更改')
+    assert.equal((await fixture.read(harnessPath)).sha256, manifest.sha256, '构建回执验证期间 Harness 又变化')
+    fixture.owned.set(harnessPath, { before: fixture.manifest, sha256: manifest.sha256 })
+  }
+  delete fixture.pendingBuild.write
+  return { output, manifest, sameManifest }
 }
 
 export async function buildAuthoredHarness(fixture: HarnessAuthoring) {
@@ -199,6 +214,7 @@ export async function buildAuthoredHarness(fixture: HarnessAuthoring) {
     /Harness 已变化/, '过期资产摘要必须拒绝构建')
   await unchanged()
   fixture.pendingBuild.receipt = receipt
+  fixture.pendingBuild.write = { receipt, outputBefore: fixture.output, manifestBefore: fixture.manifest, harnessBefore: fixture.originalHarness }
   const built = await fixture.platform('agents/assets/build', pinned)
   assert.deepEqual(buildReceipt(built), receipt, '构建回执与预览锁定的源码和制品身份不同')
   const saved = await ownedBuildFiles(fixture)
@@ -210,14 +226,37 @@ export async function buildAuthoredHarness(fixture: HarnessAuthoring) {
     sourceFiles: receipt.source_files, staleBuildRejected: true }
 }
 
+/** 05 按固定版本核验全部构建回执，因此换过依赖锁的旧制品也须随候选更新。 */
+export async function rebuildDeclaredHarnessAssets(fixture: HarnessAuthoring) {
+  const checked = []
+  for (const entryPath of Object.keys(fixture.originalHarness.asset_builds ?? {})) {
+    const request = { experiment_id: fixture.source, entry_path: entryPath }
+    const preview = await fixture.platform('agents/assets/build-preview', request)
+    const receipt = buildReceipt(preview)
+    assert.equal(receipt.entry_path, entryPath)
+    assert.equal(receipt.output_path, entryPath.replace(/\.ts$/u, '.mjs'))
+    assert.match(receipt.esm_sha256, digest)
+    const [outputBefore, manifestBefore, detail] = await Promise.all([
+      fixture.read(receipt.output_path), fixture.read(harnessPath), fixture.platform('agents/business/detail', { source: fixture.source }),
+    ])
+    const receiptChanged = !isDeepStrictEqual(detail.harness.asset_builds?.[entryPath], receipt)
+    const rebuilt = outputBefore.sha256 !== receipt.esm_sha256 || receiptChanged
+    if (rebuilt) {
+      fixture.pendingBuild.write = { receipt, outputBefore, manifestBefore, harnessBefore: detail.harness }
+      const built = await fixture.platform('agents/assets/build', { ...request,
+        expected_candidate_sha256: preview.candidate_sha256, expected_preview_sha256: preview.preview_sha256 })
+      assert.deepEqual(buildReceipt(built), receipt, '重新构建回执与预览不一致')
+      const saved = await ownedBuildFiles(fixture)
+      assert.equal(saved?.output.sha256, receipt.esm_sha256, '重新构建后制品摘要不一致')
+      if (receiptChanged) assert.equal(saved?.sameManifest, false, '重新构建后声明未保存')
+    }
+    checked.push({ entryPath, outputPath: receipt.output_path, esmSha256: receipt.esm_sha256, buildDigest: receipt.build_digest, rebuilt })
+  }
+  return checked
+}
+
 export async function restoreAuthoredHarness(fixture: HarnessAuthoring) {
-  const built = await ownedBuildFiles(fixture)
-  if (built && built.output.sha256 === fixture.pendingBuild.receipt?.esm_sha256) {
-    fixture.owned.set(fixture.emittedPath, { before: fixture.output, sha256: built.output.sha256 })
-  }
-  if (built && !built.sameManifest && built.manifest.sha256) {
-    fixture.owned.set(harnessPath, { before: fixture.manifest, sha256: built.manifest.sha256 })
-  }
+  await ownedBuildFiles(fixture)
   const owned = await Promise.all([...fixture.owned].map(async ([path, item]) => ({ ...item, current: await fixture.read(path) })))
   const edits: Edit[] = []
   for (const { before, current, sha256 } of owned) {
