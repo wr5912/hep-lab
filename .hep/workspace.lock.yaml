@@ -43,9 +43,9 @@
   "arch": "amd64",
   "warnings": [],
   "image": {
-    "id": "sha256:e01b368c8a7f80dd733bc9ac55b6851081667b83435b3586884461ea99f99f62",
-    "tag": "hep_standard_image:bb6cdc382-amd64-d254593f4b07",
-    "fingerprint": "sha256:d254593f4b077755162e20495cfbae465e53a14e0c5b08e9bf03026f4d2d3357",
+    "id": "sha256:8dfdbdce0b6922f5631791963cfc38946f0326767066359ced9c8f3abdefcaf9",
+    "tag": "hep_standard_image:bb6cdc382-amd64-406643d329c8",
+    "fingerprint": "sha256:406643d329c81f6e4a19a397c45dc9e0a776c1e01290ccc5bb537c2660013b6e",
     "arch": "amd64",
     "role": "standalone"
   },
