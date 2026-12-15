@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { baselineReviewEvidenceNames } from './baseline-journey-review.mts'
 import { publishedAssetTool } from './baseline-journey-run.mts'
@@ -120,6 +120,22 @@ export function verifyJourneyChainHandoff(root: string, id: keyof typeof journey
 const sha256Pattern = /^[a-f0-9]{64}$/
 const runIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const digest = (content: Buffer) => createHash('sha256').update(content).digest('hex')
+
+export function regressionResumeOrigin(root: string, logs: string, report: Record<string, any>) {
+  // 早期报告把原证据目录记录在驱动命令中。只解析该参数的 JSON 字符串。
+  const step = report.results?.flatMap((result: any) => result.steps ?? [])
+    .find((item: any) => item.name === 'regression-journey-e2e')
+  const argument = typeof step?.command === 'string' && /"--resume-regression"\s+("(?:[^"\\]|\\.)*")/.exec(step.command)
+  const recorded = report.options?.resumeRegression ?? (argument ? JSON.parse(argument[1]) : undefined)
+  if (typeof recorded !== 'string') return
+  const directory = resolve(root, recorded)
+  const origin = dirname(directory)
+  if (basename(directory) !== 'regression' || dirname(origin) !== logs
+    || !runIdPattern.test(basename(origin)) || basename(origin) === report.runId) {
+    throw new Error('旅程 08 的续跑来源须为同一链路的早期 Run')
+  }
+  return directory
+}
 
 export function readPassedJourneyReport(root: string, file: string, phaseId: JourneyId) {
   const path = resolve(root, file)

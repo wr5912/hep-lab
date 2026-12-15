@@ -201,6 +201,16 @@ test('08 续跑读取原报告的同请求封存回执，保护活动 Run 和证
   await assert.rejects(resumeDevelopmentRun(archive, 'baseline', fresh, platform), /在线 Run 与上次开发冻结请求不符/)
   write(`${evidenceDir}/regression/baseline-baseline-operation.json`, { runId: leftRun })
   await assert.rejects(resumeDevelopmentRun(archive, 'baseline', fresh, platform), /回执的摘要已变化/)
+
+  const retryId = '62948cc1-c13c-4d50-aea9-3b1d5b34ac06'
+  const retryDir = `old.logs/${retryId}`
+  const command = ['node', 'tools/test/regression-journey.mts', '--resume-regression', `./${evidenceDir}/regression`]
+    .map(item => JSON.stringify(item)).join(' ')
+  const retry = { ...report, runId: retryId, evidence: retryDir,
+    results: [{ steps: [{ name: 'regression-journey-e2e', command }] }] }
+  write('old.json', retry)
+  write(`${retryDir}/report.json`, retry)
+  assert.equal(readRegressionResume(join(root, evidenceDir, 'regression'), prior).read('baseline-baseline-preview.json').runId, leftRun)
 })
 
 test('07 和 08 仅认可与当前私有入口绑定的空资源组', t => {

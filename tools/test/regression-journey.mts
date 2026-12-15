@@ -15,7 +15,7 @@ import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './bas
 import { openPrivatePlatform } from './configuration.mts'
 import { readSupplementaryResources, regressionBudgetForCases, supplementaryBaselines,
   type ResourceBudget, type ResourceCount } from './development-resource-budget.mts'
-import { checkpointEvidence, firstRequiredToolsProof, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
+import { checkpointEvidence, firstRequiredToolsProof, regressionResumeOrigin, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
@@ -51,9 +51,15 @@ export function readRegressionResume(directory: string, input: ReturnType<typeof
   const outerDirectory = dirname(reportDirectory)
   const bytes = readFileSync(checkpointEvidence(reportDirectory, 'report.json'))
   const report = JSON.parse(bytes.toString('utf8'))
-  assert.ok(outerDirectory.endsWith('.logs') && report.runId === basename(reportDirectory)
-    && bytes.equals(readFileSync(checkpointEvidence(dirname(outerDirectory), basename(outerDirectory).slice(0, -5) + '.json'))),
-  '上次外层报告与同次原件不一致')
+  assert.ok(outerDirectory.endsWith('.logs') && report.runId === basename(reportDirectory), '续跑目录与原 08 Run 不一致')
+  const currentBytes = readFileSync(checkpointEvidence(dirname(outerDirectory), basename(outerDirectory).slice(0, -5) + '.json'))
+  if (!bytes.equals(currentBytes)) {
+    const current = JSON.parse(currentBytes.toString('utf8'))
+    assert.ok(current.journeyScope === '08' && current.regressionHandoff?.sha256 === report.regressionHandoff?.sha256
+      && regressionResumeOrigin(report.environment?.root ?? root, outerDirectory, current) === directory
+      && currentBytes.equals(readFileSync(checkpointEvidence(outerDirectory, `${current.runId}/report.json`))),
+    '当前 08 外层报告未绑定同一链路的早期原件')
+  }
   const { sha256, runId, workspaceId, releaseId, archiveSha256 } = input
   assert.ok(report.schemaVersion === 3 && report.journeyContractVersion === journeyContractVersion
     && report.suite === 'journeys' && report.journeyScope === '08' && ['fail', 'blocked', 'inconclusive'].includes(report.state)

@@ -11,7 +11,7 @@ import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace }
 import { publicOutput } from '../package.mts'
 import { managerHome } from '../../harness-engineering-platform/platform/manager-home.mts'
 import { journeyAgentId, journeyContract as userJourneys, journeyContractVersion, type JourneyDefinition, type JourneyId } from './journey-contract.mts'
-import { baselineJourneyCheckpoints, checkpointEvidence, configurationCheckpoints, feedbackJourneyCheckpoints, harnessJourneyCheckpoints, harnessReloadCheckpoint, installationCheckpoints, instanceJourneyCheckpoints, instanceLifecycleCheckpoint, journeyHandoffFields, optimizationJourneyCheckpoints, readBaselineHandoff, readConfigurationHandoff, readFeedbackHandoff, readHarnessHandoff, readInstanceHandoff, readOptimizationHandoff, readPassedJourneyReport, resultStates,
+import { baselineJourneyCheckpoints, checkpointEvidence, configurationCheckpoints, feedbackJourneyCheckpoints, harnessJourneyCheckpoints, harnessReloadCheckpoint, installationCheckpoints, instanceJourneyCheckpoints, instanceLifecycleCheckpoint, journeyHandoffFields, optimizationJourneyCheckpoints, readBaselineHandoff, readConfigurationHandoff, readFeedbackHandoff, readHarnessHandoff, readInstanceHandoff, readOptimizationHandoff, readPassedJourneyReport, regressionResumeOrigin, resultStates,
   validateCheckpointReceipts, verifyJourneyChainHandoff, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { readRegressionHandoff, regressionJourneyCheckpoints } from './regression-journey-handoff.mts'
 import { readVariantHandoff, variantJourneyCheckpoints } from './variant-journey-handoff.mts'
@@ -733,16 +733,21 @@ export function developmentResumeDirectory(report: string, handoff: string, stag
   if (!original.equals(readFileSync(checkpointEvidence(evidence, 'report.json')))) {
     throw new Error(`旅程 ${stage} 的续跑报告与同次原件不一致`)
   }
-  const direct = validatedDevelopmentEvidence(evidence, stage, saved.evidenceSha256 ?? {})
-  if (direct || stage !== '07' || typeof saved.options?.resumeDiagnosis !== 'string') return direct
-  const previous = saved.options.resumeDiagnosis
-  const previousRun = dirname(dirname(previous))
-  if (!isAbsolute(previous) || previous !== join(previousRun, 'optimization/diagnosis-pair')
+  const hashes = saved.evidenceSha256 ?? {}
+  const direct = validatedDevelopmentEvidence(evidence, stage, hashes)
+  const beganRegression = Object.keys(hashes).some(path => /^regression\/[^/]+-baseline-operation\.json$/.test(path))
+  const previous = stage === '08' && !beganRegression
+    ? regressionResumeOrigin(saved.environment?.root ?? dirname(report), dirname(evidence), saved)
+    : stage === '07' && !direct ? saved.options?.resumeDiagnosis : undefined
+  if (typeof previous !== 'string') return direct
+  const directory = stage === '08' ? 'regression' : 'optimization/diagnosis-pair'
+  const previousRun = stage === '08' ? dirname(previous) : dirname(dirname(previous))
+  if (!isAbsolute(previous) || previous !== join(previousRun, directory)
     || previousRun === evidence || !validRunId.test(basename(previousRun)) || realpathSync(previousRun) !== previousRun) {
-    throw new Error('旅程 07 的上次配对目录与原 Run 不一致')
+    throw new Error(`旅程 ${stage} 的早期证据目录与原 Run 不一致`)
   }
   const prior = JSON.parse(readFileSync(checkpointEvidence(previousRun, 'report.json'), 'utf8'))
-  if (!matches(prior) || prior.runId !== basename(previousRun)) throw new Error('旅程 07 的上次配对未绑定同一阶段与 06 交接')
+  if (!matches(prior) || prior.runId !== basename(previousRun)) throw new Error(`旅程 ${stage} 的早期 Run 未绑定同一阶段与前序交接`)
   return validatedDevelopmentEvidence(previousRun, stage, prior.evidenceSha256 ?? {})
 }
 
@@ -1197,6 +1202,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     finishedAt: now(),
     options: { offlineInstall: !handoffSpec && ['core', 'deploy', 'mcp', 'journeys'].includes(options.suite), environment: testEnvironment, agent: options.chain ? journeyAgentId : instanceAgent ?? options.agent ?? null, release: releaseRef ?? options.release ?? null, runtimeImage: options.runtimeImage ?? null,
       ...(handoffJourney === '07' && options.resumeDiagnosis ? { resumeDiagnosis: resolve(root, options.resumeDiagnosis) } : {}),
+      ...(handoffJourney === '08' && options.resumeRegression ? { resumeRegression: resolve(root, options.resumeRegression) } : {}),
       ...(scratchRoot ? { scratchRoot } : {}) },
     environment,
     ...(exactBatch ? { batch, online } : {}),
