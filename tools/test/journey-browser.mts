@@ -13,6 +13,7 @@ type LockedBrowser = { image: string; fingerprint: string }
 const execute = promisify(execFile)
 const resultFile = (directory: string) => join(directory, 'result.json')
 const result = (directory: string) => JSON.parse(readFileSync(resultFile(directory), 'utf8'))
+const browserContract = fileURLToPath(new URL('./journey-contract.mts', import.meta.url))
 
 export async function lockedBrowser(program: string, arch: string): Promise<LockedBrowser> {
   const { stdout } = await execute(process.execPath, [join(program, 'runtime/adapters/dsh-container/browser-tools.mts'),
@@ -24,17 +25,22 @@ export async function lockedBrowser(program: string, arch: string): Promise<Lock
 
 export async function launchJourneyBrowser(driver: string, evidence: string, config: object, runtime: LockedBrowser | HostBrowser, timeoutMs = 480_000) {
   const command = 'image' in runtime ? 'docker' : process.execPath
-  const entry = '/opt/dsh/apps/web/hep-journey-browser.mjs'
+  const browserRoot = '/opt/dsh/apps/web'
+  const entry = `${browserRoot}/hep-journey-browser.mjs`
   const args = 'image' in runtime ? ['run', '--rm', '--pull', 'never', '-i', '--network', 'host', '--shm-size', '256m',
-    '--workdir', '/opt/dsh/apps/web', '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
-    '--mount', `type=bind,src=${driver},dst=${entry},readonly`, '--mount', `type=bind,src=${evidence},dst=/evidence`,
+    '--workdir', browserRoot, '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
+    '--mount', `type=bind,src=${driver},dst=${entry},readonly`,
+    '--mount', `type=bind,src=${browserContract},dst=${browserRoot}/journey-contract.mts,readonly`,
+    '--mount', `type=bind,src=${evidence},dst=/evidence`,
     '--entrypoint', 'node', runtime.image, entry] : [driver]
   await new Promise<void>((done, fail) => {
     const child = execFile(command, args, { timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (error, _stdout, stderr) => {
       if (!error) { done(); return }
       let message: string | undefined
       try { message = result(evidence).error } catch { /* 启动失败时可能没有页面回执。 */ }
-      fail(new Error(publicOutput(message || stderr.trim().split('\n').at(-1) || error.message)))
+      const lines = stderr.trim().split(/\r?\n/u).map(line => line.trim())
+      const cause = lines.find(line => /^(?:[A-Z][\w.]*Error|Error)\b/u.test(line))
+      fail(new Error(publicOutput(message || cause || lines.at(-1) || error.message)))
     })
     child.stderr?.pipe(process.stderr, { end: false })
     child.stdin?.on('error', fail)
