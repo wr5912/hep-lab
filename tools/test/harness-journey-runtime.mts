@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { instanceOperation } from '../../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
 import { probeInstanceSession } from './instance-journey-native.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
 
 const mockAgent = journeyAgentId
 const mockSource = `business:${mockAgent}`
@@ -27,6 +28,7 @@ type Handoff = { base: string; entry: string; program: string; data: string; wor
 type Target = { base: URL; gatewayOrigin: string; program: string; data: string; workspaceId: string; imageId: string }
 type SourceFile = { path: string; sha256: string }
 type Fixture = { toolName: string; probePath: string; marker: string; prompt: string; fixtureId?: string;
+  skillPath?: string;
   mounts: { source: string; target: string }[];
   files?: (SourceFile & { before: { sha256: string | null } })[];
   rebuiltOutputs?: (SourceFile & { before: { sha256: string | null } })[];
@@ -61,16 +63,20 @@ async function loadedClosure(handoff: Handoff, expectedDigest: string) {
     projectionShapeSha256: fileHash(projection.replace(matches[0][0], `${matches[0][1]}SOURCE_DIGEST${matches[0][3]}`)) }
 }
 
+function mountedHarnessPath(path: string, mounts: Fixture['mounts']) {
+  const mount = mounts.find(({ source }) => source.endsWith('/') ? path.startsWith(source) : path === source)
+  return mount ? mount.target + path.slice(mount.source.length) : undefined
+}
+
 function expectedHarnessEdits(fixture: Fixture) {
   assert.ok(fixture.files?.length && fixture.emittedPath && fixture.pendingBuild?.receipt?.esm_sha256, '缺少本轮受控构建输入和制品摘要')
   return [...fixture.files, ...(fixture.rebuiltOutputs ?? []), { path: fixture.emittedPath, before: { sha256: null }, sha256: fixture.pendingBuild.receipt.esm_sha256 }]
     .flatMap(file => {
       assert.match(file.path, /^dsh\/[.\w/-]+$/u)
       assert.ok(!file.path.split('/').includes('..') && /^[a-f0-9]{64}$/.test(file.sha256), '本轮改动未绑定受控文件')
-      const mount = fixture.mounts.find(({ source }) => source.endsWith('/') ? file.path.startsWith(source) : file.path === source)
+      const path = mountedHarnessPath(file.path, fixture.mounts)
       // 独立于加载范围的知识输入由受控编译回执验证。
-      if (!mount) return []
-      return [{ path: mount.target + file.path.slice(mount.source.length), sha256: file.sha256, previous: file.before.sha256 }]
+      return path ? [{ path, sha256: file.sha256, previous: file.before.sha256 }] : []
     })
 }
 
@@ -393,7 +399,10 @@ function toolArguments(call: any) {
   try { return typeof args === 'string' ? JSON.parse(args) : args } catch { return undefined }
 }
 
-function workflowEvidence(rows: any[], begin: any, end: any, fixture: Fixture, skillName: string) {
+export function workflowEvidence(rows: any[], begin: any, end: any, fixture: Fixture, skillName: string) {
+  const mounted = fixture.skillPath && mountedHarnessPath(fixture.skillPath, fixture.mounts)
+  assert.ok(mounted && mounted.endsWith(`/${skillName}/SKILL.md`), '本轮原生 Skill 缺少与加载闭包一致的文件路径')
+  const skillDirectory = dirname(mounted)
   const turn = rows.filter(row => row.seq > begin.seq && row.seq < end.seq)
   // 原生 DSH 在配置或工具目录变化时才写新的请求头。同一会话沿用最近的请求头。
   const inherited = rows.findLast(row => row.seq < begin.seq && row.type === 'request/header')
@@ -409,6 +418,9 @@ function workflowEvidence(rows: any[], begin: any, end: any, fixture: Fixture, s
   const [mockResults, skillResults] = [resultsFor(mock), resultsFor(skill)]
   const mockResult = mockResults[0], skillResult = skillResults[0]
   const skillText = textParts(skillResult?.data?.message?.content)
+  const skillResources = skillText.split('<skill_resources>\n', 2)[1]?.split('\n</skill_resources>', 1)[0]
+  const baseDirectory = `Base directory for this skill: ${skillDirectory}`
+  const directoryVerified = skillResources?.split('\n').some(line => line === baseDirectory || line.startsWith(`${baseDirectory} on host "`)) === true
   const reply = turn.filter(row => row.type === 'assistant/message').map(row => textParts(row.data?.message?.content ?? row.data?.content)).join('\n')
   return { beginSequence: begin.seq, endSequence: end.seq, terminalReason: end.data?.reason?.kind,
     headerContinuity: changedHeaders.length ? 'updated-in-turn' : 'inherited',
@@ -419,12 +431,12 @@ function workflowEvidence(rows: any[], begin: any, end: any, fixture: Fixture, s
     mock: { count: mockCalls.length, toolAvailable: Boolean(activeHeader(mock, fixture.toolName)), callId: mock?.data?.callId,
       resultSequence: mockResult?.seq, argumentsVerified: JSON.stringify(toolArguments(mock)) === JSON.stringify({ assetId: 9106 }),
       resultVerified: mockResults.length === 1 && mockResult.data.message.isError !== true && hasMockAsset(mockResult.data.message) },
-    skill: { name: skillName, count: skillCalls.length, toolAvailable: Boolean(activeHeader(skill, 'skill')),
+    skill: { name: skillName, directory: skillDirectory, count: skillCalls.length, toolAvailable: Boolean(activeHeader(skill, 'skill')),
       callId: skill?.data?.callId, resultSequence: skillResult?.seq,
       argumentsVerified: JSON.stringify(toolArguments(skill)) === JSON.stringify({ name: skillName }),
       resultVerified: skillResults.length === 1 && skillResult.data.message.isError !== true
         && skillText.includes(`<skill_content name="${skillName}">`)
-        && skillText.includes(`/work/harness/workspace/.agents/skills/${skillName}`) && skillText.includes(fixture.marker),
+        && directoryVerified && skillText.includes(fixture.marker),
       beforeMock: Boolean(skillResult && mock && skillResult.seq < mock.seq) },
     replySha256: fileHash(reply), replyVerified: reply.includes(fixture.marker) && reply.includes('9106') && reply.includes('mock-app') }
 }
@@ -436,6 +448,7 @@ export async function runHarnessDebug(context: Context & { runtime: Awaited<Retu
   assert.ok(skillName && /^zz-test-j04-[a-z0-9]{8,32}$/.test(skillName), '调试缺少本轮原生 Skill 身份')
   progress?.('实际调用 DeepSeek 和本地 Mock，再核对新工作流的原生工具结果')
   const business = await probeInstanceSession({ platform, target, instance: handoff.instance, modelSelection: handoff.preview.model_selection, progress,
+    prompt: `${mockAssetDetailPrompt} 只调用一次资产明细查询工具，随后直接回复。省略 MCP 资源枚举、文件读取和其他工具调用。`,
     async toolReady(entry, sessionId) {
       const url = new URL(fixture.probePath, entry)
       url.searchParams.set('sessionId', sessionId)
@@ -474,8 +487,8 @@ export async function runHarnessDebug(context: Context & { runtime: Awaited<Retu
         for (const route of observed.modelRoutes) assert.deepEqual(route, handoff.preview.model_selection, '调试过程使用了与交接不符的模型')
         assert.ok(observed.callCount === observed.allowedCallCount && observed.mock.count === 1 && observed.skill.count === 1,
           '调试必须仅调用一次本轮原生 Skill 和一次固定 Mock 工具')
-        assert.ok(observed.skill.argumentsVerified && observed.skill.resultVerified && observed.skill.beforeMock,
-          '调试没有先读取本轮已装载的原生 Skill')
+        assert.ok(observed.skill.argumentsVerified && observed.skill.beforeMock, '调试必须先取得指定 Skill 回执，再查询本机 Mock')
+        assert.ok(observed.skill.resultVerified, '原生 Skill 回执未包含本次装载目录或固定标记')
         assert.ok(observed.mock.argumentsVerified && observed.mock.resultVerified, '调试未收到正确的本地 Mock 固定资产结果')
         assert.ok(observed.replyVerified, '模型最终回复缺少新 Harness 行为标记或真实 Mock 结果')
         const current = await observe(context, 'current', runtime.candidateDigest)

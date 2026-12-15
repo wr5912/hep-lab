@@ -5,9 +5,33 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
+import { workflowEvidence } from './harness-journey-runtime.mts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
 import { businessSource } from '../../harness-engineering-platform/platform/plugin/src/agents/business-source.ts'
 import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
+
+test('04 依据实际挂载定位原生 Skill，旧工作区路径和相邻目录均不得通过 v2 回执', () => {
+  const skillName = 'zz-test-j04-12345678', toolName = 'mock_asset_detail', marker = 'HEP-J04-12345678'
+  const fixture = { toolName, marker, probePath: '/fixture', prompt: '读取模拟资产',
+    skillPath: `dsh/skills/${skillName}/SKILL.md`, mounts: [{ source: 'dsh/', target: '/var/lib/dsh/' }] }
+  const begin = { seq: 2 }, end = { seq: 8, data: { reason: { kind: 'completed' } } }
+  const observe = (directory, selected = fixture) => workflowEvidence([
+    { seq: 1, type: 'request/header', data: { header: { tools: [{ name: 'skill' }, { name: toolName }] } } },
+    { seq: 3, type: 'tool/call', data: { name: 'skill', callId: 'skill', arguments: { name: skillName } } },
+    { seq: 4, type: 'tool/result', data: { message: { toolCallId: 'skill', content: [{ type: 'text', text:
+      `<skill_content name="${skillName}">\n<skill_resources>\nBase directory for this skill: ${directory}\n</skill_resources>\n${marker}\n</skill_content>` }] } } },
+    { seq: 5, type: 'tool/call', data: { name: toolName, callId: 'mock', arguments: { assetId: 9106 } } },
+    { seq: 6, type: 'tool/result', data: { message: { toolCallId: 'mock', result: { code: 200, simulated: true, sideEffect: false, data: { assetId: 9106, hostname: 'mock-app' } } } } },
+    { seq: 7, type: 'assistant/message', data: { content: [{ type: 'text', text: `${marker} 9106 mock-app` }] } },
+  ], begin, end, selected, skillName)
+  const native = `/var/lib/dsh/skills/${skillName}`, legacy = `/work/harness/workspace/.agents/skills/${skillName}`
+  const accepted = observe(native)
+  assert.ok(accepted.skill.resultVerified && accepted.skill.beforeMock && accepted.mock.resultVerified && accepted.replyVerified)
+  assert.equal(observe(`${native}-other`).skill.resultVerified, false)
+  assert.equal(observe(legacy).skill.resultVerified, false)
+  assert.equal(observe(legacy, { ...fixture, skillPath: `dsh/workspace/.agents/skills/${skillName}/SKILL.md`,
+    mounts: [{ source: 'dsh/workspace/.agents/skills/', target: '/work/harness/workspace/.agents/skills/' }] }).skill.resultVerified, true)
+})
 
 test('临时业务源可固定到独立提交，原分支及索引保持', t => {
   const root = temporaryDirectory(t, 'hep-ephemeral-agent-')

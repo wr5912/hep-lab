@@ -415,8 +415,9 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     }
     if (!toolReady) assert.equal(readiness.firstToolExposure, 'exposed', '首个原生模型请求头未暴露本轮固定 Mock 工具')
     assert.equal(outcome.toolExposure, 'exposed', '原生模型请求目录未暴露本轮固定 Mock 工具')
-    assert.ok(calls.length === 1 && calls[0].data?.name === toolName && calls[0].data?.callId,
-      '本轮必须实际调用一次已限定的原生 MCP 工具')
+    const names = calls.map(row => typeof row.data?.name === 'string' && /^[\w-]{1,128}$/.test(row.data.name) ? row.data.name : '未知工具')
+    assert.ok(calls.length === 1 && names[0] === toolName && calls[0].data?.callId,
+      `本轮只允许调用一次 ${toolName}，实际调用 ${calls.length} 次（${names.join('、') || '无调用'}）`)
     const call = calls[0].data, args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments
     assert.deepEqual(args, toolArguments, '原生 MCP 实际参数与固定模拟资产不符')
     const receipts = turn.filter(row => row.type === 'tool/result' && row.data?.message?.toolCallId === call.callId)
