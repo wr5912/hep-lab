@@ -1,16 +1,54 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { assertLocked, frozenSourceDigest, inspectPackageInputs, main, repositorySnapshot } from '../package.mts'
+import { assertLocked, frozenSourceDigest, inspectPackageInputs, main, repositorySnapshot, reusePlatformBundle } from '../package.mts'
 import { loadSources, repositoryPaths } from '../hep-lab-space.mts'
 import { temporaryDirectory } from '../../harness-engineering-platform/platform/testkit/index.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+
+test('合包仅独立包失败后复用已完成的平台 ZIP，重新校验文件和冻结来源', async t => {
+  const root = temporaryDirectory(t, 'hep-platform-reuse-')
+  const original = join(root, 'previous')
+  const archive = 'platform-bundle/platform.zip'
+  const zip = '制品原件', config = '{}\n'
+  const artifact = { path: archive, size: Buffer.byteLength(zip), sha256: sha256(zip) }
+  const repositories = { platform: { commit: 'a'.repeat(40) } }
+  const snapshotSha256 = sha256(config)
+  const resilience = { status: 'verified', commit: repositories.platform.commit }
+  const expected = { sourceSha256: frozenSourceDigest(repositories, snapshotSha256), configSnapshotSha256: snapshotSha256, resilience }
+  const manifest = { ...expected, schemaVersion: 1, id: 'previous', kind: 'all', status: 'failed',
+    sourceMode: 'committed', error: '平台打包失败：agent-pack（1）', repositories, artifacts: [artifact] }
+  const manifestPath = join(original, 'release.manifest.yaml')
+  write(manifestPath, JSON.stringify(manifest))
+  write(join(original, 'config.snapshot.json'), config)
+  write(join(original, archive), zip)
+  write(join(original, archive + '.sha256'), artifact.sha256 + '  platform.zip\n')
+  write(join(original, 'platform-bundle/install.sh'), '#!/bin/bash\n')
+  const output = join(root, 'accepted')
+  mkdirSync(output)
+  const result = await reusePlatformBundle(original, output, expected)
+  assert.deepEqual(result.artifact, artifact)
+  assert.equal(result.origin.manifestSha256, sha256(readFileSync(manifestPath)))
+  assert.equal(readFileSync(join(output, archive), 'utf8'), zip)
+  assert.deepEqual(json(manifestPath), manifest)
+  await assert.rejects(reusePlatformBundle(original, output, { ...expected, sourceSha256: 'b'.repeat(64) }), /冻结来源/)
+  write(manifestPath, JSON.stringify({ ...manifest, error: '平台打包失败：pack（1）' }))
+  await assert.rejects(reusePlatformBundle(original, output, expected), /平台构建/)
+  write(manifestPath, JSON.stringify(manifest))
+  write(join(original, archive), '制品改动')
+  const tampered = join(root, 'tampered')
+  mkdirSync(tampered)
+  await assert.rejects(reusePlatformBundle(original, tampered, expected), /实际摘要不一致/)
+  assert.equal(readFileSync(join(output, archive), 'utf8'), zip)
+})
 
 async function until(check, ms = 5000) {
   const deadline = Date.now() + ms

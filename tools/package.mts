@@ -1,7 +1,7 @@
 import { autoClean, persistentOutput } from './storage.mts'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -96,6 +96,51 @@ export async function inspectPackageInputs(root: string, environment: string) {
 
 export function frozenSourceDigest(repositories: unknown, configSnapshotSha256: string) {
   return digest(JSON.stringify({ repositories, configSnapshotSha256 }))
+}
+
+/** 已完成的平台构建可单独生成候选。原合包及独立包结果继续留在原批次。 */
+export async function reusePlatformBundle(directory: string, out: string, expected: {
+  sourceSha256: string; configSnapshotSha256: string; resilience: Resilience
+}) {
+  const regular = (path: string) => {
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || realpathSync(path) !== path) {
+      throw Error('复用平台包需要批次内的普通文件')
+    }
+    return path
+  }
+  const originalBytes = readFileSync(regular(join(directory, 'release.manifest.yaml')))
+  const original = JSON.parse(originalBytes.toString('utf8'))
+  const snapshotSha256 = digest(readFileSync(regular(join(directory, 'config.snapshot.json'))))
+  const platformCompleted = original.status === 'completed'
+    || (original.kind === 'all' && original.status === 'failed' && /^平台打包失败：agent-pack（/u.test(original.error ?? ''))
+  if (!platformCompleted || original.schemaVersion !== 1 || original.id !== basename(directory)
+    || original.sourceMode !== 'committed' || original.sourceSha256 !== expected.sourceSha256
+    || snapshotSha256 !== original.configSnapshotSha256 || snapshotSha256 !== expected.configSnapshotSha256
+    || frozenSourceDigest(original.repositories, snapshotSha256) !== expected.sourceSha256
+    || !isDeepStrictEqual(original.resilience, expected.resilience)) {
+    throw Error('原批次的平台构建与本次冻结来源、配置或故障验收不一致')
+  }
+  const archives = (Array.isArray(original.artifacts) ? original.artifacts : [])
+    .filter(artifact => typeof artifact?.path === 'string' && /^platform-bundle\/[^/\\]+\.zip$/u.test(artifact.path))
+  if (archives.length !== 1) throw Error('原批次须有唯一的已完成平台 ZIP')
+  const artifact = archives[0]
+  const input = regular(join(directory, artifact.path))
+  const checksum = regular(input + '.sha256')
+  const installer = regular(join(dirname(input), 'install.sh'))
+  if (!sha256Pattern.test(artifact.sha256) || statSync(input).size !== artifact.size
+    || readFileSync(checksum, 'utf8').trim().split(/\s+/u)[0] !== artifact.sha256) {
+    throw Error('原批次的平台 ZIP 大小或随包摘要不一致')
+  }
+  const output = join(out, artifact.path)
+  mkdirSync(dirname(output), { mode: 0o700 })
+  for (const file of [input, checksum, installer]) {
+    copyFileSync(file, join(dirname(output), basename(file)), constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+  }
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(output, { highWaterMark: 1_048_576 })) hash.update(chunk)
+  if (hash.digest('hex') !== artifact.sha256) throw Error('复用的平台 ZIP 实际摘要不一致')
+  return { artifact: { path: artifact.path, size: artifact.size, sha256: artifact.sha256 },
+    origin: { id: original.id, manifestSha256: digest(originalBytes), archiveSha256: artifact.sha256 } }
 }
 
 function candidateLock(root: string, repositories: ReturnType<typeof repositorySnapshot>) {
@@ -275,13 +320,19 @@ export async function main(argv = process.argv.slice(2)) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
     'sources-only': { type: 'boolean' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
+    'reuse-platform': { type: 'string' },
   } })
   if (values.help || !positionals.length) {
-    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n开发打包可通过 --accept-risk 明确记录放行。正式签发使用 --release-candidate，要求五仓干净、工作区锁与目标环境一致，并提供 --resilience-report <通过的 JSON 报告>。\n默认输出：.hep/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
+    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出：.hep/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
     return
   }
   const [command] = positionals
   const root = resolve(values.root ?? defaultRoot)
+  const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
+  if (values['reuse-platform'] !== undefined
+    && (!values['reuse-platform'] || command !== 'package' || !values['release-candidate'] || kind !== 'platform')) {
+    throw Error('--reuse-platform 仅用于 package --release-candidate --kind platform')
+  }
   if (command !== 'package' && (values['resilience-report'] !== undefined || values['accept-risk'] || values['release-candidate'])) throw Error('resilience 报告、风险参数与 --release-candidate 仅用于 package')
   if (values['sources-only']) {
     if (positionals.length !== 1 || command !== 'lock' || values.environment || values.kind || values.agent || values.output) {
@@ -297,7 +348,6 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (positionals.length !== 1 || !['lock', 'package'].includes(command) || !values.environment) throw Error('使用 lock|package --environment <环境>')
   if (values['release-candidate'] && values['accept-risk']) throw Error('正式候选要求通过 resilience 验收')
-  const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
   if (values['release-candidate'] && !['platform', 'all'].includes(kind)) throw Error('正式候选须包含平台包，使用 --kind platform 或 --kind all')
   const frozen = values['release-candidate'] ? repositorySnapshot(root, true) : undefined
   const lock = frozen ? candidateLock(root, frozen) : undefined
@@ -318,7 +368,7 @@ export async function main(argv = process.argv.slice(2)) {
   await packageWithPlan(root, { ...values, environment: values.environment }, plan, evidence!, frozen && { repositories: frozen, lock })
 }
 
-type PackageOptions = { environment: string; agent?: string; kind?: string; output?: string; 'dry-run'?: boolean }
+type PackageOptions = { environment: string; agent?: string; kind?: string; output?: string; 'dry-run'?: boolean; 'reuse-platform'?: string }
 type FrozenSources = { repositories: ReturnType<typeof repositorySnapshot>; lock: any }
 
 async function verifyPackageAtFinish(root: string, environment: string, manifest: any, checkSource: () => void, frozen?: FrozenSources) {
@@ -338,6 +388,20 @@ async function verifyPackageAtFinish(root: string, environment: string, manifest
   }
 }
 
+function initializePackageOutput(root: string, out: string, plan: any, evidence: ReturnType<typeof resilienceEvidence>, frozen?: FrozenSources) {
+  autoClean(root)
+  mkdirSync(join(out, 'logs'), { recursive: true, mode: 0o700 })
+  mkdirSync(join(out, 'evidence'), { mode: 0o700 })
+  const repositories = frozen?.repositories ?? repositorySnapshot(root)
+  const snapshot = { schemaVersion: 1, sourceMode: frozen ? 'committed' : 'working-tree', environment: plan.environment,
+    arch: plan.arch, config: plan.config, image: plan.image, runtime: plan.runtime, ...(frozen ? { assetContract: plan.assetContract } : {}) }
+  const snapshotPath = join(out, 'config.snapshot.json')
+  save(join(out, 'workspace.lock.yaml'), { ...readWorkspaceLock(root), repositories, controlCommit: 'exact' })
+  save(snapshotPath, snapshot)
+  if (evidence.bytes) writeFileSync(join(out, releaseReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
+  return { repositories, snapshot, configSnapshotSha256: digest(readFileSync(snapshotPath)) }
+}
+
 async function packageWithPlan(root: string, values: PackageOptions, plan: any, evidence: ReturnType<typeof resilienceEvidence>,
   frozen?: FrozenSources) {
   const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
@@ -351,7 +415,8 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
   }
   const releases = join(root, '.hep/releases'), out = resolve(root, values.output ?? join(releases, new Date().toISOString().replace(/[:.]/g, '-')))
   persistentOutput(root, out)
-  const steps = commands(root, plan, out, kind, values.agent, frozen?.repositories)
+  const steps = values['reuse-platform'] ? [{ name: 'reuse-platform', args: [resolve(root, values['reuse-platform'])] }]
+    : commands(root, plan, out, kind, values.agent, frozen?.repositories)
   const sourceMode = frozen ? 'committed' : 'working-tree'
   const checkSource = () => {
     if (frozen) {
@@ -362,16 +427,7 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
   if (values['dry-run']) { console.log(JSON.stringify({ out, steps, resilience, sourceMode, ...(frozen ? { buildChecks: candidateBuildChecks } : {}) }, null, 2)); return }
   if (existsSync(out)) throw Error(`发布目录已存在，请使用新的 release-id：${out}`)
   checkSource()
-  autoClean(root)
-  mkdirSync(join(out, 'logs'), { recursive: true, mode: 0o700 })
-  mkdirSync(join(out, 'evidence'), { mode: 0o700 })
-  const repositories = frozen?.repositories ?? repositorySnapshot(root)
-  const snapshot = { schemaVersion: 1, sourceMode, environment: plan.environment, arch: plan.arch, config: plan.config, image: plan.image, runtime: plan.runtime,
-    ...(frozen ? { assetContract: plan.assetContract } : {}) }
-  save(join(out, 'workspace.lock.yaml'), { ...readWorkspaceLock(root), repositories, controlCommit: 'exact' })
-  save(join(out, 'config.snapshot.json'), snapshot)
-  if (evidence.bytes) writeFileSync(join(out, releaseReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
-  const configSnapshotSha256 = digest(readFileSync(join(out, 'config.snapshot.json')))
+  const { repositories, snapshot, configSnapshotSha256 } = initializePackageOutput(root, out, plan, evidence, frozen)
   const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, sourceMode,
     repositories, resilience, warnings, configSnapshotSha256, image: plan.image, artifacts: [],
     ...(frozen ? { sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256) } : {}) }
@@ -381,6 +437,13 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
     if (frozen) checkCandidateBuild(root)
     for (const step of steps) {
       checkSource()
+      if (step.name === 'reuse-platform') {
+        const reused = await reusePlatformBundle(step.args[0], out, manifest)
+        manifest.artifacts.push(reused.artifact)
+        manifest.reusedPlatformBuild = reused.origin
+        save(join(out, 'workspace.lock.yaml'), { ...frozen!.lock, ...snapshot, repositories, controlCommit: 'exact' })
+        continue
+      }
       const args = [...step.args]
       const pinImage = kind === 'all' && step.name !== 'prepare'
       const imageId = manifest.image?.id
