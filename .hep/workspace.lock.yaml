@@ -5,7 +5,7 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "1a36c99ed30e54c2fc66a91cd3abb20924d624dc"
+      "commit": "e8ad7ce3796f1caba03d5050757fc166780c3385"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -41,13 +41,11 @@
   "controlCommit": "base; release snapshot records exact HEAD",
   "environment": "acceptance-amd64",
   "arch": "amd64",
-  "warnings": [
-    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:d254593f4b077755162e20495cfbae465e53a14e0c5b08e9bf03026f4d2d3357，实际 sha256:715efeff3c1de36b3f9576a0407525704b0b8e4fe827476cafe55455e9413cff"
-  ],
+  "warnings": [],
   "image": {
-    "id": "sha256:589f9a23745e647fef2b02af87e332ad546bd6b08bd29a55607be15a5af64b7d",
-    "tag": "hep_standard_image:bb6cdc382-amd64-715efeff3c1d",
-    "fingerprint": "sha256:715efeff3c1de36b3f9576a0407525704b0b8e4fe827476cafe55455e9413cff",
+    "id": "sha256:e01b368c8a7f80dd733bc9ac55b6851081667b83435b3586884461ea99f99f62",
+    "tag": "hep_standard_image:bb6cdc382-amd64-d254593f4b07",
+    "fingerprint": "sha256:d254593f4b077755162e20495cfbae465e53a14e0c5b08e9bf03026f4d2d3357",
     "arch": "amd64",
     "role": "standalone"
   },
