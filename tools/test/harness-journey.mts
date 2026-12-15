@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { publicOutput } from '../package.mts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
-import { authorAndReadback, buildAuthoredHarness, prepareHarnessAuthoring, rebuildDeclaredHarnessAssets, restoreAuthoredHarness } from './harness-journey-assets.mts'
+import { authorAndReadback, buildAuthoredHarness, prepareHarnessAuthoring, rebuildDeclaredHarnessAssets, restoreAuthoredHarness, webHarnessLayout } from './harness-journey-assets.mts'
 import { authorJourneyEvaluation } from './harness-journey-cases.mts'
 import { assertHarnessOperationsSettled, captureHarnessRuntime, rollbackHarnessRuntime, runHarnessDebug, runHarnessReload } from './harness-journey-runtime.mts'
 import { readHarnessHandoff, type CheckpointReceipt } from './journey-checks.mts'
@@ -25,7 +25,6 @@ type Evaluation = Awaited<ReturnType<typeof authorJourneyEvaluation>>['evaluatio
 async function freezeCandidate(platform: PlatformCall, repository: string, output: string, runId: string,
   evaluation: Evaluation, assetContractSha256: string) {
   const dir = `agents/${agentId}`
-  const contract = 'contract/asset-contract.v1.schema.json'
   const index = join(output, '.candidate-index')
   const git = (args: string[], alternate = false) => execFileSync('git', args, {
     cwd: repository, timeout: 90_000, maxBuffer: 8 * 1024 * 1024,
@@ -34,6 +33,7 @@ async function freezeCandidate(platform: PlatformCall, repository: string, outpu
   const ref = `refs/hep/acceptance/j04/${runId}`
   const commitBefore = git(['rev-parse', 'HEAD']).toString().trim()
   const working = await platform('agents/business/detail', { source: sourceId })
+  const { contract } = webHarnessLayout(working.harness)
   assert.equal(working.repository, repository)
   assert.equal(working.commit, commitBefore)
   assert.equal(evaluation.path, `${dir}/evaluation.md`)
@@ -69,7 +69,7 @@ async function freezeCandidate(platform: PlatformCall, repository: string, outpu
     assert.deepEqual(test.case, evaluation.authoredCase)
     assert.equal(test.sha256, evaluation.sha256)
     assert.equal(git(['rev-parse', 'HEAD']).toString().trim(), commitBefore)
-    return { ref, commit, tree, parent: commitBefore, sourceId: selector, platformDigest: pinned.digest, assetContractSha256,
+    return { ref, commit, tree, parent: commitBefore, sourceId: selector, platformDigest: pinned.digest, assetContractPath: contract, assetContractSha256,
       workingDigest: working.digest, retention: 'ephemeral' as const, evaluationSha256: evaluation.sha256 }
   } catch (error) {
     if (refCreated && commit) git(['update-ref', '-d', ref, commit])

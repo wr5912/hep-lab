@@ -305,8 +305,6 @@ async function main() {
   const candidatePath = join(data, '.hep/state/business-sources', authorized.commit, agentId, 'agents', agentId)
   assert.equal(realpathSync(candidatePath), candidatePath, '固定 Harness 须为同批私有快照')
   assert.equal(realpathSync(fixed.path), candidatePath)
-  const profilePatch = fixed.harness.loadable_assets?.profile_patch
-  assert.match(profilePatch ?? '', /^dsh\/managed\/[A-Za-z0-9._-]+\.yml$/)
 
   const mock = leftProgram || inheritedRequiredMcpTools ? undefined : await startBaselineMock()
   try {
@@ -315,7 +313,7 @@ async function main() {
       '托管回归只使用 05 已核对的固定 Mock 开发用例')
     const publishedMock = catalog ? { data, mcpRevision, runtimeProjectionRevision: catalog.environment.runtimeProjectionRevision } : undefined
     const localMock = publishedMock ? await verifyBaselineMockService() : undefined
-    const fixture = mock ? await deriveFixture(candidatePath, profilePatch.split('/').at(-1), data, mock.specUrl, base.hostname) : undefined
+    const fixture = mock ? await deriveFixture(candidatePath, data, mock.specUrl, base.hostname) : undefined
     const checkedSupport = async () => {
       const mcp = await verifyEnvironment(publishedMock, localMock)
       return publishedMock && authoredCase.id === 'U-ASSET-003' && catalog?.fixtureInput

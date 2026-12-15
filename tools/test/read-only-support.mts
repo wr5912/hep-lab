@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { harnessMcpConnections, isPlatformGroupReference } from '../../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
+import { isPlatformGroupReference } from '../../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
 import { platformEntryProjectionPath } from '../../harness-engineering-platform/platform/plugin/src/platform-entry.ts'
+import { readMcpFixtureServers } from '../../harness-engineering-platform/runtime/adapters/dsh-container/mcp-fixture.mts'
 
 /** 调用方先核对托管 Mock 的 MCP 发布修订和固定 Harness。 */
-export function verifyAssetReadOnlySupport({ data, base, workspaceId, groups, candidatePath, profilePatch }: {
-  data: string; base: URL; workspaceId: string; groups: { id: string; members: unknown[] }[]; candidatePath: string; profilePatch: string;
+export function verifyAssetReadOnlySupport({ data, base, workspaceId, groups, candidatePath }: {
+  data: string; base: URL; workspaceId: string; groups: { id: string; members: unknown[] }[]; candidatePath: string;
 }) {
   const entry = JSON.parse(readFileSync(platformEntryProjectionPath(data), 'utf8'))
   assert.ok(entry.schemaVersion === 1 && entry.workspaceId === workspaceId && entry.publicUrl === base.href,
     '只读辅助查询须使用当前私有平台分组入口')
   const groupId = 'soc-readonly'
-  const { servers } = harnessMcpConnections(join(candidatePath, 'dsh/managed'), profilePatch)
+  const servers = readMcpFixtureServers(candidatePath)
   const references = servers.filter(server => server.enabled !== false && (server.serverName ?? server.id) === groupId)
   const matchingGroups = groups.filter(group => group.id === groupId)
   const emptyResourceGroups = references.length === 1 && references[0].id === groupId && !references[0].specUrl

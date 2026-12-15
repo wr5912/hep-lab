@@ -1,7 +1,10 @@
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { assetContractPath, nativeHarnessContractPath } from '../../harness-engineering-platform/platform/plugin/src/business-asset-contract.ts'
+import { nativeHarnessBundle } from '../../harness-engineering-platform/platform/plugin/src/agents/version-source.ts'
 
 type Platform = (method: string, payload?: any) => Promise<any>
 type Asset = { path: string, kind: string, content?: string, sha256: string | null, editable: boolean }
@@ -15,8 +18,28 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const digest = /^[a-f0-9]{64}$/
 const mockAgentId = journeyAgentId
 const harnessPath = 'harness.yaml'
-const workspaceInstructions = 'dsh/workspace/AGENTS.md'
 const readOnlyMockTool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
+
+type HarnessLayoutInput = { schema_version?: string, loadable_assets?: { home?: string, profile?: string, profile_patch?: string } }
+
+export function webHarnessLayout(harness: HarnessLayoutInput) {
+  const assets = harness.loadable_assets
+  assert.ok(assets?.profile === 'web', '旅程需要业务 Harness 的原生 Web Profile')
+  if (harness.schema_version === '2.0') {
+    assert.equal(assets?.home, 'dsh', '原生 HOME 须从候选的 dsh 目录加载')
+    const bundle = nativeHarnessBundle(assets.profile)
+    return { instructions: 'dsh/AGENTS.md', skills: 'dsh/skills', references: 'dsh/references',
+      plugins: `${bundle}/plugins`, bundlePatch: `${bundle}/cordis.patch.yml`, contract: nativeHarnessContractPath,
+      mounts: [{ source: 'dsh/', target: '/var/lib/dsh/' }] }
+  }
+  const bundlePatch = assets?.profile_patch
+  assert.ok(bundlePatch && /^dsh\/managed\/[\w.-]+\.yml$/u.test(bundlePatch), '旧版 Profile 装载入口不在候选 Managed 目录')
+  return { instructions: 'dsh/workspace/AGENTS.md', skills: 'dsh/workspace/.agents/skills', references: 'dsh/workspace/docs',
+    plugins: 'dsh/managed', bundlePatch, contract: assetContractPath,
+    mounts: [{ source: 'dsh/managed/', target: '/opt/dsh-managed/' },
+      { source: 'dsh/workspace/.agents/skills/', target: '/work/harness/workspace/.agents/skills/' },
+      { source: 'dsh/workspace/AGENTS.md', target: '/work/harness/workspace/AGENTS.md' }] }
+}
 
 function editableText(asset: Asset) {
   assert.ok(asset.kind === 'text' && asset.editable && typeof asset.content === 'string'
@@ -24,9 +47,9 @@ function editableText(asset: Asset) {
   return asset.content
 }
 
-function workflowSource(id: string, knowledgeFile: string, probePath: string) {
+function workflowSource(id: string, knowledgeImport: string, probePath: string) {
   return `import { Annotation, END, START, StateGraph } from '@harness-platform/workflow-runtime'
-import reference from '../workspace/docs/${knowledgeFile}'
+import reference from ${JSON.stringify(knowledgeImport)}
 
 export const name = '${id}'
 export const inject = ['connection', 'agents', 'tools']
@@ -73,14 +96,18 @@ export async function prepareHarnessAuthoring({ platform, agentId, runId }: {
   const token = runId.replaceAll('-', '').slice(0, 12).toLowerCase()
   const fixtureId = `zz-test-j04-${token}`
   const source = `business:${agentId}`
-  const entryPath = `dsh/managed/${fixtureId}.ts`
+  const detail = await platform('agents/business/detail', { source })
+  assert.ok(detail.id === agentId && detail.source_id === source && detail.tag === null, '目标不是当前 Mock 业务工作树')
+  const layout = webHarnessLayout(detail.harness)
+  const { instructions: workspaceInstructions, bundlePatch: patchPath, mounts } = layout
+  const entryPath = `${layout.plugins}/${fixtureId}.ts`
   const emittedPath = entryPath.replace(/\.ts$/, '.mjs')
   const probePath = `api/hep-uat/j04-${token}`
   const marker = `HEP-J04-${token.toUpperCase()}`
   const label = '静态样例资产'
-  const knowledgeFile = `${fixtureId}.json`
-  const knowledgePath = `dsh/workspace/docs/${knowledgeFile}`
-  const skillPath = `dsh/workspace/.agents/skills/${fixtureId}/SKILL.md`
+  const knowledgePath = `${layout.references}/${fixtureId}.json`
+  const knowledgeImport = posix.relative(posix.dirname(entryPath), knowledgePath)
+  const skillPath = `${layout.skills}/${fixtureId}/SKILL.md`
   const trigger = `工作流样例查询 ${token}`
   const prompt = `${trigger}。请按当前 Harness 的样例规范查询模拟资产并回复。只读，不调用外部服务，不更改任何状态。`
   const read = async (path: string): Promise<Asset> => {
@@ -89,10 +116,6 @@ export async function prepareHarnessAuthoring({ platform, agentId, runId }: {
     assert.ok(result.kind === 'missing' ? result.sha256 === null : digest.test(result.sha256), '资产读取回执缺少有效摘要')
     return result
   }
-  const detail = await platform('agents/business/detail', { source })
-  assert.ok(detail.id === agentId && detail.source_id === source && detail.tag === null, '目标不是当前 Mock 业务工作树')
-  const patchPath = detail.harness?.loadable_assets?.profile_patch
-  assert.equal(patchPath, `dsh/managed/${agentId}.patch.yml`, 'Mock Profile 装载入口与已验证来源不同')
   const [instructions, patch, manifest, knowledge, skill, entry, output] = await Promise.all([
     workspaceInstructions, patchPath, harnessPath, knowledgePath, skillPath, entryPath, emittedPath,
   ].map(read))
@@ -101,7 +124,10 @@ export async function prepareHarnessAuthoring({ platform, agentId, runId }: {
   const patchText = editableText(patch)
   const insert = '\n- insert:\n'
   assert.equal(patchText.split(insert).length, 2, '不能唯一定位 Mock Profile 的装载段')
-  const profile = patchText.replace(insert, `${insert}    - id: ${fixtureId}\n      name: /opt/dsh-managed/${fixtureId}.mjs\n\n`)
+  const pluginMount = mounts.find(({ source }) => emittedPath.startsWith(source))
+  assert.ok(pluginMount, '样例插件必须位于 Profile 的加载目录')
+  const modulePath = pluginMount.target + emittedPath.slice(pluginMount.source.length)
+  const profile = patchText.replace(insert, `${insert}    - id: ${fixtureId}\n      name: ${modulePath}\n\n`)
   const skillBody = [
     '---', `name: ${fixtureId}`, 'description: 核对旅程 04 的固定模拟资产和样例回执。', '---', '',
     '# 固定模拟资产查询', '',
@@ -112,11 +138,11 @@ export async function prepareHarnessAuthoring({ platform, agentId, runId }: {
     [workspaceInstructions, instructions, `${editableText(instructions).trimEnd()}\n\n## 本次私有样例验证\n\n用户输入以「${trigger}」开头时，先读取 \`${fixtureId}\` Skill，再按其样例要求执行固定的本机只读查询。其他请求沿用原有行为。\n`],
     [skillPath, skill, skillBody],
     [knowledgePath, knowledge, JSON.stringify({ label, marker }, null, 2) + '\n'],
-    [entryPath, entry, workflowSource(fixtureId, knowledgeFile, probePath)],
+    [entryPath, entry, workflowSource(fixtureId, knowledgeImport, probePath)],
     [patchPath, patch, profile],
   ]
   const files: AuthoredFile[] = planned.map(([path, before, content]) => ({ path, before, content, sha256: hash(content) }))
-  return { platform, read, source, agentId, fixtureId, entryPath, emittedPath, skillPath, knowledgePath, probePath,
+  return { platform, read, source, agentId, fixtureId, entryPath, emittedPath, skillPath, knowledgePath, probePath, mounts,
     marker, label, toolName: readOnlyMockTool, prompt, manifest, output, originalHarness: detail.harness, files,
     owned: new Map<string, { before: Asset, sha256: string }>(), rebuiltOutputs: [] as GeneratedFile[],
     pendingBuild: {} as { receipt?: BuildReceipt, write?: BuildWrite } }

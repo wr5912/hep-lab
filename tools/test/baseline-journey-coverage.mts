@@ -5,8 +5,8 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { harnessMcpConnections, isPlatformGroupReference } from '../../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
-import { projectMcpFixture, type McpFixture } from '../../harness-engineering-platform/runtime/adapters/dsh-container/mcp-fixture.mts'
+import { isPlatformGroupReference } from '../../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
+import { projectMcpFixture, readMcpFixtureServers, type McpFixture } from '../../harness-engineering-platform/runtime/adapters/dsh-container/mcp-fixture.mts'
 import { nativePatchSchema } from '../../harness-engineering-platform/runtime/adapters/dsh-container/native-mcp-seed.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { journeyMockUrl } from './journey-mcp-addresses.mts'
@@ -130,7 +130,7 @@ function readOnlyOpenApi(spec: any, url: URL) {
   verify(spec, [])
 }
 
-export async function deriveFixture(candidatePath: string, profilePatch: string, data: string, inputUrl: URL | string, bridge: string) {
+export async function deriveFixture(candidatePath: string, data: string, inputUrl: URL | string, bridge: string) {
   const url = new URL(inputUrl)
   assert.ok(url.protocol === 'http:' && url.hostname === bridge && Number(url.port) >= 1024 && Number(url.port) !== 18087
     && url.pathname === '/openapi.json' && !url.search && !url.hash && !url.username && !url.password, 'Mock 规范须位于自有 Docker 私网适配器')
@@ -139,7 +139,7 @@ export async function deriveFixture(candidatePath: string, profilePatch: string,
   const specBytes = await response.text()
   readOnlyOpenApi(JSON.parse(specBytes), url)
 
-  const { servers } = harnessMcpConnections(join(candidatePath, 'dsh/managed'), profilePatch)
+  const servers = readMcpFixtureServers(candidatePath)
   const groupSources = servers.filter(server => server.id.startsWith('journey-test-'))
   assert.ok(groupSources.every(server => !server.specUrl && isPlatformGroupReference(server)), '旅程测试分组须使用原生平台引用')
   assert.equal(new Set(servers.map(server => server.id)).size, servers.length, '固定来源连接存在重复身份')
@@ -246,18 +246,16 @@ export async function verifyBaselineCatalog({ platform, target, handoff }: Basel
   const expectedCandidatePath = join(target.data, '.hep/state/business-sources', candidate.commit, agentId, 'agents', agentId)
   assert.ok(realpathSync(expectedCandidatePath) === expectedCandidatePath && realpathSync(detail.path) === expectedCandidatePath,
     '平台固定资产路径与 04 私有快照不一致')
-  const profilePatch = detail.harness.loadable_assets?.profile_patch
-  assert.match(profilePatch ?? '', /^dsh\/managed\/[A-Za-z0-9._-]+\.yml$/)
   const review = reviewCatalog(detail.evaluation.cases, handoff)
   return { candidate, evaluation: { path: evaluation.path, sha256: evaluation.sha256, caseIds: evaluation.caseIds },
     environment: { base: target.base.href, workspaceId, model, businessModelRevision: models.business_model_revision,
       mcpRevision: mcp.revision, runtimeProjectionRevision, effectiveControlSha256: environment.effectiveControlSha256 },
     ...review, complete: true as const,
-    fixtureInput: { candidatePath: expectedCandidatePath, profilePatch: profilePatch.split('/').at(-1), bridge } }
+    fixtureInput: { candidatePath: expectedCandidatePath, bridge } }
 }
 
 export async function verifyBaselineCoverage(input: BaselineCoverageInput & { mockSpecUrl: string | URL }) {
   const { fixtureInput, ...catalog } = await verifyBaselineCatalog(input)
-  const fixture = await deriveFixture(fixtureInput.candidatePath, fixtureInput.profilePatch, input.target.data, input.mockSpecUrl, fixtureInput.bridge)
+  const fixture = await deriveFixture(fixtureInput.candidatePath, input.target.data, input.mockSpecUrl, fixtureInput.bridge)
   return { ...catalog, ...fixture }
 }

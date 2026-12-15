@@ -27,6 +27,7 @@ type Handoff = { base: string; entry: string; program: string; data: string; wor
 type Target = { base: URL; gatewayOrigin: string; program: string; data: string; workspaceId: string; imageId: string }
 type SourceFile = { path: string; sha256: string }
 type Fixture = { toolName: string; probePath: string; marker: string; prompt: string; fixtureId?: string;
+  mounts: { source: string; target: string }[];
   files?: (SourceFile & { before: { sha256: string | null } })[];
   rebuiltOutputs?: (SourceFile & { before: { sha256: string | null } })[];
   emittedPath?: string; manifest?: { sha256: string | null }; pendingBuild?: { receipt?: { esm_sha256: string } };
@@ -63,13 +64,13 @@ async function loadedClosure(handoff: Handoff, expectedDigest: string) {
 function expectedHarnessEdits(fixture: Fixture) {
   assert.ok(fixture.files?.length && fixture.emittedPath && fixture.pendingBuild?.receipt?.esm_sha256, '缺少本轮受控构建输入和制品摘要')
   return [...fixture.files, ...(fixture.rebuiltOutputs ?? []), { path: fixture.emittedPath, before: { sha256: null }, sha256: fixture.pendingBuild.receipt.esm_sha256 }]
-    // 工作区文档内容通过已锁定的构建输入与 ESM 产物验证。
-    .filter(file => !file.path.startsWith('dsh/workspace/docs/')).map((file) => {
-      assert.match(file.path, /^dsh\/(?:workspace|managed)\/[.\w/-]+$/)
+    .flatMap(file => {
+      assert.match(file.path, /^dsh\/[.\w/-]+$/u)
       assert.ok(!file.path.split('/').includes('..') && /^[a-f0-9]{64}$/.test(file.sha256), '本轮改动未绑定受控文件')
-      const path = file.path.startsWith('dsh/workspace/') ? file.path.replace(/^dsh\/workspace\//, '/work/harness/workspace/')
-        : file.path.replace(/^dsh\/managed\//, '/opt/dsh-managed/')
-      return { path, sha256: file.sha256, previous: file.before.sha256 }
+      const mount = fixture.mounts.find(({ source }) => source.endsWith('/') ? file.path.startsWith(source) : file.path === source)
+      // 独立于加载范围的知识输入由受控编译回执验证。
+      if (!mount) return []
+      return [{ path: mount.target + file.path.slice(mount.source.length), sha256: file.sha256, previous: file.before.sha256 }]
     })
 }
 

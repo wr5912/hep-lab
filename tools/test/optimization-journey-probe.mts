@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { openPrivatePlatform } from './configuration.mts'
+import { webHarnessLayout } from './harness-journey-assets.mts'
 import { checkpointEvidence, readBaselineHandoff } from './journey-checks.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 
@@ -14,7 +15,6 @@ const agent = journeyAgentId
 const assetId = 9106
 const host = 'mock-app'
 const toolName = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
-const probePath = 'dsh/workspace/journey-07-asset-observation.md'
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
 
@@ -106,6 +106,7 @@ assert.ok(/\b9106\b/.test(second.events.at(-1).text) && /\bmock-app\b/i.test(sec
 
 console.error('07 诊断正在核对草稿预览及并发冲突保护')
 const workingTree = { experiment_id: `business:${agent}` }
+const probePath = `${webHarnessLayout(fixed.harness).references}/journey-07-asset-observation.md`
 const readProbe = () => platform('agents/edit/read', { ...workingTree, path: probePath })
 assert.equal((await readProbe()).exists, false)
 const content = '# 本地 Mock 资产观察\n\n在隔离会话中查询示例资产 9106，主机名 mock-app。\n'
