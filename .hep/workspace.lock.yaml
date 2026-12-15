@@ -5,43 +5,45 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "d845b8081f70fd5cf8dfc808bbda0700854a0fcb"
+      "commit": "3db6b7fc28bf574633d01ee1cf43b0efa0651dd1"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "f6347efa9d6bc08a309eeb9abe8e78ac68ffa3d6"
+      "commit": "1a9addfeb6c619edac24b1b53bf2bddb5e80a934"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "38082c81c3328715c7aa1c85312c865f19ddb71b"
+      "commit": "3d2a8f8bfaee896172ea7bfd24d89305765c8a26"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "89e852a6da130c71376239c7b66254ad472cb83e"
+      "commit": "c9d8d20cb6075c72a48859c5d1f8f114a1975fae"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "main",
-      "commit": "1eae4bd8c52bc3ed9bfc924bc99b2bbc9a413ae6"
+      "commit": "4c8c57365af6adef691db9fd5fb201317e08fd7e"
     }
   },
   "assetContract": {
-    "range": "^1.0.0",
-    "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/1.3.0/schema.json",
-    "sha256": "eb424b695c334101e9cb0ece1a7a220bf6247368accbb2e024e60e67bacabca2",
-    "path": "contract/asset-contract.v1.schema.json"
+    "range": "^2.0.0",
+    "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/2.0.0/schema.json",
+    "sha256": "44acbb70b4eef11dd61a574c9b42acae36cd2fd18b0dc9fab0d773170fafd4eb",
+    "path": "contract/asset-contract.v2.schema.json"
   },
   "controlCommit": "base; release snapshot records exact HEAD",
   "environment": "acceptance-amd64",
   "arch": "amd64",
-  "warnings": [],
+  "warnings": [
+    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:d254593f4b077755162e20495cfbae465e53a14e0c5b08e9bf03026f4d2d3357，实际 sha256:715efeff3c1de36b3f9576a0407525704b0b8e4fe827476cafe55455e9413cff"
+  ],
   "image": {
     "id": "sha256:589f9a23745e647fef2b02af87e332ad546bd6b08bd29a55607be15a5af64b7d",
     "tag": "hep_standard_image:bb6cdc382-amd64-715efeff3c1d",
@@ -75,7 +77,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "360afcb5d1700a5b9b8df570d6664acb56b56d7d1aafa333cbf619e9a3b00eb5"
+        "sha256": "a12b2a125ff9ef7e0a25bcb33a56b6e24b57730d8593801d5da6e17b1754fa8b"
       }
     ]
   }
