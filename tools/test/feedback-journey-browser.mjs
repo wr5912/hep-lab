@@ -1,4 +1,4 @@
-import { journeyAgentId } from './journey-contract.mts'
+import { assertFeedbackMockSources, journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
@@ -81,14 +81,7 @@ async function preflight(platform) {
   assert.equal(endpoint.url, entry.href)
   if (!operations) assert.deepEqual(stored.items, [], '试用实例已有历史反馈，不能复用作本轮新对象')
   if (operations) assert.equal(runtime.asset_status.loaded.container_id, operations.runtimeId, '运维实例已离开本次生命周期确认的容器代次')
-  const mock = new URL(`http://${entry.hostname}:18087/mcp/`)
-  const active = value.servers.filter(server => server.enabled !== false)
-  const master = active.find(server => server.id === 'ai-soc-master')
-  assert.ok(master && master.url === mock.href && !master.specUrl && !master.managementUrl, '资产工具没有绑定本地只读 Mock')
-  assert.deepEqual(master.tools, { mode: 'selected', names: ['get_soc_asset_by_asset_id'] })
-  assert.ok(active.filter(server => server.id !== master.id).every(server => /^zz-test-02-src-[a-f0-9]{12}$/.test(server.id)
-    && !server.specUrl && (server.url === mock.href || server.url === 'http://127.0.0.1:18087/mcp/')),
-  '仅允许本轮及 02 的隔离本机 MCP 源')
+  assertFeedbackMockSources(value.servers)
 }
 
 function post(page, path, predicate = () => true) {

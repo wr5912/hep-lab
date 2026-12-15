@@ -3,8 +3,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { journeyMockUrl } from './journey-contract.mts'
 
-export const journeyMockUrl = 'http://127.0.0.1:18087/mcp/'
+export { journeyMockUrl }
 const addressFields = ['url', 'specUrl', 'loginUrl', 'managementUrl'] as const
 const digestPattern = /^[a-f0-9]{64}$/
 

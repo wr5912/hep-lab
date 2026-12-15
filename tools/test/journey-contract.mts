@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+
 export type JourneyCheckpoint = { id: string, description: string }
 export type JourneyDefinition = {
   id: string
@@ -8,6 +10,21 @@ export type JourneyDefinition = {
 
 export const journeyContractVersion = 1
 export const journeyAgentId = 'security-operations-expert'
+export const journeyMockUrl = 'http://127.0.0.1:18087/mcp/'
+
+type FeedbackService = { id: string; enabled?: boolean; url?: string; specUrl?: string; loginUrl?: string;
+  managementUrl?: string; headers?: unknown[]; tools?: { mode: string; names: string[] } }
+
+export function assertFeedbackMockSources(servers: readonly FeedbackService[]) {
+  const active = servers.filter(server => server.enabled !== false)
+  assert.ok(active.every(server => server.url === journeyMockUrl && !server.specUrl && !server.loginUrl
+    && !server.managementUrl && !server.headers?.length), '反馈试用的已启用服务必须使用本机回环 Mock')
+  const master = active.filter(server => server.id === 'ai-soc-master')
+  assert.equal(master.length, 1, '反馈试用需要唯一的只读资产查询服务')
+  assert.deepEqual(master[0].tools, { mode: 'selected', names: ['get_soc_asset_by_asset_id'] })
+  assert.ok(active.every(server => server === master[0] || /^zz-test-02-src-[a-f0-9]{12}$/.test(server.id)),
+    '反馈试用只允许本轮及 02 登记的隔离 MCP 来源')
+}
 
 export const journeyContract = [
   {

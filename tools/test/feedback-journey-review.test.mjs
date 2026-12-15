@@ -8,6 +8,17 @@ import { reviewBaselineCase } from './baseline-journey-review.mts'
 import { verifyExistingDevelopmentBaseline } from './feedback-confirmed-case-replay.mts'
 import { persistFollowupCase, previewFollowupCase, reviewDevelopmentCoverage, reviewInputs, validateSupplementaryReplay } from './feedback-journey.mts'
 import { baselineBusinessIssues } from './journey-checks.mts'
+import { assertFeedbackMockSources, journeyMockUrl } from './journey-contract.mts'
+
+test('反馈验收核对已登记的回环 Mock 地址，不从业务网关地址推导 MCP 上游', () => {
+  const master = { id: 'ai-soc-master', enabled: true, url: journeyMockUrl,
+    tools: { mode: 'selected', names: ['get_soc_asset_by_asset_id'] } }
+  const probe = { id: 'zz-test-02-src-123456789abc', enabled: true, url: journeyMockUrl }
+  assert.doesNotThrow(() => assertFeedbackMockSources([master, probe, { id: 'disabled', enabled: false }]))
+  assert.throws(() => assertFeedbackMockSources([{ ...master, url: 'http://172.17.0.1:18087/mcp/' }, probe]), /回环 Mock/)
+  assert.throws(() => assertFeedbackMockSources([master, { ...probe, managementUrl: journeyMockUrl }]), /回环 Mock/)
+  assert.throws(() => assertFeedbackMockSources([master, { ...probe, id: 'unregistered' }]), /隔离 MCP 来源/)
+})
 
 const agentId = 'security-operations-expert'
 const source = `business:${agentId}`
