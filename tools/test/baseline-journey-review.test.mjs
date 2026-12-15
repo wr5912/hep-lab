@@ -160,6 +160,17 @@ test('07 双轮用例和正文发生变化的同编号用例保持初始严格�
   }
 })
 
+test('07 补齐用例时仅接续相同环境里的旧版子范围', async () => {
+  const { diagnosisResumeExpansion } = await import('./optimization-diagnosis-pair.mts')
+  const old = { caseIds: ['U-ASSET-001'], order: ['on-failure', 'always'], workspaceId: 'workspace-fixed', mock: 'read-only' }
+  const complete = { ...old, caseIds: ['U-ASSET-001', 'U-ASSET-002'] }
+  assert.equal(diagnosisResumeExpansion(old, old, true), undefined)
+  assert.deepEqual(diagnosisResumeExpansion(old, complete, true), old.caseIds)
+  assert.throws(() => diagnosisResumeExpansion(old, complete, false), /用例范围/)
+  assert.throws(() => diagnosisResumeExpansion(old, { ...complete, mock: '另一个 Mock' }, true), /环境/)
+  assert.throws(() => diagnosisResumeExpansion(old, { ...complete, caseIds: ['U-ASSET-002', 'U-ASSET-003'] }, true), /用例范围/)
+})
+
 test('07 原版实测只允许指定复现用例出现零调用失败', () => {
   const review = reviewBaseline(fixture(false))
   const passed = review.cases[0]

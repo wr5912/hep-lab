@@ -281,7 +281,8 @@ function proofFixture() {
   const source = { ...identity, sha256: 'f'.repeat(64),
     feedback: { developmentCaseIds: ['U-DEV-001'], holdoutCaseIds: ['U-HOLDOUT-001'], holdoutEvaluationSha256, evaluationSha256: document, issues: [] },
     source: { source: { source: { instance: { agentId } } }, baseline: {
-      runId: baselineRun, environment, run: { source: sourceId, sourceRef, candidateSha256: harness, image: `sha256:${'7'.repeat(64)}` },
+      runId: baselineRun, environment, resources: { calls: 3, tokens: { total: 50 } },
+      run: { source: sourceId, sourceRef, candidateSha256: harness, image: `sha256:${'7'.repeat(64)}`, caseIds: ['U-DEV-001'] },
     } },
   }
   const use = (version, runId) => ({
@@ -320,6 +321,33 @@ test('08 入口绑定 07 同次开发 Run、实际改动、恢复和独立留出
   alter(input => { input['development-regression'].right.tokenUsageComplete = false }, /资源计量/)
   alter(input => { input['development-regression'].right.runId = leftRun }, /可比回归/)
   alter(input => { input['development-regression'].right.trace.observedEvents = 0 }, /可比回归/)
+})
+
+test('07 对照必须覆盖已封存的补充开发用例，完整资源上限取自原版回执', () => {
+  const { source, proofs } = proofFixture()
+  const originalCase = source.feedback.developmentCaseIds[0]
+  const addedCase = 'U-ASSET-002'
+  const runId = 'run-55555555-5555-4555-8555-555555555555'
+  const supplement = { runId, caseIds: [addedCase],
+    source: source.source.baseline.run.source, sourceRef, candidateSha256: harness, evaluationCasesSha256: '1'.repeat(64) }
+  source.supplementaryRuns = [supplement]
+  source.feedback.developmentCaseIds.push(addedCase)
+  proofs['recover-and-freeze'].developmentCaseIds.push(addedCase)
+  assert.throws(() => verifyOptimizationProofs(source, proofs), /开发用例范围/)
+
+  const regression = proofs['development-regression']
+  const both = [originalCase, addedCase]
+  for (const record of [regression, regression.left, regression.right, proofs['reproduction-and-scope']]) record.caseIds = both
+  const supplementReceipt = { ...supplement, calls: 4, tokens: 70 }
+  regression.budgetSources = { original: { runId: baselineRun, caseIds: [originalCase], calls: 3, tokens: 50 },
+    supplements: [supplementReceipt] }
+  regression.budget = { max_model_calls: 7, max_tokens: 120 }
+  assert.doesNotThrow(() => verifyOptimizationProofs(source, proofs))
+  regression.budget.max_tokens++
+  assert.throws(() => verifyOptimizationProofs(source, proofs), /资源预算.*原版/)
+  regression.budget.max_tokens--
+  supplementReceipt.evaluationCasesSha256 = '2'.repeat(64)
+  assert.throws(() => verifyOptimizationProofs(source, proofs), /06.*补充基线/)
 })
 
 test('05 固定首轮工具须被 07 配对和 08 各评测侧继承', () => {
@@ -369,6 +397,7 @@ function toolReadinessProofs() {
   const id = 'U-ASSET-002'
   source.feedback.issues = [{ caseId: id, summary: '首轮工具尚未就绪' }]
   source.feedback.developmentCaseIds.push(id)
+  source.source.baseline.run.caseIds.push(id)
   const scope = proofs['reproduction-and-scope']
   scope.caseIds.push(id)
   scope.reproductionRunId = leftRun

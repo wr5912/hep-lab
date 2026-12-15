@@ -5,10 +5,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
 import { publicOutput } from '../package.mts'
-import { verifyBaselineCatalog, verifyBaselineCoverage, verifyLiveMcp, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
+import { verifyBaselineCatalog, verifyBaselineCoverage, verifyConfirmedMockCases, verifyLiveMcp, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { startBaselineMock, verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { reviewBaseline } from './baseline-journey-review.mts'
 import { executeBaselineRun, freezeBaselineRun } from './baseline-journey-run.mts'
@@ -192,8 +192,20 @@ export async function planResumedDiagnosisArm(directory: string, arm: DiagnosisA
   return { frozen: fresh }
 }
 
+export function diagnosisResumeExpansion(previous: Record<string, unknown>, current: Record<string, unknown> & { caseIds: readonly string[] },
+  allowExpansion: boolean) {
+  const { caseIds: previousCases, ...previousIdentity } = previous
+  const { caseIds, ...identity } = current
+  assert.deepEqual(previousIdentity, identity, '续跑的来源、执行环境、程序或 Mock 与原配对不一致')
+  if (isDeepStrictEqual(previousCases, caseIds)) return
+  assert.ok(allowExpansion && Array.isArray(previousCases) && previousCases.length > 0 && previousCases.length < caseIds.length
+    && new Set(previousCases).size === previousCases.length && previousCases.every(id => typeof id === 'string' && caseIds.includes(id)),
+  '续跑的开发用例范围与原配对不一致')
+  return previousCases as string[]
+}
+
 export async function runDiagnosisPair(source: ReturnType<typeof readBaselineHandoff>, output: string,
-  options: { execute: boolean; evaluationSha256?: string; caseId?: string; baselineEnvironment?: unknown; freezeProgram?: boolean;
+  options: { execute: boolean; evaluationSha256?: string; caseId?: string; caseIds?: readonly string[]; baselineEnvironment?: unknown; freezeProgram?: boolean;
     readiness?: { candidateProgramRoot: string; caseId: string; regressionCases: string[] }; resumeDirectory?: string;
     requiredMcpTools?: readonly string[] }) {
   const { readiness, resumeDirectory, requiredMcpTools } = options
@@ -231,8 +243,13 @@ export async function runDiagnosisPair(source: ReturnType<typeof readBaselineHan
     const mockIdentity = mock?.identity ?? await verifyBaselineMockService()
     assert.ok(coverage?.complete)
     const authoredCase = options.caseId ?? 'U-ASSET-001'
-    const caseIds = readiness?.regressionCases ?? [authoredCase]
-    assert.ok(caseIds.every(id => coverage.applicableCaseIds.includes(id)), '开发配对只执行已核实的本机只读资产场景')
+    const caseIds = [...(options.caseIds ?? readiness?.regressionCases ?? [authoredCase])]
+    if (options.caseIds) {
+      assert.ok(options.evaluationSha256, '已确认的开发用例需要 06 当前评测文档摘要')
+      await verifyConfirmedMockCases(platform, caseIds, options.evaluationSha256, evaluation.authoredCase)
+    } else {
+      assert.ok(caseIds.every(id => coverage.applicableCaseIds.includes(id)), '开发配对只执行已核实的本机只读资产场景')
+    }
     if (mock) assert.ok(fixture?.mcpFixture, '配对缺少关闭其他来源的 Mock 映射')
     const supportProfile = published && authoredCase === 'U-ASSET-003' && evaluation.authoredCase.id === authoredCase
       && caseIds.includes(authoredCase) ? catalog?.fixtureInput : undefined
@@ -264,16 +281,12 @@ export async function runDiagnosisPair(source: ReturnType<typeof readBaselineHan
     }
     const revision = (cwd: string) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8', timeout: 8000 }).trim()
     const programCommit = revision(program)
-    const pairInputs = { workspaceId, candidate, environment, programCommit, processIdentity, imageId: instance.imageId,
-      ...(fixture ? { fixtureSha256: fixture.mcpProjection.fixtureSha256 } : {}), caseIds, mock: mockIdentity }
     const order = readiness ? ['on-failure', 'always', 'original'] : ['on-failure', 'always']
-    if (resumeDirectory) {
-      const { order: previousOrder, ...previousInputs } = readReceipt(resumeDirectory, 'pair-inputs.json')
-      assert.deepEqual(previousInputs, pairInputs, '续跑的来源、执行环境、程序、用例或 Mock 范围与原配对不一致')
-      assert.ok(Array.isArray(previousOrder), '旧配对缺少对照组清单')
-      assert.deepEqual(previousOrder.toSorted(), order.toSorted(), '续跑须使用相同类型的对照组')
-    }
-    save('pair-inputs.json', { ...pairInputs, order })
+    const pairInputs = { workspaceId, candidate, environment, programCommit, processIdentity, imageId: instance.imageId,
+      ...(fixture ? { fixtureSha256: fixture.mcpProjection.fixtureSha256 } : {}), caseIds, mock: mockIdentity, order }
+    const earlierCases = resumeDirectory ? diagnosisResumeExpansion(readReceipt(resumeDirectory, 'pair-inputs.json'), pairInputs,
+      Boolean(options.caseIds && requiredMcpTools && !readiness)) : undefined
+    const reuseDirectory = earlierCases ? undefined : resumeDirectory
     if (readOnlySupport) {
       save('read-only-support.json', { caseId: authoredCase, runtimeMcpRevision: environment.runtimeMcpRevision, ...readOnlySupport })
     }
@@ -285,6 +298,29 @@ export async function runDiagnosisPair(source: ReturnType<typeof readBaselineHan
     const publishedMock = published ? { data, mcpRevision, runtimeProjectionRevision: environment.runtimeMcpRevision } : undefined
     const toolName = `mcp__${mockIdentity.sourceId}__${mockIdentity.toolName}`
     if (requiredMcpTools) assert.deepEqual(requiredMcpTools, [toolName], '对照必需工具与 05 固定 Mock 不一致')
+    function freezeArm(mode: DiagnosisMode, cases: string[], original: boolean, savePreview: (name: string, value: unknown) => void) {
+      const programRoot = readiness && !original ? readiness.candidateProgramRoot : published ? program : undefined
+      const requiredTools = readiness && !original ? [toolName] : requiredMcpTools
+      return freezeBaselineRun(platform, { ...input, cases, sourceDiagnosis: mode,
+        ...(requiredTools ? { requiredMcpTools: requiredTools } : {}),
+        ...(programRoot ? { programRoot, programCommit: revision(programRoot) } : {}) }, savePreview)
+    }
+    if (earlierCases && resumeDirectory) {
+      const previousPair = readReceipt(resumeDirectory, 'result.json')
+      assert.ok(previousPair.state === 'compared' && previousPair.sameBusinessEffect, '补齐开发用例前须确认旧配对已封存')
+      const verified = []
+      for (const mode of ['always', 'on-failure'] as const) {
+        await verifyEnvironment()
+        const oldPreview = await freezeArm(mode, earlierCases, false, () => {})
+        const { receipt } = await verifyResumedDiagnosisArm(resumeDirectory, mode, oldPreview, platform)
+        assert.equal(receipt.runId, (mode === 'always' ? previousPair.always : previousPair.onFailure)?.runId)
+        verified.push(receipt)
+      }
+      save('prior-development-scope.json', { directory: resumeDirectory, previousCaseIds: earlierCases,
+        currentCaseIds: caseIds, runs: verified, verified: true })
+      progress('已回查旧范围的两条封存 Run，继续执行尚未评测的完整开发范围')
+    }
+    save('pair-inputs.json', pairInputs)
     async function prepare(mode: DiagnosisMode, original = false) {
       const label: DiagnosisArm = original ? 'original' : mode
       const path = join(output, label)
@@ -292,15 +328,12 @@ export async function runDiagnosisPair(source: ReturnType<typeof readBaselineHan
       const saveStage = (name: string, value: unknown) => writeFileSync(join(path, name), JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
       await verifyEnvironment()
       progress(`预览 ${label}`)
-      const programRoot = readiness && !original ? readiness.candidateProgramRoot : published ? program : undefined
       const requiredTools = readiness && !original ? [toolName] : requiredMcpTools
-      const fresh = await freezeBaselineRun(platform, { ...input, sourceDiagnosis: mode,
-        ...(requiredTools ? { requiredMcpTools: requiredTools } : {}),
-        ...(programRoot ? { programRoot, programCommit: revision(programRoot) } : {}) }, resumeDirectory ? () => {} : saveStage)
-      const resumed = resumeDirectory ? await planResumedDiagnosisArm(resumeDirectory, label, fresh, platform,
+      const fresh = await freezeArm(mode, caseIds, original, reuseDirectory ? () => {} : saveStage)
+      const resumed = reuseDirectory ? await planResumedDiagnosisArm(reuseDirectory, label, fresh, platform,
         Boolean(readiness) && label === 'on-failure') : undefined
       const frozen = resumed?.frozen ?? fresh
-      if (resumeDirectory) saveStage('baseline-preview.json', frozen.preview)
+      if (reuseDirectory) saveStage('baseline-preview.json', frozen.preview)
       assert.equal(frozen.preview.fixtureSha256, fixture?.mcpProjection.fixtureSha256)
       assert.deepEqual(frozen.previewResult.required_mcp_tools ?? [], requiredTools ?? [])
       return { frozen, saveStage, resumed: resumed?.receipt, previousSeal: resumed?.previousSeal }
@@ -386,9 +419,9 @@ export async function runDiagnosisPair(source: ReturnType<typeof readBaselineHan
       onFailure = await runStage('on-failure', experiment)
       always = await runStage('always', control)
     }
-    if (resumeDirectory) {
+    if (reuseDirectory) {
       const runs = [experiment.resumed, control.resumed].filter(Boolean)
-      save('resumed-runs.json', { directory: resumeDirectory, runs, verified: true,
+      save('resumed-runs.json', { directory: reuseDirectory, runs, verified: true,
         readbackOrder: readControlFirst ? ['always', 'on-failure'] : order })
     }
     // 实例启动共用模型设置准入锁，逐组启动并等待上一组封存。

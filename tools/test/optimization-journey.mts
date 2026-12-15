@@ -10,11 +10,12 @@ import { assistantPermissionDigest, assistantReferenceDigests, behaviorSkillName
 import { publishedAssetTool } from './baseline-journey-run.mts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
+import { readSupplementaryResources, regressionBudgetForCases } from './development-resource-budget.mts'
 import { checkpointEvidence, readBaselineHandoff, readOptimizationHandoff, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 import { runDiagnosisPair } from './optimization-diagnosis-pair.mts'
 import {
-  optimizationAssistantEvidence, optimizationAssistantTarget, verifyOptimizationAssistantEvidence, verifyOptimizationProofs,
+  optimizationAssistantEvidence, optimizationAssistantTarget, optimizationBudgetInputs, verifyOptimizationAssistantEvidence, verifyOptimizationProofs,
 } from './regression-journey-handoff.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -141,7 +142,7 @@ async function runFormalOptimization(input: ReturnType<typeof readOptimizationHa
   const readiness = !requiredMcpTools && candidateProgramRoot && feedback.issues.length === 1 && feedback.issues[0].caseId === mockAssetFollowup.id
     && failureCase?.independentVerdict === 'failed' && failureCase.actual?.callCount === 0
     ? { candidateProgramRoot, caseId: mockAssetFollowup.id, regressionCases: [mockAssetFollowup.id, caseId] } : undefined
-  const caseIds = readiness?.regressionCases ?? [caseId]
+  const caseIds = feedback.developmentCaseIds
   mkdirSync(output, { mode: 0o700 })
   const save = (name: string, value: unknown) => writeFileSync(join(output, name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
   const checkpoints: CheckpointReceipt[] = []
@@ -154,16 +155,23 @@ async function runFormalOptimization(input: ReturnType<typeof readOptimizationHa
   try {
     console.error(`阶段：${phase}`)
     if (requiredMcpTools !== undefined) assert.deepEqual(requiredMcpTools, [publishedAssetTool])
-    if (caseIds.some(id => !feedback.developmentCaseIds.includes(id) || feedback.holdoutCaseIds.includes(id)
-      || !previous.run.caseIds.includes(id)) || (feedback.issues.length > 0 && !readiness)) {
+    if (!caseIds.includes(caseId) || caseIds.some(id => ![caseId, mockAssetFollowup.id].includes(id) || feedback.holdoutCaseIds.includes(id))) {
+      throw Object.assign(new Error('旅程 07 开发用例须处于本机固定只读 Mock 的已授权范围'), { state: 'blocked' })
+    }
+    if (feedback.issues.length > 0 && !readiness) {
       throw Object.assign(new Error('存在待优化问题。首轮漏掉固定 Mock 工具的对照需要提供准备好的候选程序根'), { state: 'blocked' })
     }
-    const budget = { max_model_calls: previous.resources.calls, max_tokens: previous.resources.tokens.total }
-    assert.ok(Object.values(budget).every(count => Number.isSafeInteger(count) && count > 0), '正式基线缺少可用于同预算对照的资源记录')
+    const { original: originalBudget, supplements: references } = optimizationBudgetInputs(input)
     const active = await activateHandoff(development.source.source.source)
+    const { platform } = await openPrivatePlatform(active.base, active.data, workspaceId)
+    const supplements = await readSupplementaryResources(platform, references)
+    const budgetSources = { original: originalBudget, supplements }
+    const { calls, tokens } = regressionBudgetForCases(caseIds, originalBudget.caseIds, originalBudget, supplements)
+    const budget = { max_model_calls: calls, max_tokens: tokens }
+    save('development-budget.json', { caseIds, budget, budgetSources })
     const assistantAttribution = assistantReport ? await collectAssistantAttribution(input, output, assistantReport, active) : undefined
     const comparison = await runDiagnosisPair(development, join(output, 'diagnosis-pair'), {
-      execute: true, caseId, evaluationSha256: feedback.evaluationSha256, baselineEnvironment: previous.environment,
+      execute: true, caseId, caseIds, evaluationSha256: feedback.evaluationSha256, baselineEnvironment: previous.environment,
       freezeProgram: true, readiness, resumeDirectory, requiredMcpTools,
     })
     assert.ok(comparison && comparison.sameBusinessEffect)
@@ -200,11 +208,11 @@ async function runFormalOptimization(input: ReturnType<typeof readOptimizationHa
     const generation = { baseline, candidate, changeSha256 }
     record(phase, generation, ['diagnosis-pair/on-failure/baseline-preview.json', 'diagnosis-pair/on-failure/baseline-sealed.json'])
     phase = 'development-regression'
-    const regression = { caseIds, budget, environment: previous.environment, causalComparable: true,
+    const regression = { caseIds, budget, budgetSources, environment: previous.environment, causalComparable: true,
       left: left.sealed, right: onFailure.sealed }
-    const pairEvidence = ['diagnosis-pair/result.json', 'diagnosis-pair/always/baseline-sealed.json', 'diagnosis-pair/on-failure/independent-review.json',
+    const pairEvidence = ['development-budget.json', 'diagnosis-pair/result.json', 'diagnosis-pair/always/baseline-sealed.json', 'diagnosis-pair/on-failure/independent-review.json',
       ...(requiredMcpTools ? ['diagnosis-pair/always/required-tools-first-request.json', 'diagnosis-pair/on-failure/required-tools-first-request.json'] : []),
-      ...(resumeDirectory ? ['diagnosis-pair/resumed-runs.json'] : [])]
+      ...['diagnosis-pair/resumed-runs.json', 'diagnosis-pair/prior-development-scope.json'].filter(path => existsSync(join(output, path)))]
     if (comparison.measurement !== 'complete' || !left.sealed.modelCallsComplete || !left.sealed.tokenUsageComplete) {
       throw Object.assign(new Error('两侧业务复核通过，完整调用数或 Token 总量不足以验收共同资源预算'), { state: 'inconclusive', evidence: pairEvidence })
     }

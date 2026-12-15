@@ -705,29 +705,45 @@ async function chainMcpAddresses(installation: ReturnType<typeof readConfigurati
   return { ...result.evidence, runtimeProjectionRevision: verifyRuntimeProjection(target.data, result.readback) }
 }
 
-export function developmentResumeDirectory(report: string, handoff: string, stage: '07' | '08') {
-  if (!existsSync(report)) return
-  const original = readFileSync(checkpointEvidence(dirname(report), basename(report)))
-  const saved = JSON.parse(original.toString('utf8'))
-  if (saved.journeyScope !== stage || !resultStates.includes(saved.state) || saved.state === 'pass'
-    || (stage === '08' && saved.state !== 'fail') || saved[journeyHandoffFields[stage]]?.sha256 !== sha256(handoff)) return
-  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(saved.runId)) {
-    throw new Error(`旅程 ${stage} 的续跑报告缺少有效 Run ID`)
-  }
-  const evidence = join(report.replace(/\.json$/i, '.logs'), saved.runId)
-  if (!original.equals(readFileSync(checkpointEvidence(evidence, 'report.json')))) {
-    throw new Error(`旅程 ${stage} 的续跑报告与同次原件不一致`)
-  }
+function validatedDevelopmentEvidence(evidence: string, stage: '07' | '08', hashes: Record<string, string>) {
   const directory = stage === '07' ? 'optimization/diagnosis-pair' : 'regression'
   const files = stage === '07' ? ['pair-inputs.json'] : ['preflight.json', 'development-budget.json']
   if (!files.every(name => existsSync(join(evidence, directory, name)))) return
   for (const file of files) checkpointEvidence(evidence, `${directory}/${file}`)
-  for (const [path, digest] of Object.entries(saved.evidenceSha256 ?? {})) {
+  for (const [path, digest] of Object.entries(hashes)) {
     if (path.startsWith(directory + '/') && sha256(checkpointEvidence(evidence, path)) !== digest) {
       throw new Error(`旅程 ${stage} 的续跑证据摘要不一致：${path}`)
     }
   }
   return join(evidence, directory)
+}
+
+export function developmentResumeDirectory(report: string, handoff: string, stage: '07' | '08') {
+  if (!existsSync(report)) return
+  const original = readFileSync(checkpointEvidence(dirname(report), basename(report)))
+  const saved = JSON.parse(original.toString('utf8'))
+  const parentSha256 = sha256(handoff)
+  const matches = (previous: typeof saved) => previous.journeyScope === stage && resultStates.includes(previous.state)
+    && previous.state !== 'pass' && (stage !== '08' || previous.state === 'fail')
+    && parentSha256 !== null && previous[journeyHandoffFields[stage]]?.sha256 === parentSha256
+  if (!matches(saved)) return
+  const validRunId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+  if (!validRunId.test(saved.runId)) throw new Error(`旅程 ${stage} 的续跑报告缺少有效 Run ID`)
+  const evidence = join(report.replace(/\.json$/i, '.logs'), saved.runId)
+  if (!original.equals(readFileSync(checkpointEvidence(evidence, 'report.json')))) {
+    throw new Error(`旅程 ${stage} 的续跑报告与同次原件不一致`)
+  }
+  const direct = validatedDevelopmentEvidence(evidence, stage, saved.evidenceSha256 ?? {})
+  if (direct || stage !== '07' || typeof saved.options?.resumeDiagnosis !== 'string') return direct
+  const previous = saved.options.resumeDiagnosis
+  const previousRun = dirname(dirname(previous))
+  if (!isAbsolute(previous) || previous !== join(previousRun, 'optimization/diagnosis-pair')
+    || previousRun === evidence || !validRunId.test(basename(previousRun)) || realpathSync(previousRun) !== previousRun) {
+    throw new Error('旅程 07 的上次配对目录与原 Run 不一致')
+  }
+  const prior = JSON.parse(readFileSync(checkpointEvidence(previousRun, 'report.json'), 'utf8'))
+  if (!matches(prior) || prior.runId !== basename(previousRun)) throw new Error('旅程 07 的上次配对未绑定同一阶段与 06 交接')
+  return validatedDevelopmentEvidence(previousRun, stage, prior.evidenceSha256 ?? {})
 }
 
 export async function runJourneyChain(
@@ -1165,6 +1181,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     startedAt,
     finishedAt: now(),
     options: { offlineInstall: !handoffSpec && ['core', 'deploy', 'mcp', 'journeys'].includes(options.suite), environment: testEnvironment, agent: options.chain ? journeyAgentId : instanceAgent ?? options.agent ?? null, release: releaseRef ?? options.release ?? null, runtimeImage: options.runtimeImage ?? null,
+      ...(handoffJourney === '07' && options.resumeDiagnosis ? { resumeDiagnosis: resolve(root, options.resumeDiagnosis) } : {}),
       ...(scratchRoot ? { scratchRoot } : {}) },
     environment,
     ...(exactBatch ? { batch, online } : {}),

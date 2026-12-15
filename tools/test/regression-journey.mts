@@ -13,6 +13,8 @@ import { startBaselineMock, verifyBaselineMockService } from './baseline-journey
 import { reviewBaseline } from './baseline-journey-review.mts'
 import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
 import { openPrivatePlatform } from './configuration.mts'
+import { readSupplementaryResources, regressionBudgetForCases, supplementaryBaselines,
+  type ResourceBudget, type ResourceCount } from './development-resource-budget.mts'
 import { checkpointEvidence, firstRequiredToolsProof, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
@@ -29,19 +31,7 @@ const digest = (data: string) => createHash('sha256').update(data).digest('hex')
 const evalRunId = /^run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 type Frozen = Awaited<ReturnType<typeof freezeBaselineRun>>
 type Platform = Awaited<ReturnType<typeof openPrivatePlatform>>['platform']
-type ResourceCount = { calls: number; tokens: number }
-type SupplementaryResources = ResourceCount & { runId: string; caseIds: readonly string[] }
-type ResourceBudget = ResourceCount & { supplementaryRunIds?: string[] }
-
-export function regressionBudgetForCases(cases: readonly string[], originalCases: readonly string[], original: ResourceCount,
-  supplements: readonly SupplementaryResources[]): ResourceBudget {
-  const additions = supplements.filter(run => run.caseIds.some(id => cases.includes(id) && !originalCases.includes(id)))
-  if (!additions.length) return original
-  const base = cases.some(id => originalCases.includes(id)) ? original : { calls: 0, tokens: 0 }
-  const totals = additions.reduce(({ calls, tokens }, run) => ({ calls: calls + run.calls, tokens: tokens + run.tokens }), base)
-  assert.ok(Object.values(totals).every(Number.isSafeInteger), '已封存原版的合计资源用量超出可核验范围')
-  return { ...totals, supplementaryRunIds: additions.map(run => run.runId) }
-}
+export { regressionBudgetForCases } from './development-resource-budget.mts'
 
 export function regressionResourceComparison(side: 'baseline' | 'candidate', observed: ResourceCount, budget: ResourceBudget, runId: string) {
   const { supplementaryRunIds, ...reference } = budget
@@ -327,22 +317,8 @@ async function main() {
     const originalCases: string[] = previous.baseline.run.caseIds
     if (catalog) assert.ok(catalog.complete && originalCases.every(id => catalog.applicableCaseIds.includes(id)),
       '托管回归缺少 05 已核对的固定 Mock 用例')
-    const supplementaryRuns = source.supplementaryRuns.filter(run => run.caseIds.some(id =>
-      developmentCaseIds.includes(id) && !originalCases.includes(id)))
-    const supplements = await Promise.all(supplementaryRuns.map(async run => {
-      const status = await platform('agents/eval/status', { run_id: run.runId })
-      assert.ok(status.run_id === run.runId && status.status === 'completed' && status.process_finished === true
-        && status.cleanup_complete === true && status.frozen_inputs_available === true
-        && status.source === run.source && status.source_ref === run.sourceRef && status.evaluation_source === 'current'
-        && status.candidate_sha256 === run.candidateSha256 && status.evaluation_sha256 === run.evaluationCasesSha256,
-      '补充基线的在线身份须与 06 封存回执一致')
-      assert.deepEqual(status.cases, run.caseIds)
-      const calls = status.actual_model_calls, tokens = status.token_usage?.total_tokens
-      assert.ok(status.model_calls_complete === true && status.token_usage_complete === true
-        && [calls, tokens].every(value => Number.isSafeInteger(value) && value > 0),
-      '06 封存的补充基线缺少完整资源计量')
-      return { runId: run.runId, caseIds: run.caseIds, calls, tokens }
-    }))
+    const supplementaryRuns = supplementaryBaselines(developmentCaseIds, originalCases, source.supplementaryRuns)
+    const supplements = await readSupplementaryResources(platform, supplementaryRuns)
     const budgetFor = (cases: readonly string[]) => regressionBudgetForCases(cases, originalCases, budget, supplements)
     const publishedMock = catalog ? { data, mcpRevision, runtimeProjectionRevision: catalog.environment.runtimeProjectionRevision } : undefined
     const localMock = publishedMock ? await verifyBaselineMockService() : undefined

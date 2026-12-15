@@ -5,9 +5,27 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
+import { verifyConfirmedMockCases, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
 import { firstRequiredToolsProof } from './journey-checks.mts'
+import { mockAssetFollowup } from './mock-asset-followup.mts'
+
+test('开发对照可读取 06 新增用例，要求同一原文摘要和精确只读合同', async () => {
+  const agentId = 'security-operations-expert'
+  const authored = { id: 'U-ASSET-001', inputs: ['查询固定台账资产'] }
+  const document = '当前已确认的双轮评测文档'
+  const sha256 = createHash('sha256').update(document).digest('hex')
+  const ids = [authored.id, mockAssetFollowup.id]
+  const read = async (mutate = response => response) => verifyConfirmedMockCases(async (method, request) => {
+    if (method === 'agents/detail') return { id: agentId, evaluation: { content: document, sha256 } }
+    assert.equal(method, 'agents/cases/read')
+    assert.equal(request.experiment_id, `business:${agentId}`)
+    return request.case_id === authored.id ? { case: authored, sha256 } : mutate({ case: mockAssetFollowup, sha256 })
+  }, ids, sha256, authored)
+  await read()
+  await assert.rejects(read(response => ({ ...response, sha256: 'b'.repeat(64) })), /当前评测原文/)
+  await assert.rejects(read(response => ({ ...response, case: { ...response.case, title: '本次未确认的用例' } })), /固定只读 Mock 合同/)
+})
 
 test('开发对照预览必须回显冻结策略，正式基线保持原请求', async () => {
   const commit = 'a'.repeat(40)

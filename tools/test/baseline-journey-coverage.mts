@@ -209,6 +209,25 @@ type BaselineCoverageInput = {
   handoff: BaselineHandoff
 }
 
+export async function verifyConfirmedMockCases(platform: PlatformCall, caseIds: readonly string[],
+  evaluationSha256: string, authoredCase: BaselineHandoff['evaluation']['authoredCase']) {
+  const allowed = new Map([[authoredCase.id, authoredCase], [mockAssetFollowup.id, mockAssetFollowup]])
+  assert.ok(caseIds.length > 0 && new Set(caseIds).size === caseIds.length && caseIds.every(id => allowed.has(id)),
+    '确认用例须处于本机固定只读 Mock 范围')
+  const [detail, ...cases] = await Promise.all([
+    platform('agents/detail', { agent_id: agentId }),
+    ...caseIds.map(case_id => platform('agents/cases/read', { experiment_id: `business:${agentId}`, case_id })),
+  ])
+  const document = detail.evaluation
+  assert.ok(detail.id === agentId && document?.sha256 === evaluationSha256
+    && typeof document.content === 'string' && sha256(document.content) === evaluationSha256,
+    '平台回读的当前评测原文与 06 确认摘要不一致')
+  for (const [index, id] of caseIds.entries()) {
+    assert.ok(cases[index]?.sha256 === evaluationSha256 && isDeepStrictEqual(cases[index].case, allowed.get(id)),
+      `已确认用例 ${id} 与当前评测原文或固定只读 Mock 合同不一致`)
+  }
+}
+
 export async function verifyBaselineCatalog({ platform, target, handoff }: BaselineCoverageInput) {
   const { candidate, evaluation, environment, workspaceId } = handoff
   const sourceId = `business:${agentId}@${candidate.commit}`

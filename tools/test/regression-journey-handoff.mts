@@ -4,6 +4,8 @@ import { isAbsolute, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { verifyAssistantAttribution } from './assistant-behavior-contract.mts'
 import { publishedAssetTool } from './baseline-journey-run.mts'
+import { regressionBudgetForCases, supplementaryBaselines, type ResourceCount,
+  type SupplementaryBaseline } from './development-resource-budget.mts'
 import {
   checkpointEvidence, optimizationJourneyCheckpoints, readOptimizationHandoff, readPassedJourneyReport, scopedDriverCheckpoints,
   type CheckpointReceipt, type ResultState,
@@ -42,6 +44,40 @@ type ToolReadiness = { caseId: string; fixedWithFullDiagnosisRunId: string }
 type VersionIdentity = { sourceId: string; sourceRef: string; candidateSha256: string; programCommit: string; executionSha256: string;
   sourceDiagnosis?: DiagnosisMode; executionProgram?: ExecutionProgram }
 type Proofs = Record<'reproduction-and-scope' | 'candidate-generation' | 'development-regression' | 'recover-and-freeze', any>
+
+export function optimizationBudgetInputs(source: OptimizationSource) {
+  const { baseline } = source.source
+  const cases = source.feedback.developmentCaseIds
+  const original = { runId: baseline.runId as string, caseIds: baseline.run.caseIds as string[],
+    calls: baseline.resources?.calls as number, tokens: baseline.resources?.tokens?.total as number }
+  if (!validCases(cases) || !validCases(original.caseIds) || !runId.test(original.runId)
+    || ![original.calls, original.tokens].every(value => count(value) && value > 0)) {
+    throw new Error('旅程 07 缺少 05 原版完整资源计量')
+  }
+  const supplements = supplementaryBaselines(cases, original.caseIds, source.supplementaryRuns ?? [])
+  const covered = new Set([...original.caseIds, ...supplements.flatMap(run => run.caseIds)])
+  if (!cases.every(id => covered.has(id)) || supplements.some(run => run.caseIds.some(id => !cases.includes(id) || original.caseIds.includes(id)))) {
+    throw new Error('旅程 07 开发用例范围须由同批 05 和 06 原版 Run 完整覆盖')
+  }
+  return { original, supplements }
+}
+
+function verifyOptimizationBudget(source: OptimizationSource, development: Proofs['development-regression']) {
+  const cases = source.feedback.developmentCaseIds
+  const { original, supplements: expected } = optimizationBudgetInputs(source)
+  const sources = development.budgetSources
+  const supplements = sources?.supplements ?? []
+  if (sources && !isDeepStrictEqual(sources.original, original)) throw new Error('旅程 07 资源预算须绑定 05 原版用量')
+  if (!Array.isArray(supplements) || supplements.length !== expected.length || !supplements.every((row, index) => {
+    if (!row) return false
+    const { calls, tokens, ...identity } = row as SupplementaryBaseline & ResourceCount
+    return isDeepStrictEqual(identity, expected[index]) && [calls, tokens].every(value => count(value) && value > 0)
+  })) throw new Error('旅程 07 资源预算须绑定 06 已封存补充基线的实际用量')
+  const { calls, tokens } = regressionBudgetForCases(cases, original.caseIds, original, supplements)
+  if (!isDeepStrictEqual(development.budget, { max_model_calls: calls, max_tokens: tokens })) {
+    throw new Error('旅程 07 资源预算与所选原版基线计量不一致')
+  }
+}
 
 export function baselineRegressionMcpTools(source: OptimizationSource) {
   const required = source.source.baseline.run.requiredMcpTools
@@ -182,6 +218,8 @@ export function verifyOptimizationProofs(source: OptimizationSource, proofs: Pro
       || candidate.executionSha256 !== regressionExecutionDigest(candidate.sourceDiagnosis, candidate.executionProgram))) {
     throw new Error('旅程 07 冻结执行策略无法对应两侧程序摘要和原版复现 Run')
   }
+  if (!sameCases(caseIds, feedback.developmentCaseIds)) throw new Error('旅程 07 开发用例范围与 06 不一致，验收仅含开发集')
+  verifyOptimizationBudget(source, development)
   const withinBudget = (run: any, version: VersionIdentity) => runId.test(run?.runId) && run.state === 'completed'
     && run.sealed === true && run.cleanupComplete === true && run.source === version.sourceId && run.sourceRef === version.sourceRef
     && run.candidateSha256 === version.candidateSha256 && run.programCommit === version.programCommit

@@ -779,6 +779,27 @@ test('同批续跑只承接同一上游且证据未变的 07 和 08 开发运行
   }
 })
 
+test('07 预检未派发 Run 时保留上次可接续的配对证据', t => {
+  const root = workspace(t, '')
+  const upstream = join(root, '06.json')
+  const parent = '{}'
+  const sha256 = createHash('sha256').update(parent).digest('hex')
+  writeFileSync(upstream, parent)
+  const outer = join(root, '07.json')
+  const logs = join(root, '07.logs')
+  const earlier = { runId: randomUUID(), journeyScope: '07', state: 'fail', optimizationHandoff: { sha256 } }
+  const previous = join(logs, earlier.runId, 'optimization/diagnosis-pair')
+  mkdirSync(previous, { recursive: true })
+  writeFileSync(join(logs, earlier.runId, 'report.json'), JSON.stringify(earlier))
+  writeFileSync(join(previous, 'pair-inputs.json'), '{}')
+  const latest = { ...earlier, runId: randomUUID(), options: { resumeDiagnosis: previous } }
+  mkdirSync(join(logs, latest.runId))
+  const report = JSON.stringify(latest)
+  writeFileSync(outer, report)
+  writeFileSync(join(logs, latest.runId, 'report.json'), report)
+  assert.equal(developmentResumeDirectory(outer, upstream, '07'), previous)
+})
+
 test('08 明确列出尚未通过的 07 检查且不派发回归驱动', async t => {
   const root = workspace(t, 'process.exit(99)')
   const phase = journeyContract[6]
