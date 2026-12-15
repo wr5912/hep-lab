@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
 import { publicOutput } from '../package.mts'
-import { verifyBaselineCoverage, verifyLiveMcp } from './baseline-journey-coverage.mts'
-import { startBaselineMock } from './baseline-journey-mock.mts'
+import { verifyBaselineCatalog, verifyBaselineCoverage, verifyLiveMcp, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
+import { startBaselineMock, verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { baselineReviewEvidenceNames, reviewBaselineCase } from './baseline-journey-review.mts'
-import { executeBaselineRun, freezeBaselineRun } from './baseline-journey-run.mts'
+import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
 import { openPrivatePlatform } from './configuration.mts'
 import { checkpointEvidence, readBaselineHandoff, readFeedbackHandoff } from './journey-checks.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
@@ -390,11 +390,12 @@ async function main() {
     && `sha256:${old.source.candidate_sha256}` === candidate.platformDigest && old.source.evaluation_source === 'source'
     && old.image?.local_image_id === instance.imageId
     && old.summary?.effective_verdict === (formal ? baseline.execution.verdict : 'passed'))
+  const verifyMcp = formal ? verifyMcpAssetPublication : verifyLiveMcp
   const checkEnvironment = async () => {
     assert.deepEqual(checkProcess(), processIdentity)
     const [mcp, control, models, document] = await Promise.all([platform('mcp/configuration'), platform('mcp/control/status'),
       platform('models/list'), readCurrentDocument(platform, documentSha256, feedback.feedbackId)])
-    const runtimeMcpRevision = verifyLiveMcp(mcp, data, base.hostname, environment.mcpRevision)
+    const runtimeMcpRevision = verifyMcp(mcp, data, base.hostname, environment.mcpRevision)
     assert.ok(!models.migration_required && [environment.model, models.business_default].every(route => route &&
       models.business_allowed?.some((entry: any) => entry.provider === route.provider && entry.model === route.model)))
     const settings = { mcpRevision: mcp.revision, effectiveControlSha256: sha256(JSON.stringify(control.configuration)),
@@ -403,11 +404,22 @@ async function main() {
     return { ...settings, runtimeMcpRevision, document }
   }
   const observed = await checkEnvironment()
-  const verifyEnvironment = async () => assert.deepEqual(await checkEnvironment(), observed, '预览后实际执行条件或用例文档发生变化')
-  const mock = await startBaselineMock()
+  const localMock = formal ? await verifyBaselineMockService() : undefined
+  if (formal) {
+    assert.deepEqual(localMock, formal.baseline.mock, '本机 Mock 必须与 05 冻结的服务一致')
+    assert.equal(observed.runtimeMcpRevision, formal.baseline.coverage.environment.runtimeProjectionRevision,
+      '补充基线的 MCP 运行投影与 05 不一致')
+  }
+  const publishedMock = localMock && { data, mcpRevision: observed.mcpRevision, runtimeProjectionRevision: observed.runtimeMcpRevision }
+  const verifyEnvironment = async () => {
+    assert.deepEqual(await checkEnvironment(), observed, '预览后实际执行条件或用例文档发生变化')
+    if (localMock) assert.deepEqual(await verifyBaselineMockService(), localMock, '05 发布的只读 Mock 身份发生变化')
+  }
+  const diagnosticMock = formal ? undefined : await startBaselineMock()
   try {
-    const coverage = await verifyBaselineCoverage({ platform, target: { base, data, workspaceId: handoff.workspaceId },
-      handoff: handoff.development, mockSpecUrl: mock.specUrl })
+    const coverageInput = { platform, target: { base, data, workspaceId: handoff.workspaceId }, handoff: handoff.development }
+    const diagnosticCoverage = diagnosticMock && await verifyBaselineCoverage({ ...coverageInput, mockSpecUrl: diagnosticMock.specUrl })
+    const coverage = diagnosticCoverage ?? await verifyBaselineCatalog(coverageInput)
     assert.deepEqual([...coverage.applicableCaseIds].sort(), [...baseline.execution.caseIds].sort())
     assert.equal(coverage.complete, true)
     const programCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: program, encoding: 'utf8', timeout: 8000 }).trim()
@@ -416,22 +428,29 @@ async function main() {
     const frozen = await freezeBaselineRun(platform, { source: candidate.sourceId, sourceRef: `git:${candidate.commit}`,
       candidateDigest: candidate.platformDigest, evaluationSource: 'current', evaluationSha256: documentSha256,
       imageId: instance.imageId, imageFingerprint: handoff.source.source.configuration.imageFingerprint,
-      cases: [caseId], model: environment.model, programCommit, mcpFixture: coverage.mcpFixture, mockEndpoint: mock.specUrl }, save)
-    assert.equal(frozen.preview.fixtureSha256, coverage.mcpProjection.fixtureSha256)
+      cases: [caseId], model: environment.model, programCommit,
+      ...(diagnosticCoverage && diagnosticMock ? { mcpFixture: diagnosticCoverage.mcpFixture, mockEndpoint: diagnosticMock.specUrl }
+        : { requiredMcpTools: [publishedAssetTool] }) }, save)
+    assert.equal(frozen.preview.fixtureSha256, diagnosticCoverage?.mcpProjection.fixtureSha256)
     assert.notEqual(frozen.preview.runId, oldRunId)
-    assert.deepEqual(mock.observations(), [])
+    if (diagnosticMock) assert.deepEqual(diagnosticMock.observations(), [])
+    const publication = localMock && { mcpRevision: observed.mcpRevision, runtimeProjectionRevision: observed.runtimeMcpRevision }
     const identity = { workspaceId: handoff.workspaceId, baselineRunId: oldRunId, baselineReportSha256: baseline.reportSha256,
-      baselineReportState: baseline.reportState, feedback, document: observed.document, preview: frozen.preview, mock: mock.identity }
+      baselineReportState: baseline.reportState, feedback, document: observed.document, preview: frozen.preview,
+      mock: localMock ?? diagnosticMock?.identity, ...(publication ? { publication } : {}) }
     if (!values.execute) {
       save('result.json', { state: 'previewed', mode: 'confirmed-case-replay', ...identity })
       console.log(JSON.stringify({ state: 'previewed', runId: frozen.preview.runId, path: output }))
       return
     }
     progress(`提交并回读 ${frozen.preview.runId}`)
-    const run = await executeBaselineRun(platform, frozen, save, { verifyEnvironment, downloadEvidence: downloadRunEvidence, onProgress: progress })
-    const observations = mock.observations()
-    save('mock-observations.json', { runId: run.runId, mock: mock.identity, observations })
-    assert.ok(run.sealed.state === 'completed' && run.sealed.cleanupComplete && run.repeated.verified, '补跑没有完成封存、清理与同 Run 重复提交核对')
+    const run = await executeBaselineRun(platform, frozen, save, { verifyEnvironment, publishedMock,
+      downloadEvidence: downloadRunEvidence, onProgress: progress })
+    const observations = diagnosticMock?.observations()
+    if (diagnosticMock) save('mock-observations.json', { runId: run.runId, mock: diagnosticMock.identity, observations })
+    else save('published-mock.json', { runId: run.runId, mock: localMock, publication, trace: run.sealed.trace })
+    assert.equal(run.sealed.state, 'completed', `补充基线 ${run.runId} 未完成。${run.status.failure_reason || '平台尚未提供失败原因'}`)
+    assert.ok(run.sealed.cleanupComplete && run.repeated.verified, '补跑没有完成清理与同 Run 重复提交核对')
     const [selected] = run.cases
     assert.equal(run.cases.length, 1)
     assert.equal(selected.caseId, caseId)
@@ -444,9 +463,8 @@ async function main() {
       assert.equal(run.sealed.review, 'completed')
       assert.equal(run.sealed.verdict, outcome.independentVerdict)
       assert.deepEqual(outcome.nativeJudge?.route, observed.reviewer)
-      assert.ok(observations.length <= outcome.actual.callCount, 'Mock 收到无法与原生轨迹对应的请求')
     }
-    if (!outcome || outcome.actual?.mockMatched) {
+    if (observations) {
       assert.deepEqual(observations.map(item => [item.outcome, item.status]), [['ok', 200]], '原生成功回执须对应一次实际只读 Mock 查询')
     }
     await verifyEnvironment()
@@ -455,9 +473,7 @@ async function main() {
       ...(outcome ? { outcome } : { actual: verifyRuntime(run, environment.model) }), observations }
     save('result.json', record)
     console.log(JSON.stringify({ state: record.state, runId: run.runId, path: output }))
-  } finally {
-    await mock.close()
-  }
+  } finally { await diagnosticMock?.close() }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
