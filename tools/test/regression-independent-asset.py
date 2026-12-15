@@ -104,10 +104,12 @@ def stage(args):
                            "evaluation_sha256": digest(content), "case_ids": case_ids},
                           ensure_ascii=False, indent=2).encode() + b"\n"
     asset = digest(manifest)
-    local = args.data / ".local"
-    local.mkdir(mode=0o700, exist_ok=True)
-    if not local.is_dir() or local.resolve() != local:
-        raise ValueError("独立评测运行目录不应指向其他工作区")
+    storage = args.data / ".hep"
+    local = storage / "state"
+    for directory in (storage, local):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if not directory.is_dir() or directory.resolve() != directory:
+            raise ValueError("独立评测运行目录不应指向其他工作区")
     assets = local / "independent-evaluation"
     assets.mkdir(mode=0o700, exist_ok=True)
     private_directory(assets)

@@ -129,7 +129,7 @@ export function readComponentResume(workspace: string, file: string, hostArch = 
   const logBytes = readFileSync(installCommandLog)
   assert.deepEqual(parseReceipt(logBytes.toString('utf8')), original.install, '原 01 安装器命令回执已变化')
   const originalManifest = read(checkpointEvidence(directory, 'bundle.manifest.json'))
-  const installedManifest = read(checkpointEvidence(program, '.local/installation.json'))
+  const installedManifest = read(checkpointEvidence(program, '.hep/state/installation.json'))
   assert.ok(['package', 'source', 'workspace', 'data'].every(key => isDeepStrictEqual(original.package_source[key], originalManifest[key]))
     && isDeepStrictEqual(originalManifest.package, installedManifest.package)
     && original.install.image?.id === originalManifest.image?.id && installedManifest.image?.id === originalManifest.image?.id
@@ -168,7 +168,7 @@ with zipfile.ZipFile(archive) as bundle:
     environment = "harness-engineering-platform/config/hep-platform.env"
     preconfigured_database = (environment in actual and any(
         line.startswith(b"HEP_DATABASE_URL_FILE=") for line in bundle.read(environment).splitlines()
-    )) or any(name.startswith("manager-workspace/harness-engineering-platform-data/.local/postgres/") for name in actual)
+    )) or any(name.startswith("manager-workspace/harness-engineering-platform-data/.hep/state/postgres/") for name in actual)
     print(json.dumps({"zip_entries":len(entries), "manifest_files":len(manifest["files"]), "uncompressed_bytes":sum(item.file_size for item in entries), "package":manifest["package"], "image":manifest.get("image"), "preconfigured_database":preconfigured_database}))
 `
 
@@ -346,7 +346,7 @@ export async function main(argv = process.argv.slice(2)) {
       assert.ok(live && status.pid === live.pid && status.birth === live.birth && base.href === resumed.target.base
         && status.database?.state === 'ready', '复用平台入口或数据库未通过当前状态核对')
     }
-    const account = read(join(data, '.local/credentials/admin.json'))
+    const account = read(join(data, '.hep/state/credentials/admin.json'))
     const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: account.username, password: account.password }), signal: AbortSignal.any([AbortSignal.timeout(30_000), cancellation.signal]) })
     cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
     check(`${stage}私有安装密码认证`, login.status === 303 && cookie.length > 0)
@@ -399,7 +399,7 @@ export async function main(argv = process.argv.slice(2)) {
         head === resumed.release.manifest.repositories[repositoryKeys[index]]?.commit))
     }
     const before = parse((await cli('status', ['--json'])).stdout)
-    const boot = await sha256(join(program, '.local/applied-platform.json'))
+    const boot = await sha256(join(program, '.hep/state/applied-platform.json'))
     const update = (args: string[], allowFailure = false) => command(`component-${component}`, join(program, 'platform/dsh-deploy'),
       ['update', '--component', component, '--json', ...args], accountEnvironment, allowFailure)
     const bad = join(evidence, `invalid-${component}.zip`)
@@ -418,9 +418,9 @@ export async function main(argv = process.argv.slice(2)) {
         const current = await heads()
         assert.ok(current.every((head, index) => head === initial[index] || index === componentIndex && head === preview.applied_commit),
           `${stage}发现本轮以外的提交，保留现场`)
-        assert.ok(!existsSync(join(program, '.local/component-updates/transaction.json')), `${stage}组件事务尚未确认，保留现场`)
+        assert.ok(!existsSync(join(program, '.hep/state/component-updates/transaction.json')), `${stage}组件事务尚未确认，保留现场`)
         if (current[componentIndex] !== initial[componentIndex]) {
-          const pointer = read(checkpointEvidence(program, '.local/applied-components.json')).components?.[component]
+          const pointer = read(checkpointEvidence(program, '.hep/state/applied-components.json')).components?.[component]
           assert.ok(pointer?.commit === preview.applied_commit && pointer.generation === preview.generation, `${stage}当前代次不明，保留现场`)
           const rollback = parse((await update(['--rollback'])).stdout)
           assert.equal(rollback.applied_commit, initial[componentIndex], `${stage}恢复未返回初始提交`)
@@ -444,7 +444,7 @@ export async function main(argv = process.argv.slice(2)) {
     check(`${stage}仅推进目标资产仓`, initial.every((commit, index) => index === componentIndex ? after[index] !== commit : after[index] === commit), { initial, after })
     const online = await loginAndInventory(stage + '在线')
     check(`${stage}保留原平台进程`, online.pid === before.pid && online.birth === before.birth)
-    check(`${stage}保留原核心启动绑定`, await sha256(join(program, '.local/applied-platform.json')) === boot)
+    check(`${stage}保留原核心启动绑定`, await sha256(join(program, '.hep/state/applied-platform.json')) === boot)
     await verifyRetention(stage + '在线')
     await cli('stop')
     await cli('start')
@@ -545,10 +545,10 @@ export async function main(argv = process.argv.slice(2)) {
     if (values['match-environment'] && values['match-environment'] !== target.source.environment) throw blocked('组件验收环境与原 01 安装环境不符')
     assert.equal(dockerBridgeAddress(), target.original.ports.host, '原 01 私有地址不属于本机 Docker bridge')
     assert.ok(resumedPlatform(), '先核对原 01 私有平台仍在其原端口运行')
-    checkpointEvidence(data, '.local/credentials/admin.json')
+    checkpointEvidence(data, '.hep/state/credentials/admin.json')
     const { workspaceId } = target.source
     check('复用原 01 已安装的启动绑定', read(checkpointEvidence(data, 'workspace.json')).id === workspaceId
-      && read(checkpointEvidence(program, '.local/applied-platform.json')).dataRoot === data)
+      && read(checkpointEvidence(program, '.hep/state/applied-platform.json')).dataRoot === data)
     report.release = target.original.release
     report.install = target.original.install
     report.ports = target.original.ports
@@ -754,7 +754,7 @@ export async function main(argv = process.argv.slice(2)) {
     check('正式外部安装器完整离线准备且未配置自启动', report.install.status === 'installed' && report.install.prefix === program && report.install.dataRoot === data
       && report.install.prepare === 'ok' && report.install.autostart === 'skipped' && report.install.image?.id === packageManifest.image.id, { status: report.install.status, prepare: report.install.prepare, autostart: report.install.autostart, image: report.install.image })
     if (values['journey-install'] || values['data-component'] || values['business-component']) {
-      const boot = join(program, '.local/applied-platform.json')
+      const boot = join(program, '.hep/state/applied-platform.json')
       check('规范安装目录包含已准备的核心启动绑定', report.install.installationRoot === installation
         && existsSync(boot) && read(boot).dataRoot === data && read(boot).managerWorkspaceRoot === dirname(data))
     }

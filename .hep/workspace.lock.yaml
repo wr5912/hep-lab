@@ -3,33 +3,33 @@
   "repositories": {
     "workspace": {
       "path": ".",
-      "url": "https://github.com/wr5912/hep-lab",
+      "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "1a058e14506e0992c8d4d21d2c8d449bd30558a9"
+      "commit": "748d386626b2c1966cfed68e54a88bff84ab9f77"
     },
     "platform": {
       "path": "harness-engineering-platform",
-      "url": "https://github.com/wr5912/harness-engineering-platform.git",
+      "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "8c0a62c079e7847e00ed4a0f80b5f6b70596627d"
+      "commit": "ead657f2137a10a8dc92f5f73e92e582c53b35f0"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
-      "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
+      "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "feb1bb544c61767560ca46fee22d710d53f71a4b"
+      "commit": "e189174ca5f143e3bb2805be1655ee1d2410d56e"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
-      "url": "https://github.com/wr5912/platform-manager-dsh-home.git",
+      "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "c08d358a38ce12985cb4a7e0b1cd807f5f49f03b"
+      "commit": "89e852a6da130c71376239c7b66254ad472cb83e"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
-      "url": "http://172.16.138.233/ai-soc/business-agents.git",
+      "url": "git@github.com:wr5912/business-agents.git",
       "ref": "main",
-      "commit": "6a4294a6509e448009f0d8ea57859a5694133f5b"
+      "commit": "2360dba989727612654359e7470cec3cd451e519"
     }
   },
   "assetContract": {

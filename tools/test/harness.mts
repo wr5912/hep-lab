@@ -82,7 +82,7 @@ if (values.cleanup) {
 }
 const data = report.data_root, business = report.business_root, name = report.instance
 const agent = join(business, 'agents', report.agent_id), source = 'business:' + report.agent_id
-const manifestPath = join(data, '.local/instances', name, 'instance.json')
+const manifestPath = join(data, '.hep/state/instances', name, 'instance.json')
 const privateProgram = join(directory, 'fixture/program')
 const entry = join(privateProgram, 'platform/hep')
 const privateHome = join(directory, 'fixture/host-home')
@@ -200,7 +200,7 @@ async function configure() {
   }
   publicAsset(agent)
   for (const path of [business, data]) {
-    write(join(path, '.gitignore'), '.local/\n')
+    write(join(path, '.gitignore'), '.hep/state/\n')
     await git(path, 'init', '-b', 'main'); await git(path, 'config', 'user.name', 'Harness acceptance')
     await git(path, 'config', 'user.email', 'fixture@example.invalid')
     await git(path, 'add', '.'); await git(path, 'commit', '-m', '建立私有原生Harness验收夹具')
@@ -336,7 +336,7 @@ async function verifyOfflineImageUpdate(arch: 'amd64' | 'arm64') {
     return JSON.parse(result.stdout)
   }
   const before = await manifest()
-  const compose = join(data, '.local/instances', name, 'compose.yaml')
+  const compose = join(data, '.hep/state/instances', name, 'compose.yaml')
   const sourceDigest = hash(readFileSync(join(agent, 'dsh/managed/version.mjs')))
   async function inspectRunning(record: any) {
     const observed = JSON.parse((await docker('container', 'inspect', '--format',

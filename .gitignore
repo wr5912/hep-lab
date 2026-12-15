@@ -9,11 +9,13 @@
 /.pytest_cache/
 /hep-lab.yaml
 /.hep/state/
+/.hep/cache/
 /.hep/evidence/
 /.hep/operations/
 /.hep/releases/
 /.hep/toolchain/
 /.hep/workspace.lock.previous.yaml
+node_modules/
 # Disposable management task files.
 /manager-workspace/.tmp/
 # Legacy task files and other local files.

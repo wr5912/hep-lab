@@ -86,7 +86,7 @@ function protectedReferences(root: string) {
     const path = join(root, '.hep', name)
     if (existsSync(path) && realpathSync(path) === path && lstatSync(path).isFile()) sources.push(readFileSync(path, 'utf8'))
   }
-  for (const path of ['evolution/runs', '.local/evaluation-staging', 'mcp/.local/runs']) recordReferences(join(data, path), sources)
+  for (const path of ['evolution/runs', '.hep/state/evaluation-staging', '.hep/state/mcp/runs']) recordReferences(join(data, path), sources)
   return sources
 }
 

@@ -302,7 +302,7 @@ async function main() {
   assert.equal(fixed.source_id, authorized.sourceId)
   assert.equal(fixed.commit, authorized.commit)
   assert.equal(fixed.digest, authorized.platformDigest)
-  const candidatePath = join(data, '.local/business-sources', authorized.commit, agentId, 'agents', agentId)
+  const candidatePath = join(data, '.hep/state/business-sources', authorized.commit, agentId, 'agents', agentId)
   assert.equal(realpathSync(candidatePath), candidatePath, '固定 Harness 须为同批私有快照')
   assert.equal(realpathSync(fixed.path), candidatePath)
   const profilePatch = fixed.harness.loadable_assets?.profile_patch

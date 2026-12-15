@@ -527,7 +527,7 @@ test('workspace sync 物化并复用已登记来源的业务检查版本包', as
   `)
   const first = sync(f.root)
   assert.deepEqual(first.business_check_package, { version: '1.2.3', source_commit: sourceCommit, changed: true })
-  const current = join(f.root, repositoryPaths.business_agents, '.local/hep-check/current')
+  const current = join(f.root, repositoryPaths.business_agents, '.hep/state/hep-check/current')
   assert.equal(readlinkSync(current), sourceCommit)
   assert.equal(execFileSync(join(current, 'bin/hep-check'), ['--version'], { encoding: 'utf8' }).trim(), 'hep-check 1.2.3')
   assert.equal(sync(f.root).business_check_package.changed, false)

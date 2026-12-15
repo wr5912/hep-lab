@@ -40,7 +40,7 @@ test('08 独立资产以 06 原件及 07 交接冻结，重复准备保留同一
   const originData = join(root, 'origin', 'manager-workspace', 'harness-engineering-platform-data')
   const data = join(installation, 'manager-workspace', 'harness-engineering-platform-data')
   t.after(() => {
-    const assets = join(data, '.local/independent-evaluation')
+    const assets = join(data, '.hep/state/independent-evaluation')
     if (existsSync(assets)) for (const directory of readdirSync(assets)) chmodSync(join(assets, directory), 0o700)
     rmSync(root, { recursive: true, force: true })
   })

@@ -40,7 +40,7 @@ if [[ ! -x "$LFX_PYTHON" && "$LFX_PYTHON" == "$DEFAULT_LFX_PYTHON" ]]; then
     arm64) runtime_arch=arm64 ;;
     *) echo "pytest: 当前架构没有已声明的 LFX Runtime" >&2; exit 2 ;;
   esac
-  runtime_python="${HEP_LFX_PYTHON:-$ROOT/harness-engineering-platform/.local/deploy-platform-assets/$runtime_arch/python/bin/python3}"
+  runtime_python="${HEP_LFX_PYTHON:-$ROOT/harness-engineering-platform/.hep/state/deploy-platform-assets/$runtime_arch/python/bin/python3}"
   if [[ ! -x "$runtime_python" ]]; then
     echo "pytest: 缺少 LFX Runtime：$runtime_python；请先运行 tools/hep-lab platform deploy lfx-prepare，或用 --lfx-python 指定已安装锁定 LFX 和 pytest 的 Python。" >&2
     exit 2

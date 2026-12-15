@@ -143,8 +143,8 @@ if [ -z "$hep_env_tool_scope" ]; then
     case "$(uname -m)" in aarch64|arm64) hep_python_arch=arm64 ;; *) hep_python_arch=amd64 ;; esac
     for hep_python_command in \
       "$HARNESS_PROGRAM_ROOT/runtime/python/bin/python3" \
-      "$HARNESS_PROGRAM_ROOT/.local/lfx-runtime/$hep_python_arch/python/bin/python3" \
-      "$HARNESS_PROGRAM_ROOT/.local/deploy-platform-assets/$hep_python_arch/python/bin/python3" \
+      "$HARNESS_PROGRAM_ROOT/.hep/state/lfx-runtime/$hep_python_arch/python/bin/python3" \
+      "$HARNESS_PROGRAM_ROOT/.hep/state/deploy-platform-assets/$hep_python_arch/python/bin/python3" \
       python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
       case "$hep_python_command" in /*) hep_python_candidate=$hep_python_command ;; *) hep_python_candidate=$(command -v "$hep_python_command" || true) ;; esac
       if hep_runtime_python_compatible "$hep_python_candidate"; then

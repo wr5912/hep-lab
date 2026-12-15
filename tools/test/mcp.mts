@@ -253,7 +253,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const groupReadTool = 'get_soc_asset_registration_children'
     const assetTemplate = masterCatalog.resourceTemplates?.resourceTemplates?.find((item: any) => item.name === groupReadTool)
     assert.ok(assetTemplate, '真实来源提供资产 Resource 模板')
-    const browserConfig = { base: base.href, account: read(join(context.data, '.local/credentials/admin.json')), groupId, serverId: 'ai-soc-master', toolName: groupReadTool, resourceTemplate: assetTemplate.uriTemplate }
+    const browserConfig = { base: base.href, account: read(join(context.data, '.hep/state/credentials/admin.json')), groupId, serverId: 'ai-soc-master', toolName: groupReadTool, resourceTemplate: assetTemplate.uriTemplate }
     save('browser-config.llm-api-key', browserConfig)
     await context.command('mcp-save-group-browser', 'docker', ['run', '--rm', '--network', 'host', '--shm-size', '256m', '--workdir', '/opt/dsh/apps/web',
       '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
@@ -435,7 +435,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     await context.command('mcp-platform-prefix-restart', join(context.program, 'platform/hep'), ['platform', 'restart', '--host', base.hostname, '--port', base.port, '--public-url', movedBase.href])
     check('平台地址切换保持业务配置原文', readFileSync(accessPath, 'utf8') === originalAccess)
     base = movedBase
-    const account = read(join(context.data, '.local/credentials/admin.json'))
+    const account = read(join(context.data, '.hep/state/credentials/admin.json'))
     const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(account), signal: timed() })
     cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
     check('私有平台新前缀实际可登录', login.status === 303 && cookie.length > 0, { previous: previousBase.href, current: base.href })
@@ -474,14 +474,14 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     if (standalone && existsSync(join(installed, 'state/instance.json'))) {
       try { await context.cleanupCommand('mcp-standalone-stop', launcher, ['stop']); await context.cleanupCommand('mcp-standalone-cleanup', launcher, ['cleanup']) } catch (error) { cleanupErrors.push((error as Error).message) }
     }
-    if (managed) { try { await operation({ operation: 'delete' }); check('只删除专用托管容器登记并保留 HOME', !existsSync(join(context.data, '.local/instances', name, 'instance.json')) && (!report.managed?.home || existsSync(report.managed.home))) } catch (error) { cleanupErrors.push((error as Error).message) } }
+    if (managed) { try { await operation({ operation: 'delete' }); check('只删除专用托管容器登记并保留 HOME', !existsSync(join(context.data, '.hep/state/instances', name, 'instance.json')) && (!report.managed?.home || existsSync(report.managed.home))) } catch (error) { cleanupErrors.push((error as Error).message) } }
     if (original) { try { await update(original.value); check('恢复本次私有平台原配置', digest((await configuration()).value) === digest(original.value)) } catch (error) { cleanupErrors.push((error as Error).message) } }
     if (originalSites !== undefined && originalAccess !== undefined) {
       try {
         writeFileSync(join(context.data, 'config/sites.json'), originalSites)
         await context.cleanupCommand('mcp-platform-prefix-restore-prepare', join(context.program, 'platform/hep'), ['platform', 'prepare', '--offline', '--use-prebuilt'])
         await context.cleanupCommand('mcp-platform-prefix-restore', join(context.program, 'platform/hep'), ['platform', 'restart', '--host', context.base.hostname, '--port', context.base.port, '--public-url', context.base.href])
-        const entry = read(join(context.data, '.local/platform-service/public/entry.json'))
+        const entry = read(join(context.data, '.hep/state/platform-service/public/entry.json'))
         check('恢复私有平台原站点和运行入口', readFileSync(join(context.data, 'config/sites.json'), 'utf8') === originalSites
           && entry.publicUrl === context.base.href)
       } catch (error) { cleanupErrors.push((error as Error).message) }

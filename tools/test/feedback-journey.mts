@@ -355,7 +355,7 @@ async function main() {
       instance = trial.instance
       save('trial.json', instance)
       result = await launchJourneyBrowser(browserDriver, browser, { base: active.base.href, workspaceId,
-        account: read(join(active.data, '.local/credentials/admin.json')), instance: instance.name,
+        account: read(join(active.data, '.hep/state/credentials/admin.json')), instance: instance.name,
         entry: trial.entry, toolProbe, sourceId: instance.source_id,
         sourceDigest: instance.sourceDigest, loadedDigest: instance.loadedDigest, runtimeGeneration: instance.runtimeGeneration }, runtime)
     }

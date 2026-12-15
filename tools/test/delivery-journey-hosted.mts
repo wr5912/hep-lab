@@ -163,7 +163,7 @@ export async function switchHostedDeliveryVersions(handoff: ReturnType<typeof re
   execFileSync('git', ['merge-base', '--is-ancestor', ...history], { cwd: join(data, '../business-agents'), timeout: 8000, stdio: 'ignore' })
   const name = initial.business.instance
   assert.match(name, /^zz-test-10-[a-z0-9-]+$/)
-  const home = join(data, '.local/instances', name, 'dsh-home')
+  const home = join(data, '.hep/state/instances', name, 'dsh-home')
   assert.equal(realpathSync(home), home)
   const homeIdentity = () => {
     const { dev, ino } = statSync(home, { bigint: true })

@@ -22,7 +22,7 @@ if (values.help) {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
-const state = read(join(data, '.local/platform-service/state.json'))
+const state = read(join(data, '.hep/state/platform-service/state.json'))
 const base = new URL(values.base || state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeoutMs = Number(values['timeout-ms'])
@@ -202,7 +202,7 @@ async function businessInspection() {
   check('模型回答引用原运行且未发生工具错误', report.answer.includes(runId) && report.tool_errors.length === 0, { run_id: runId, tool_errors: report.tool_errors })
 }
 try {
-  const account = read(join(data, '.local/credentials/admin.json'))
+  const account = read(join(data, '.hep/state/credentials/admin.json'))
   const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual',
     headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(account), signal: AbortSignal.timeout(30_000) })
   check('真实平台认证', login.status === 303)

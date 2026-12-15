@@ -115,7 +115,7 @@ test('platform tool-env 同时提供源码工作区的程序根和数据根', ()
 test('默认优先项目已准备的 Python，两入口与子进程使用其依赖，显式选择仍优先', t => {
   const temporary = temporaryDirectory(t, 'hep-prepared-python-')
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64', program = join(temporary, 'program')
-  const prepared = join(program, '.local/deploy-platform-assets', arch, 'python')
+  const prepared = join(program, '.hep/state/deploy-platform-assets', arch, 'python')
   mkdirSync(join(program, 'platform'), { recursive: true })
   for (const file of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'paths-cli.mts', 'paths.mts']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(program, 'platform', file))
   const base = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
@@ -153,8 +153,8 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
   write(lock, JSON.stringify({ package_manager: 'pnpm@11.28.5' }), 0o644)
   const lockReader = 'runtime/adapters/dsh-container/source-lock.mts'
   copyFileSync(join(root, 'harness-engineering-platform', lockReader), join(program, lockReader))
-  const cache = join(program, '.local/toolchain/pnpm/11.28.5/node_modules/pnpm/bin/pnpm.cjs')
-  const wrongCache = join(program, '.local/toolchain/pnpm/12.0.0/node_modules/pnpm/bin/pnpm.cjs')
+  const cache = join(program, '.hep/state/toolchain/pnpm/11.28.5/node_modules/pnpm/bin/pnpm.cjs')
+  const wrongCache = join(program, '.hep/state/toolchain/pnpm/12.0.0/node_modules/pnpm/bin/pnpm.cjs')
   const packageManifest = version => JSON.stringify({ name: 'pnpm', version, bin: { pnpm: 'bin/pnpm.cjs' } })
   write(wrongCache, script('unlocked'))
   write(join(wrongCache, '../../package.json'), packageManifest('12.0.0'), 0o644)
@@ -232,7 +232,7 @@ test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相
   mkdirSync(join(temporary, 'platform/bin'), { recursive: true })
   const wrapper = join(temporary, 'platform/bin/dsh')
   copyFileSync(join(root, 'harness-engineering-platform/platform/bin/dsh'), wrapper); chmodSync(wrapper, 0o755)
-  const entry = join(temporary, '.local/deploy-platform-assets', arch, 'dsh/apps/cli/lib/bin.js')
+  const entry = join(temporary, '.hep/state/deploy-platform-assets', arch, 'dsh/apps/cli/lib/bin.js')
   mkdirSync(resolve(entry, '..'), { recursive: true })
   writeFileSync(entry, '#!/usr/bin/env node\nconsole.log("prepared");\n'); chmodSync(entry, 0o755)
   const lock = join(temporary, 'runtime/adapters/dsh-container/source.lock.json')

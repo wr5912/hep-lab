@@ -71,7 +71,7 @@ function componentResumeFixture(t) {
   const data = join(installation, 'manager-workspace/harness-engineering-platform-data')
   for (const path of [program, manager, data]) mkdirSync(path, { recursive: true })
   const manifest = { package: { arch: 'amd64', commit: 'b'.repeat(40) }, image: { id: 'image' }, postgres: { id: 'database-image' } }
-  write(join(program, '.local/installation.json'), manifest)
+  write(join(program, '.hep/state/installation.json'), manifest)
   write(join(evidence, 'bundle.manifest.json'), manifest)
   const originalFile = join(evidence, 'result.json'), commandLog = join(evidence, 'commands/001-offline-install.log')
   const checks = ['ZIP内是完整本架构五仓平台与离线镜像', '正式外部安装器完整离线准备且未配置自启动',

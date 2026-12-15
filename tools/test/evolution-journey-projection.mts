@@ -223,7 +223,7 @@ export function readProjectionQualification({ evidence, liveDirectory, reference
   assert.deepEqual(sealed.caseIds, [caseId])
   const referenceEvidence = sealed.cases[0].sources.trace
   assert.ok(sealed.cases[0].caseId === caseId && referenceEvidence.complete === true && /^[a-f0-9]{64}$/.test(referenceEvidence.sha256))
-  const reference = read(join(originData, '.local/artifacts/evaluation', original.workspaceId), referenceEvidence.sha256)
+  const reference = read(join(originData, '.hep/state/artifacts/evaluation', original.workspaceId), referenceEvidence.sha256)
   assert.equal(reference.length, referenceEvidence.bytes)
   assert.equal(hash(reference), referenceEvidence.sha256)
   const originalReadback = verifyProjectionNativeTrace(reference, inputSha256, model)

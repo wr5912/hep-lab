@@ -58,8 +58,8 @@ hep_bootstrap_runtime() (
     printf 'hep-lab: %s 官方发行包数据无效，请核对 tools/bootstrap-versions.sh\n' "$task_kind" >&2; return 1
   fi
   task_cache="$task_root/.hep/toolchain/$task_kind/$task_version/linux-${task_arch,,}"
-  if [[ "${hep_migrate_layout:-}" = 1 && ! -e "$task_root/.hep/toolchain" && -d "$task_root/.local/toolchain" ]]; then
-    task_cache="$task_root/.local/toolchain/$task_kind/$task_version/linux-${task_arch,,}"
+  if [[ "${hep_migrate_layout:-}" = 1 && ! -e "$task_root/.hep/toolchain" && -d "$task_root/.hep/state/toolchain" ]]; then
+    task_cache="$task_root/.hep/state/toolchain/$task_kind/$task_version/linux-${task_arch,,}"
   fi
   task_stamp=''
   if [ -f "$task_cache/.bootstrap-sha256" ]; then IFS= read -r task_stamp < "$task_cache/.bootstrap-sha256" || :; fi
@@ -67,7 +67,7 @@ hep_bootstrap_runtime() (
     printf 'hep-lab: 复用 %s %s 缓存：%s\n' "$task_kind" "$task_version" "$task_cache" >&2
     printf '%s\n' "$task_cache/bin/$task_binary"; return 0
   fi
-  if [[ "$task_cache" == "$task_root/.local/"* ]]; then
+  if [[ "$task_cache" == "$task_root/.hep/state/"* ]]; then
     echo 'hep-lab: 旧工具链不兼容，请使用兼容的 Node.js 运行迁移' >&2
     return 1
   fi

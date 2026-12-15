@@ -95,7 +95,7 @@ export function readPrivateAssessmentAssets(setup: string, input: RegressionHand
       binding.sourceId, development, asset.case_ids])))
     assert.equal(asset.authorization_sha256, authorization, '独立评测授权未绑定原始冻结清单及本次交接')
     assert.equal(descriptor.privateEvaluation.authorized_manifests[asset.manifest_sha256], authorization, '独立评测授权登记已改变')
-    const manifest = privateBytes(config.data, `.local/independent-evaluation/${asset.manifest_sha256}/manifest.json`)
+    const manifest = privateBytes(config.data, `.hep/state/independent-evaluation/${asset.manifest_sha256}/manifest.json`)
     assert.equal(sha256(manifest), asset.manifest_sha256, '独立评测已登记清单发生变化')
     assert.deepEqual(JSON.parse(manifest.toString('utf8')), { schema_version: 1, workspace_id: asset.workspace_id,
       origin_workspace_id: asset.origin_workspace_id, authorization_sha256: authorization, source_ids: [binding.sourceId],

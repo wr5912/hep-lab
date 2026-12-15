@@ -109,7 +109,7 @@ function cacheBusinessCheck(root: string) {
   const publisher = join(program, 'platform/check/distribute.mts')
   if (![publisher, join(program, 'platform/check/node_modules'), join(program, 'platform/plugin/node_modules/esbuild')].every(exists)) return
   const commit = git(program, ['rev-parse', 'HEAD'])
-  const cache = join(root, repositoryPaths.business_agents, '.local/hep-check')
+  const cache = join(root, repositoryPaths.business_agents, '.hep/state/hep-check')
   const destination = join(cache, commit)
   if (!exists(join(destination, 'release.json'))) {
     execFileSync(process.execPath, [publisher, '--out-dir', destination], { encoding: 'utf8', timeout: 120_000 })

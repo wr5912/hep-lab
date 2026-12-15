@@ -19,7 +19,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const program = process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform')
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
-const state = read(join(data, '.local/platform-service/state.json'))
+const state = read(join(data, '.hep/state/platform-service/state.json'))
 const base = new URL(values.base || state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeout = Number(values['timeout-ms'])
@@ -40,7 +40,7 @@ const manager = read(managerPath)
 for (const server of manager.servers) {
   assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(server.specUrl || server.url).hostname), `组合验收需要本地 Mock 服务：${server.id}`)
 }
-const account = read(join(data, '.local/credentials/admin.json'))
+const account = read(join(data, '.hep/state/credentials/admin.json'))
 let cookie = ''
 async function request(path: string, payload: unknown) {
   const response = await fetch(new URL(path, base), { method: 'POST', headers: { origin: base.origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(timeout) })
