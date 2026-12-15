@@ -724,7 +724,7 @@ export function developmentResumeDirectory(report: string, handoff: string, stag
   const saved = JSON.parse(original.toString('utf8'))
   const parentSha256 = sha256(handoff)
   const matches = (previous: typeof saved) => previous.journeyScope === stage && resultStates.includes(previous.state)
-    && previous.state !== 'pass' && (stage !== '08' || previous.state === 'fail')
+    && previous.state !== 'pass'
     && parentSha256 !== null && previous[journeyHandoffFields[stage]]?.sha256 === parentSha256
   if (!matches(saved)) return
   const validRunId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
@@ -746,6 +746,17 @@ export function developmentResumeDirectory(report: string, handoff: string, stag
   return validatedDevelopmentEvidence(previousRun, stage, prior.evidenceSha256 ?? {})
 }
 
+export function hasPendingIndependentRegression(report?: { state?: string; journeys?: ReturnType<typeof summarizeJourneys> }) {
+  if (report?.state !== 'blocked') return false
+  const stage = report.journeys?.[0]
+  if (stage?.id !== '08' || stage.state !== 'blocked') return false
+  const hasCheckpoint = (id: string, state: ResultState, evidence: string) => stage.checkpoints.some(check =>
+    check.id === id && check.state === state && check.evidence?.includes(`regression/${evidence}`))
+  return hasCheckpoint('full-paired-regression', 'blocked', 'development-pair.json')
+    && hasCheckpoint('key-scenario-repeat', 'pass', 'key-scenario-repeat.json')
+    && hasCheckpoint('independent-holdout', 'blocked', 'independent-review-handoff.json')
+}
+
 export async function runJourneyChain(
   root: string, evidenceDir: string, startedAt: string,
   batch: { id: string; archiveSha256: string } | undefined, batchError: string | undefined,
@@ -753,7 +764,7 @@ export async function runJourneyChain(
     runId: string; state: ResultState; startedAt: string; finishedAt: string; results: SuiteResult[];
     journeys?: ReturnType<typeof summarizeJourneys>; evidenceSha256?: Record<string, string>
   }>,
-  publish?: TestProgress, resume = false,
+  publish?: TestProgress, resume = false, preservePendingRegression = false,
 ) {
   const journeys: ReturnType<typeof summarizeJourneys> = []
   const results: SuiteResult[] = []
@@ -775,13 +786,16 @@ export async function runJourneyChain(
     try {
       const localReport = relative(evidenceDir, outer)
       const saved = resume && existsSync(outer) ? JSON.parse(readFileSync(checkpointEvidence(evidenceDir, localReport), 'utf8')) : undefined
-      const reuse = saved?.state === 'pass'
+      const awaitingReview = id === '08' && preservePendingRegression && hasPendingIndependentRegression(saved)
+      if (awaitingReview) verifyJourneyChainHandoff(root, id, saved, { ...phases.at(-1)!, path: previous! }, installation!)
+      const reuse = saved?.state === 'pass' || awaitingReview
       if (resume && !reuse && Number(id) >= 3) {
         const addresses = await chainMcpAddresses(installation, 'mock')
         if (addresses) publish?.('续跑前已重新接入本机 Mock')
       }
       if (!reuse) resume = false
-      publish?.(`${reuse ? '复用已通过的' : '同批验收'} ${id}/12 ${definition.title}`)
+      publish?.(awaitingReview ? '保留已完成的 08 开发回归，等待独立留出评测证据'
+        : `${reuse ? '复用已通过的' : '同批验收'} ${id}/12 ${definition.title}`)
       const child = reuse ? saved : await execute(id, outer, previous)
       const reportBytes = readFileSync(checkpointEvidence(evidenceDir, localReport))
       const directory = join(evidenceDir, 'stages', `${id}.logs`, child.runId)
@@ -1017,7 +1031,8 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
       deliveryRecoveryEvidence: id === '10' ? options.deliveryRecoveryEvidence : undefined,
       componentUpdateEvidence: id === '11' ? options.componentUpdateEvidence : undefined,
       operationsEvidence: id === '11' ? options.operationsEvidence : undefined,
-      iterationEvidence: id === '12' ? options.iterationEvidence : undefined }, prepareCandidate), onProgress, progress?.resume) : undefined
+      iterationEvidence: id === '12' ? options.iterationEvidence : undefined }, prepareCandidate), onProgress, progress?.resume,
+    !options.regressionProof && !options.resumeRegression) : undefined
   if (handoffJourney && handoffSpec) {
     const result: Awaited<ReturnType<typeof runHandoffDriver>> = handoff
       ? await runHandoffDriver(root, evidenceDir, handoffJourney, handoff, { ...options, agent: instanceAgent })

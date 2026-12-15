@@ -165,7 +165,7 @@ test('08 续跑读取原报告的同请求封存回执，保护活动 Run 和证
   }))
   const prior = { ...identity, sha256: 'f'.repeat(64), environment: 'lab' }
   const { environment, ...handoff } = prior
-  const report = { schemaVersion: 3, journeyContractVersion, suite: 'journeys', journeyScope: '08', state: 'fail',
+  const report = { schemaVersion: 3, journeyContractVersion, suite: 'journeys', journeyScope: '08', state: 'inconclusive',
     runId: identity.runId, evidence: evidenceDir, environment: { root }, options: { environment }, evidenceSha256,
     regressionHandoff: { report: '07.json', ...handoff } }
   write('old.json', report)
@@ -181,9 +181,22 @@ test('08 续跑读取原报告的同请求封存回执，保护活动 Run 和证
   }
   assert.equal((await resumeDevelopmentRun(archive, 'baseline', fresh, platform)).frozen.preview.runId, leftRun)
   assert.equal((await resumeDevelopmentRun(archive, 'key-repeat-1', fresh, platform)).frozen.preview.runId, rightRun)
+  const interrupted = { read(name, required) {
+    if (/baseline-status\.json|baseline-sealed\.json|independent-review\.json/.test(name)) {
+      assert.equal(required, false)
+      return
+    }
+    return archive.read(name, required)
+  } }
+  const continued = await resumeDevelopmentRun(interrupted, 'baseline', fresh, platform)
+  assert.equal(continued.frozen.preview.runId, leftRun)
+  assert.equal(continued.previous.sealed, undefined)
   actual.status = 'running'
   await assert.rejects(resumeDevelopmentRun(archive, 'baseline', fresh, platform), { state: 'blocked' })
+  actual.process_finished = false
+  assert.equal((await resumeDevelopmentRun(interrupted, 'baseline', fresh, platform)).frozen.preview.runId, leftRun)
   actual.status = 'completed'
+  actual.process_finished = true
   actual.request_sha256 = '3'.repeat(64)
   await assert.rejects(resumeDevelopmentRun(archive, 'baseline', fresh, platform), /在线 Run 与上次开发冻结请求不符/)
   write(`${evidenceDir}/regression/baseline-baseline-operation.json`, { runId: leftRun })

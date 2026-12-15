@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { developmentResumeDirectory, researchReceipts, runJourneyChain, runTests, summarizeJourneys } from './runner.mts'
+import { developmentResumeDirectory, hasPendingIndependentRegression, researchReceipts, runJourneyChain, runTests, summarizeJourneys } from './runner.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { openJourneyProgress } from './journey-progress.mts'
 import { harnessReloadCheckpoint, installationCheckpoints, instanceLifecycleCheckpoint, readInstanceHandoff, validateCheckpointReceipts } from './journey-checks.mts'
@@ -777,6 +777,18 @@ test('同批续跑只承接同一上游且证据未变的 07 和 08 开发运行
     writeFileSync(join(directory, names[0]), '{}\n')
     assert.throws(() => developmentResumeDirectory(reportPath, handoff, stage), /续跑证据摘要不一致/)
   }
+})
+
+test('08 等待独立留出时保留已完成的开发配对和复验', () => {
+  const checkpoint = (id, state, file) => ({ id, state, evidence: [`regression/${file}.json`] })
+  const report = { state: 'blocked', journeys: [{ id: '08', state: 'blocked', checkpoints: [
+    checkpoint('full-paired-regression', 'blocked', 'development-pair'),
+    checkpoint('key-scenario-repeat', 'pass', 'key-scenario-repeat'),
+    checkpoint('independent-holdout', 'blocked', 'independent-review-handoff'),
+  ] }] }
+  assert.equal(hasPendingIndependentRegression(report), true)
+  report.journeys[0].checkpoints[1].state = 'fail'
+  assert.equal(hasPendingIndependentRegression(report), false)
 })
 
 test('07 预检未派发 Run 时保留上次可接续的配对证据', t => {

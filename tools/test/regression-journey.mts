@@ -56,9 +56,9 @@ export function readRegressionResume(directory: string, input: ReturnType<typeof
   '上次外层报告与同次原件不一致')
   const { sha256, runId, workspaceId, releaseId, archiveSha256 } = input
   assert.ok(report.schemaVersion === 3 && report.journeyContractVersion === journeyContractVersion
-    && report.suite === 'journeys' && report.journeyScope === '08' && report.state === 'fail'
+    && report.suite === 'journeys' && report.journeyScope === '08' && ['fail', 'blocked', 'inconclusive'].includes(report.state)
     && resolve(report.environment?.root ?? root, report.evidence) === reportDirectory && report.options?.environment === input.environment,
-  '只接续同次保留原件的 08 开发回归失败报告')
+  '只接续同次保留原件且尚未通过的 08 开发回归报告')
   const { report: _parentReport, ...handoff } = report.regressionHandoff ?? {}
   assert.deepEqual(handoff, { sha256, runId, workspaceId, releaseId, archiveSha256 }, '上次 08 的 07 交接身份已变化')
   return { read(name: string, required = true) {
@@ -99,8 +99,13 @@ export async function resumeDevelopmentRun(archive: RegressionResume, label: str
     assert.equal(read('baseline-submit.json', false), undefined, '预留 Run 已有受理回执，状态待核对')
     return { frozen }
   }
-  if (actual.status !== 'completed' || actual.process_finished !== true || actual.cleanup_complete !== true) {
-    throw Object.assign(new Error(`上次开发 Run ${runId} 尚未完成或清理待核对，请先核对原 Run`), { state: 'blocked' })
+  const status = read('baseline-status.json', false)
+  const sealed = read('baseline-sealed.json', false)
+  const review = read('independent-review.json', false)
+  const complete = actual.status === 'completed' && actual.process_finished === true && actual.cleanup_complete === true
+  const running = ['creating', 'running'].includes(actual.status) && actual.process_finished === false && !status && !sealed && !review
+  if (!complete && !running) {
+    throw Object.assign(new Error(`上次开发 Run ${runId} 的状态或清理仍待核对，请先查询原 Run`), { state: 'blocked' })
   }
   assert.ok(operation && actual.run_created === true && actual.frozen_inputs_available === true
     && actual.request_sha256 === expected.requestSha256, '在线 Run 与上次开发冻结请求不符')
@@ -112,14 +117,15 @@ export async function resumeDevelopmentRun(archive: RegressionResume, label: str
   assert.deepEqual([actual.source, actual.source_ref, actual.evaluation_source, actual.cases, actual.candidate_sha256, actual.evaluation_sha256],
     [frozen.request.source, frozen.request.source_ref, frozen.request.evaluation_source, frozen.caseIds, receipt.candidateSha256,
       receipt.evaluationCasesSha256], '在线 Run 的实际来源或用例与上次受理回执不同')
-  const status = read('baseline-status.json')
-  const sealed = read('baseline-sealed.json')
-  const review = read('independent-review.json')
-  assert.ok(status.runId === runId && status.status === 'completed' && status.processFinished === true && status.cleanupComplete === true
-    && sealed.runId === runId && sealed.state === 'completed' && sealed.sealed === true && sealed.cleanupComplete === true
-    && review.runId === runId && review.state === 'pass', '只复用已封存、清理并取得独立业务复核的开发 Run')
-  assert.equal(sealed.inputsSha256, expected.inputsSha256)
-  assert.deepEqual(sealed.requiredMcpTools, fresh.preview.requiredMcpTools)
+  if (status) assert.ok(status.runId === runId && status.status === 'completed' && status.processFinished === true
+    && status.cleanupComplete === true, '原开发 Run 的终态或清理回执不一致')
+  if (sealed) {
+    assert.ok(sealed.runId === runId && sealed.state === 'completed' && sealed.sealed === true && sealed.cleanupComplete === true,
+      '原开发 Run 的封存或清理回执不一致')
+    assert.equal(sealed.inputsSha256, expected.inputsSha256)
+    assert.deepEqual(sealed.requiredMcpTools, fresh.preview.requiredMcpTools)
+  }
+  if (review) assert.ok(review.runId === runId && review.state === 'pass', '原开发 Run 的业务复核未通过')
   const firstRequests = fresh.preview.requiredMcpTools && read('required-tools-first-request.json', false)
   return { frozen, previous: { sealed, review, firstRequests } }
 }
@@ -394,7 +400,7 @@ async function main() {
       assert.ok(!seenRuns.has(frozen.preview.runId), '回归必须使用新的独立 Run')
       seenRuns.add(frozen.preview.runId)
       const start = mock?.observations().length
-      console.error(`08 开发回归 ${archived ? '回读已完成的' : '执行'} ${label} ${frozen.preview.runId}`)
+      console.error(`08 开发回归 ${archived ? '续接原 Run' : '执行'} ${label} ${frozen.preview.runId}`)
       const run = await executeBaselineRun(platform, frozen, saveRun, { verifyEnvironment: verifyRunEnvironment, publishedMock, downloadEvidence: downloadRunEvidence,
         onProgress: message => console.error(`08 开发回归 ${label} ${message}`), ...(sourceDiagnosis === 'always' ? { timeoutMs: 1_500_000 } : {}) })
       assert.ok(run.sealed.state === 'completed' && run.sealed.cleanupComplete && run.repeated.verified,
@@ -407,9 +413,9 @@ async function main() {
         ...(readOnlySupport ? { readOnlySupport } : {}) }, authoredCase.id)
       saveRun('independent-review.json', reviewed)
       if (archived) {
-        assert.deepEqual(JSON.parse(JSON.stringify(run.sealed)), archived.sealed, '续跑回读的封存输入、轨迹或逐用例原始证据与上次不同')
-        assert.deepEqual(JSON.parse(JSON.stringify(reviewed)), archived.review, '续跑回读的逐用例业务复核或计量结果与上次不同')
-        if (requiredToolsFirstRequest) assert.deepEqual(requiredToolsFirstRequest, archived.firstRequests, '续跑首轮工具与上次原生请求证据不同')
+        if (archived.sealed) assert.deepEqual(JSON.parse(JSON.stringify(run.sealed)), archived.sealed, '续跑回读的封存输入、轨迹或逐用例原始证据与上次不同')
+        if (archived.review) assert.deepEqual(JSON.parse(JSON.stringify(reviewed)), archived.review, '续跑回读的逐用例业务复核或计量结果与上次不同')
+        if (archived.firstRequests) assert.deepEqual(requiredToolsFirstRequest, archived.firstRequests, '续跑首轮工具与上次原生请求证据不同')
         saveRun('resumed.json', { runId: run.runId, inputsSha256: frozen.preview.inputsSha256,
           requestSha256: frozen.requestSha256, directory: resumeDirectory, verified: true })
       }
@@ -456,6 +462,7 @@ async function main() {
       evidence: [...evidence, 'development-pair.json'] })
     phase = 'key-scenario-repeat'
     console.error(`阶段：${phase}`)
+    const repeatEvidenceStart = evidence.length
     const repeat1 = await runDevelopment(repeat1Plan ?? await frozenRun('key-repeat-1', 'candidate', [keyCase]))
     const repeat2 = await runDevelopment(repeat2Plan ?? await frozenRun('key-repeat-2', 'candidate', [keyCase]))
     assert.equal(repeat1.evaluationCasesSha256, repeat2.evaluationCasesSha256)
@@ -464,7 +471,7 @@ async function main() {
     const lockDigests = inheritedRequiredMcpTools && originRegressionInputDigests(input, repeats)
     save('key-scenario-repeat.json', { ...repeats, runs: lockDigests
       ? repeats.runs.map(run => ({ ...run, inputsFileSha256: lockDigests.get(run.runId) })) : repeats.runs })
-    checkpoints.push({ id: phase, state: 'pass', evidence: ['key-scenario-repeat.json'] })
+    checkpoints.push({ id: phase, state: 'pass', evidence: ['key-scenario-repeat.json', ...evidence.slice(repeatEvidenceStart)] })
     phase = 'independent-holdout'
     await verifyRunEnvironment()
     save('independent-review-handoff.json', { handoffSha256: input.sha256, workspaceId, releaseId, archiveSha256,
