@@ -52,7 +52,7 @@ async function checkReceipt(response, { method, rpcId }) {
 }
 
 const release = Promise.withResolvers()
-let reloaded = false, recovering = false
+let reloaded = false, recovering = false, closing = false
 try {
   const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1440, height: 1000 } })
   const login = await context.request.post(new URL('login', base).href, { form: account, headers: { origin: base.origin }, maxRedirects: 0 })
@@ -91,6 +91,7 @@ try {
       }
       await route.continue()
     } catch (error) {
+      if (closing) return
       report.routeError ??= String(error.message).split('\n', 1)[0]
       await route.abort('failed').catch(() => {})
     }
@@ -167,6 +168,7 @@ try {
   report.error = String(error.message).split('\n', 1)[0]
   process.exitCode = 1
 } finally {
+  closing = true
   release.resolve()
   await browser.close()
   writeFileSync(join(evidence, 'result.json'), JSON.stringify(report, null, 2) + '\n', { mode: 0o600 })

@@ -134,13 +134,15 @@ async function main() {
         await verifyPublication()
       } })
     const executed = run.sealed.state === 'completed'
+    const executionReason = executed ? undefined
+      : describe(run.status.failure_reason || '真实 Run 结束但未完成全部适用用例')
     const runEvidence = ['baseline-status.json', 'baseline-sealed.json', 'baseline-browser-recovery.json']
     if (executed && frozen.preview.requiredMcpTools) {
       save('required-tools-first-request.json', firstRequiredToolsProof(run, frozen.preview.requiredMcpTools))
       runEvidence.push('required-tools-first-request.json')
     }
     record({ ...run.sealed, ...(mock ? { mockObservations: mock.observations() } : {}) }, runEvidence,
-      executed ? 'pass' : 'fail', executed ? undefined : '真实 Run 结束但未完成全部适用用例')
+      executed ? 'pass' : 'fail', executionReason)
 
     begin('repeated-submit')
     const repeated = run.repeated.verified
@@ -156,7 +158,7 @@ async function main() {
     begin('baseline-handoff')
     if (!executed || !repeated || review.state !== 'pass') {
       const state = !executed || review.state === 'fail' ? 'fail' : 'inconclusive'
-      const reason = reviewReason ?? '真实基线存在尚未完成的必验检查'
+      const reason = executionReason ?? reviewReason ?? '真实基线存在尚未完成的必验检查'
       record({ runId: run.runId, candidate: development.candidate, reason }, [], state, reason)
       report.state = state
     } else {
