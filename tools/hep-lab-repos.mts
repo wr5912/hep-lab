@@ -116,29 +116,20 @@ function checkDelivery(state: RepositoryState) {
 }
 
 
-function pullOne(repository: Repository, dryRun: boolean, progress?: Progress, expectedBranch?: string) {
-  const state = inspect(repository)
-  if (state.error) return { ...state, action: 'error', message: state.error, ok: false }
-  if (expectedBranch && state.branch !== expectedBranch) {
-    return { ...state, action: 'error', message: `当前分支为 ${state.branch ?? 'detached HEAD'}，目标为 ${expectedBranch}，工作树未变更`, ok: false }
-  }
-  const fetchRef = expectedBranch ? `refs/heads/${expectedBranch}` : (repository.ref ?? 'main')
-  if (state.dirty) {
-    const sources = sourceRemotes(repository.path, repository), preferred = sources[0]
-    if (dryRun) return { ...state, url: preferred?.url, remote: preferred?.remote ?? undefined, action: 'would-fetch-warning', message: '工作树有未提交改动；只预览 fetch，不覆盖当前工作树', ok: true, warning: true }
-    try {
-      const fetched = fetchSource(repository, sources, fetchRef, progress)
-      const next = inspect(repository)
-      return { ...next, url: fetched.url, remote: fetched.remote ?? undefined, action: 'fetched-not-applied', message: '工作树有未提交改动；已获取远端更新但未合并或覆盖当前工作树', ok: true, warning: true }
-    } catch (error) {
-      return { ...state, action: 'fetch-warning', message: `工作树有未提交改动，远端获取失败：${(error as Error).message}`, ok: true, warning: true }
-    }
-  }
-  if (!repository.ref) return { ...state, action: 'skip', message: '未配置更新分支，保留当前提交', ok: true, warning: true }
-  if (state.branch && state.branch !== repository.ref) return { ...state, action: 'skip', message: `当前分支为 ${state.branch}，目标为 ${repository.ref}，未切换分支`, ok: true, warning: true }
+function fetchDirtyRepository(repository: Repository, state: RepositoryState, fetchRef: string, dryRun: boolean, progress?: Progress) {
   const sources = sourceRemotes(repository.path, repository)
   const preferred = sources[0]
-  if (dryRun) return { ...state, url: preferred.url, remote: preferred.remote ?? undefined, action: 'would-pull', message: `将快进到 ${preferred.remote ?? preferred.url}/${repository.ref}`, ok: true }
+  if (dryRun) return { ...state, url: preferred?.url, remote: preferred?.remote ?? undefined, action: 'would-fetch-warning', message: '工作树有未提交改动；只预览 fetch，不覆盖当前工作树', ok: true, warning: true }
+  try {
+    const fetched = fetchSource(repository, sources, fetchRef, progress)
+    const next = inspect(repository)
+    return { ...next, url: fetched.url, remote: fetched.remote ?? undefined, action: 'fetched-not-applied', message: '工作树有未提交改动；已获取远端更新但未合并或覆盖当前工作树', ok: true, warning: true }
+  } catch (error) {
+    return { ...state, action: 'fetch-warning', message: `工作树有未提交改动，远端获取失败：${(error as Error).message}`, ok: true, warning: true }
+  }
+}
+
+function fastForwardRepository(repository: Repository, state: RepositoryState, sources: ReturnType<typeof sourceRemotes>, fetchRef: string, progress?: Progress) {
   try {
     configureCommitIdentity(repository.path)
     const fetched = fetchSource(repository, sources, fetchRef, progress)
@@ -161,6 +152,22 @@ function pullOne(repository: Repository, dryRun: boolean, progress?: Progress, e
     const next = inspect(repository)
     return { ...next, action: 'error', message: (error as Error).message, ok: false }
   }
+}
+
+function pullOne(repository: Repository, dryRun: boolean, progress?: Progress, expectedBranch?: string) {
+  const state = inspect(repository)
+  if (state.error) return { ...state, action: 'error', message: state.error, ok: false }
+  if (expectedBranch && state.branch !== expectedBranch) {
+    return { ...state, action: 'error', message: `当前分支为 ${state.branch ?? 'detached HEAD'}，目标为 ${expectedBranch}，工作树未变更`, ok: false }
+  }
+  const fetchRef = expectedBranch ? `refs/heads/${expectedBranch}` : (repository.ref ?? 'main')
+  if (state.dirty) return fetchDirtyRepository(repository, state, fetchRef, dryRun, progress)
+  if (!repository.ref) return { ...state, action: 'skip', message: '未配置更新分支，保留当前提交', ok: true, warning: true }
+  if (state.branch && state.branch !== repository.ref) return { ...state, action: 'skip', message: `当前分支为 ${state.branch}，目标为 ${repository.ref}，未切换分支`, ok: true, warning: true }
+  const sources = sourceRemotes(repository.path, repository)
+  const preferred = sources[0]
+  if (dryRun) return { ...state, url: preferred.url, remote: preferred.remote ?? undefined, action: 'would-pull', message: `将快进到 ${preferred.remote ?? preferred.url}/${repository.ref}`, ok: true }
+  return fastForwardRepository(repository, state, sources, fetchRef, progress)
 }
 
 export function pullRepositories(root: string, dryRun = false, progress?: Progress, branch?: string) {
@@ -219,6 +226,14 @@ function reportDelivery(result: RepositoryState[], json = false) {
   if (checked.some(state => state.checkIssues.length)) process.exitCode = 1
 }
 
+function showStatus(root: string, json = false, check = false) {
+  const result = listRepositories(root)
+  if (check) return reportDelivery(result, json)
+  if (json) console.log(JSON.stringify(result, null, 2))
+  else result.forEach(printState)
+  if (result.some(state => state.error)) process.exitCode = 1
+}
+
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -230,20 +245,12 @@ function main() {
     return
   }
   if (positionals.length > 1 || !['status', 'show', 'pull'].includes(command)) throw Error('未知命令，使用 status、show 或 pull')
-  if (command === 'pull' && values.check) throw Error('--check 适用于 status 和 show')
-  if (command !== 'pull' && values.ref !== undefined) throw Error('--ref 适用于 pull')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
-  if (command === 'status' || command === 'show') {
-    const result = listRepositories(root)
-    if (values.check) {
-      reportDelivery(result, values.json)
-      return
-    }
-    if (values.json) console.log(JSON.stringify(result, null, 2))
-    else result.forEach(printState)
-    if (result.some(state => state.error)) process.exitCode = 1
-    return
+  if (command !== 'pull') {
+    if (values.ref !== undefined) throw Error('--ref 适用于 pull')
+    return showStatus(root, values.json, values.check)
   }
+  if (values.check) throw Error('--check 适用于 status 和 show')
   const result = pullRepositories(root, values['dry-run'], message => console.error(`hep-lab pull ${message}`), values.ref)
   if (values.json) console.log(JSON.stringify(result, null, 2))
   else result.results.forEach(item => console.log(`${item.name}: ${item.message}`))
