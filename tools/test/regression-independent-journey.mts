@@ -132,7 +132,7 @@ async function independentRegressionRun(handoff: string, setup: string, arm: 'ba
     && policyProof.modelPolicySha256 === sha256(readFileSync(modelPolicyPath))
     && policyProof.inputFingerprint === policyProof.expectedInputFingerprint
     && policyProof.reviewPolicyDigest === policyProof.expectedReviewPolicyDigest, '私有模型策略与 07 已实际验证的输入不同')
-  const modelEnvironment = await resolveRegressionCredential(originalRuntime.program, originalConfiguration.manager)
+  const modelEnvironment = await resolveRegressionCredential(originalRuntime.program, originalConfiguration.manager, originalRuntime.data)
   assert.ok(typeof modelEnvironment.DEEPSEEK_API_KEY === 'string' && modelEnvironment.DEEPSEEK_API_KEY.length > 0,
     '私有评测缺少已授权的原生 DeepSeek 凭据')
   const progress = (message: string) => console.error('08 独立回归 ' + message)

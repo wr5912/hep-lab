@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { preparePrivateRegressionRun } from './regression-private-run.mts'
-import { verifyEvaluationHomeControls } from './regression-private-workspace.mts'
+import { resolveRegressionCredential, verifyEvaluationHomeControls } from './regression-private-workspace.mts'
 import { prepareRegressionAssets } from './regression-independent-journey.mts'
 import { readPrivateAssessmentAssets, verifyPrivateDevelopmentReview } from './regression-private-handoff.mts'
 
@@ -111,6 +111,20 @@ test('08 在启动之前拒绝共享 inode 的锁定 HOME 控制文件', t => {
   linkSync(join(controls(origin), file), join(controls(isolated), file))
   assert.throws(() => verifyEvaluationHomeControls(isolated, origin), /独立普通文件/)
   assert.throws(() => verifyEvaluationHomeControls(origin), /独立普通文件/)
+})
+
+test('08 复用同批平台已绑定的官方模型凭据', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'hep-regression-model-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const program = join(root, 'harness-engineering-platform')
+  const manager = join(root, 'platform-manager-dsh-home')
+  const data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  const config = join(program, 'config')
+  for (const directory of [config, manager, data]) mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const tokenFile = join(root, 'official-model-fixture')
+  writeFileSync(tokenFile, 'official-model-fixture', { mode: 0o600 })
+  writeFileSync(join(config, 'hep-platform.env'), `HEP_LLM_API_KEY_PROVIDER=deepseek-official\nHEP_LLM_API_KEY_FILE=${tokenFile}\n`)
+  assert.deepEqual(await resolveRegressionCredential(program, manager, data), { DEEPSEEK_API_KEY: 'official-model-fixture' })
 })
 
 function writeSealedRun(preview, { workspace_id, imageId, names, trialStatus }) {

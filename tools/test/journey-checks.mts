@@ -700,7 +700,11 @@ export function readOptimizationHandoff(root: string, file: string) {
     holdoutEvaluationSha256: split.holdoutEvaluationSha256 as string,
     ...(split.holdoutManifestSha256 === undefined ? {} : { holdoutManifestSha256: split.holdoutManifestSha256 as string }),
     changedDevelopmentCaseIds, issues }
-  return { path, runId, releaseId, archiveSha256, workspaceId, sha256, environment, feedback: development, source }
+  const supplementaryRuns = runs.map(({ runId, caseIds, source, sourceRef, candidateSha256, evaluationCasesSha256 }: {
+    runId: string; caseIds: string[]; source: string; sourceRef: string;
+    candidateSha256: string; evaluationCasesSha256: string
+  }) => ({ runId, caseIds, source, sourceRef, candidateSha256, evaluationCasesSha256 }))
+  return { path, runId, releaseId, archiveSha256, workspaceId, sha256, environment, feedback: development, supplementaryRuns, source }
 }
 
 export function instanceLifecycleCheckpoint(directory: string): CheckpointReceipt[] {

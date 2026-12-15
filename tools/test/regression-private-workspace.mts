@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { managedModelCredential } from '../../harness-engineering-platform/platform/env/model-credential.mts'
 
 const verificationHomeInputs = ['locked-user.patch.yml', 'locked-global.AGENTS.md', 'locked-bootstrap.env', 'web-profile.package.json'] as const
 
@@ -23,12 +24,17 @@ export function verifyEvaluationHomeControls(program: string, origin?: string) {
   }
 }
 
-/** 用同批锁定的 DSH 凭据提供器解析唯一获准的模型引用。调用方只把结果交给私有评测子进程。 */
-export async function resolveRegressionCredential(originalProgramRoot: string, originalManagerHome: string) {
+/** 解析同批官方模型的凭据。调用方只把结果交给私有评测子进程。 */
+export async function resolveRegressionCredential(originalProgramRoot: string, originalManagerHome: string, originalDataRoot?: string) {
   assert.equal(realpathSync(originalProgramRoot), originalProgramRoot)
   assert.equal(realpathSync(originalManagerHome), originalManagerHome)
   assert.equal(basename(originalProgramRoot), 'harness-engineering-platform')
   assert.equal(originalManagerHome, join(dirname(originalProgramRoot), 'platform-manager-dsh-home'))
+
+  if (originalDataRoot) {
+    const binding = managedModelCredential(originalProgramRoot, originalDataRoot)
+    if (binding?.provider === 'deepseek-official') return { DEEPSEEK_API_KEY: binding.read() }
+  }
 
   const path = join(originalManagerHome, '.credentials.yaml')
   const state = lstatSync(path)

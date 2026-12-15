@@ -12,7 +12,7 @@ import {
   noOptimizationVersions, readIndependentHoldoutManifest, readRegressionHandoff, regressionExecutionDigest, regressionJourneyCheckpoints,
   regressionMcpTools, verifyOptimizationAssistantEvidence, verifyOptimizationProofs,
 } from './regression-journey-handoff.mts'
-import { readRegressionResume, regressionExecutionPlan, regressionResourceComparison, resumeDevelopmentRun } from './regression-journey.mts'
+import { readRegressionResume, regressionBudgetForCases, regressionExecutionPlan, regressionResourceComparison, resumeDevelopmentRun } from './regression-journey.mts'
 import { verifyRawRequiredTools } from './regression-private-handoff.mts'
 
 const ids = phase => journeyContract.find(row => row.id === phase).checkpoints.map(row => row.id)
@@ -97,6 +97,11 @@ test('08 只提交已实测、冻结且计量预算明确的只读开发用例',
   rejects(value => { value.optimization.candidate.candidateSha256 = '1'.repeat(64) }, /当前执行范围/)
   rejects(value => { value.optimization.candidate.executionSha256 = modeHash('always') }, /冻结执行策略/)
 
+  const withSupplement = structuredClone(input)
+  withSupplement.source.source.baseline.run.caseIds = [authoredCase.id]
+  withSupplement.source.supplementaryRuns = [{ runId: rightRun, caseIds: ['U-ASSET-002'] }]
+  assert.deepEqual(regressionExecutionPlan(withSupplement), regressionExecutionPlan(input))
+
   const withPrograms = structuredClone(input)
   const leftProgram = { root: '/private/old', commit: 'e'.repeat(40), implementation: { 'dsh-eval': '1'.repeat(64) } }
   const rightProgram = { root: '/private/candidate', commit: 'f'.repeat(40), implementation: { 'dsh-eval': '2'.repeat(64) } }
@@ -118,6 +123,21 @@ test('08 原版保留超出历史用量的观察，候选和复验仍执行原�
   assert.throws(() => regressionResourceComparison('candidate', observed, reference05, rightRun), /候选回归超出/)
   assert.throws(() => regressionResourceComparison('candidate', { calls: 51, tokens: 2_890_001 }, reference05, rightRun), /候选回归超出/)
   assert.equal(regressionResourceComparison('candidate', reference05, reference05, rightRun).exceeds, false)
+})
+
+test('08 开发集计入已封存的新增用例，原用例复验沿用单独预算', () => {
+  const original = { calls: 6, tokens: 500 }
+  const originalCases = ['U-BASELINE-001']
+  const supplements = [{ runId: baselineRun, caseIds: ['U-ASSET-002'], calls: 4, tokens: 300 }]
+  assert.deepEqual(regressionBudgetForCases(originalCases, originalCases, original, supplements), original)
+  assert.deepEqual(regressionBudgetForCases(['U-ASSET-002'], originalCases, original, supplements),
+    { calls: 4, tokens: 300, supplementaryRunIds: [baselineRun] })
+  const budget = regressionBudgetForCases([...originalCases, 'U-ASSET-002'], originalCases, original, supplements)
+  assert.deepEqual(budget, { calls: 10, tokens: 800, supplementaryRunIds: [baselineRun] })
+  assert.deepEqual(regressionResourceComparison('candidate', { calls: 9, tokens: 700 }, budget, rightRun), {
+    reference: { calls: 10, tokens: 800 }, supplementaryRunIds: [baselineRun], observed: { calls: 9, tokens: 700 },
+    excess: { calls: 0, tokens: 0 }, exceeds: false, use: 'acceptance',
+  })
 })
 
 test('08 续跑读取原报告的同请求封存回执，保护活动 Run 和证据摘要', async t => {

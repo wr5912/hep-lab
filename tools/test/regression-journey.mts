@@ -30,12 +30,26 @@ const evalRunId = /^run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 type Frozen = Awaited<ReturnType<typeof freezeBaselineRun>>
 type Platform = Awaited<ReturnType<typeof openPrivatePlatform>>['platform']
 type ResourceCount = { calls: number; tokens: number }
+type SupplementaryResources = ResourceCount & { runId: string; caseIds: readonly string[] }
+type ResourceBudget = ResourceCount & { supplementaryRunIds?: string[] }
 
-export function regressionResourceComparison(side: 'baseline' | 'candidate', observed: ResourceCount, reference05: ResourceCount, runId: string) {
-  const excess = { calls: Math.max(0, observed.calls - reference05.calls), tokens: Math.max(0, observed.tokens - reference05.tokens) }
+export function regressionBudgetForCases(cases: readonly string[], originalCases: readonly string[], original: ResourceCount,
+  supplements: readonly SupplementaryResources[]): ResourceBudget {
+  const additions = supplements.filter(run => run.caseIds.some(id => cases.includes(id) && !originalCases.includes(id)))
+  if (!additions.length) return original
+  const base = cases.some(id => originalCases.includes(id)) ? original : { calls: 0, tokens: 0 }
+  const totals = additions.reduce(({ calls, tokens }, run) => ({ calls: calls + run.calls, tokens: tokens + run.tokens }), base)
+  assert.ok(Object.values(totals).every(Number.isSafeInteger), '已封存原版的合计资源用量超出可核验范围')
+  return { ...totals, supplementaryRunIds: additions.map(run => run.runId) }
+}
+
+export function regressionResourceComparison(side: 'baseline' | 'candidate', observed: ResourceCount, budget: ResourceBudget, runId: string) {
+  const { supplementaryRunIds, ...reference } = budget
+  const excess = { calls: Math.max(0, observed.calls - reference.calls), tokens: Math.max(0, observed.tokens - reference.tokens) }
   const exceeds = excess.calls > 0 || excess.tokens > 0
-  if (side === 'candidate') assert.ok(!exceeds, `候选回归超出 05 封存的资源预算 ${runId}`)
-  return { reference05, observed, excess, exceeds, use: side === 'baseline' ? 'reference' : 'acceptance' }
+  if (side === 'candidate') assert.ok(!exceeds, `候选回归超出对应开发用例的原版封存资源预算 ${runId}`)
+  return { ...(supplementaryRunIds ? { reference, supplementaryRunIds } : { reference05: reference }),
+    observed, excess, exceeds, use: side === 'baseline' ? 'reference' : 'acceptance' }
 }
 
 type RegressionResume = { read(name: string, required?: boolean): any }
@@ -126,13 +140,14 @@ export function regressionExecutionPlan(input: ReturnType<typeof readRegressionH
   const previous = source.source
   const { candidate: authorized, evaluation: { authoredCase } } = previous.source.development
   const approved = [authoredCase.id, mockAssetFollowup.id]
+  const evaluated = new Set([...previous.baseline.run.caseIds, ...(source.supplementaryRuns ?? []).flatMap(run => run.caseIds)])
   const budget = { calls: previous.baseline.resources.calls, tokens: previous.baseline.resources.tokens.total }
-  if (!developmentCaseIds.every(id => approved.includes(id) && previous.baseline.run.caseIds.includes(id))
+  if (!developmentCaseIds.every(id => approved.includes(id) && evaluated.has(id))
     || !developmentCaseIds.includes(authoredCase.id)
     || ![baseline, candidate].every(version => version.sourceId === authorized.sourceId
       && version.sourceRef === `git:${authorized.commit}` && `sha256:${version.candidateSha256}` === authorized.platformDigest)
     || !Object.values(budget).every(value => Number.isSafeInteger(value) && value > 0)) {
-    throw new Error('当前执行范围须为 05 已核验的固定 Mock Harness、同批 authored 和 U-ASSET-002 开发用例，并有完整计量预算')
+    throw new Error('当前执行范围须为同批 05 或 06 已核验的固定 Mock Harness 开发用例，并有完整计量预算')
   }
   const leftMode = 'always'
   const rightMode = route === 'optimized' ? 'on-failure' : 'always'
@@ -309,8 +324,26 @@ async function main() {
   const mock = leftProgram || inheritedRequiredMcpTools ? undefined : await startBaselineMock()
   try {
     const catalog = mock ? undefined : await verifyBaselineCatalog({ platform, target: { base, data, workspaceId }, handoff: previous.source.development })
-    if (catalog) assert.ok(catalog.complete && developmentCaseIds.every(id => catalog.applicableCaseIds.includes(id)),
-      '托管回归只使用 05 已核对的固定 Mock 开发用例')
+    const originalCases: string[] = previous.baseline.run.caseIds
+    if (catalog) assert.ok(catalog.complete && originalCases.every(id => catalog.applicableCaseIds.includes(id)),
+      '托管回归缺少 05 已核对的固定 Mock 用例')
+    const supplementaryRuns = source.supplementaryRuns.filter(run => run.caseIds.some(id =>
+      developmentCaseIds.includes(id) && !originalCases.includes(id)))
+    const supplements = await Promise.all(supplementaryRuns.map(async run => {
+      const status = await platform('agents/eval/status', { run_id: run.runId })
+      assert.ok(status.run_id === run.runId && status.status === 'completed' && status.process_finished === true
+        && status.cleanup_complete === true && status.frozen_inputs_available === true
+        && status.source === run.source && status.source_ref === run.sourceRef && status.evaluation_source === 'current'
+        && status.candidate_sha256 === run.candidateSha256 && status.evaluation_sha256 === run.evaluationCasesSha256,
+      '补充基线的在线身份须与 06 封存回执一致')
+      assert.deepEqual(status.cases, run.caseIds)
+      const calls = status.actual_model_calls, tokens = status.token_usage?.total_tokens
+      assert.ok(status.model_calls_complete === true && status.token_usage_complete === true
+        && [calls, tokens].every(value => Number.isSafeInteger(value) && value > 0),
+      '06 封存的补充基线缺少完整资源计量')
+      return { runId: run.runId, caseIds: run.caseIds, calls, tokens }
+    }))
+    const budgetFor = (cases: readonly string[]) => regressionBudgetForCases(cases, originalCases, budget, supplements)
     const publishedMock = catalog ? { data, mcpRevision, runtimeProjectionRevision: catalog.environment.runtimeProjectionRevision } : undefined
     const localMock = publishedMock ? await verifyBaselineMockService() : undefined
     const fixture = mock ? await deriveFixture(candidatePath, data, mock.specUrl, base.hostname) : undefined
@@ -323,7 +356,7 @@ async function main() {
     const verifyRunEnvironment = async () => {
       assert.deepEqual(await checkedSupport(), readOnlySupport, '开发回归的只读辅助范围发生变化')
     }
-    const budgetProof = { perRunAcceptanceBudget: budget, plannedRuns: 4, modelRevision, mcpRevision,
+    const budgetProof = { perRunAcceptanceBudget: budgetFor(developmentCaseIds), plannedRuns: 4, modelRevision, mcpRevision,
       ...(fixture ? { fixture: fixture.mcpProjection } : { publishedMock, localMock }) }
     save('development-budget.json', budgetProof)
     evidence.push('development-budget.json')
@@ -379,7 +412,7 @@ async function main() {
     const keyCase = toolReadiness?.caseId ?? authoredCase.id
     const repeat1Plan = archive && await frozenRun('key-repeat-1', 'candidate', [keyCase])
     const repeat2Plan = archive && await frozenRun('key-repeat-2', 'candidate', [keyCase])
-    const seenRuns = new Set<string>([previous.baseline.runId, ...optimization.developmentRunIds])
+    const seenRuns = new Set<string>([previous.baseline.runId, ...source.supplementaryRuns.map(run => run.runId), ...optimization.developmentRunIds])
     const seenSessions = new Set<string>()
     const runDevelopment = async ({ frozen, saveRun, label, side, sourceDiagnosis, requiredMcpTools, archived }: Awaited<ReturnType<typeof frozenRun>>) => {
       assert.ok(!seenRuns.has(frozen.preview.runId), '回归必须使用新的独立 Run')
@@ -410,9 +443,10 @@ async function main() {
       if (reviewed.state === 'inconclusive' || reviewed.resources.calls === null || !reviewed.resources.tokens) {
         throw Object.assign(new Error('开发 Run 已封存，完整业务复核或资源计量证据仍不足'), { state: 'inconclusive' })
       }
-      const resourceComparison = regressionResourceComparison(side, { calls: reviewed.resources.calls, tokens: reviewed.resources.tokens.total }, budget, run.runId)
+      const resourceComparison = regressionResourceComparison(side, { calls: reviewed.resources.calls, tokens: reviewed.resources.tokens.total },
+        budgetFor(frozen.caseIds), run.runId)
       saveRun('resource-comparison.json', resourceComparison)
-      if (side === 'baseline' && resourceComparison.exceeds) console.error('08 原版复测超过 05 的历史用量，保留实际读数供配对比较')
+      if (side === 'baseline' && resourceComparison.exceeds) console.error('08 原版复测超过对应原版历史用量，保留实际读数供配对比较')
       const businessCases = reviewed.cases.map(({ caseId, independentVerdict, actual }) => {
         assert.ok(actual?.sessionId && !seenSessions.has(actual.sessionId), '回归用例须使用新的原生会话')
         const traced = run.cases.find(item => item.caseId === caseId)
