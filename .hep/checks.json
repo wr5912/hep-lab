@@ -16,7 +16,10 @@
   ],
   "test_suites": {
     "smoke": [
-      "tools/test/*.test.mjs"
+      "tests/*.test.mjs"
+    ],
+    "python": [
+      "tests/**/test_*.py"
     ]
   }
 }

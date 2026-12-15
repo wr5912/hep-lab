@@ -21,5 +21,5 @@
 尚未登记的旧业务与数据组合测试保留原文件。接入前需逐项确认运行前提、是否可安全使用固定样本，以及对应场景的覆盖。未执行测试的耗时记为 `null`，本轮未删除测试。
 
 ```bash
-./tools/with-env.sh node tools/test/audit.mts
+./tools/with-env.sh node tests/audit.mts
 ```

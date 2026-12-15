@@ -550,7 +550,7 @@ function printUsage(suiteNames: Iterable<string>) {
   console.log('同批 07 续跑自动回查已有对照 Run。单独接续可用 --resume-diagnosis <上次的 diagnosis-pair 证据目录>。')
   console.log('08 开发复验　test journeys --journey 08 --handoff <07通过报告或无需优化的06通过报告>。可选 --holdout <独立冻结目录> 用于核对清单。')
   console.log('同批 08 续跑自动回读已有开发 Run。单独接续可用 --resume-regression <上次失败的 regression 证据目录>。')
-  console.log('08 独立复核　使用 07 冻结的程序，在隔离工作区用 tools/test/regression-independent-journey.mts prepare-assets 准备用例，再分别执行基线、候选和留出。')
+  console.log('08 独立复核　使用 07 冻结的程序，在隔离工作区用 tests/regression-independent-journey.mts prepare-assets 准备用例，再分别执行基线、候选和留出。')
   console.log('08 汇总验收　在同一个 --handoff 上加 --regression-proof <复核证据索引JSON>，回读实际评测和复核结论。')
   console.log('单独验收 09：test journeys --journey 09 --handoff <08通过报告JSON> [--variant-evidence <同批生成、装载和 Run 索引JSON>]，回查固定低算力变体和等效性证据。')
   console.log('单独验收 10：test journeys --journey 10 --handoff <08或09通过报告JSON> [--standalone-archive <离线ZIP>] [--delivery-recovery-evidence <回退证据索引JSON>]，核对同一冻结版本的托管与独立交付。')
@@ -571,7 +571,7 @@ async function main() {
   const command = positionals[0]
   if (values.restart && command !== 'test') throw Error('--restart 仅用于 test journeys --chain')
   if (values.help || !command) {
-    const { suiteNames } = await import('./test/runner.mts')
+    const { suiteNames } = await import('../tests/runner.mts')
     printUsage(suiteNames)
     return
   }
@@ -585,7 +585,7 @@ async function main() {
   }
   if (values.apply || values['dry-run']) throw Error('--apply 和 --dry-run 仅用于 migrate-layout')
   if (command === 'test') {
-    const { isSuite, runTests, suiteNames, writeTestProgress } = await import('./test/runner.mts')
+    const { isSuite, runTests, suiteNames, writeTestProgress } = await import('../tests/runner.mts')
     if (positionals.length !== 2) throw Error(`使用 test <${[...suiteNames, 'core', 'journeys'].join('|')}>`)
     if (!isSuite(positionals[1])) throw Error(`未知测试套件：${positionals[1]}`)
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))

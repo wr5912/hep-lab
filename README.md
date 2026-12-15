@@ -25,7 +25,8 @@ hep-lab/
 ├── .agents/skills/           # 控制仓共享研发 Skill 源码
 ├── .hep/                     # 控制仓配置、持久状态和运行资料
 ├── .tmp/                     # 可重建的临时内容
-├── tools/                    # 工作区命令与 test/ 测试
+├── tools/                    # 工作区命令、打包和发布
+├── tests/                    # 控制仓测试、跨仓套件和核心用户旅程
 ├── .pytest.ini               # 从根目录运行 pytest 时指定缓存位置
 ├── AGENTS.md
 ├── README.md
@@ -40,7 +41,7 @@ hep-lab/
 
 ### 存储和清理
 
-- 控制仓只在 `.agents/skills/` 维护共享 Skill。同步只操作清单指定的子仓投影，控制仓源码不参与复制、链接或移除。测试说明见 [tools/test/README.md](tools/test/README.md)。
+- 控制仓只在 `.agents/skills/` 维护共享 Skill。同步只操作清单指定的子仓投影，控制仓源码不参与复制、链接或移除。测试说明见 [tests/README.md](tests/README.md)。
 - `.hep/` 下的检查配置、钩子、计划、验证记录、`sources.json` 和 `workspace.lock.yaml` 由 Git 管理。忽略的 `state/` 保存运行配置、投影清单和清理回执，`toolchain/` 保存解释器和虚拟环境，`operations/` 保存注册工作树、运维文件及历史资料，`evidence/`、`releases/` 保存证据及交付物。整棵 `.hep/` 必须保留。
 - `.tmp/work/` 用于下载解压、克隆和隔离测试，正常结束时清理。pytest 缓存写入 `.tmp/cache/pytest/<范围>/`。空闲时根 `.tmp/` 可整体清空，下次使用会重建。执行中清空可能中断对应任务。独立的 `manager-workspace/.tmp/` 仍由管理任务治理。各子仓内部的原生状态沿用其所属仓库的路径。
 - 每个本地自然日首次运行 `workspace init`、`workspace sync`、`workspace test` 或 `package` 时，按最新修改时间回收超过 7 天的已知工作目录和超过 30 天的 pytest 缓存。自动清理跳过未知名称、链接、Git 工作树及发现占用的目录，回执在 `.hep/state/gc-runs/`。单独执行 `gc` 沿用发布和证据保留策略。
@@ -142,7 +143,7 @@ mkdir -p .hep/evidence
 
 `./tools/hep-lab platform gc` 预览当前工作区带标签的过期 Docker 资源，显式传 `--apply` 执行。配置 PostgreSQL 后，两种入口均登记 GC 审计。`./tools/hep-lab platform doctor storage` 按保留类统计文件逻辑容量，使用 `HEP_STORAGE_WARN_BYTES` 或 `--warn-bytes` 设置告警阈值。
 
-端到端验收使用 `tools/hep-lab workspace test journeys --chain --release <发布目录>`，从批次私有安装开始，逐项核对完成条件和阶段交接。[01～12 核心用户旅程](tools/test/README.md)
+端到端验收使用 `tools/hep-lab workspace test journeys --chain --release <发布目录>`，从批次私有安装开始，逐项核对完成条件和阶段交接。[01～12 核心用户旅程](tests/README.md)
 
 `tools/hep-lab package --release-candidate --environment <环境> --resilience-report <通过的报告.json>` 从与目标环境工作区锁一致的干净五仓构建正式候选。候选记录实际五仓提交、配置、业务资产合同和 Runtime 身份的绑定摘要。项目正式发布使用 `tools/hep-lab release --release <候选批次目录> --report <journeys报告.json>`，要求正式候选的 01 至 12 全部必验检查在同批通过。普通打包可继续使用当前工作树进行开发验收。
 

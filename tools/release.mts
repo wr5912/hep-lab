@@ -4,9 +4,9 @@ import { createReadStream, linkSync, lstatSync, readFileSync, realpathSync, unli
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { selectRelease } from './test/deploy.mts'
-import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from './test/journey-checks.mts'
-import { journeyAgentId, journeyContract, journeyContractVersion } from './test/journey-contract.mts'
+import { selectRelease } from '../tests/deploy.mts'
+import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from '../tests/journey-checks.mts'
+import { journeyAgentId, journeyContract, journeyContractVersion } from '../tests/journey-contract.mts'
 import { assertCandidateIdentity, frozenSourceDigest } from './package.mts'
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')

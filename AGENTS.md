@@ -24,7 +24,7 @@
 
 五仓提交、镜像和配置摘要统一锁在 `.hep/workspace.lock.yaml`；来源地址与 Skill 清单仍在 `sources.json`。统一打包使用 `tools/hep-lab package`，只委托程序仓 `platform/dsh-deploy`；环境配置唯一来源为数据仓 `config/deployment.yaml`，发布产物写入忽略的 `.hep/releases/<id>/`。
 
-【判断】项目正式发布必须使用 `tools/hep-lab release` 核对同批 01 至 12 核心用户旅程和全部必验检查通过。签发所需的验收证据见 [旅程合同](tools/test/journey-contract.mts)。
+【判断】项目正式发布必须使用 `tools/hep-lab release` 核对同批 01 至 12 核心用户旅程和全部必验检查通过。签发所需的验收证据见 [旅程合同](tests/journey-contract.mts)。
 
 【判断】旅程验收由验收助手承担业务复核，按已确认的条件和原始证据独立判定。独立留出由未参与该轮优化的复核上下文编制并冻结，优化流程只接收编号和摘要，阶段 08 独立读取和执行。
 
