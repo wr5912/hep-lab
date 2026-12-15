@@ -101,11 +101,12 @@ tools/hep-lab workspace test smoke           # 环境生效、控制仓测试与
 
 五仓推送后用 `status --check` 直接读取各仓远端目标分支的 SHA，并比较规范工作树的 HEAD 和未提交差异。远端查询失败、提交仍有差异、工作树仍有未提交文件时，命令返回非零，并列出原因。检查本身只读，不 fetch、不更新跟踪引用，也不改动工作树。
 
-拉取五个仓库的最新 `main` 代码时，工具先尝试安全更新控制仓，再逐一对 clean 且已位于目标分支的工作树执行快进更新；控制仓或子仓存在未提交改动、detached HEAD 或其他分支时会保留工作树并报告未更新对象：
+默认从控制仓的当前分支和四个子仓的配置分支拉取。五仓均在同名功能分支时，可用 `--ref` 指定分支。指定后逐仓核对当前分支，分支不同会报告失败并保留原工作树。有未提交改动时只获取远端提交。工作树干净时只尝试快进，已包含远端的本地提交继续保留。
 
 ```sh
 tools/hep-lab-repos pull
-tools/hep-lab-repos pull --dry-run
+tools/hep-lab-repos pull --ref feat/PLATFORM-quasi-production-20261122 --dry-run
+tools/hep-lab-repos pull --ref feat/PLATFORM-quasi-production-20261122
 ```
 
 投影处理完整的 Skill 包，包括 references、scripts、assets。目标被手工修改时停止覆盖并显示路径，先保存改动或移到唯一来源。删除清单项会移除未经修改的旧投影；新增未管理文件保持原样并提示。两种模式都不复制运行时凭据、HOME 或会话。

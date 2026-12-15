@@ -115,6 +115,50 @@ test('pull 快进分支及初始化的 detached HEAD，保留 dirty 工作树', 
   assert.equal(commit(join(f.root, repositoryPaths.business_agents)), commit(source))
 })
 
+test('pull --ref 核对并拉取五仓同名功能分支，保留已包含远端的本地提交', t => {
+  const f = fixture(t), branch = 'feat/PLATFORM-pull-branch'
+  const targets = listRepositories(f.root)
+  const pull = (...args) => spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'pull', '--root', f.root,
+    '--json', '--ref', branch, ...args], { encoding: 'utf8' })
+  for (const { path, url } of targets) {
+    git(path, 'switch', '-c', branch)
+    git(url, 'switch', '-c', branch)
+    writeFileSync(join(url, 'branch-update.txt'), 'feature update\n')
+    git(url, 'add', 'branch-update.txt')
+    git(url, 'commit', '-qm', 'advance feature branch')
+  }
+
+  const preview = pull('--dry-run')
+  assert.equal(preview.status, 0, preview.stderr)
+  assert.equal(JSON.parse(preview.stdout).results.filter(item => item.action === 'would-pull').length, 5)
+  assert.ok(targets.every(item => commit(item.path) === item.commit))
+  const result = pull()
+  assert.equal(result.status, 0, result.stderr)
+  for (const { path, url } of targets) {
+    assert.equal(git(path, 'branch', '--show-current'), branch)
+    assert.equal(commit(path), commit(url))
+  }
+  assert.ok(listRepositories(f.root).every(item => item.upstreamCommit === item.commit))
+
+  const { path, url } = targets.at(-1)
+  writeFileSync(join(path, 'local.txt'), 'local commit\n')
+  git(path, 'add', 'local.txt')
+  git(path, 'commit', '-qm', 'keep local feature work')
+  const localCommit = commit(path)
+  const ahead = pull()
+  assert.equal(ahead.status, 0, ahead.stderr)
+  assert.equal(JSON.parse(ahead.stdout).results.at(-1).target_commit, commit(url))
+  assert.equal(commit(path), localCommit)
+
+  git(path, 'switch', 'main')
+  const before = commit(path)
+  const wrongBranch = pull()
+  assert.equal(wrongBranch.status, 1, wrongBranch.stderr)
+  assert.match(JSON.parse(wrongBranch.stdout).results.at(-1).message, /当前分支为 main/)
+  assert.equal(git(path, 'branch', '--show-current'), 'main')
+  assert.equal(commit(path), before)
+})
+
 test('detached HEAD 本地提交与远端分歧时保留双方历史和工作文件', t => {
   const f = fixture(t), detached = join(f.root, repositoryPaths.platform), source = f.sources.platform.url
   git(detached, 'checkout', '--detach', 'HEAD')
