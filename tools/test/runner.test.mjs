@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { researchReceipts, runJourneyChain, runTests, summarizeJourneys } from './runner.mts'
+import { developmentResumeDirectory, researchReceipts, runJourneyChain, runTests, summarizeJourneys } from './runner.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { openJourneyProgress } from './journey-progress.mts'
 import { harnessReloadCheckpoint, installationCheckpoints, instanceLifecycleCheckpoint, readInstanceHandoff, validateCheckpointReceipts } from './journey-checks.mts'
@@ -747,6 +747,36 @@ test('07 保留尚未通过的 06 检查并阻止优化驱动启动', async t =>
   assert.equal(report.journeyScope, '07')
   assert.equal(report.results[0].steps[0].command, undefined)
   assert.match(report.journeys[0].reason, /confirm-and-persist、coverage-and-split、baseline-replay、feedback-handoff/)
+})
+
+test('同批续跑只承接同一上游且证据未变的 07 和 08 开发运行', t => {
+  const root = workspace(t, '')
+  const handoff = join(root, 'handoff.json')
+  const parent = JSON.stringify({ state: 'pass' })
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+  writeFileSync(handoff, parent)
+  for (const [stage, field, folder, names] of [
+    ['07', 'optimizationHandoff', 'optimization/diagnosis-pair', ['pair-inputs.json']],
+    ['08', 'regressionHandoff', 'regression', ['preflight.json', 'development-budget.json']],
+  ]) {
+    const runId = randomUUID()
+    const reportPath = join(root, `${stage}.json`)
+    const original = join(root, `${stage}.logs`, runId, 'report.json')
+    const directory = join(root, `${stage}.logs`, runId, folder)
+    const evidence = Object.fromEntries(names.map(name => [`${folder}/${name}`, digest('{}')]))
+    const report = JSON.stringify({ runId, journeyScope: stage, state: 'fail', [field]: { sha256: digest(parent) }, evidenceSha256: evidence })
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(reportPath, report)
+    writeFileSync(original, report)
+    assert.equal(developmentResumeDirectory(reportPath, handoff, stage), undefined)
+    for (const name of names) writeFileSync(join(directory, name), '{}')
+    assert.equal(developmentResumeDirectory(reportPath, handoff, stage), directory)
+    writeFileSync(handoff, '{ "state": "pass" }')
+    assert.equal(developmentResumeDirectory(reportPath, handoff, stage), undefined)
+    writeFileSync(handoff, parent)
+    writeFileSync(join(directory, names[0]), '{}\n')
+    assert.throws(() => developmentResumeDirectory(reportPath, handoff, stage), /续跑证据摘要不一致/)
+  }
 })
 
 test('08 明确列出尚未通过的 07 检查且不派发回归驱动', async t => {

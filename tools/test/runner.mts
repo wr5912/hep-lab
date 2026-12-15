@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, existsSync, globSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
@@ -705,6 +705,31 @@ async function chainMcpAddresses(installation: ReturnType<typeof readConfigurati
   return { ...result.evidence, runtimeProjectionRevision: verifyRuntimeProjection(target.data, result.readback) }
 }
 
+export function developmentResumeDirectory(report: string, handoff: string, stage: '07' | '08') {
+  if (!existsSync(report)) return
+  const original = readFileSync(checkpointEvidence(dirname(report), basename(report)))
+  const saved = JSON.parse(original.toString('utf8'))
+  if (saved.journeyScope !== stage || !resultStates.includes(saved.state) || saved.state === 'pass'
+    || (stage === '08' && saved.state !== 'fail') || saved[journeyHandoffFields[stage]]?.sha256 !== sha256(handoff)) return
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(saved.runId)) {
+    throw new Error(`旅程 ${stage} 的续跑报告缺少有效 Run ID`)
+  }
+  const evidence = join(report.replace(/\.json$/i, '.logs'), saved.runId)
+  if (!original.equals(readFileSync(checkpointEvidence(evidence, 'report.json')))) {
+    throw new Error(`旅程 ${stage} 的续跑报告与同次原件不一致`)
+  }
+  const directory = stage === '07' ? 'optimization/diagnosis-pair' : 'regression'
+  const files = stage === '07' ? ['pair-inputs.json'] : ['preflight.json', 'development-budget.json']
+  if (!files.every(name => existsSync(join(evidence, directory, name)))) return
+  for (const file of files) checkpointEvidence(evidence, `${directory}/${file}`)
+  for (const [path, digest] of Object.entries(saved.evidenceSha256 ?? {})) {
+    if (path.startsWith(directory + '/') && sha256(checkpointEvidence(evidence, path)) !== digest) {
+      throw new Error(`旅程 ${stage} 的续跑证据摘要不一致：${path}`)
+    }
+  }
+  return join(evidence, directory)
+}
+
 export async function runJourneyChain(
   root: string, evidenceDir: string, startedAt: string,
   batch: { id: string; archiveSha256: string } | undefined, batchError: string | undefined,
@@ -967,8 +992,9 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
       holdout: id === '06' || id === '08' ? options.holdout : undefined,
       assistantBehaviorReport: id === '07' ? options.assistantBehaviorReport : undefined,
       candidateProgramRoot: id === '07' ? options.candidateProgramRoot : undefined,
-      resumeDiagnosis: id === '07' ? options.resumeDiagnosis : undefined,
-      resumeRegression: id === '08' ? options.resumeRegression : undefined,
+      resumeDiagnosis: id === '07' ? options.resumeDiagnosis ?? (progress?.resume && handoff ? developmentResumeDirectory(report, handoff, id) : undefined) : undefined,
+      resumeRegression: id === '08' && !options.regressionProof ? options.resumeRegression
+        ?? (progress?.resume && handoff ? developmentResumeDirectory(report, handoff, id) : undefined) : undefined,
       regressionProof: id === '08' ? options.regressionProof : undefined,
       variantEvidence: id === '09' ? options.variantEvidence : undefined,
       standaloneArchive: id === '10' ? options.standaloneArchive : undefined,
