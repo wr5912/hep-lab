@@ -14,9 +14,10 @@ const identity = /^sha256:[a-f0-9]{64}$/
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
 const runtimeFiles = ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh'] as const
 const configurationFiles = ['config/deployment.env', 'config/seed/standalone.json', 'config/seed/environment.llm-api-key'] as const
-const metadataFiles = ['manifest.json', 'runtime-dependencies.validation.json', ...configurationFiles.slice(0, 2)]
+const harnessDefinition = 'harness/harness.yaml'
+const metadataFiles = ['manifest.json', harnessDefinition, 'runtime-dependencies.validation.json', ...configurationFiles.slice(0, 2)]
 const files = [
-  'manifest.json', ...runtimeFiles, 'runtime-dependencies.validation.json', ...configurationFiles,
+  'manifest.json', harnessDefinition, ...runtimeFiles, 'runtime-dependencies.validation.json', ...configurationFiles,
 ] as const
 type File = typeof files[number]
 type MediaSource = { agentId: string; sourceId: string; sourceCommit: string; candidateSha256: string; arch: 'amd64' | 'arm64' }
@@ -63,6 +64,28 @@ function readConfigurationObject(bytes: Buffer, name: string) {
     if (result && typeof result === 'object' && !Array.isArray(result)) return result
   } catch { /* 解析错误不得披露包内连接配置。 */ }
   throw new Error(`独立离线介质 ${name} 不是有效的 JSON 对象`)
+}
+
+function verifyProfileLayout(definition: Buffer, source: any, seed: any, profile: string, recorded: Map<string, string>) {
+  const declaration = require('js-yaml').load(definition.toString('utf8'))
+  assert.ok(['web', 'sdk'].includes(profile), '独立离线介质缺少有效 Profile')
+  if (declaration?.schema_version === '2.0') {
+    const assets = declaration.loadable_assets
+    const root = `harness/dsh/profiles/${profile}`, bundle = `${root}/harness-bundle`
+    const preset = `${bundle}/presets/${assets?.preset_file ?? `${assets?.preset_id}/agent.cordis.yml`}`
+    assert.ok(assets?.home === 'dsh' && assets.profile === profile && assets.preset_id === seed.presetId
+      && seed.profilePatch === 'cordis.patch.yml' && source.paths?.home === 'harness/dsh'
+      && source.paths.profileManifest === `${root}/package.json` && source.paths.profilePatch === `${bundle}/cordis.patch.yml`
+      && source.paths.managed === `${bundle}/plugins` && source.paths.presets === `${bundle}/presets` && source.paths.preset === preset
+      && ['harness/dsh/AGENTS.md', source.paths.profileManifest, `${root}/cordis.patch.yml`,
+        `${bundle}/package.json`, source.paths.profilePatch, preset].every(file => recorded.has(file)),
+    '独立离线介质配置种子的原生 HOME、Profile 或 Bundle 与冻结源码不一致')
+    return { nativeHome: true, knowledgeDirectory: 'knowledge/offline' }
+  }
+  assert.ok(source.paths?.home === undefined && typeof seed.profilePatch === 'string' && seed.profilePatch.length > 0
+    && source.paths?.profilePatch === `harness/dsh/managed/${seed.profilePatch}` && recorded.has(source.paths.profilePatch),
+  '独立离线介质配置种子的固定来源、Profile 或补丁与包内清单不一致')
+  return { nativeHome: false, knowledgeDirectory: 'dsh/workspace/knowledge/offline' }
 }
 
 /** 只读取已有介质；回执保留同一正式来源、运行时和配置的摘要。 */
@@ -114,14 +137,18 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
         const chunks: Buffer[] = []
         for await (const chunk of await zip.openReadStreamPromise(entry)) chunks.push(chunk)
         const bytes = Buffer.concat(chunks)
+        const hash = sha256(bytes)
         if (type === constants.S_IFLNK) {
-          assert.ok(asset, '独立离线介质入口和配置须为普通文件')
+          assert.ok(asset && !metadataFiles.includes(target), '独立离线介质入口和配置须为普通文件')
           const link = bytes.toString('utf8')
           const resolved = posix.normalize(posix.join(posix.dirname(asset), link))
           assert.ok(link && !isAbsolute(link) && !link.includes('\0') && resolved !== '..' && !resolved.startsWith('../'), '独立离线 Harness 链接越界')
           harness.push({ path: asset, type: 'symlink', target: link })
-        } else metadata[target] = bytes
-        recorded.set(name, sha256(bytes))
+        } else {
+          metadata[target] = bytes
+          if (asset) harness.push({ path: asset, type: 'file', sha256: hash, mode: mode & 0o777 })
+        }
+        recorded.set(name, hash)
       } else {
         const hash = await streamDigest(await zip.openReadStreamPromise(entry), signal)
         recorded.set(name, hash)
@@ -144,9 +171,9 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
   const profile = source.profile ?? 'web'
   const seed = readConfigurationObject(metadata['config/seed/standalone.json']!, 'config/seed/standalone.json')
   assert.ok(seed.agentId === source.agentId && seed.experimentId === source.experimentId && seed.sourceDigest === source.candidateSha256
-    && seed.profile === profile && typeof seed.profilePatch === 'string' && seed.profilePatch.length > 0
-    && source.paths?.profilePatch === `harness/dsh/managed/${seed.profilePatch}` && recorded.has(source.paths.profilePatch),
+    && seed.profile === profile,
   '独立离线介质配置种子的固定来源、Profile 或补丁与包内清单不一致')
+  const { nativeHome, knowledgeDirectory } = verifyProfileLayout(metadata[harnessDefinition]!, source, seed, profile, recorded)
   const launch = parseEnv(metadata['config/deployment.env']!.toString('utf8'))
   assert.ok(['web', 'sdk'].includes(profile) && launch.AGENT_ID === source.agentId && launch.AGENT_ARCH === expected.arch
     && launch.AGENT_PROFILE === profile && launch.IMAGE_ID === image.id && launch.IMAGE_FINGERPRINT === image.fingerprint,
@@ -158,7 +185,7 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
   const previewFiles = new Map(preview.files.map(file => [file.path, file.sha256]))
   assert.ok(previewFiles.size > 0 && previewFiles.size === preview.files.length
     && [...previewFiles].every(([name, hash]) => name.startsWith('harness/') && digest.test(hash) && recorded.get(name) === hash)
-    && harness.every(({ path: name }) => previewFiles.has(`harness/${name}`) || name.startsWith('dsh/workspace/knowledge/offline/')),
+    && harness.every(({ path: name }) => previewFiles.has(`harness/${name}`) || name.startsWith(knowledgeDirectory + '/')),
   '独立离线介质 Harness 文件与正式冻结来源预览不一致')
   const audit = JSON.parse(metadata['runtime-dependencies.validation.json']!.toString('utf8'))
   assert.ok(audit.status === 'passed' && audit.role === 'standalone' && audit.scope === 'selected'
@@ -169,7 +196,7 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
   const identities = (paths: readonly File[]) => Object.fromEntries(paths.map(name => [name, recorded.get(name)]))
   return {
     kind: 'standalone-agent' as const, mode: 'offline' as const, arch: expected.arch, archive, installer, archiveSha256,
-    installerSha256, manifestSha256: sha256(manifestBytes), harnessSha256, image: { id: image.id, fingerprint: image.fingerprint },
+    installerSha256, manifestSha256: sha256(manifestBytes), harnessSha256, nativeHome, image: { id: image.id, fingerprint: image.fingerprint },
     dependenciesSha256: recorded.get('runtime-dependencies.validation.json'),
     configurationSha256: sha256(JSON.stringify(identities(configurationFiles))),
     programFiles: identities(runtimeFiles),

@@ -68,7 +68,7 @@ test('10 独立导出的准备制品可以扩大装载集合，仍要核对冻�
   await assert.rejects(verifyStandaloneExportSource(input, expected, { ...preview, files: preview.files.slice(0, 1) }), /文件范围/)
 })
 
-test('10 读取已有小型离线介质，绑定实际 Harness 与正式预览并拒绝重写摘要后的漂移', async t => {
+for (const nativeHome of [false, true]) test(`10 核对${nativeHome ? '原生 HOME ' : '旧版'}离线介质的冻结资产并拒绝摘要重写后的漂移`, async t => {
   const { root, write } = fixture(t)
   const name = 'fixture-agent-retained-offline'
   const zip = join(root, name + '.zip')
@@ -82,10 +82,22 @@ test('10 读取已有小型离线介质，绑定实际 Harness 与正式预览�
     write(`staging/${entry}`, {})
   }
   const sourceFile = 'harness/harness.yaml'
-  const original = write(`staging/${sourceFile}`, { declaration: '冻结资产' })
-  const patch = 'fixture.patch.yml', patchFile = `harness/dsh/managed/${patch}`
+  const definition = nativeHome
+    ? { schema_version: '2.0', loadable_assets: { home: 'dsh', profile: 'web', preset_id: agentId } }
+    : { declaration: '冻结资产' }
+  const original = write(`staging/${sourceFile}`, definition)
+  const profile = 'harness/dsh/profiles/web', bundle = `${profile}/harness-bundle`
+  const patch = nativeHome ? 'cordis.patch.yml' : 'fixture.patch.yml'
+  const patchFile = nativeHome ? `${bundle}/${patch}` : `harness/dsh/managed/${patch}`
   const patchSha256 = write(`staging/${patchFile}`, { profile: '测试' })
-  const seed = { agentId, experimentId: sourceId, sourceDigest: candidateSha256, profile: 'web', profilePatch: patch }
+  const paths = { profilePatch: patchFile, ...(nativeHome ? {
+    home: 'harness/dsh', managed: `${bundle}/plugins`, presets: `${bundle}/presets`,
+    profileManifest: `${profile}/package.json`, preset: `${bundle}/presets/${agentId}/agent.cordis.yml`,
+  } : {}) }
+  const nativeFiles = nativeHome ? ['harness/dsh/AGENTS.md', paths.profileManifest, `${profile}/cordis.patch.yml`,
+    `${bundle}/package.json`, paths.preset].map(path => ({ path, sha256: write(`staging/${path}`, {}) })) : []
+  if (nativeHome) write('staging/harness/knowledge/offline/index.json', { sources: [] })
+  const seed = { agentId, experimentId: sourceId, sourceDigest: candidateSha256, profile: 'web', profilePatch: patch, presetId: agentId }
   write('staging/config/seed/standalone.json', seed)
   const baseEnv = `AGENT_ID=${agentId}\nAGENT_ARCH=amd64\nAGENT_PROFILE=web\nIMAGE_ID=${image.id}\nIMAGE_FINGERPRINT=${image.fingerprint}\n`
   const writeLaunch = (env = baseEnv) => writeFileSync(join(root, 'staging/config/deployment.env'), env)
@@ -93,11 +105,11 @@ test('10 读取已有小型离线介质，绑定实际 Harness 与正式预览�
   write('staging/runtime-dependencies.validation.json', { status: 'passed', role: 'standalone', scope: 'selected',
     image: image.id, fingerprint: image.fingerprint, agents: [agentId] })
   write('install.sh', { entry: 'test' })
-  const archive = () => {
+  const archive = (manifestPaths = paths) => {
     const harnessSha256 = harnessDigest(join(root, 'staging/harness'))
     write('staging/manifest.json', { schemaVersion: 3, kind: 'standalone-agent', package: { name, arch: 'amd64', mode: 'offline' },
       source: { agentId, experimentId: sourceId, commit: sourceCommit, candidateSha256, dirty: false, harnessSha256,
-        profile: 'web', paths: { profilePatch: patchFile } }, image })
+        profile: 'web', paths: manifestPaths }, image })
     zipCreate(join(root, 'staging'), zip)
     const sha256 = createHash('sha256').update(readFileSync(zip)).digest('hex')
     writeFileSync(zip + '.sha256', `${sha256}  ${name}.zip\n`)
@@ -105,12 +117,17 @@ test('10 读取已有小型离线介质，绑定实际 Harness 与正式预览�
   }
   const first = archive()
   const expected = { agentId, sourceId, sourceCommit, candidateSha256, arch: 'amd64' }
-  const preview = { image, files: [{ path: sourceFile, sha256: original }, { path: patchFile, sha256: patchSha256 }] }
+  const preview = { image, files: [{ path: sourceFile, sha256: original }, { path: patchFile, sha256: patchSha256 }, ...nativeFiles] }
   const actual = await inspectStandaloneMedia(zip, expected, preview)
   assert.equal(actual.archiveSha256, first.sha256)
   assert.equal(actual.harnessSha256, first.harnessSha256)
+  assert.equal(actual.nativeHome, nativeHome)
   assert.match(actual.configurationSha256, /^[a-f0-9]{64}$/)
   await assert.rejects(inspectStandaloneMedia(zip, { ...expected, sourceCommit: 'd'.repeat(40) }, preview), /来源、提交或候选摘要/)
+  if (nativeHome) {
+    archive({ ...paths, profilePatch: `${profile}/cordis.patch.yml` })
+    await assert.rejects(inspectStandaloneMedia(zip, expected, preview), /原生 HOME、Profile 或 Bundle/)
+  }
   write('staging/config/seed/standalone.json', { ...seed, sourceDigest: sha('e') })
   archive()
   await assert.rejects(inspectStandaloneMedia(zip, expected, preview), /配置种子的固定来源/)
@@ -122,7 +139,7 @@ test('10 读取已有小型离线介质，绑定实际 Harness 与正式预览�
   archive()
   await assert.rejects(inspectStandaloneMedia(zip, expected, preview), /部署配置指向包内冻结 Harness 以外/)
   writeLaunch()
-  write(`staging/${sourceFile}`, { declaration: '内容漂移' })
+  write(`staging/${sourceFile}`, { ...definition, declaration: '内容漂移' })
   archive()
   await assert.rejects(inspectStandaloneMedia(zip, expected, preview), /Harness 文件与正式冻结来源/)
   writeFileSync(zip + '.sha256', `${first.sha256}  ${name}.zip\n`)

@@ -42,6 +42,7 @@ const modelPatch = [
 ]
 const runtimeEnvironment = {
   SECURITY_NOTIFICATIONS_NATS_URL: 'nats://127.0.0.1:14222',
+  DSH_TALK_TOKEN_URL: '',
   LOCAL_LLM_BASE_URL: '',
   THREAT_ANALYSIS_MODEL: model.model,
   THREAT_ANALYSIS_MODEL_PROVIDER: model.provider,
@@ -82,15 +83,22 @@ export function standaloneMockMcp(declared: readonly string[], endpoint: string)
 
 async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: Source, endpoint: string) {
   const identity = fixedDeliverySource(sourceId)
-  const [{ inspectAgentSnapshot }, { harnessMcpConnections }] = await Promise.all([
+  const [{ inspectAgentSnapshot }, connections] = await Promise.all([
     import(pathToFileURL(join(program, 'platform/deploy/agent/snapshot.mts')).href),
     import(pathToFileURL(join(program, 'platform/plugin/src/mcp/connections.ts')).href),
   ])
   const snapshot = inspectAgentSnapshot({ programRoot: program, assetRoot: data, agentId, experimentId: sourceId, arch, mode: 'offline' })
   assert.ok(snapshot.git.commit === identity.tag && !snapshot.git.dirty
     && snapshot.source.preset_id === agentId && (snapshot.source.profile ?? 'web') === 'web', '独立导出来源或原生 Profile 不符')
-  const native = harnessMcpConnections(join(snapshot.candidate, 'dsh/managed'), snapshot.source.patch)
-  const ids = native.servers.map(({ id }: { id: string }) => id)
+  const nativeHome = snapshot.source.harness_schema_version === '2.0'
+  const managed = join(snapshot.candidate, 'dsh/managed')
+  let declarations
+  if (nativeHome) {
+    const { nativeStandalonePaths, standaloneSourcePatches } = await import(pathToFileURL(join(program, 'platform/plugin/src/standalone/source.ts')).href)
+    const paths = nativeStandalonePaths(snapshot.source.profile)
+    declarations = connections.mcpConnectionsFromPatches(standaloneSourcePatches(snapshot.candidate, managed, snapshot.source.patch, paths))
+  } else declarations = connections.harnessMcpConnections(managed, snapshot.source.patch)
+  const ids = declarations.servers.map(({ id }: { id: string }) => id)
   const declared = new Set(snapshot.source.optional_env_names)
   const environment = Object.fromEntries(Object.entries(runtimeEnvironment).filter(([name]) => declared.has(name)))
   const codeModel = snapshot.source.harness_runtime?.model_bindings?.main
@@ -99,8 +107,11 @@ async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: S
     assert.ok(identity.variantId && isCodeOnlyModelRoute(defaultModel) && defaultModel.reasoningEffort === 'off',
       '低算力独立包须使用此固定变体声明的本机代码路由')
   }
-  const selectedPatch = computeRoute === 'code-only' ? [{ id: 'agent-default-model', config: defaultModel }] : modelPatch
-  return { profilePatch: snapshot.source.patch,
+  const selectedPatch = computeRoute === 'code-only'
+    ? [{ id: 'agent-default-model', config: defaultModel }, ...modelPatch.slice(1).map(({ id }) => ({ id, disabled: true }))]
+    : modelPatch
+  return { profilePatch: snapshot.source.patch, nativeHome,
+    knowledgeIndex: nativeHome ? '/opt/standalone/harness/knowledge/offline/index.json' : '/work/harness/workspace/knowledge/offline/index.json',
     seed: { mcp: standaloneMockMcp(ids, endpoint), modelPatch: selectedPatch, defaultModel, environment } }
 }
 
@@ -119,7 +130,7 @@ function assertMcp(value: any, expected: ReturnType<typeof standaloneMockMcp>, i
 }
 
 async function requireSafeMedium(medium: Medium, source: Source, endpoint: string, exportSha256: string) {
-  const { seed: expected, profilePatch } = await standaloneSeed(source, endpoint)
+  const { seed: expected, profilePatch, nativeHome, knowledgeIndex } = await standaloneSeed(source, endpoint)
   const zip = await require('yauzl').openPromise(medium.archive, { strictFileNames: true })
   const files = new Map<string, Buffer>()
   try {
@@ -137,8 +148,8 @@ async function requireSafeMedium(medium: Medium, source: Source, endpoint: strin
   let seed, keys
   try { seed = JSON.parse(files.get(seedPath)!.toString()); keys = JSON.parse(files.get(keyPath)!.toString()) }
   catch { throw new Error('独立离线配置种子格式无效') }
-  assert.ok(seed && Object.keys(seed).every(name => seedKeys.has(name))
-    && (seed.offlineKnowledge === undefined || isDeepStrictEqual(seed.offlineKnowledge, { indexPath: '/work/harness/workspace/knowledge/offline/index.json' }))
+  assert.ok(seed && medium.nativeHome === nativeHome && Object.keys(seed).every(name => seedKeys.has(name))
+    && (seed.offlineKnowledge === undefined || isDeepStrictEqual(seed.offlineKnowledge, { indexPath: knowledgeIndex }))
     && seed.agentId === agentId && seed.experimentId === source.sourceId && seed.sourceDigest === exportSha256
     && seed.profile === 'web' && seed.presetId === agentId && seed.profilePatch === profilePatch && isDeepStrictEqual(seed.defaultModel, expected.defaultModel)
     && Array.isArray(seed.modelPatch) && seed.modelPatch.length === expected.modelPatch.length
