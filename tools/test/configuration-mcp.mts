@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { journeyMockUrl as mockUrl } from './journey-mcp-addresses.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
@@ -18,6 +19,7 @@ type Server = {
 type Member = { serverId: string; names: string[]; resourceUris: string[]; resourceTemplates: string[] }
 type Group = { id: string; members: Member[] }
 type Configuration = { revision: string; value: { servers: Server[]; groups: Group[]; sharedToken: string } }
+type McpTestGroup = { groupId: string; serverId: string; groupUrl: string; revision: string; sourceIdentity: string }
 
 const mockOrigin = new URL(mockUrl).origin
 const toolName = 'get_soc_asset_by_asset_id'
@@ -50,8 +52,27 @@ function verifyGroup(group: Group | undefined, serverId: string) {
     && !member.resourceUris?.length && !member.resourceTemplates?.length, '私有 MCP 分组应只发布选定的一个只读工具')
 }
 
-/** 仅通过阶段 01 交接的平台公开接口执行，保留供阶段 03 使用的私有配置。 */
-export async function configureMcp({ platform, base, workspaceId }: { platform: Platform; base: URL | string; workspaceId: string }) {
+/** 新登记的来源在首次发现完成前可以返回空目录。已发布的内容仍按分组合同逐项校验。 */
+export async function waitForGroupTools<T extends { tools: unknown[] }>(
+  list: (signal: AbortSignal) => Promise<T>, signal = AbortSignal.timeout(60_000),
+): Promise<T> {
+  try {
+    while (true) {
+      signal.throwIfAborted()
+      const catalog = await list(signal)
+      if (catalog.tools.length > 0) return catalog
+      await delay(500, undefined, { signal })
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error
+    throw Error('带令牌的 v2 分组目录在等待期限内未发布工具', { cause: error })
+  }
+}
+
+/** 先保存本机验收分组，再由整批流程切换私有安装的 MCP 地址。 */
+export async function registerMcpTestGroup({ platform, base, workspaceId }: {
+  platform: Platform; base: URL | string; workspaceId: string
+}): Promise<McpTestGroup> {
   const entry = new URL(base)
   assert.ok(entry.protocol === 'http:' && (entry.hostname === '127.0.0.1' || entry.hostname === dockerBridgeAddress()) && entry.port
     && entry.pathname.endsWith('/') && !entry.username && !entry.password && !entry.search && !entry.hash, 'MCP 验收要求阶段 01 的本机隔离平台入口')
@@ -88,7 +109,18 @@ export async function configureMcp({ platform, base, workspaceId }: { platform: 
   assert.ok(JSON.stringify(initial.value.servers.filter(item => item.id !== serverId)) === JSON.stringify(readback.value.servers.filter(item => item.id !== serverId))
     && JSON.stringify(initial.value.groups.filter(item => item.id !== groupId)) === JSON.stringify(readback.value.groups.filter(item => item.id !== groupId)),
   '本次验收改动了已有 MCP 来源或分组')
+  return { groupId, serverId, groupUrl: new URL(`mcp/groups/${groupId}/v2`, entry).href, revision: readback.revision, sourceIdentity: identity.service }
+}
 
+/** 在已切换地址的配置修订上检查运行目录和真实工具回执。 */
+export async function verifyMcpTestGroup({ platform, workspaceId, group, mockRevision }: {
+  platform: Platform; workspaceId: string; group: McpTestGroup; mockRevision: string
+}) {
+  const { groupId, serverId } = group
+  const readback = await platform('mcp/configuration') as Configuration
+  assert.equal(readback.revision, mockRevision, '验证 MCP 分组前，本机 Mock 配置修订已改变')
+  verifySource(readback.value.servers.find(server => server.id === serverId))
+  verifyGroup(readback.value.groups.find(item => item.id === groupId), serverId)
   const runtimeCatalog = await platform('mcp/list')
   const loadedConnection = runtimeCatalog.connections?.find((item: { id: string }) => item.id === serverId)
   assert.ok(runtimeCatalog.workspace_id === workspaceId && /^[a-f0-9]{64}$/.test(runtimeCatalog.revision)
@@ -97,7 +129,7 @@ export async function configureMcp({ platform, base, workspaceId }: { platform: 
 
   const token = readback.value.sharedToken
   assert.ok(typeof token === 'string' && /^[a-f0-9]{64}$/.test(token), '平台未准备分组访问令牌')
-  const groupUrl = new URL(`mcp/groups/${groupId}/v2`, entry)
+  const groupUrl = new URL(group.groupUrl)
   const denied = await fetch(groupUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26',
@@ -109,7 +141,7 @@ export async function configureMcp({ platform, base, workspaceId }: { platform: 
   const client = new Client({ name: 'hep-journey-02', version: '1' }, { versionNegotiation: { mode: 'auto' } })
   try {
     await client.connect(new StreamableHTTPClientTransport(groupUrl, { requestInit: { redirect: 'error', headers: { Authorization: `Bearer ${token}` } } }))
-    const catalog = await client.listTools()
+    const catalog = await waitForGroupTools(signal => client.listTools(undefined, { signal }))
     const supported = catalog.tools[0]
     assert.ok(catalog.tools.length === 1 && supported?.name === toolName
       && supported.inputSchema?.properties?.assetId?.type === 'integer' && supported.inputSchema?.required?.includes('assetId'), '带令牌的 v2 组目录未按实际配置仅发布预期工具')
@@ -125,8 +157,7 @@ export async function configureMcp({ platform, base, workspaceId }: { platform: 
     await assert.rejects(() => client.callTool({ name: outsideTool, arguments: toolArguments }),
       error => error instanceof Error && error.message.includes('工具不属于当前 MCP 范围'), '分组应拒绝来源中存在但未授权发布的只读工具')
 
-    return { groupId, serverId, groupUrl: groupUrl.href, toolName: supported.name, arguments: toolArguments, expected,
-      revision: readback.revision, sourceTransport: 'mcp-streamable-http', sourceIdentity: identity.service,
+    return { ...group, toolName: supported.name, arguments: toolArguments, expected, sourceTransport: 'mcp-streamable-http',
       runtimeCatalog: { workspaceId, revision: runtimeCatalog.revision, connectionId: loadedConnection.id },
       access: { allowed: true, withoutToken: denied.status, unselectedTool: 'denied', unknownFixture: 404 } }
   } finally { await client.close() }

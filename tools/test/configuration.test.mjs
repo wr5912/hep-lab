@@ -2,6 +2,53 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { probeFeedbackReadiness, verifyConfigurationForInstance } from './configuration.mts'
+import { registerMcpTestGroup, verifyMcpTestGroup, waitForGroupTools } from './configuration-mcp.mts'
+
+test('02 容许新增 MCP 来源发现期间目录为空，保留发布内容供严格校验', async () => {
+  const declared = { tools: [{ name: 'get_soc_asset_by_asset_id' }] }
+  const responses = [{ tools: [] }, declared]
+  const attempts = []
+  const result = await waitForGroupTools(async signal => {
+    assert.ok(signal instanceof AbortSignal)
+    const reading = responses.shift()
+    assert.ok(reading)
+    attempts.push(reading)
+    return reading
+  }, AbortSignal.timeout(5_000))
+  assert.deepEqual(attempts, [{ tools: [] }, declared])
+  assert.equal(result, declared)
+  const controller = new AbortController()
+  await assert.rejects(waitForGroupTools(async () => {
+    controller.abort()
+    return { tools: [] }
+  }, controller.signal), /等待期限内未发布工具/)
+})
+
+test('02 先登记测试分组，待私有安装切换后再读取运行目录', async t => {
+  t.mock.method(globalThis, 'fetch', async input => {
+    assert.equal(String(input), 'http://127.0.0.1:18087/health')
+    return Response.json({ status: 'ok', service: 'ai-soc-master', simulated: true })
+  })
+  const workspaceId = 'workspace-00000000-0000-4000-8000-000000000001'
+  const initial = { revision: 'a'.repeat(64), value: { servers: [], groups: [] } }
+  let configuration = initial
+  const calls = []
+  const platform = async (method, payload) => {
+    calls.push(method)
+    if (method === 'inventory') return { workspace: { id: workspaceId } }
+    if (method === 'mcp/configuration') return configuration
+    assert.equal(method, 'mcp/saveConfiguration')
+    assert.equal(payload.revision, initial.revision)
+    assert.deepEqual(payload.ops.map(({ path }) => path), [['servers', '0'], ['groups', '0']])
+    configuration = { revision: 'b'.repeat(64), value: { servers: [payload.ops[0].value], groups: [payload.ops[1].value] } }
+    return configuration
+  }
+  const group = await registerMcpTestGroup({ platform, base: 'http://127.0.0.1:12000/hep/', workspaceId })
+  assert.equal(group.revision, configuration.revision)
+  assert.deepEqual(calls, ['inventory', 'mcp/configuration', 'mcp/saveConfiguration', 'mcp/configuration'])
+  await assert.rejects(verifyMcpTestGroup({ platform, workspaceId, group, mockRevision: 'c'.repeat(64) }), /Mock 配置修订已改变/)
+  assert.equal(calls.at(-1), 'mcp/configuration')
+})
 
 test('02 提前只读检查反馈存储，不把实际反馈写入证据', async () => {
   const result = await probeFeedbackReadiness(async (method, body, signal) => {

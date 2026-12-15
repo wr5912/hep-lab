@@ -11,7 +11,7 @@ import { managedState, ownsPort } from '../../harness-engineering-platform/platf
 import { corePostgresPaths, corePostgresResources } from '../../harness-engineering-platform/platform/store/core.mts'
 import { createStore, databaseUrlFile, readDatabaseUrl } from '../../harness-engineering-platform/platform/store/store.mts'
 import { publicOutput } from '../package.mts'
-import { configureMcp } from './configuration-mcp.mts'
+import { registerMcpTestGroup, verifyMcpTestGroup } from './configuration-mcp.mts'
 import { configureBusinessDefault, configureImageAndAssistant, configureRuntimeAccess, observeBusinessDefault } from './configuration-settings.mts'
 import { prepareMockConnectivity, verifyRuntimeProjection } from './instance-journey-native.mts'
 import { checkEvaluationCaseBrowser } from './journey-browser.mts'
@@ -364,11 +364,12 @@ async function main() {
     const setting = await configureImageAndAssistant({ platform: client.platform, imageId: target.imageId, environment: target.environment, arch: target.arch })
     record('image-and-assistant', setting)
     console.error('阶段：models-and-mcp')
-    progress('登记本机 MCP 服务和分组，验证路由')
-    const group = await configureMcp({ platform: client.platform, base: target.base, workspaceId })
+    progress('登记本机 MCP 服务和分组')
+    const registered = await registerMcpTestGroup({ platform: client.platform, base: target.base, workspaceId })
     progress('将同一私有安装的业务资产查询接到本机 Mock')
     const { evidence: businessMock } = await prepareMockConnectivity({ platform: client.platform, target: { ...target, workspaceId }, installation })
-    assert.equal(businessMock.beforeRevision, group.revision, '业务 Mock 配置前分组已发生变化')
+    assert.equal(businessMock.beforeRevision, registered.revision, '业务 Mock 配置前分组已发生变化')
+    const group = await verifyMcpTestGroup({ platform: client.platform, workspaceId, group: registered, mockRevision: businessMock.afterRevision })
     record('models-and-mcp', { selection: setting.selection, group, businessMock })
     console.error('阶段：access-and-runtime')
     progress('写入运行参数并核对权限拒绝路径')
