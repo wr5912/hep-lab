@@ -134,8 +134,13 @@ async function verifyDialogGeometry(dialog) {
     && field.y >= box.y + box.height - 1 && field.y + field.height <= action.y + 1), '选轮控件应位于同一弹窗的详情和提交之间')
 }
 
-async function archive(page, panel, row, note, selection) {
-  await panel.getByRole('button', { name: `查看反馈 ${note}`, exact: true }).click({ timeout: 40_000 })
+async function archive(page, panel, row, selection) {
+  const query = new URLSearchParams({ feedback_id: row.id }).toString()
+  const target = panel.getByRole('link').and(panel.locator(`a[href*="?${query}&"], a[href*="&${query}&"], a[href$="?${query}"], a[href$="&${query}"]`))
+  await Promise.all([
+    page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('feedback_id') === row.id, { timeout: 40_000 }),
+    target.click({ timeout: 40_000 }),
+  ])
   const region = panel.getByRole('region', { name: '原始交互与证据' })
   const [archiveResponse] = await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/agents/feedback/selected-trace')
@@ -338,7 +343,7 @@ try {
     const { items } = await platform('agents/feedback/list', { agent_id: agent, instance_id: instance, feedback_id: receipt.feedback_id })
     assert.equal(items.length, 1, '同次提交仅允许一条平台记录')
     const [row] = items
-    assert.ok(row.agent_id === agent && row.instance_id === instance && row.source_id === sourceId && row.source_digest === sourceDigest
+    assert.ok(row.id === receipt.feedback_id && row.agent_id === agent && row.instance_id === instance && row.source_id === sourceId && row.source_digest === sourceDigest
       && row.session_id === sessionId && row.message_id === captured.message_id && row.native_version === captured.native_version
       && row.rating === rating && row.note === note && row.runtime_generation === runtimeGeneration,
     '平台反馈缺少与原生评分一致的运行代次、来源、会话或回复')
@@ -354,7 +359,7 @@ try {
     assert.match(panelId, /^[a-z0-9-]+$/)
     const panel = platformPage.locator(`#${panelId}[role="tabpanel"]`)
     await panel.waitFor()
-    const selected = await archive(platformPage, panel, row, note, selection)
+    const selected = await archive(platformPage, panel, row, selection)
     const events = selected.trace.turns.flatMap(turn => turn.events)
     const calls = events.filter(event => event.type === 'tool/call' && (!operations || event.name === tool))
     assert.equal(calls.length, 1, '所选轨迹应只有一次固定本地资产查询')
