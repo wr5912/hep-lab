@@ -56,7 +56,7 @@ hep_env_prepare_download() {
 hep_env_prepare_download "$@" || return 2
 
 hep_env_use_python() {
-  local selected_python
+  local selected_python tool_path
   selected_python=$(hep_env_absolute "$1")
   if [ ! -f "$selected_python" ] || [ ! -x "$selected_python" ]; then
     echo "hep-lab: Python 文件不可执行：$selected_python" >&2
@@ -73,7 +73,8 @@ hep_env_use_python() {
     return 2
   fi
   export HEP_PYTHON="$selected_python" HARNESS_PYTHON="$selected_python"
-  export PATH="$(dirname -- "$selected_python"):$PATH"
+  tool_path="${HEP_NODE:+$(dirname -- "$HEP_NODE"):}${HEP_PNPM:+$(dirname -- "$HEP_PNPM"):}"
+  export PATH="$tool_path$(dirname -- "$selected_python"):$PATH"
 }
 HEP_LAB_ROOT=${HEP_LAB_ROOT:-$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}
 HEP_LAB_ROOT=$(hep_env_absolute "$HEP_LAB_ROOT")

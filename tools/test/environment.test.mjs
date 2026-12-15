@@ -79,18 +79,22 @@ test('显式错误的 Node/Python 路径在入口处失败', () => {
   }
 })
 
-test('切换测试解释器仍由统一环境入口生效，失败时保留原解释器', () => {
+test('切换测试 Python 保留统一 Node 入口，失败时保留已选解释器', t => {
+  const directory = temporaryDirectory(t, 'hep-python-selection-')
+  const selected = join(directory, 'python3')
+  symlinkSync(process.env.HEP_PYTHON, selected)
+  writeFileSync(join(directory, 'node'), '#!/bin/sh\nexit 93\n', { mode: 0o755 })
   const result = run(['bash', '-c', `set -e
-    source tools/hep-env.sh
-    selected="$HEP_PYTHON"
-    hep_env_use_python "$selected"
+    source tools/hep-env.sh --inherit
+    hep_env_use_python "$1"
     if hep_env_use_python /__hep_missing_test_python__; then exit 9; fi
-    "$HEP_NODE" -e 'console.log(JSON.stringify([process.env.HEP_PYTHON, process.env.HARNESS_PYTHON, process.env.PATH.split(":")[0]]))'
-  `])
+    node -e 'console.log(JSON.stringify([process.execPath, process.env.HEP_NODE, process.env.HEP_PYTHON, process.env.HARNESS_PYTHON]))'
+  `, 'fixture', selected])
   assert.equal(result.status, 0, result.stderr)
-  const [python, harnessPython, firstPath] = JSON.parse(result.stdout)
-  assert.equal(python, harnessPython)
-  assert.equal(resolve(firstPath, python.split('/').at(-1)), python)
+  const [actualNode, expectedNode, python, harnessPython] = JSON.parse(result.stdout)
+  assert.equal(realpathSync(actualNode), realpathSync(expectedNode))
+  assert.equal(python, selected)
+  assert.equal(harnessPython, selected)
   assert.match(result.stderr, /Python 文件不可执行.*__hep_missing_test_python__/)
 })
 
