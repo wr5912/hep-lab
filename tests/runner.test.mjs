@@ -13,7 +13,8 @@ import { temporaryDirectory } from '../harness-engineering-platform/platform/tes
 
 function workspace(t, source) {
   const root = temporaryDirectory(t, 'hep-runner-')
-  mkdirSync(join(root, 'tests'), { recursive: true })
+  mkdirSync(join(root, 'tests'))
+  mkdirSync(join(root, 'tools'))
   writeFileSync(join(root, 'tests/assistant.mts'), source)
   return root
 }
