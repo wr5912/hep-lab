@@ -69,9 +69,10 @@ function assetContractLock(root: string, repositories: ReturnType<typeof reposit
   const read = (repo: typeof platform, path: string) => workingTree
     ? readFileSync(join(root, repo.path, path))
     : execFileSync('git', ['-C', join(root, repo.path), 'show', `${repo.commit}:${path}`])
-  const { hepAssetContract: range } = JSON.parse(read(platform, metadata).toString())
+  const { hepAssetContract, hepHarnessAssetContract } = JSON.parse(read(platform, metadata).toString())
+  const range = hepHarnessAssetContract ?? hepAssetContract
   if (!range) return undefined
-  const path = 'contract/asset-contract.v1.schema.json'
+  const path = hepHarnessAssetContract ? 'contract/asset-contract.v2.schema.json' : 'contract/asset-contract.v1.schema.json'
   const schema = read(business, path)
   const { $id: schemaId } = JSON.parse(schema.toString())
   return { range, schemaId, sha256: digest(schema), path }

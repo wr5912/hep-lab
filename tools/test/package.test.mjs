@@ -108,8 +108,8 @@ test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台�
   const changedConfig = join(program, 'changed-config')
   write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/checks-run\n')
   write(join(program, 'plan.json'), JSON.stringify(plan))
-  write(join(program, 'platform/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0' }))
-  write(join(root, repositoryPaths.business_agents, 'contract/asset-contract.v1.schema.json'), JSON.stringify({ $id: 'https://example.invalid/business-contract' }))
+  write(join(program, 'platform/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0', hepHarnessAssetContract: '^2.0.0' }))
+  write(join(root, repositoryPaths.business_agents, 'contract/asset-contract.v2.schema.json'), JSON.stringify({ $id: 'https://example.invalid/business-contract/v2' }))
   write(join(program, 'platform/deploy/release-config.mts'), `
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -155,6 +155,8 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   await main(['lock', '--root', root, '--environment', 'lab'])
   const lock = json(join(root, '.hep/workspace.lock.yaml'))
   assert.equal(Object.keys(lock.repositories).length, 5)
+  assert.equal(lock.assetContract.path, 'contract/asset-contract.v2.schema.json')
+  assert.equal(lock.assetContract.range, '^2.0.0')
   assert.equal(loadSources(root).repositories.platform.commit, lock.repositories.platform.commit)
   git(root, 'add', '.'); git(root, 'commit', '-qm', 'lock')
   await main(['lock', '--root', root, '--sources-only', '--dry-run'])

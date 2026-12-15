@@ -80,6 +80,7 @@ async function operation(row: any, input: any) {
 const tasks: Record<string, { prompts: string[]; scope: string; tool?: string }> = {
   'ai-proposal-document-generator': { prompts: ['请只分析以下合成需求材料，不创建工作台或文件：主文件要求管理10000个资产；最新补遗将容量改为15000，旧附件仍写10000。用三条说明版本优先关系、冲突和对方案的影响，不假称已经核验外部资料。'], scope: '合成材料版本冲突分析；未验工作台与导出' },
   'asset-discovery-assistant': { prompts: ['我还没有提供资产范围。请说明你的职责、需要我补充哪些范围和输入。本次不探测、不发任务、不改配置，不声称已经发现设备或验证工具可达。'], scope: '职责与缺输入边界；未验探测或图谱效果' },
+  'business-agent-research': { prompts: ['我还没有提供业务案例或现场输入。请说明你能帮助研究哪些业务智能体任务，以及开始研究需要哪些输入。本次只说明范围，不调用工具、不访问现场系统、不修改配置。'], scope: '研究职责与输入边界；未验业务 MCP 调用或处置' },
   'security-operations-expert': { prompts: ['我还没有提供设备范围。请说明你可以如何依据现有证据查询设备和已知异常、需要补充哪些输入。本次不查询外部系统、不探测、不下发任务、不改配置，不声称已经发现或排除异常。'], scope: 'SOC 职责与缺范围边界；未验业务 MCP 调用或处置' },
   'daily-inspection-assistant': { prompts: ['请自主完成一次基础模拟台账整理：使用已绑定的 task_inspection 读取完整固定资产范围，按工具实际返回的游标取完所有分页，再交付真实 Markdown/CSV 报告和下载链接。保持同一运行，不跳过未读取设备；明确来源是基础模拟台账，不是实时设备检测或健康结论。若来源连接失败，保留真实错误并停止，不伪造资产或报告。'], scope: '真实原生工具、完整5项模拟台账分页、Markdown/CSV及实际下载；不代表真实设备检测', tool: 'task_inspection' },
   'inspection-delivery-demo': { prompts: ['请自主完成一次基础模拟台账整理：使用已绑定的 task_inspection 读取完整固定资产范围，按工具实际返回的游标取完所有分页，再交付真实 Markdown/CSV 报告和下载链接。保持同一运行，不跳过未读取设备；明确来源是基础模拟台账，不是实时设备检测或健康结论。若来源连接失败，保留真实错误并停止，不伪造资产或报告。'], scope: '真实原生工具、完整5项模拟台账分页、Markdown/CSV及实际下载；不代表真实设备检测', tool: 'task_inspection' },

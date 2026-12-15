@@ -5,19 +5,19 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "1a058e14506e0992c8d4d21d2c8d449bd30558a9"
+      "commit": "3a97035e597134ae6a40ccc53695d1c70efc3887"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "https://github.com/wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "8c0a62c079e7847e00ed4a0f80b5f6b70596627d"
+      "commit": "03a582ed2b74dcf22a95503536205f2b1c072562"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "feb1bb544c61767560ca46fee22d710d53f71a4b"
+      "commit": "34ee391d898aa46c6713cb187a15e1abbb899a53"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
@@ -29,14 +29,14 @@
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "6a4294a6509e448009f0d8ea57859a5694133f5b"
+      "commit": "adc7984cb9a9c66578e7d6c828675436653e0191"
     }
   },
   "assetContract": {
-    "range": "^1.0.0",
-    "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/1.3.0/schema.json",
-    "sha256": "eb424b695c334101e9cb0ece1a7a220bf6247368accbb2e024e60e67bacabca2",
-    "path": "contract/asset-contract.v1.schema.json"
+    "range": "^2.0.0",
+    "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/2.0.0/schema.json",
+    "sha256": "44acbb70b4eef11dd61a574c9b42acae36cd2fd18b0dc9fab0d773170fafd4eb",
+    "path": "contract/asset-contract.v2.schema.json"
   },
   "controlCommit": "base; release snapshot records exact HEAD",
   "environment": "lab",

@@ -27,7 +27,7 @@ const base = new URL(values.base || state.publicUrl || state.url)
 if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeoutMs = Number(values['timeout-ms'])
 assert.ok(!values['write-fixture'] || !values.agent, '--write-fixture 使用本次生成的临时智能体，不应指定 --agent')
-values.agent ??= 'daily-inspection-assistant'
+values.agent ??= 'security-operations-expert'
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少 1000 的整数')
 assert.match(values.agent!, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, '--agent 必须是业务智能体 ID')
 assert.ok(!values.instance || !values['write-fixture'], '--instance 与 --write-fixture 不可同时使用')
