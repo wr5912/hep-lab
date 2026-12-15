@@ -5,13 +5,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "748d386626b2c1966cfed68e54a88bff84ab9f77"
+      "commit": "594faea8cc318fe803e45f55bd8d043c118824ed"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "ead657f2137a10a8dc92f5f73e92e582c53b35f0"
+      "commit": "3cd3e48d9ecd4d784360a70ee27c30141e2673ab"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -39,13 +39,15 @@
     "path": "contract/asset-contract.v1.schema.json"
   },
   "controlCommit": "base; release snapshot records exact HEAD",
-  "environment": "lab",
-  "arch": "arm64",
+  "environment": "acceptance-amd64",
+  "arch": "amd64",
   "warnings": [],
   "image": {
-    "tag": "hep_standard_image:bb6cdc382-arm64-2c095cdb7801",
-    "fingerprint": "sha256:2c095cdb780127c4bbface75df76fb56ed746cc116fba8048a87ae6d9ebec442",
-    "arch": "arm64"
+    "id": "sha256:589f9a23745e647fef2b02af87e332ad546bd6b08bd29a55607be15a5af64b7d",
+    "tag": "hep_standard_image:bb6cdc382-amd64-715efeff3c1d",
+    "fingerprint": "sha256:715efeff3c1de36b3f9576a0407525704b0b8e4fe827476cafe55455e9413cff",
+    "arch": "amd64",
+    "role": "standalone"
   },
   "runtime": {
     "ref": "program:runtime/adapters/dsh-container/source.lock.json",
@@ -53,7 +55,7 @@
   },
   "config": {
     "path": "manager-workspace/harness-engineering-platform-data/config/deployment.yaml",
-    "sha256": "2f7df584553ff2630a5cd20137cdbb4f39c2eb165c362ceba67f7fff99f03100",
+    "sha256": "1b3f72724e6c32f9eebca5e23d554be7c055bf80e63f457fc7f6f4f0918b1030",
     "references": [
       {
         "name": "businessModel",
@@ -63,7 +65,7 @@
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "ca901670d1667372181d10df6af4206e0a5cdddf1872727509da529078054d09"
+        "sha256": "ad724e6d4e66f2fdb06eac26c805f85059777cebc568601c478171099652c916"
       },
       {
         "name": "repositories",
@@ -73,7 +75,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "f87a9622f555746347309476395efd0ef23e11a7aa87c3ab113ba8cc18eeec0c"
+        "sha256": "360afcb5d1700a5b9b8df570d6664acb56b56d7d1aafa333cbf619e9a3b00eb5"
       }
     ]
   }
