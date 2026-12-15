@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { acceptRelease } from '../release.mts'
@@ -19,7 +19,9 @@ function replaceEvidence(report, path) {
   const previous = checkpoint.evidence[0]
   checkpoint.evidence = [path]
   report.evidenceSha256[path] = report.evidenceSha256[previous]
-  delete report.evidenceSha256[previous]
+  if (!report.journeys.some(phase => phase.checkpoints.some(check => check.evidence.includes(previous)))) {
+    delete report.evidenceSha256[previous]
+  }
 }
 
 function fixture(t) {
@@ -77,6 +79,7 @@ function fixture(t) {
 
 test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候选清单', async t => {
   const f = fixture(t)
+  bindSameBatch(f)
   const original = readFileSync(f.manifestPath)
   assert.equal((await f.run(true)).accepted, null)
   assert.equal(existsSync(f.receiptPath), false)
@@ -89,11 +92,11 @@ test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候�
   assert.equal(first.accepted.manifestSha256, digest(original))
   assert.equal(first.accepted.sourceSha256, f.manifest.sourceSha256)
   assert.equal(first.accepted.reportSha256, digest(readFileSync(f.reportPath)))
-  assert.equal(Object.keys(first.accepted.evidence).length, journeyContract.flatMap(item => item.checkpoints).length)
+  assert.equal(Object.keys(first.accepted.evidence).length, Object.keys(f.report.evidenceSha256).length + 2 * journeyContract.length + 1)
   assert.deepEqual(JSON.parse(readFileSync(f.receiptPath, 'utf8')), first.accepted)
   assert.deepEqual(readFileSync(f.manifestPath), original)
   assert.deepEqual(readdirSync(dirname(f.receiptPath)), ['journey-acceptance.json'])
-  const evidence = Object.keys(first.accepted.evidence)[0]
+  const evidence = f.report.journeys.at(-1).checkpoints.at(-1).evidence[0]
   writeFileSync(join(f.evidence, evidence), 'changed after acceptance')
   await assert.rejects(f.run(), /必验检查项证据与报告摘要不一致/)
 })
@@ -107,8 +110,7 @@ test('正式发布要求候选生成时固定的来源模式和摘要', async t 
   assert.equal(existsSync(f.receiptPath), false)
 })
 
-test('正式发布复核同批单项原件与检查摘要，拒绝替换任一单项报告', async t => {
-  const f = fixture(t)
+function bindSameBatch(f) {
   const evidenceSha256 = {}
   const root = dirname(f.reportPath)
   const archiveSha256 = f.report.batch.release.archiveSha256
@@ -163,6 +165,22 @@ test('正式发布复核同批单项原件与检查摘要，拒绝替换任一�
   const restorationFile = 'mcp-address-restoration.json'
   writeFileSync(join(f.evidence, restorationFile), restored, { mode: 0o600 })
   f.save()
+  f.report.mcpAddressRestore = { state: 'pass', evidence: restorationFile, sha256: digest(restored) }
+  f.save()
+  return { restorationFile, restored }
+}
+
+test('正式发布拒绝缺少同批原件及恢复绑定的汇总报告', async t => {
+  const f = fixture(t)
+  await assert.rejects(f.run(), /同批报告须保留 12 份单项原件/)
+  assert.equal(existsSync(f.receiptPath), false)
+})
+
+test('正式发布复核同批单项原件与检查摘要，拒绝替换任一单项报告', async t => {
+  const f = fixture(t)
+  const { restorationFile, restored } = bindSameBatch(f)
+  delete f.report.mcpAddressRestore
+  f.save()
   await assert.rejects(f.run(), /须完成 MCP 地址恢复/)
   f.report.mcpAddressRestore = { state: 'pass', evidence: restorationFile, sha256: digest(restored) }
   const invalid = bytes({ ...JSON.parse(restored.toString()), originalSha256: '7'.repeat(64), readbackSha256: '7'.repeat(64) })
@@ -200,7 +218,7 @@ for (const [title, change, error] of [
   ['检查项的合同已改变', ({ report }) => { report.journeys[0].checkpoints[0].description = '旧检查描述' }, /尚未通过当前合同/],
   ['检查项无同次证据', ({ report }) => { delete report.journeys[0].checkpoints[0].evidence }, /缺少同次执行证据/],
   ['检查项无证据摘要', ({ report }) => { delete report.evidenceSha256[report.journeys[0].checkpoints[0].evidence[0]] }, /固定所有必验检查项的证据摘要/],
-  ['检查项引用证据目录外文件', ({ report }) => { replaceEvidence(report, '../report.json') }, /本次运行目录内/],
+  ['检查项引用证据目录外文件', fixture => { bindSameBatch(fixture); replaceEvidence(fixture.report, '../report.json') }, /同批单项证据路径不一致/],
   ['报告早于候选打包', ({ report }) => { report.startedAt = at(5000) }, /候选打包完成后/],
   ['报告对应其他批次', ({ report }) => { report.batch.release.id = 'another' }, /不同候选批次/],
   ['同批次 ID 对应不同清单', ({ report }) => { report.batch.release.manifestSha256 = '4'.repeat(64) }, /不同发布清单/],
@@ -230,19 +248,20 @@ test('正式发布拒绝被替换的原始归档与其他用户可写的报告',
 
 test('正式发布拒绝引用运行目录下的符号链接与空证据', async t => {
   const f = fixture(t)
-  symlinkSync(f.reportPath, join(f.evidence, 'linked.json'))
-  writeFileSync(join(f.evidence, 'empty.json'), '')
-  replaceEvidence(f.report, 'linked.json')
-  f.save()
+  bindSameBatch(f)
+  const file = join(f.evidence, f.report.journeys.at(-1).checkpoints.at(-1).evidence[0])
+  unlinkSync(file)
+  symlinkSync(f.reportPath, file)
   await assert.rejects(f.run(), /路径不得经过符号链接/)
-  replaceEvidence(f.report, 'empty.json')
-  f.save()
-  await assert.rejects(f.run(), /检查项证据为空/)
+  unlinkSync(file)
+  writeFileSync(file, '')
+  await assert.rejects(f.run(), /证据.*(?:为空|摘要)/)
   assert.equal(existsSync(f.receiptPath), false)
 })
 
 test('正式发布流式核验平台 ZIP 字节与随包摘要', async t => {
   const f = fixture(t)
+  bindSameBatch(f)
   const sidecar = `${f.zipPath}.sha256`
   const original = readFileSync(sidecar)
   writeFileSync(sidecar, '4'.repeat(64) + '\n')

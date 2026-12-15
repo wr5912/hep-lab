@@ -1006,10 +1006,11 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   let mcpAddressRestoreError: string | undefined
   if (chain?.installation) {
     const proofPath = 'mcp-address-restoration.json'
+    const switched = chain.journeys[1]?.checkpoints.some(check => check.id === 'models-and-mcp' && check.state === 'pass')
     let proof: Record<string, unknown>
     try {
       const result = await chainMcpAddresses(chain.installation, 'restore')
-      if (!result && chain.state === 'pass') throw Error('已完成的旅程缺少 MCP 地址切换快照')
+      if (!result && (switched || chain.state === 'pass')) throw Error('旅程已切换 MCP 地址，缺少恢复快照')
       proof = result ? { state: 'pass', ...result } : { state: 'blocked', reason: '本轮尚未切换 MCP 地址' }
       if (result) onProgress?.('已恢复原 MCP 配置并核对运行投影')
     } catch (error) {

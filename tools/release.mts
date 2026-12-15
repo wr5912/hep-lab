@@ -138,7 +138,6 @@ function readJourneyReport(reportPath: string, candidate: ReturnType<typeof read
 
 function bindJourneyEvidence(root: string, evidenceDirectory: string, expectedEvidence: Map<string, string>,
   { report, finished, archiveSha256 }: ReturnType<typeof readJourneyReport>, manifest: ReturnType<typeof readReleaseCandidate>['manifest']) {
-  if (report.journeyChain === undefined) return
   assert.ok(Array.isArray(report.journeyChain) && report.journeyChain.length === journeyContract.length, '同批报告须保留 12 份单项原件')
   assert.equal(report.options?.agent, journeyAgentId, '同批报告的业务智能体与旅程合同不符')
   let previousFinished = Date.parse(report.startedAt)
