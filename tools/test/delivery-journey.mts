@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { sha256File } from '../../harness-engineering-platform/platform/deploy/manifest.mts'
+import { platformRuntimeArchive } from '../../harness-engineering-platform/platform/deploy/runtime-image-archive.mts'
 import { managedState, ownsPort } from '../../harness-engineering-platform/platform/lifecycle.mts'
 import { standaloneInstallRoot } from '../../harness-engineering-platform/runtime/adapters/dsh-container/install-location.mts'
 import { businessIdentityPath } from '../../harness-engineering-platform/platform/plugin/src/business-identity.ts'
@@ -116,8 +117,10 @@ async function main() {
   let medium, programMatch
   try {
     console.error('阶段：核对现有独立 ZIP 与正式来源')
+    const sharedImage = platformRuntimeArchive(data, { id: selection.image, fingerprint: selection.imageFingerprint, arch })
     medium = await inspectStandaloneMedia(resolve(root, archive), { agentId: detail.id, sourceId: selection.version.sourceId,
-      sourceCommit, candidateSha256: exportSource.exportSha256, arch }, preview)
+      sourceCommit, candidateSha256: exportSource.exportSha256, arch,
+      image: { id: sharedImage.id, fingerprint: sharedImage.fingerprint, archiveSha256: sharedImage.sha256 } }, preview)
     console.error('阶段：复核同批独立运行入口与安装器')
     programMatch = await verifyStandaloneProgram(program, medium)
   } catch (error) {

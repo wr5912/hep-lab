@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { harnessDigest } from '../../harness-engineering-platform/platform/deploy/agent/layout.mts'
 import { zipCreate } from '../../harness-engineering-platform/platform/deploy/fsutil.mts'
+import { standaloneAdapterFiles } from '../../harness-engineering-platform/runtime/adapters/dsh-container/runtime-role.mts'
 import { inspectStandaloneMedia, verifyStandaloneExportSource } from './delivery-journey-artifact.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { deliveryJourneyCheckpoints, readDeliveryHandoff, readVariantDeliveryProofs, verifyVariantDeliveryProofs } from './delivery-journey-handoff.mts'
@@ -76,9 +77,12 @@ for (const nativeHome of [false, true]) test(`10 核对${nativeHome ? '原生 HO
   const sourceCommit = 'c'.repeat(40)
   const sourceId = `business:${agentId}@${sourceCommit}`
   const candidateSha256 = sha('f')
-  const image = { id: `sha256:${sha('a')}`, fingerprint: `sha256:${sha('b')}`, arch: 'amd64', archive: 'images/dsh-runtime.tar' }
+  const imageArchive = 'images/dsh-runtime.tar'
+  const image = { id: `sha256:${sha('a')}`, fingerprint: `sha256:${sha('b')}`, arch: 'amd64', role: 'managed',
+    archive: imageArchive, archiveSha256: write(`staging/${imageArchive}`, { original: 'platform' }) }
   for (const entry of ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh',
-    'config/seed/environment.llm-api-key', 'images/dsh-runtime.tar', 'host-resources/docker/tool']) {
+    ...standaloneAdapterFiles.map(file => `runtime/standalone-adapter/${file}`),
+    'config/seed/environment.llm-api-key', 'host-resources/docker/tool']) {
     write(`staging/${entry}`, {})
   }
   const sourceFile = 'harness/harness.yaml'
@@ -102,7 +106,7 @@ for (const nativeHome of [false, true]) test(`10 核对${nativeHome ? '原生 HO
   const baseEnv = `AGENT_ID=${agentId}\nAGENT_ARCH=amd64\nAGENT_PROFILE=web\nIMAGE_ID=${image.id}\nIMAGE_FINGERPRINT=${image.fingerprint}\n`
   const writeLaunch = (env = baseEnv) => writeFileSync(join(root, 'staging/config/deployment.env'), env)
   writeLaunch()
-  write('staging/runtime-dependencies.validation.json', { status: 'passed', role: 'standalone', scope: 'selected',
+  write('staging/runtime-dependencies.validation.json', { status: 'passed', role: image.role, scope: 'selected',
     image: image.id, fingerprint: image.fingerprint, agents: [agentId] })
   write('install.sh', { entry: 'test' })
   const archive = (manifestPaths = paths) => {
@@ -116,14 +120,20 @@ for (const nativeHome of [false, true]) test(`10 核对${nativeHome ? '原生 HO
     return { sha256, harnessSha256 }
   }
   const first = archive()
-  const expected = { agentId, sourceId, sourceCommit, candidateSha256, arch: 'amd64' }
+  const expected = { agentId, sourceId, sourceCommit, candidateSha256, arch: 'amd64', image }
   const preview = { image, files: [{ path: sourceFile, sha256: original }, { path: patchFile, sha256: patchSha256 }, ...nativeFiles] }
   const actual = await inspectStandaloneMedia(zip, expected, preview)
   assert.equal(actual.archiveSha256, first.sha256)
   assert.equal(actual.harnessSha256, first.harnessSha256)
   assert.equal(actual.nativeHome, nativeHome)
+  assert.equal(actual.image.archiveSha256, image.archiveSha256)
   assert.match(actual.configurationSha256, /^[a-f0-9]{64}$/)
   await assert.rejects(inspectStandaloneMedia(zip, { ...expected, sourceCommit: 'd'.repeat(40) }, preview), /来源、提交或候选摘要/)
+  write(`staging/${imageArchive}`, { original: 'modified' })
+  archive()
+  await assert.rejects(inspectStandaloneMedia(zip, expected, preview), /镜像归档.*实际字节不同/)
+  write(`staging/${imageArchive}`, { original: 'platform' })
+  archive()
   if (nativeHome) {
     archive({ ...paths, profilePatch: `${profile}/cordis.patch.yml` })
     await assert.rejects(inspectStandaloneMedia(zip, expected, preview), /原生 HOME、Profile 或 Bundle/)
@@ -278,11 +288,11 @@ function deliveryFixture(t) {
   const targets = {
     hosted: { image: selection.image, imageFingerprint: selection.imageFingerprint,
       dependenciesSha256: sha('1'), configurationSha256: sha('2') },
-    standalone: { image: `sha256:${sha('3')}`, imageFingerprint: `sha256:${sha('4')}`,
+    standalone: { image: selection.image, imageFingerprint: selection.imageFingerprint,
       dependenciesSha256: sha('5'), configurationSha256: sha('6') },
   }
   const standalonePackage = { kind: 'standalone-agent', mode: 'offline', arch: 'amd64', archiveSha256: sha('1'),
-    installerSha256: sha('2'), manifestSha256: sha('3'), harnessSha256: sha('4') }
+    installerSha256: sha('2'), manifestSha256: sha('3'), harnessSha256: sha('4'), imageArchiveSha256: sha('5') }
   const previousPackage = { ...standalonePackage, archiveSha256: sha('9'), harnessSha256: sha('8') }
   const observed = (id, target, loaded = version) => {
     const runtime = { id: String(id).padStart(64, '0'), state: 'running', target, version: loaded }
@@ -361,6 +371,7 @@ test('10 强制两种部署实际装载、各自模型和工具成功、回退�
     assert.throws(() => deliveryJourneyCheckpoints(root, expected, 'pass'), error)
   }
   rejects(r => { r['release-identity'].evaluationRun.sealed = false }, /未冻结实际评测/)
+  rejects(r => { r['release-identity'].targets.standalone.image = `sha256:${sha('0')}` }, /未冻结实际评测/)
   rejects(r => { r['hosted-delivery'].runtime.id = r['standalone-offline'].runtime.id }, /托管实际装载/)
   rejects(r => { r['standalone-offline'].installation.offline = false }, /离线安装/)
   rejects(r => { r['standalone-offline'].harnessSha256 = sha('0') }, /离线安装/)

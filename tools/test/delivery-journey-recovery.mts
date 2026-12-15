@@ -33,7 +33,7 @@ function mediaTarget(medium: Medium) {
 
 function packageIdentity(medium: Medium) {
   const { kind, mode, arch, archiveSha256, installerSha256, manifestSha256, harnessSha256 } = medium
-  return { kind, mode, arch, archiveSha256, installerSha256, manifestSha256, harnessSha256 }
+  return { kind, mode, arch, archiveSha256, installerSha256, manifestSha256, harnessSha256, imageArchiveSha256: medium.image.archiveSha256 }
 }
 
 function observeBusiness(value: any, id: string, destination: 'hosted' | 'standalone', codeOnly = false) {
@@ -110,7 +110,7 @@ async function verifiedParentMedium(input: ResumeInput, parent: Version, archive
   const frozen = await verifyStandaloneExportSource({ programRoot: program, assetRoot: data, agentId: detail.id, experimentId: parent.sourceId,
     arch, mode: 'offline' }, { sourceCommit, candidateSha256: parent.candidateSha256 }, preview)
   const previous = await inspectStandaloneMedia(archive, { agentId: detail.id, sourceId: parent.sourceId, sourceCommit,
-    candidateSha256: frozen.exportSha256, arch }, preview)
+    candidateSha256: frozen.exportSha256, arch, image: medium.image }, preview)
   await verifyStandaloneProgram(program, previous)
   return previous
 }

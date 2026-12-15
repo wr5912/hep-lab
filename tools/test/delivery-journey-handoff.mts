@@ -200,7 +200,7 @@ function businessResult(value: any, runtimeId: string) {
 function packageIdentity(value: any) {
   return value?.kind === 'standalone-agent' && value.mode === 'offline' && ['amd64', 'arm64'].includes(value.arch)
     && matches(value.archiveSha256, digest) && matches(value.installerSha256, digest)
-    && matches(value.manifestSha256, digest) && matches(value.harnessSha256, digest)
+    && matches(value.manifestSha256, digest) && matches(value.harnessSha256, digest) && matches(value.imageArchiveSha256, digest)
 }
 
 function offlineInstallation(observation: any, artifact: any) {
@@ -229,7 +229,8 @@ function verifyDeliveryProofs(read: (id: string) => any, expected: DeliveryHando
   if (!text(release.deliveryVersion) || release.evaluationRun?.id !== selection.runId || release.evaluationRun.sealed !== true
     || release.evaluationRun.traceSha256 !== selection.trace.sourceSha256 || !targetIdentity(targets?.hosted)
     || !targetIdentity(targets?.standalone) || targets.hosted.image !== selection.image
-    || targets.hosted.imageFingerprint !== selection.imageFingerprint || !packageIdentity(installedPackage)) {
+    || targets.hosted.imageFingerprint !== selection.imageFingerprint || targets.standalone.image !== selection.image
+    || targets.standalone.imageFingerprint !== selection.imageFingerprint || !packageIdentity(installedPackage)) {
     throw new Error('旅程 10 未冻结实际评测、运行依赖、配置或独立交付介质')
   }
   if (!text(hosted.instanceId) || !runtimeIdentity(hosted.runtime, version, targets.hosted)
@@ -313,6 +314,7 @@ function verifyDeliveryProofs(read: (id: string) => any, expected: DeliveryHando
     }
     if (destination === 'standalone' && (!packageIdentity(other.package)
       || other.package.archiveSha256 === installedPackage.archiveSha256
+      || other.package.imageArchiveSha256 !== installedPackage.imageArchiveSha256
       || (trialUpgrade && !offlineInstallation(trial, trial.package))
       || !offlineInstallation(restored, trialUpgrade ? installedPackage : previous.package)
       || !offlineInstallation(redeployed, installedPackage))) {

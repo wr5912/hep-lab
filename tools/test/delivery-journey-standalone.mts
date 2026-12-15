@@ -402,10 +402,12 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
     const { mcpToken: _initialToken, ...installed } = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp)
     assert.ok(Object.entries(medium.programFiles).every(([name, sha256]) => sha256File(join(target, name)) === sha256),
       '独立安装后的运行文件与同批介质不同')
-    const packedImage = inspectImageArchive(join(target, 'images/dsh-runtime.tar'), '', medium.arch)
+    const archive = join(target, 'images/dsh-runtime.tar')
+    assert.equal(sha256File(archive), medium.image.archiveSha256, '实际安装的镜像归档与平台原件不一致')
+    const packedImage = inspectImageArchive(archive, '', medium.arch)
     assert.ok(packedImage.id === medium.image.id && packedImage.arch === medium.arch
       && packedImage.labels?.['org.harness-engineering-platform.dsh.image-build-fingerprint'] === medium.image.fingerprint
-      && packedImage.labels['io.hep.runtime-role'] === 'standalone', '随包镜像归档不包含已经核对的独立 Runtime')
+      && packedImage.labels['io.hep.runtime-role'] === medium.image.role, '随包镜像归档不包含已经核对的平台标准 Runtime')
     save('standalone-install.json', { archiveSha256: medium.archiveSha256, installerSha256: medium.installerSha256,
       target, project, source: source.sourceId, mode: 'offline', ...installed })
     if (source.computeRoute !== 'code-only') await configureStandaloneModel(launch, source.program)

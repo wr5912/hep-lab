@@ -7,12 +7,14 @@ import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseEnv } from 'node:util'
 import { sha256File, type FileEntry } from '../../harness-engineering-platform/platform/deploy/manifest.mts'
+import { standaloneAdapterFiles } from '../../harness-engineering-platform/runtime/adapters/dsh-container/runtime-role.mts'
 
 const require = createRequire(new URL('../../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
 const digest = /^[a-f0-9]{64}$/
 const identity = /^sha256:[a-f0-9]{64}$/
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
-const runtimeFiles = ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh'] as const
+const runtimeFiles = ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh',
+  ...standaloneAdapterFiles.map(file => `runtime/standalone-adapter/${file}` as const)] as const
 const configurationFiles = ['config/deployment.env', 'config/seed/standalone.json', 'config/seed/environment.llm-api-key'] as const
 const harnessDefinition = 'harness/harness.yaml'
 const metadataFiles = ['manifest.json', harnessDefinition, 'runtime-dependencies.validation.json', ...configurationFiles.slice(0, 2)]
@@ -20,8 +22,9 @@ const files = [
   'manifest.json', harnessDefinition, ...runtimeFiles, 'runtime-dependencies.validation.json', ...configurationFiles,
 ] as const
 type File = typeof files[number]
-type MediaSource = { agentId: string; sourceId: string; sourceCommit: string; candidateSha256: string; arch: 'amd64' | 'arm64' }
-type ExportPreview = { files: Array<{ path: string; sha256: string }>; image?: { id: string; fingerprint: string } }
+type ImageArchiveIdentity = { id: string; fingerprint: string; archiveSha256: string }
+type MediaSource = { agentId: string; sourceId: string; sourceCommit: string; candidateSha256: string; arch: 'amd64' | 'arm64'; image: ImageArchiveIdentity }
+type ExportPreview = { files: Array<{ path: string; sha256: string }>; image?: ImageArchiveIdentity & { role: 'managed' | 'standalone' } }
 
 /** 独立包在冻结 Git 来源上补齐制品，两个摘要分别锚定来源和实际导出内容。 */
 export async function verifyStandaloneExportSource(input: {
@@ -92,7 +95,9 @@ function verifyProfileLayout(definition: Buffer, source: any, seed: any, profile
 export async function inspectStandaloneMedia(path: string, expected: MediaSource, preview: ExportPreview) {
   const archive = resolve(path)
   assert.ok(archive.endsWith('.zip'), '独立交付介质须为 ZIP')
-  assert.ok(identity.test(preview.image?.id ?? '') && identity.test(preview.image?.fingerprint ?? ''), '缺少正式独立 Runtime 身份')
+  assert.ok(identity.test(expected.image.id) && identity.test(expected.image.fingerprint) && digest.test(expected.image.archiveSha256)
+    && preview.image?.id === expected.image.id && preview.image.fingerprint === expected.image.fingerprint
+    && preview.image.archiveSha256 === expected.image.archiveSha256, '导出预览须复用平台实际评测的标准 Runtime 和原始归档')
   const installer = join(dirname(archive), 'install.sh')
   const sidecar = archive + '.sha256'
   const stamps = [archive, installer, sidecar].map(fileStamp)
@@ -108,7 +113,7 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
   const names = new Set<string>(), recorded = new Map<string, string>()
   const metadata: Partial<Record<File, Buffer>> = {}
   const harness: FileEntry[] = []
-  let imageFound = false
+  let imageArchiveSha256: string | undefined
   let hostResourcesFound = false
   try {
     for await (const entry of zip.eachEntry()) {
@@ -126,7 +131,7 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
       if (!asset && !files.includes(target)) {
         if (name === 'images/dsh-runtime.tar') {
           assert.ok((!type || type === constants.S_IFREG) && entry.uncompressedSize > 0, '随包 Runtime 镜像不是有效文件')
-          imageFound = true
+          imageArchiveSha256 = await streamDigest(await zip.openReadStreamPromise(entry), signal)
         }
         if (name.startsWith('host-resources/') && (!type || type === constants.S_IFREG) && entry.uncompressedSize > 0) hostResourcesFound = true
         continue
@@ -156,15 +161,17 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
       }
     }
   } finally { zip.close() }
-  assert.ok(files.every(name => recorded.has(name)) && imageFound && hostResourcesFound,
+  assert.ok(files.every(name => recorded.has(name)) && imageArchiveSha256 && hostResourcesFound,
     '独立离线介质缺少运行入口、配置、依赖验证、主机资源或随包镜像')
+  assert.equal(imageArchiveSha256, expected.image.archiveSha256, '随包镜像归档与平台原始归档的实际字节不同')
   const manifestBytes = metadata['manifest.json']!
   const manifest = JSON.parse(manifestBytes.toString('utf8'))
   const { source, image } = manifest
   assert.ok(manifest.schemaVersion === 3 && manifest.kind === 'standalone-agent' && manifest.package?.mode === 'offline'
     && manifest.package?.arch === expected.arch && manifest.package?.name === basename(archive, '.zip')
     && image?.arch === expected.arch && image.archive === 'images/dsh-runtime.tar'
-    && image.id === preview.image!.id && image.fingerprint === preview.image!.fingerprint, '独立离线介质架构、模式或 Runtime 与正式预览不一致')
+    && image.id === expected.image.id && image.fingerprint === expected.image.fingerprint
+    && image.archiveSha256 === imageArchiveSha256 && image.role === preview.image!.role, '独立离线介质清单与平台标准 Runtime 不一致')
   assert.ok(source?.agentId === expected.agentId && source.experimentId === expected.sourceId
     && source.commit === expected.sourceCommit && source.candidateSha256 === expected.candidateSha256
     && source.dirty === false && digest.test(source.harnessSha256), '独立离线介质来源、提交或候选摘要与已评测版本不一致')
@@ -188,7 +195,7 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
     && harness.every(({ path: name }) => previewFiles.has(`harness/${name}`) || name.startsWith(knowledgeDirectory + '/')),
   '独立离线介质 Harness 文件与正式冻结来源预览不一致')
   const audit = JSON.parse(metadata['runtime-dependencies.validation.json']!.toString('utf8'))
-  assert.ok(audit.status === 'passed' && audit.role === 'standalone' && audit.scope === 'selected'
+  assert.ok(audit.status === 'passed' && audit.role === image.role && audit.scope === 'selected'
     && audit.image === image.id && audit.fingerprint === image.fingerprint
     && Array.isArray(audit.agents) && audit.agents.includes(expected.agentId), '独立离线介质缺少同镜像、同智能体的 Runtime 依赖验证')
 
@@ -196,7 +203,8 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
   const identities = (paths: readonly File[]) => Object.fromEntries(paths.map(name => [name, recorded.get(name)]))
   return {
     kind: 'standalone-agent' as const, mode: 'offline' as const, arch: expected.arch, archive, installer, archiveSha256,
-    installerSha256, manifestSha256: sha256(manifestBytes), harnessSha256, nativeHome, image: { id: image.id, fingerprint: image.fingerprint },
+    installerSha256, manifestSha256: sha256(manifestBytes), harnessSha256, nativeHome,
+    image: { id: image.id, fingerprint: image.fingerprint, archiveSha256: imageArchiveSha256, role: image.role },
     dependenciesSha256: recorded.get('runtime-dependencies.validation.json'),
     configurationSha256: sha256(JSON.stringify(identities(configurationFiles))),
     programFiles: identities(runtimeFiles),
@@ -205,13 +213,14 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
 
 /** 用同批安装程序原有打包逻辑复现入口。仅临时生成启动文件，无需重新归档镜像。 */
 export async function verifyStandaloneProgram(program: string, medium: Awaited<ReturnType<typeof inspectStandaloneMedia>>) {
-  const [{ writeRuntimeEntrypoint }, { writeZipInstaller }] = await Promise.all([
+  const [{ copyStandaloneAdapter, writeRuntimeEntrypoint }, { writeZipInstaller }] = await Promise.all([
     import(pathToFileURL(join(program, 'platform/deploy/agent/runtime/compact.mts')).href),
     import(pathToFileURL(join(program, 'platform/deploy/fsutil.mts')).href),
   ])
   const scratch = testScratch()
   try {
     writeRuntimeEntrypoint(scratch, program, medium.arch)
+    copyStandaloneAdapter(scratch, program)
     writeZipInstaller(scratch, 'agent', program)
     for (const name of runtimeFiles) {
       const path = name === 'runtime/bootstrap-docker.sh' ? join(program, 'platform/deploy/bootstrap-docker.sh') : join(scratch, name)
