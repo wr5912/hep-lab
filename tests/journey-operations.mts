@@ -112,7 +112,7 @@ export async function feedback(platform: Platform, hosted: any) {
   const address = { session_id: sessionId, message_id: messageId, turn_count: 1 }
   const endpoint = 'api/business-control/evaluation-feedback'
   const selection = await post(entry, endpoint, address)
-  assert.match(selection.selection_sha256, /^[a-f0-9]{64}$/)
+  assert.match(selection.selection_sha256, /^sha256:[a-f0-9]{64}$/)
   const note = '请在答复中明确说明资产详情来自模拟服务。'
   const lookup = async () => {
     const list = await native(entry, 'messageFeedback/list', { sessionId })
