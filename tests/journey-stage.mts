@@ -1,20 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { journeyAgentId, journeyContract, journeyContractVersion, type JourneyId } from './journey-contract.mts'
 import { checkpointEvidence, journeyHandoffFields, readConfigurationHandoff, readPassedJourneyReport, type ResultState } from './journey-checks.mts'
 import { idleLimit } from './journey-status.mts'
 import { publicOutput } from '../tools/package.mts'
+import { persistentOutput, writePersistentOutput } from '../tools/storage.mts'
 
-export function persist(path: string, data: unknown) {
+export function persist(path: string, data: unknown, root = resolve(import.meta.dirname, '..')) {
+  persistentOutput(root, path)
   mkdirSync(dirname(path), { mode: 0o700, recursive: true })
-  const staging = mkdtempSync(join(workspaceScratchDirectory(resolve(import.meta.dirname, '..'), 'work'), 'operation-journey-receipt-'))
-  try {
-    const temporary = join(staging, 'receipt.json')
-    writeFileSync(temporary, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-    renameSync(temporary, path)
-  } finally { rmSync(staging, { recursive: true, force: true }) }
+  writePersistentOutput(root, path, JSON.stringify(data, null, 2) + '\n')
 }
 
 export function proofPath(id: JourneyId) {
@@ -66,7 +62,7 @@ export async function executeStage(input: StageInput, run: (name: string, args: 
     ...(id !== '01' && parent && installation ? { [journeyHandoffFields[id]]: { report: relative(root, parent.path), sha256: parent.sha256,
       runId: parent.runId, workspaceId: installation.workspaceId, archiveSha256: release.archiveSha256, releaseId: release.id } } : {}),
     results: [{ suite, state, steps: [step] }], journeys: [row], evidenceSha256 }
-  persist(join(directory, 'report.json'), report)
-  persist(file, report)
+  persist(join(directory, 'report.json'), report, root)
+  persist(file, report, root)
   return report
 }

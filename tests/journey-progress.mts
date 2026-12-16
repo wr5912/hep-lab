@@ -1,21 +1,15 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { journeyAgentId } from './journey-contract.mts'
+import { writePersistentOutput } from '../tools/storage.mts'
 
 type Batch = { id: string; archiveSha256: string; manifestSha256: string; environment: string; version?: number; standalone?: unknown }
 type Cursor = { runId: string; startedAt: string; agentId: string; batch?: Batch }
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
-
-function writeCursor(path: string, cursor: Cursor) {
-  const temporary = `${path}.${randomUUID()}.tmp`
-  writeFileSync(temporary, JSON.stringify(cursor) + '\n', { mode: 0o600, flag: 'wx' })
-  try { renameSync(temporary, path) }
-  finally { rmSync(temporary, { force: true }) }
-}
 
 function lease(path: string) {
   const fd = openSync(path, constants.O_CREAT | constants.O_NOFOLLOW | constants.O_RDWR, 0o600)
@@ -33,7 +27,7 @@ function lease(path: string) {
   }
 }
 
-export function openJourneyProgress(directory: string, restart: boolean) {
+export function openJourneyProgress(root: string, directory: string, restart: boolean) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   assert.equal(realpathSync(directory), directory, '旅程证据目录须为真实路径')
   const release = lease(join(directory, 'chain.lock'))
@@ -51,7 +45,7 @@ export function openJourneyProgress(directory: string, restart: boolean) {
     return { ...cursor, resume, previousRunId: restart ? previous?.runId : undefined, release, bind(batch: Batch) {
       if (cursor.batch && !isDeepStrictEqual(cursor.batch, batch)) throw Error('续跑候选包或环境已变化，请指定 --restart 开始新批次')
       if (!cursor.batch) {
-        writeCursor(path, { ...cursor, batch })
+        writePersistentOutput(root, path, JSON.stringify({ ...cursor, batch }) + '\n')
         cursor.batch = batch
       }
     } }

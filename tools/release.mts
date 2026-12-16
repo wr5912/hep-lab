@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { createReadStream, linkSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, type Stats } from 'node:fs'
+import { createReadStream, lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
@@ -10,7 +10,7 @@ import { selectRelease } from '../tests/deploy.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from '../tests/journey-checks.mts'
 import { journeyAgentId, journeyContract, journeyContractVersion } from '../tests/journey-contract.mts'
 import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, verifyBuildCheck } from './package.mts'
-import { directory as storageDirectory } from './storage.mts'
+import { writePersistentOutput } from './storage.mts'
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repositories = ['business_agents', 'data', 'platform', 'platform_manager_dsh_home', 'workspace']
@@ -252,19 +252,14 @@ function issueReceipt(root: string, directory: string, binding: Record<string, u
   if (existing || dryRun) return { receipt, dryRun: Boolean(dryRun), accepted: existing ?? null }
 
   // 同一次运行可重复签发，其他回执不能被并发写入覆盖。
-  const staging = mkdtempSync(join(storageDirectory(root, '.tmp/work', true), 'operation-release-'))
-  const temporary = join(staging, 'journey-acceptance.json')
   const accepted = { ...binding, acceptedAt: new Date().toISOString() }
-  try {
-    writeFileSync(temporary, JSON.stringify(accepted, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-    linkSync(temporary, receipt)
-  }
+  try { writePersistentOutput(root, receipt, JSON.stringify(accepted, null, 2) + '\n', true) }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     const current = existingReceipt(receipt, binding, finished)
     assert.ok(current, '并发签发期间正式发布回执消失，请重新核对')
     return { receipt, dryRun: false, accepted: current }
-  } finally { rmSync(staging, { recursive: true, force: true }) }
+  }
   return { receipt, dryRun: false, accepted }
 }
 

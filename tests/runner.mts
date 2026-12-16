@@ -1,9 +1,8 @@
-import { persistentOutput, testScratch } from '../tools/storage.mts'
+import { persistentOutput, testScratch, writePersistentOutput } from '../tools/storage.mts'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, globSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, globSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { networkInterfaces } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -24,6 +23,7 @@ import { verifyCoreProof } from './journey-proof.mts'
 import { executeStage, persist } from './journey-stage.mts'
 import { openJourneyProgress } from './journey-progress.mts'
 import type { ChainPhase } from './journey-chain-resume.mts'
+import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { readJourneyMcpSnapshot, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 
 export const suiteNames = ['smoke', 'unit', 'voice', 'store', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'composition-runtime', 'assistant', 'agents', 'resilience', 'evaluation-feedback', 'research-journeys'] as const
@@ -428,6 +428,7 @@ async function suiteSteps(root: string, suite: SuiteName, options: { environment
   } else if (suite === 'node') {
     steps.push(commandStep('plugin-typecheck', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), ['check'], { timeoutMs: 120_000 }))
     steps.push(commandStep('plugin-tests', 'bash', ['tests/python.sh', '--run', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), 'test-plugin'], { timeoutMs: 1_800_000 }))
+    steps.push(commandStep('lfx-native-tests', 'bash', ['tests/python.sh', '--run', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), 'test-lfx-native'], { timeoutMs: 600_000 }))
     steps.push(commandStep('deploy-node-tests', 'bash', ['tests/python.sh', '--run', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), 'test-deploy'], { timeoutMs: 900_000 }))
     steps.push(commandStep('runtime-node-tests', 'bash', ['tests/python.sh', '--run', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), 'test-runtime', ...(options.runtimeImage ? ['--image', options.runtimeImage] : [])], { timeoutMs: 300_000 }))
     steps.push(commandStep('research-node-tests', 'bash', ['tests/python.sh', '--run', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), 'test-research'], { timeoutMs: 600_000 }))
@@ -447,7 +448,12 @@ async function suiteSteps(root: string, suite: SuiteName, options: { environment
     steps.push(commandStep('runtime-image-e2e', 'node', ['tests/image.mts'], { timeoutMs: 1_800_000 }))
   } else if (suite === 'instance') {
     steps.push(commandStep('cross-workspace-instance-ports-e2e', 'node', ['tests/instance-ports.mts'], { timeoutMs: 600_000 }))
-    addNodeTests('instance-tests', ['harness-engineering-platform/platform/test_lifecycle.mjs', 'harness-engineering-platform/platform/test_dsh_platform.mjs', 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/test/instances-client.test.mjs'], platform)
+    const required = ['harness-engineering-platform/tests/platform/lifecycle.test.mjs',
+      'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/test/applied-platform.test.mjs',
+      'harness-engineering-platform/packages/client/hep-platform-client/tests/instances-client.test.mjs']
+    const missing = required.filter(file => !statSync(join(root, file), { throwIfNoEntry: false })?.isFile())
+    if (missing.length) blocked.push(blockedStep('instance-tests', `实例套件缺少必验文件：${missing.join(', ')}`))
+    else addNodeTests('instance-tests', required, platform)
   } else if (suite === 'harness') {
     steps.push(commandStep('harness-native-reload-e2e', 'node', ['tests/harness.mts', '--mode', 'harness',
       ...(options.exactBatch ? ['--output', join(options.evidenceDir, 'harness-reload')] : []),
@@ -578,13 +584,6 @@ export function summarizeJourneys(results: readonly SuiteResult[], research: Rec
   })
 }
 
-function writeReport(file: string, content: string, runId: string) {
-  const temporary = `${file}.${runId}.${randomUUID()}.tmp`
-  writeFileSync(temporary, content, { mode: 0o600, flag: 'wx' })
-  try { renameSync(temporary, file) }
-  finally { rmSync(temporary, { force: true }) }
-}
-
 const onlineJourneySuites = new Set<SuiteName>(['agents', 'assistant', 'compositions', 'export', 'gui', 'image', 'evaluation-feedback', 'research-journeys'])
 
 type JourneyTarget = { base: string, program: string, data: string, workspace: string }
@@ -603,8 +602,8 @@ async function journeyEnvironment(root: string, target: JourneyTarget) {
   const { managedState, ownsPort } = await import('../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts')
   const state = managedState(data, program)
   const base = new URL(target.base)
-  const bridge = networkInterfaces().docker0?.find(item => item.family === 'IPv4' && !item.internal)?.address
-  if (!state || state.phase !== 'running' || !['127.0.0.1', bridge].includes(base.hostname) || base.protocol !== 'http:'
+  const localHost = base.hostname === '127.0.0.1' || base.hostname === dockerBridgeAddress()
+  if (!state || state.phase !== 'running' || !localHost || base.protocol !== 'http:'
     || base.href !== new URL(state.publicUrl ?? state.url).href || !ownsPort(state.pid, state.host, state.port)) {
     throw new Error('隔离平台地址、启动状态或监听进程与目标不符')
   }
@@ -849,7 +848,7 @@ export async function runTests(options: TestOptions, prepareCandidate?: InstallC
     'regressionProof', 'variantEvidence', 'deliveryRecoveryEvidence', 'componentUpdateEvidence', 'operationsEvidence', 'iterationEvidence'] as const) {
     if (options[option] !== undefined) throw Error(`${option} 仅用于单项深度诊断`)
   }
-  const progress = openJourneyProgress(jsonPath.replace(/\.json$/i, '.logs'), options.restart === true)
+  const progress = openJourneyProgress(root, jsonPath.replace(/\.json$/i, '.logs'), options.restart === true)
   const cancellation = new AbortController()
   const interrupt = () => cancellation.abort(Error('旅程收到中断，已保存断点'))
   process.on('SIGINT', interrupt)
@@ -1101,13 +1100,13 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
       onProgress?.(mcpAddressRestoreError)
     }
     const file = join(evidenceDir, proofPath)
-    writeReport(file, JSON.stringify(proof, null, 2) + '\n', runId)
+    writePersistentOutput(root, file, JSON.stringify(proof, null, 2) + '\n')
     mcpAddressRestore = { state: proof.state as ResultState, evidence: proofPath, sha256: sha256(file)! }
   }
   let cleanupError: string | undefined
   if (chain?.state === 'pass' && online && mcpAddressRestore?.state === 'pass' && !chainIdentityError) {
     try {
-      persist(finalizationPath, { online, restoreSha256: mcpAddressRestore.sha256 })
+      persist(finalizationPath, { online, restoreSha256: mcpAddressRestore.sha256 }, root)
       const { cleanupJourneyRuntime } = await import('./journey-cleanup.mts')
       await cleanupJourneyRuntime({ root, directory: evidenceDir, apply: true, onProgress })
       onProgress?.('已清理私有运行资源，保留签发证据')
@@ -1243,11 +1242,11 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   }
   mkdirSync(dirname(jsonPath), { recursive: true, mode: 0o700 })
   const json = JSON.stringify(report, null, 2) + '\n'
-  writeReport(join(evidenceDir, 'report.json'), json, attemptId)
-  writeReport(jsonPath, json, attemptId)
+  writePersistentOutput(root, join(evidenceDir, 'report.json'), json)
+  writePersistentOutput(root, jsonPath, json)
   const htmlPath = jsonPath.replace(/\.json$/i, '.html')
   const escaped = JSON.stringify(report).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  writeReport(htmlPath, `<!doctype html><meta charset="utf-8"><title>hep-lab test ${options.suite}</title><pre>${escaped}</pre>\n`, attemptId)
+  writePersistentOutput(root, htmlPath, `<!doctype html><meta charset="utf-8"><title>hep-lab test ${options.suite}</title><pre>${escaped}</pre>\n`)
   const summaryPath = jsonPath.replace(/\.json$/i, '.summary.md')
   const installationSummary = onlyInstall ? journeys?.[0]?.reason : undefined
   const summary = [
@@ -1276,7 +1275,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     ...(installationSummary ? ['', '## 安装验收诊断', '', ...installationSummary.split(/\r?\n/).map(line => `> ${line}`)] : []),
     '', '具体来源版本、前提及各步骤证据见同次 JSON 报告。', '',
   ].join('\n')
-  writeReport(summaryPath, summary, attemptId)
+  writePersistentOutput(root, summaryPath, summary)
   onProgress?.(`${options.suite}${stage} ${resultLabels[report.state]}，结果 ${relative(root, jsonPath)}`)
   return { ...report, report: { json: relative(root, jsonPath), html: relative(root, htmlPath), summary: relative(root, summaryPath), evidence: relative(root, evidenceDir) } }
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
@@ -73,7 +73,7 @@ test('实例套件执行已应用 Profile 启动回归，必验文件缺失时�
   const program = join(root, 'harness-engineering-platform')
   const files = ['tests/platform/lifecycle.test.mjs', 'packages/tooling/hep-deploy/platform-support/test/applied-platform.test.mjs',
     'packages/client/hep-platform-client/tests/instances-client.test.mjs']
-  writeFileSync(join(root, 'tools/test/instance-ports.mts'), 'console.log("fixture-instance-ports")')
+  writeFileSync(join(root, 'tests/instance-ports.mts'), 'console.log("fixture-instance-ports")')
   for (const file of files) {
     const path = join(program, file)
     mkdirSync(dirname(path), { recursive: true })
@@ -105,7 +105,7 @@ test('部署套件经稳定启动器读取计划，并从部署工具包运行�
   const tests = join(program, 'packages/tooling/hep-deploy/test')
   mkdirSync(tests, { recursive: true })
   mkdirSync(join(program, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
-  writeFileSync(join(root, 'tools/test/deploy.mts'), 'console.log("fixture-install")')
+  writeFileSync(join(root, 'tests/deploy.mts'), 'console.log("fixture-install")')
   writeFileSync(join(program, 'packages/tooling/hep-deploy/platform-support/dsh-deploy'),
     '#!/bin/sh\n[ "$1" = release-plan ] || exit 1\nprintf "%s\\n" fixture-release-plan\n', { mode: 0o700 })
   for (const name of ['deploy', 'install', 'verify']) {
@@ -127,7 +127,7 @@ test('tooling-${name}', () => {
   const { steps } = JSON.parse(completed.stdout).results[0]
   const plan = steps.find(step => step.name === 'release-plan')
   assert.equal(plan?.state, 'pass')
-  assert.match(plan.command, /platform\/dsh-deploy/)
+  assert.match(plan.command, /packages\/tooling\/hep-deploy\/platform-support\/dsh-deploy/)
   const step = steps.find(step => step.name === 'deploy-tests')
   assert.equal(step?.state, 'pass')
   const log = readFileSync(join(root, step.log), 'utf8')
@@ -397,7 +397,7 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
   const batch = { id: 'resume-fixture', archiveSha256: 'd'.repeat(64), manifestSha256: 'a'.repeat(64), environment: 'lab', arch: 'amd64' }
   const workspaceId = 'workspace-private'
   const calls = []
-  const first = openJourneyProgress(logs, false)
+  const first = openJourneyProgress(root, logs, false)
   const evidence = join(logs, first.runId)
   const execute = passConfiguration => async (id, file, handoff) => {
     calls.push(id)
@@ -425,12 +425,12 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
     return report
   }
   first.bind(batch)
-  assert.throws(() => openJourneyProgress(logs, false), /正在写入/)
+  assert.throws(() => openJourneyProgress(root, logs, false), /正在写入/)
   try { assert.equal((await runJourneyChain(root, evidence, first.startedAt, batch, undefined, execute(false))).state, 'fail') }
   finally { first.release() }
   assert.deepEqual(calls, ['01', '02'])
   const prior = readFileSync(join(evidence, 'stages/01.json'), 'utf8')
-  const resumed = openJourneyProgress(logs, false)
+  const resumed = openJourneyProgress(root, logs, false)
   assert.equal(resumed.runId, first.runId)
   try {
     assert.throws(() => resumed.bind({ ...batch, manifestSha256: 'b'.repeat(64) }), /续跑候选包或环境已变化/)
@@ -439,7 +439,7 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
     assert.deepEqual(result.journeys.slice(0, 3).map(row => row.state), ['pass', 'pass', 'fail'])
     assert.deepEqual(calls, ['01', '02', '02', '03'])
   } finally { resumed.release() }
-  const restarted = openJourneyProgress(logs, true)
+  const restarted = openJourneyProgress(root, logs, true)
   try {
     assert.notEqual(restarted.runId, first.runId)
     assert.equal(restarted.resume, false)
@@ -450,7 +450,7 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
 
 test('整批报告与证据使用同一个续跑身份', async t => {
   const root = workspace(t, '')
-  const progress = openJourneyProgress(join(root, 'chain.logs'), false)
+  const progress = openJourneyProgress(root, join(root, 'chain.logs'), false)
   progress.bind({ id: 'missing-fixture', archiveSha256: 'b'.repeat(64), manifestSha256: 'c'.repeat(64), environment: 'lab' })
   progress.release()
   const result = await runTests({ root, suite: 'journeys', chain: true, report: 'chain.json', release: 'missing-release' })
@@ -1008,7 +1008,7 @@ test('安装和实例生命周期检查读取真实断言的证据合同', t => 
 
 test('评测反馈套件使用平台已登记的反馈回归入口', async t => {
   const root = workspace(t, '')
-  const platform = join(root, 'harness-engineering-platform/platform')
+  const platform = join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support')
   mkdirSync(platform, { recursive: true })
   writeFileSync(join(platform, 'test.sh'), '#!/bin/bash\n[[ "$1" == test-feedback ]]\n', { mode: 0o755 })
   const result = await runTests({ root, suite: 'evaluation-feedback', report: 'feedback.json' })
@@ -1018,7 +1018,7 @@ test('评测反馈套件使用平台已登记的反馈回归入口', async t => 
 
 test('Node 套件按实际依赖准备 Python 测试环境', async t => {
   const root = workspace(t, '')
-  mkdirSync(join(root, 'harness-engineering-platform/platform'), { recursive: true })
+  mkdirSync(join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support'), { recursive: true })
   writeFileSync(join(root, 'tests/python.sh'), 'export HEP_RUNNER_TEST_PYTHON_READY=1\nshift\nexec "$@"\n')
   writeFileSync(join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/test.sh'), '#!/bin/bash\nif [[ "$1" != check && "${HEP_RUNNER_TEST_PYTHON_READY:-}" != 1 ]]; then exit 9; fi\necho "$1"\n', { mode: 0o755 })
   mkdirSync(join(root, 'manager-workspace/business-agents'), { recursive: true })
@@ -1028,7 +1028,7 @@ test('Node 套件按实际依赖准备 Python 测试环境', async t => {
   const result = await runTests({ root, suite: 'node', runtimeImage: 'sha256:fixture-runtime', report: 'report.json' })
   assert.equal(result.state, 'pass')
   assert.equal(result.results[0].steps.length, 7)
-  assert.match(result.results[0].steps.find(step => step.name === 'lfx-native-tests').command, /platform\/test\.sh" "test-lfx-native"$/)
+  assert.match(result.results[0].steps.find(step => step.name === 'lfx-native-tests').command, /platform-support\/test\.sh" "test-lfx-native"$/)
   assert.match(result.results[0].steps.find(step => step.name === 'runtime-node-tests').command, /--image.*sha256:fixture-runtime/)
   assert.equal(result.options.runtimeImage, 'sha256:fixture-runtime')
   for (const step of result.results[0].steps.slice(1)) assert.ok(step.command.includes('tests/python.sh'))
@@ -1128,7 +1128,7 @@ test('MCP 套件复用离线安装驱动并传递实际发布目录', async t =>
 
 test('resilience 留存平台故障矩阵报告并传播未完成状态', async t => {
   const root = workspace(t, '')
-  const platform = join(root, 'harness-engineering-platform/platform')
+  const platform = join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support')
   mkdirSync(platform, { recursive: true })
   writeFileSync(join(platform, 'hep'), '#!/bin/bash\n' +
     '[[ "$1 $2 $3 $4" == "test resilience --json --report" && "$HARNESS_TEST_DSH_IMAGE" == "fixture-image" ]] || exit 9\n' +

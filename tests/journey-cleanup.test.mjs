@@ -13,7 +13,7 @@ function fixture(t) {
   const root = temporaryDirectory(t, 'hep-journey-cleanup-')
   const report = join(root, '.hep/evidence/journeys.json')
   const logs = report.replace('.json', '.logs')
-  const progress = openJourneyProgress(logs, false)
+  const progress = openJourneyProgress(root, logs, false)
   progress.bind({ id: 'batch', archiveSha256: 'a'.repeat(64), manifestSha256: 'b'.repeat(64), environment: 'lab',
     version: journeyContractVersion })
   progress.release()
@@ -25,13 +25,13 @@ function fixture(t) {
   const program = join(installation, 'harness-engineering-platform')
   const workspaceId = 'workspace-' + randomUUID()
   const main = join(root, 'manager-workspace/harness-engineering-platform-data/workspace.json')
-  persist(main, { id: 'workspace-' + randomUUID() })
-  persist(join(data, 'workspace.json'), { id: workspaceId })
+  persist(main, { id: 'workspace-' + randomUUID() }, root)
+  persist(join(data, 'workspace.json'), { id: workspaceId }, root)
   const state = join(directory, 'stages/01.json')
   const proof = join(evidence, 'result.json')
-  persist(state, { state: 'pass', runId: run })
+  persist(state, { state: 'pass', runId: run }, root)
   persist(proof, { state: 'pass', paths: { home, installation, evidence, data, program },
-    journey01Details: { database: { workspaceId } } })
+    journey01Details: { database: { workspaceId } } }, root)
   return { root, report, logs, directory, home, installation, data, main, proof, state, workspaceId }
 }
 
@@ -86,7 +86,7 @@ test('仅清理失败安装时保留通过的 01，失败或中断的安装可�
   const options = { root: f.root, directory: f.directory, apply: true, onlyFailedInstall: true }
   assert.deepEqual((await cleanupJourneyRuntime(options, runtime)).removed, [])
   assert.deepEqual(calls, [])
-  persist(f.state, { state: 'fail' })
+  persist(f.state, { state: 'fail' }, f.root)
   assert.ok((await cleanupJourneyRuntime(options, runtime)).removed.length)
   assert.equal(existsSync(join(f.directory, journeyCleanupReceipt)), false)
   assert.ok(existsSync(f.proof))
@@ -96,9 +96,9 @@ test('清理拒绝正式工作区、符号链接及串用资源', async t => {
   const f = fixture(t)
   const { runtime, calls, objects } = stub(f)
   const opts = { root: f.root, directory: f.directory, apply: true }
-  persist(f.main, { id: f.workspaceId })
+  persist(f.main, { id: f.workspaceId }, f.root)
   await assert.rejects(cleanupJourneyRuntime(opts, runtime), /正式工作区/)
-  persist(f.main, { id: 'workspace-' + randomUUID() })
+  persist(f.main, { id: 'workspace-' + randomUUID() }, f.root)
   objects.container.binds = [{ Type: 'bind', Source: dirname(f.main) }]
   await assert.rejects(cleanupJourneyRuntime(opts, runtime), /容器未绑定本次隔离安装/)
   objects.container.binds = [{ Type: 'bind', Source: f.data }]
@@ -123,15 +123,15 @@ test('清理检查活动目录占用，保留可回查的失败记录', async t 
 test('独立入口可预览无总报表的中断任务并遵守同一个运行锁', async t => {
   const f = fixture(t)
   const archived = join(f.directory, 'report.json')
-  persist(archived, { suite: 'journeys', journeyContractVersion, runId: 'bad', evidence: f.directory, options: { agent: journeyAgentId } })
+  persist(archived, { suite: 'journeys', journeyContractVersion, runId: 'bad', evidence: f.directory, options: { agent: journeyAgentId } }, f.root)
   await assert.rejects(gcJourney(f.root, f.directory, false), /不是当前合同/)
-  const lock = openJourneyProgress(f.logs, false)
+  const lock = openJourneyProgress(f.root, f.logs, false)
   try { await assert.rejects(gcJourney(f.root, f.report, false), /已有进程/) }
   finally { lock.release() }
   // 早于 01 驱动启动，没有资源可清理，也无需访问 Docker。
   const directory = join(f.logs, randomUUID())
   mkdirSync(directory, { mode: 0o700 })
-  persist(f.report, { suite: 'journeys', journeyContractVersion, runId: directory.split('/').at(-1), evidence: directory })
+  persist(f.report, { suite: 'journeys', journeyContractVersion, runId: directory.split('/').at(-1), evidence: directory }, f.root)
   assert.deepEqual((await gcJourney(f.root, f.report, false)).candidates, [])
 })
 
@@ -140,8 +140,8 @@ test('阶段 10 续跑仅清理失败的独立安装，保留阶段 01 和操作
   const stage = join(f.directory, 'stages/10.logs', randomUUID())
   const standalone = join(stage, 'hep-journey-10-abcd')
   const operation = join(f.directory, 'operations/03-create.json')
-  persist(join(standalone, 'home/example.json'), {})
-  persist(operation, {})
+  persist(join(standalone, 'home/example.json'), {}, f.root)
+  persist(operation, {}, f.root)
   const runtime = {
     docker(args) { assert.equal(args[1], 'ls'); return '' },
     stop() { assert.fail('不应停止阶段 01 平台') },
@@ -158,10 +158,10 @@ test('外部解包路径需要回执和对应的独立私有所有权标记', as
   const external = join(f.root, 'hep-offline-install-abcd')
   const file = join(external, 'journey-scratch-owner.json')
   const receipt = JSON.parse(readFileSync(f.proof, 'utf8'))
-  persist(f.proof, { ...receipt, id: 'deploy-fixture', paths: { ...receipt.paths, temporary: external } })
-  persist(file, { id: 'deploy-other', evidence: receipt.paths.evidence, temporary: external })
+  persist(f.proof, { ...receipt, id: 'deploy-fixture', paths: { ...receipt.paths, temporary: external } }, f.root)
+  persist(file, { id: 'deploy-other', evidence: receipt.paths.evidence, temporary: external }, f.root)
   const options = { root: f.root, directory: f.directory }
   assert.ok(!(await cleanupJourneyRuntime(options, runtime)).candidates.some(item => item.path === external))
-  persist(file, { id: 'deploy-fixture', evidence: receipt.paths.evidence, temporary: external })
+  persist(file, { id: 'deploy-fixture', evidence: receipt.paths.evidence, temporary: external }, f.root)
   assert.ok((await cleanupJourneyRuntime(options, runtime)).candidates.some(item => item.path === external))
 })

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
-import { directory, persistentOutput, testScratch } from '../tools/storage.mts'
+import { directory, persistentOutput, testScratch, writePersistentOutput } from '../tools/storage.mts'
 import { migrateLayout } from '../tools/migrate-layout.mts'
 
 function workspace(t) {
@@ -20,6 +20,17 @@ test('持久输出不能通过目录链接跨越临时边界', t => {
   symlinkSync(work, join(root, 'alias'))
   assert.throws(() => persistentOutput(root, join(root, 'alias/new/out')), /持久产物/)
   assert.throws(() => persistentOutput(root, join(root, '.tmp/new')), /持久产物/)
+})
+
+test('回执在工作区暂存后发布，签发冲突保留原文件并清理本次暂存', t => {
+  const root = workspace(t)
+  const target = join(root, '.hep', 'acceptance.json')
+  writePersistentOutput(root, target, 'first')
+  writePersistentOutput(root, target, 'updated')
+  assert.throws(() => writePersistentOutput(root, target, 'racing', true), { code: 'EEXIST' })
+  assert.equal(readFileSync(target, 'utf8'), 'updated')
+  assert.deepEqual(readdirSync(join(root, '.tmp', 'work')), [])
+  assert.deepEqual(readdirSync(join(root, '.hep')).sort(), ['acceptance.json', 'sources.json'])
 })
 
 test('迁移拒绝非控制仓和冲突，预览不创建目标，保留未知历史数据且支持重入', t => {
