@@ -29,7 +29,7 @@ const files = [
 type File = typeof files[number]
 type ImageArchiveIdentity = { id: string; fingerprint: string; archiveSha256: string }
 type MediaSource = { agentId: string; sourceId: string; sourceCommit: string; candidateSha256: string; arch: 'amd64' | 'arm64'; image: ImageArchiveIdentity }
-type ExportPreview = { files: Array<{ path: string; sha256: string }>; image?: ImageArchiveIdentity & { role: 'managed' | 'standalone' } }
+type ExportPreview = { files: Array<{ path: string; sha256: string }>; image?: ImageArchiveIdentity & { role?: 'managed' | 'standalone' } }
 
 /** 独立包在冻结 Git 来源上补齐制品，两个摘要分别锚定来源和实际导出内容。 */
 export async function verifyStandaloneExportSource(input: {

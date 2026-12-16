@@ -120,8 +120,8 @@ async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: S
 /** 此种子用于验收媒体的 --seed-file，真实模型 Key 由首次安装后的统一配置入口写入。 */
 export async function writeStandaloneAcceptanceSeed(source: Source, path: string) {
   const endpoint = `http://${dockerBridgeAddress()}:18087/mcp/`
-  const { seed, environment } = await standaloneSeed(source, endpoint)
-  writeFileSync(path, JSON.stringify({ ...seed, environment }, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
+  const { seed } = await standaloneSeed(source, endpoint)
+  writeFileSync(path, JSON.stringify(seed, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
   return { path, endpoint, sha256: sha256File(path) }
 }
 
