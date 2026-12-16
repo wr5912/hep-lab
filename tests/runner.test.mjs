@@ -354,6 +354,18 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
   } finally { restarted.release() }
 })
 
+test('整批报告与证据使用同一个续跑身份', async t => {
+  const root = workspace(t, '')
+  const progress = openJourneyProgress(join(root, 'chain.logs'), false)
+  progress.bind({ id: 'missing-fixture', archiveSha256: 'b'.repeat(64), manifestSha256: 'c'.repeat(64), environment: 'lab' })
+  progress.release()
+  const result = await runTests({ root, suite: 'journeys', chain: true, report: 'chain.json', release: 'missing-release' })
+  assert.equal(result.state, 'blocked')
+  assert.equal(result.runId, progress.runId)
+  assert.equal(result.startedAt, progress.startedAt)
+  assert.equal(result.evidence, `chain.logs/${progress.runId}`)
+})
+
 test('单独验收 02 复用 01 同批工作区，只运行配置驱动并严格核对回执', async t => {
   const root = workspace(t, 'process.exit(99)')
   const runId = 'b0e6c24d-86b1-4304-8185-96f92b2dd8b0', releaseId = 'fixture-release'
