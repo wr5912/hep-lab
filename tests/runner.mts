@@ -22,6 +22,7 @@ import { journeyContract as coreJourneys, journeyContractVersion as currentVersi
 import { verifyCoreProof } from './journey-proof.mts'
 import { executeStage, persist } from './journey-stage.mts'
 import { openJourneyProgress } from './journey-progress.mts'
+import type { ChainPhase } from './journey-chain-resume.mts'
 import { readJourneyMcpSnapshot, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 
 export const suiteNames = ['smoke', 'unit', 'voice', 'store', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'composition-runtime', 'assistant', 'agents', 'resilience', 'evaluation-feedback', 'research-journeys'] as const
@@ -799,8 +800,6 @@ export async function runJourneyChain(
       if (child.state === 'pass') {
         const verified = readPassedJourneyReport(root, outer, id, currentVersion)
         if (verified.sha256 !== digest) throw new Error('读取期间单项报告发生变化')
-        if (priorAttempt && (verified.sha256 !== priorAttempt.sha256 || verified.runId !== priorAttempt.runId
-          || end > Date.parse(continuation!.finishedAt))) throw new Error('续跑的前序报告与原整批记录不一致')
         if (id === '01') {
           installation = readConfigurationHandoff(root, outer, currentVersion)
           if (installation.releaseId !== batch!.id || installation.archiveSha256 !== batch!.archiveSha256) throw new Error('安装与指定批次不符')
@@ -931,10 +930,9 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   const reportPath = resolve(root, options.report ?? join('.hep/evidence', `test-${Date.now()}.json`))
   persistentOutput(root, reportPath)
   const jsonPath = /\.json$/i.test(reportPath) ? reportPath : `${reportPath}.json`
-  const continuation = options.resumeChain ? readChainContinuation(root, jsonPath) : undefined
-  const startedAt = continuation?.startedAt ?? now()
   const attemptId = randomUUID()
-  const runId = continuation?.runId ?? attemptId
+  const startedAt = progress?.startedAt ?? now()
+  const runId = progress?.runId ?? attemptId
   for (const [external, failure] of [
     [options.assistantBehaviorReport, '旅程 07 报告路径须与管理助手复核报告不同'],
     [options.componentUpdateEvidence, '旅程 11 报告路径须与两仓更新证据不同'],
@@ -1019,7 +1017,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   if (release && progress) progress.bind({ id: release.id, archiveSha256: release.archiveSha256,
     manifestSha256: release.manifestSha256, environment: release.environment, version: currentVersion, standalone: release.standalone })
   const testEnvironment = options.environment ?? handoff?.environment ?? candidate?.environment ?? (options.chain ? release?.environment : undefined) ?? 'lab'
-  const inputSha256 = createHash('sha256').update(JSON.stringify({ options, environment, targetSha256, batch, candidate, handoff, continuation: continuation?.sha256 })).digest('hex')
+  const inputSha256 = createHash('sha256').update(JSON.stringify({ options, environment, targetSha256, batch, candidate, handoff })).digest('hex')
   const run = { id: runId, startedAt, inputSha256 }
   const definitions = onlyInstall ? [{ ...userJourneys[0], suites: ['deploy'] as const }]
     : handoffSpec ? [{ ...userJourneys[Number(handoffJourney) - 1], suites: [handoffSpec.suite] }] : userJourneys
