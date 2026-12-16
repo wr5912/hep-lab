@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { publicOutput } from '../tools/package.mts'
+import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
 import { authorAndReadback, buildAuthoredHarness, prepareHarnessAuthoring, rebuildDeclaredHarnessAssets, restoreAuthoredHarness, webHarnessLayout } from './harness-journey-assets.mts'
 import { readJourneyEvaluation } from './harness-journey-cases.mts'
@@ -22,13 +23,12 @@ const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex
 type PlatformCall = Awaited<ReturnType<typeof openPrivatePlatform>>['platform']
 type Evaluation = Awaited<ReturnType<typeof readJourneyEvaluation>>['evaluation']
 
-export async function freezeCandidate(platform: PlatformCall, repository: string, output: string, runId: string,
+export async function freezeCandidate(platform: PlatformCall, repository: string, runId: string,
   evaluation: Evaluation, assetContractSha256: string) {
   const dir = `agents/${agentId}`
-  const index = join(output, '.candidate-index')
-  const git = (args: string[], alternate = false) => execFileSync('git', args, {
+  const git = (args: string[], index?: string) => execFileSync('git', args, {
     cwd: repository, timeout: 90_000, maxBuffer: 8 * 1024 * 1024,
-    ...(alternate ? { env: { ...process.env, GIT_INDEX_FILE: index } } : {}),
+    ...(index ? { env: { ...process.env, GIT_INDEX_FILE: index } } : {}),
   })
   const ref = `refs/hep/acceptance/j04/${runId}`
   const commitBefore = git(['rev-parse', 'HEAD']).toString().trim()
@@ -38,17 +38,19 @@ export async function freezeCandidate(platform: PlatformCall, repository: string
   assert.equal(working.commit, commitBefore)
   assert.equal(evaluation.path, `${dir}/evaluation.md`)
   assert.equal(sha256(readFileSync(join(repository, contract))), assetContractSha256, '业务资产合同已偏离本次构建输入')
+  const temporary = mkdtempSync(join(workspaceScratchDirectory(root, 'work'), 'operation-journey-index-'))
+  const index = join(temporary, 'candidate.index')
   let commit: string | undefined
   let refCreated = false
   try {
-    git(['read-tree', commitBefore], true)
+    git(['read-tree', commitBefore], index)
     // 将私有包中实际运行的整份 Mock 源固定为候选，独立索引不改写原工作区待提交内容。
-    git(['add', '-A', '--', dir, contract], true)
-    const tree = git(['write-tree'], true).toString().trim()
+    git(['add', '-A', '--', dir, contract], index)
+    const tree = git(['write-tree'], index).toString().trim()
     commit = git(['-c', 'user.name=HEP Acceptance', '-c', 'user.email=hep-acceptance@localhost',
       'commit-tree', tree, '-p', commitBefore, '-m', '冻结旅程 04 Mock Harness 验收候选']).toString().trim()
     assert.match(commit, /^[a-f0-9]{40}$/)
-    git(['diff', '--quiet', commit, '--', dir, contract], true)
+    git(['diff', '--quiet', commit, '--', dir, contract], index)
     assert.equal(sha256(git(['show', `${commit}:${contract}`])), assetContractSha256, '固定候选缺少本次构建的业务资产合同')
     assert.equal(sha256(git(['show', `${commit}:${evaluation.path}`])), evaluation.sha256, '固定候选评测文件与平台回读不一致')
     assert.equal(sha256(git(['show', `${commit}:${dir}/harness.yaml`])),
@@ -76,7 +78,7 @@ export async function freezeCandidate(platform: PlatformCall, repository: string
     if (refCreated && commit) git(['update-ref', '-d', ref, commit])
     throw error
   } finally {
-    rmSync(index, { force: true })
+    rmSync(temporary, { recursive: true, force: true })
   }
 }
 
@@ -169,7 +171,7 @@ async function main() {
     assert.equal(live.instance.state, 'running')
     assert.equal(live.instance.asset_status.status, 'current')
     assert.equal(live.instance.asset_status.loaded.digest, runtime.candidateDigest)
-    const candidate = await freezeCandidate(platform, repository, output, acceptanceId, evaluation, build.assetContractSha256)
+    const candidate = await freezeCandidate(platform, repository, acceptanceId, evaluation, build.assetContractSha256)
     record({ ...identity, parentReportSha256: parent.sha256, candidate, evaluation,
       coverage: { ...coverage, declaredByHarness: business.harness.capabilities ?? {} },
       instance: { name: handoff.instance.name, sourceId, imageId: active.imageId, entry: handoff.entry,

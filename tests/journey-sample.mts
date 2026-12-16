@@ -47,7 +47,7 @@ export async function candidate(platform: Platform, repository: string, director
   const instructions = await editInstructions(platform, '在模拟环境查询资产时，在答复中标明数据来自模拟服务。')
   const { harness } = await platform('agents/business/detail', { source: working })
   const contract = digest(readFileSync(join(repository, webHarnessLayout(harness).contract)))
-  const frozen = await freezeCandidate(platform, repository, directory, basename(directory), evaluation, contract)
+  const frozen = await freezeCandidate(platform, repository, basename(directory), evaluation, contract)
   return { ...frozen, instructions, feedbackId: feedback.feedbackId }
 }
 
