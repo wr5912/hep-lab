@@ -5,19 +5,19 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "fix/PLATFORM-v44-batch-publication",
-      "commit": "86a6c80d756c23e0032b0d49244f7be3f841b042"
+      "commit": "977be530dee7e584d4d4aa17adf7f455e11ce111"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "fix/PLATFORM-v44-publication-storage",
-      "commit": "4e66eb8ee2a1f42154cdf502ca40af02f36bc4f9"
+      "commit": "01e92fe7583ff98c158b71f0148b4ca499fff0a3"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "fix/PLATFORM-v44-inspection-publication",
-      "commit": "8e17acb44827e65ee9ade9cde19bd8242c142ab0"
+      "commit": "f740a64026cd802120623f561ca14976e98e5ada"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
