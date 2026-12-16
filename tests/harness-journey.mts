@@ -9,7 +9,7 @@ import { publicOutput } from '../tools/package.mts'
 import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
 import { authorAndReadback, buildAuthoredHarness, prepareHarnessAuthoring, rebuildDeclaredHarnessAssets, restoreAuthoredHarness, webHarnessLayout } from './harness-journey-assets.mts'
-import { readJourneyEvaluation } from './harness-journey-cases.mts'
+import { authorJourneyEvaluation, readJourneyEvaluation } from './harness-journey-cases.mts'
 import { assertHarnessOperationsSettled, captureHarnessRuntime, rollbackHarnessRuntime, runHarnessDebug, runHarnessReload } from './harness-journey-runtime.mts'
 import { readHarnessHandoff, type CheckpointReceipt } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-deep.mts'
@@ -21,7 +21,7 @@ const progress = (message: string) => console.error(`旅程 04 ${message}`)
 const describeError = (error: unknown) => publicOutput((error instanceof Error ? error.message : String(error)).split('\n', 1)[0])
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 type PlatformCall = Awaited<ReturnType<typeof openPrivatePlatform>>['platform']
-type Evaluation = Awaited<ReturnType<typeof readJourneyEvaluation>>['evaluation']
+type Evaluation = Awaited<ReturnType<typeof authorJourneyEvaluation | typeof readJourneyEvaluation>>['evaluation']
 
 export async function freezeCandidate(platform: PlatformCall, repository: string, runId: string,
   evaluation: Evaluation, assetContractSha256: string) {
@@ -59,9 +59,10 @@ export async function freezeCandidate(platform: PlatformCall, repository: string
     refCreated = true
 
     const selector = `${sourceId}@${commit}`
+    const expectedCase = 'authoredCase' in evaluation ? evaluation.authoredCase : evaluation.referenceCase
     const [pinned, test] = await Promise.all([
       platform('agents/business/detail', { source: selector }),
-      platform('agents/cases/read', { experiment_id: selector, case_id: evaluation.referenceCase.id }),
+      platform('agents/cases/read', { experiment_id: selector, case_id: expectedCase.id }),
     ])
     assert.equal(pinned.source_id, selector)
     assert.equal(pinned.commit, commit)
@@ -69,7 +70,7 @@ export async function freezeCandidate(platform: PlatformCall, repository: string
     assert.equal(pinned.repository, repository)
     assert.deepEqual(pinned.harness, working.harness, '固定候选与运行工作树的 Harness 声明不同')
     assert.equal(test.path, evaluation.path)
-    assert.deepEqual(test.case, evaluation.referenceCase)
+    assert.deepEqual(test.case, expectedCase)
     assert.equal(test.sha256, evaluation.sha256)
     assert.equal(git(['rev-parse', 'HEAD']).toString().trim(), commitBefore)
     return { ref, commit, tree, parent: commitBefore, sourceId: selector, platformDigest: pinned.digest, assetContractPath: contract, assetContractSha256,
