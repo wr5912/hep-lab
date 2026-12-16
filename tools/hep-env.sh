@@ -80,7 +80,7 @@ HEP_LAB_ROOT=${HEP_LAB_ROOT:-$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/
 HEP_LAB_ROOT=$(hep_env_absolute "$HEP_LAB_ROOT")
 export HEP_LAB_ROOT
 
-# 源码工作区的程序根和数据根随工具链一起生效；安装包由其 bin/hep-env.sh 提供固定定位。
+# 源码工作区的程序根和数据根随工具链一起生效。安装包通过程序仓 .hep/toolchain/installed/bin/hep-env.sh 定位。
 if [ -z "${HARNESS_PROGRAM_ROOT:-}" ]; then HARNESS_PROGRAM_ROOT="$HEP_LAB_ROOT/harness-engineering-platform"; fi
 if [ -z "${HARNESS_ASSET_ROOT:-}" ] && [ -d "$HEP_LAB_ROOT/manager-workspace/harness-engineering-platform-data" ]; then
   HARNESS_ASSET_ROOT="$HEP_LAB_ROOT/manager-workspace/harness-engineering-platform-data"
