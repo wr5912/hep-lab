@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { idleWatch, readStatus } from './journey-status.mts'
 import { operate } from './journey-operations.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { join } from 'node:path'
 
 test('认证与参数错误只查询一次，临时错误最多额外重试三次', async () => {

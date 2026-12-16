@@ -26,7 +26,7 @@ const toolName = 'get_soc_asset_by_asset_id'
 const outsideTool = 'get_soc_asset_biz_systems'
 const toolArguments = { assetId: 9106 }
 const expected = { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false }
-const require = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
+const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 
 function responsePayload(result: ToolResult) {
   if (result.structuredContent && typeof result.structuredContent === 'object') return result.structuredContent as Record<string, any>

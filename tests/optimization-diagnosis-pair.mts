@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFile
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { managedState, ownsPort } from '../harness-engineering-platform/platform/lifecycle.mts'
+import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../tools/package.mts'
 import { verifyBaselineCatalog, verifyBaselineCoverage, verifyConfirmedMockCases, verifyLiveMcp, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { startBaselineMock, verifyBaselineMockService } from './baseline-journey-mock.mts'

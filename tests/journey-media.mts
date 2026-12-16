@@ -7,7 +7,7 @@ import { journeyAgentId } from './journey-contract.mts'
 import { sha256, type selectRelease } from './deploy.mts'
 
 type Release = ReturnType<typeof selectRelease>
-const require = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
+const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 const digest = /^[a-f0-9]{64}$/
 
 function archiveFiles(path: string) {

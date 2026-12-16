@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { publicOutput } from '../tools/package.mts'
-import { platformRuntimeArchive } from '../harness-engineering-platform/platform/deploy/runtime-image-archive.mts'
+import { platformRuntimeArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/runtime-image-archive.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport } from './journey-checks.mts'
 import { journeyAgentId as agent, journeyContract, journeyContractVersion as version, type JourneyId } from './journey-contract.mts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
@@ -131,7 +131,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
         progress('核对已备独立包、标准镜像原件与托管版本')
         const shared = platformRuntimeArchive(data, { id: imageId, fingerprint: release.image.fingerprint, arch })
         assert.equal(shared.sha256, release.standalone.runtimeSha256)
-        const preview = JSON.parse(execFileSync(join(program, 'platform/dsh-deploy'), ['agent-preview', '--program-root', program,
+        const preview = JSON.parse(execFileSync(join(program, 'packages/tooling/hep-deploy/platform-support/dsh-deploy'), ['agent-preview', '--program-root', program,
           '--data-root', data, '--agent-id', agent, '--source', source, '--arch', arch, '--mode', 'offline'],
         { cwd: program, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
         const sourceCommit = release.repositories.business_agents.commit

@@ -1,11 +1,13 @@
 ---
 name: hep-code-review
-description: 审查 hep-lab 的代码变更、实现方案和研发 Skill。核对简洁性、已有实现复用、测试价值、基础能力与项目原则。管理助手和业务运行 Skill 的审查使用 reviewing-agent-skills，共享投影维护使用 hep-skill-governance。
+description: 审查 hep-lab 的代码变更、实现方案和研发 Skill。核对简洁性、已有实现复用、测试价值、基础能力与项目原则。管理助手和业务运行 Skill 的审查使用 reviewing-agent-skills，研发 Skill 归属调整使用 hep-skill-governance。
 ---
 
 # hep-lab 研发审查
 
 先确定审查范围、目标仓库、来源提交和工作树状态。运行 `tools/hep-lab check --changed`，读取受影响仓的 `AGENTS.md` 和真实入口。审查已有提交时用 `git show` 核对指定版本及父提交，可在隔离副本复现必要的检查。保留机器结果，查明实际入口、调用者、失败与恢复路径。
+
+业务 Harness 的 MCP 命名属于专项审查。明确将命名、接线或解耦纳入检查范围后，在目标业务仓根执行 `node tools/check-harness-mcp.mts`，仅审一个智能体时加 `--agent <agent-id>`。专项内将分组名越界判为阻断，分别记录服务登记 ID、工具命名空间、完整工具名及裸操作名的引用位置，并记录来源、范围和退出状态。
 
 | 维度 | 核对问题 |
 | --- | --- |

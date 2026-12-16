@@ -6,15 +6,15 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
-import { instanceContainerName } from '../harness-engineering-platform/platform/plugin/src/workspace.ts'
-import { setEnvironment } from '../harness-engineering-platform/platform/env/config.mts'
-import { corePostgresImage, corePostgresPaths, corePostgresResources, initializeCorePostgres, purgeCorePostgres } from '../harness-engineering-platform/platform/store/core.mts'
-import { activateInstanceDatabase, importInstances, planInstanceImport } from '../harness-engineering-platform/platform/store/instances.mts'
-import { readInstanceRegistration } from '../harness-engineering-platform/platform/store/registration.mts'
-import { prepareResilienceProgram } from '../harness-engineering-platform/platform/test/resilience-program.mts'
-import { inspectImage, inspectImageArchive } from '../harness-engineering-platform/platform/deploy/image.mts'
-import { sha256File } from '../harness-engineering-platform/platform/deploy/manifest.mts'
-import { workspaceLocalPath } from '../harness-engineering-platform/platform/paths.mts'
+import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
+import { setEnvironment } from '../harness-engineering-platform/packages/host/hep-context/contracts/environment.ts'
+import { corePostgresImage, corePostgresPaths, corePostgresResources, initializeCorePostgres, purgeCorePostgres } from '../harness-engineering-platform/packages/tooling/hep-deploy/postgres-core.mts'
+import { activateInstanceDatabase, importInstances, planInstanceImport } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/store/instances.mts'
+import { readInstanceRegistration } from '../harness-engineering-platform/packages/host/hep-persistence-postgres/contracts/instance-registration.ts'
+import { prepareResilienceProgram } from '../harness-engineering-platform/tests/support/resilience-program.mts'
+import { inspectImage, inspectImageArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/image.mts'
+import { sha256File } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { workspaceLocalPath } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 
 const { values } = parseArgs({ options: {
   output: { type: 'string' }, mode: { type: 'string', default: 'all' },
@@ -39,7 +39,7 @@ const timeoutMs = Number(values['timeout-ms'])
 assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须为至少 1000 的整数')
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const program = resolve(process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform'))
-const yaml = createRequire(join(program, 'platform/plugin/package.json'))('js-yaml')
+const yaml = createRequire(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'))('js-yaml')
 if (values.plan) {
   const baseline = ['独立业务Git与私有PostgreSQL登记', '真实原生插件V1与持久会话']
   const edit = ['平台编辑预览、应用和回读', 'pending_reload且旧行为保持', '真实重载V2', '重启保持V2、镜像ID、HOME和会话']
@@ -84,7 +84,7 @@ const data = report.data_root, business = report.business_root, name = report.in
 const agent = join(business, 'agents', report.agent_id), source = 'business:' + report.agent_id
 const manifestPath = join(data, '.hep/state/instances', name, 'instance.json')
 const privateProgram = join(directory, 'fixture/program')
-const entry = join(privateProgram, 'platform/hep')
+const entry = join(privateProgram, 'packages/tooling/hep-deploy/platform-support/hep')
 const privateHome = join(directory, 'fixture/host-home')
 mkdirSync(privateHome, { recursive: true, mode: 0o700 })
 // 统一环境负责真实工具定位；这里只隔离本次夹具的事实根与凭据，故障注入也仅覆盖该子进程。
@@ -163,7 +163,7 @@ async function configure() {
   write(join(data, 'config/repositories.json'), JSON.stringify({ schemaVersion: 1, repositories: [{ id: 'business-agents', path: business }] }))
   write(join(data, 'config/sites.json'), JSON.stringify({ assistant: '/assistant/', platform: '/hep/' }))
   // 只采用标准Runtime自己声明的公开默认路由，不复制真实模型凭据，本例不发模型请求。
-  const defaults = yaml.load(readFileSync(join(program, 'runtime/adapters/dsh-container/runtime-model.patch.yml'), 'utf8'))
+  const defaults = yaml.load(readFileSync(join(program, 'packages/runtime/hep-business-runtime/adapter/runtime-model.patch.yml'), 'utf8'))
     .find((entry: any) => entry.id === 'agent-default-model')?.config
   assert.ok(defaults?.provider && defaults?.model, '标准Runtime必须声明默认路由')
   write(join(data, 'config/business-model-default.json'), JSON.stringify({ schema_version: '1.2', default: defaults }))
@@ -174,7 +174,7 @@ async function configure() {
     credential_environment_keys: [] }))
   write(join(agent, 'evaluation.md'), '# 私有验收\n\n#### U-RELOAD-001 版本\n**用户输入**\n> 读取版本。\n**预期**\n与当前生效版本一致。\n')
   write(join(agent, 'dsh/workspace/AGENTS.md'), '# 私有验收\n\n版本 V1；不访问任何外部系统。\n')
-  copyFileSync(join(program, 'runtime/adapters/dsh-container/verification-home-controls/locked-bootstrap.env'), join(agent, 'dsh/workspace/.env'))
+  copyFileSync(join(program, 'packages/runtime/hep-business-runtime/adapter/verification-home-controls/locked-bootstrap.env'), join(agent, 'dsh/workspace/.env'))
   write(join(agent, 'dsh/presets', report.agent_id, 'agent.cordis.yml'), yaml.dump([
     { id: 'persona', name: '/opt/dsh/packages/preset/persona/lib/index.js', config: { prefix: '你是私有验收助手；不调用外部系统。' } },
     { id: 'agent-instructions', name: '/opt/dsh/packages/context/agent-instructions/lib/index.js', config: { maxBytes: 65536 } },
@@ -217,6 +217,7 @@ async function configureDatabase() {
   const initialized = await initializeCorePostgres(privateProgram, data, image)
   assert.equal(initialized.location, 'local', '只使用本次 PostgreSQL')
   assert.equal(initialized.status.state, 'ready')
+  const { activateInstanceDatabase, importInstances, planInstanceImport } = await loadProgramInstanceBackend(privateProgram, 'registry', { requireDeclaredEntry: true })
   const { source_digest: digest } = planInstanceImport(data)
   await importInstances(data, context.appUrlFile, digest)
   await activateInstanceDatabase(data, context.appUrlFile, digest)
@@ -424,12 +425,12 @@ try {
     await cleanup(); report.cleanup_recovered_at = new Date().toISOString()
   } else {
     const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
-    const expected = JSON.parse((await command(process.env.HEP_PYTHON || 'python3', [
-      join(program, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', 'linux/' + arch])).stdout)
+    const expected = JSON.parse((await command(process.env.HEP_NODE || process.execPath, [
+      join(program, 'packages/runtime/hep-business-runtime/adapter/image-identity.mts'), '--image-identity-for', 'linux/' + arch])).stdout)
     const selected = JSON.parse((await docker('image', 'inspect', values.image || expected.tag)).stdout)[0]
     const fingerprint = selected.Config.Labels['org.harness-engineering-platform.dsh.image-build-fingerprint']
     if (values.image) {
-      const { inspectRuntimeImage } = await import(pathToFileURL(join(program, 'platform/deploy/runtime-image.mts')).href)
+      const { inspectRuntimeImage } = await import(pathToFileURL(join(deployToolRoot(program), 'runtime-image.mts')).href)
       assert.match(selected.Id, /^sha256:[a-f0-9]{64}$/)
       let { image } = inspectRuntimeImage(program, data, selected.Id, 'lab', arch)
       if (!image.standard && process.env.HARNESS_ASSET_ROOT) {

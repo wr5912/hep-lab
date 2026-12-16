@@ -2,10 +2,10 @@ import { autoClean, directory, storageInventory } from './storage.mts'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, mkdirSync, writeFileSync, renameSync, rmSync, cpSync, symlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, mkdirSync, mkdtempSync, writeFileSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import os from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { applyWorkspaceLock, readWorkspaceLock } from './workspace-lock.mts'
 
@@ -16,12 +16,20 @@ const managerWorkspaceMarkerContent = '平台管理助手业务工作区：harne
 export const repositoryPaths = { ...names, data: `${managerWorkspaceName}/${names.data}`, business_agents: `${managerWorkspaceName}/${names.business_agents}` }
 const version = '1.0.0'
 export type Repo = { url: string, internal_url?: string, ref?: string, commit?: string }
-type SkillTarget = 'workspace' | keyof typeof repositoryPaths
-type Skill = { name: string, repository: string, path: string, scope: string, targets?: SkillTarget[] }
-type Config = { schema_version: number, mode: 'symlink' | 'copy', repositories: Record<string, Repo>, skills: Skill[] }
+type Skill = { name: string, repository: 'workspace' | 'platform', path: string, scope: string }
+type Config = { schema_version: number, repositories: Record<string, Repo>, skills: Skill[] }
 const exists = (path: string) => { try { lstatSync(path); return true } catch { return false } }
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+async function layoutContract(root: string) {
+  const program = join(root, repositoryPaths.platform)
+  const entry = join(program, 'packages/host/hep-context/contracts/directory-layout.ts')
+  if (!lstatSync(entry, { throwIfNoEntry: false })?.isFile() || realpathSync(entry) !== entry) {
+    throw Error(`五仓目录合同未就位：${entry}`)
+  }
+  return await import(pathToFileURL(entry).href) as typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts')
+}
 const publicGitText = (text: string) => text.replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, '$1[redacted]@')
   .replace(/\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+/g, '[redacted]')
   .replace(/([?&](?:access_token|token|password)=)[^&\s]+/gi, '$1[redacted]')
@@ -106,8 +114,8 @@ export function configureCheckHooks(path: string) {
 }
 function cacheBusinessCheck(root: string) {
   const program = join(root, repositoryPaths.platform)
-  const publisher = join(program, 'platform/check/distribute.mts')
-  if (![publisher, join(program, 'platform/check/node_modules'), join(program, 'platform/plugin/node_modules/esbuild')].every(exists)) return
+  const publisher = join(program, 'scripts/check/distribute.mts')
+  if (![publisher, join(program, 'scripts/check/node_modules'), join(program, 'packages/tooling/hep-deploy/platform-support/plugin/node_modules/esbuild')].every(exists)) return
   const commit = git(program, ['rev-parse', 'HEAD'])
   const cache = join(root, repositoryPaths.business_agents, '.hep/state/hep-check')
   const destination = join(cache, commit)
@@ -193,32 +201,26 @@ function targetHash(path: string) {
   if (lstatSync(path).isSymbolicLink()) return `link:${readlinkSync(path)}`
   return hashPackage(path)
 }
-function writeJson(path: string, value: unknown, mode = 0o644) {
+function writeJson(root: string, path: string, value: unknown, mode = 0o644) {
   const content = JSON.stringify(value, null, 2) + '\n'
   if (existsSync(path) && readFileSync(path, 'utf8') === content) return false
   mkdirSync(dirname(path), { recursive: true })
-  const temporary = `${path}.${randomUUID()}.tmp`
-  try { writeFileSync(temporary, content, { mode }); renameSync(temporary, path) }
-  finally { rmSync(temporary, { force: true }) }
+  const staging = mkdtempSync(join(directory(root, '.tmp/work', true), 'operation-workspace-'))
+  const temporary = join(staging, 'manifest.json')
+  try { writeFileSync(temporary, content, { mode, flag: 'wx' }); renameSync(temporary, path) }
+  finally { rmSync(staging, { recursive: true, force: true }) }
   return true
 }
-function projectionTargets(skill: Skill): SkillTarget[] {
-  const targets: SkillTarget[] = skill.targets === undefined ? ['workspace'] : skill.targets
-  if (!Array.isArray(targets) || !targets.length || new Set(targets).size !== targets.length
-    || targets.some(target => target !== 'workspace' && !Object.hasOwn(names, target))) throw Error(`Skill 投影目标无效或重复：${skill.name}`)
-  return targets
-}
-
 export function loadSources(root: string): Config {
   const config = applyWorkspaceLock(root, json(join(root, '.hep/sources.json')) as Config)
-  if (config.schema_version !== 1 || !['symlink', 'copy'].includes(config.mode) || !Array.isArray(config.skills)) throw Error('工作区来源清单版本或格式无效')
+  if (config.schema_version !== 1 || !Array.isArray(config.skills)) throw Error('工作区来源清单版本或格式无效')
   for (const key of Object.keys(names)) if (!config.repositories[key]?.url) throw Error(`缺少仓库来源：${key}`)
   const seen = new Set<string>()
   for (const skill of config.skills) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skill.name) || seen.has(skill.name)) throw Error(`Skill 名称无效或重复：${skill.name}`)
-    if (skill.repository !== 'workspace' && !(skill.repository in names)) throw Error(`Skill 来源仓库无效：${skill.repository}`)
+    if (skill.repository !== 'workspace' && skill.repository !== 'platform') throw Error(`Skill 来源仓库无效：${skill.repository}`)
+    if (skill.path !== `.agents/skills/${skill.name}`) throw Error(`Skill 源包须登记在所属仓的 .agents/skills/：${skill.path}`)
     if (!skill.scope) throw Error(`Skill 缺少触发范围：${skill.name}`)
-    projectionTargets(skill)
     seen.add(skill.name)
   }
   return config
@@ -292,26 +294,13 @@ export function status(root: string) {
   }))
   return { command: 'status', repositories, boundary_issues: boundaryIssues(root) }
 }
-function checkUnmanagedSkills(root: string, previous: any, skills: { name: string, mode: string }[], conflicts: string[]) {
-  const known = new Set((previous?.skills ?? []).filter((item: any) => item.mode !== 'source' && item.target === `.agents/skills/${item.name}`).map((item: any) => item.name))
-  for (const item of skills) if (item.mode === 'source') known.add(item.name)
-  const targetDir = join(root, '.agents/skills')
-  for (const name of existsSync(targetDir) ? readdirSync(targetDir) : []) {
-    if (known.has(name)) continue
-    const location = `.agents/skills/${name}`
-    if (!conflicts.some(item => item.includes(location))) conflicts.push(`未管理的 Skill 目标：${location}`)
-  }
-}
-
-export function plan(root: string, mode?: 'symlink' | 'copy') {
+export function plan(root: string) {
   const config = load(root)
   const repositories = repositoryStates(root, config)
   const previous = existsSync(join(root, '.hep/state/manifest.json')) ? json(join(root, '.hep/state/manifest.json')) : null
-  const previousModes = [...new Set((previous?.skills ?? []).filter((item: any) => item.mode !== 'source').map((item: any) => item.mode))]
-  const selectedMode = mode ?? (previousModes.length === 1 ? previousModes[0] as 'copy' | 'symlink' : config.mode)
   let workspace = { commit: null as string | null, dirty: true }
   try { workspace = { commit: git(root, ['rev-parse', 'HEAD']), dirty: Boolean(git(root, ['--no-optional-locks', 'status', '--porcelain'])) } } catch {}
-  const skills = config.skills.flatMap(skill => {
+  const skills = config.skills.map(skill => {
     const sourceRoot = skill.repository === 'workspace' ? root : join(root, repositoryPaths[skill.repository as keyof typeof repositoryPaths])
     const source = inside(sourceRoot, skill.path)
     if (!existsSync(join(source, 'SKILL.md'))) throw Error(`Skill 源包缺失：${source}`)
@@ -320,63 +309,48 @@ export function plan(root: string, mode?: 'symlink' | 'copy') {
     if (!new RegExp(`^name: ${skill.name}\\s*$`, 'm').test(text) || !/^description: .+/m.test(text)) throw Error(`Skill 元数据不匹配：${source}`)
     const source_hash = hashPackage(source)
     const owner = skill.repository === 'workspace' ? workspace : repositories[skill.repository]
-    return projectionTargets(skill).map(targetRepo => {
-      const base = targetRepo === 'workspace' ? root : join(root, repositoryPaths[targetRepo])
-      const directory = targetRepo === 'platform_manager_dsh_home' ? '.codex/skills' : '.agents/skills'
-      const target = join(base, directory, skill.name), link_target = relative(dirname(target), source)
-      const mode = source === target ? 'source' : selectedMode
-      return { ...skill, source: relative(root, source), source_commit: owner.commit, source_dirty: owner.dirty, source_hash, target: relative(root, target), mode, target_hash: mode === 'symlink' ? `link:${link_target}` : source_hash, link_target: mode === 'symlink' ? link_target : null }
-    })
+    return { ...skill, source: relative(root, source), source_commit: owner.commit, source_dirty: owner.dirty, source_hash }
   })
-  const conflicts: string[] = [], changes: any[] = []
-  // 先检查所有目标归属和改动，再执行任何覆盖。
+  const conflicts: string[] = []
+  const changes: { name: string; action: 'remove'; target: string; digest: string }[] = []
   for (const old of previous?.skills ?? []) {
-    if (old.mode === 'source' || skills.some(item => item.source === old.target)) continue
-    const path = inside(root, old.target)
-    const allowed = ['', ...Object.values(repositoryPaths)].some(repo =>
+    if (!['copy', 'symlink'].includes(old.mode) || skills.some(item => item.source === old.target)) continue
+    const repo = ['', ...Object.values(repositoryPaths)].find(repo =>
       old.target === join(repo, repo === names.platform_manager_dsh_home ? '.codex/skills' : '.agents/skills', old.name))
-    if (!allowed || !/^[a-z0-9-]+$/.test(old.name) || (exists(dirname(path)) && realpathSync(dirname(path)) !== dirname(path))) throw Error(`非法投影路径：${old.target}`)
-    const actual = targetHash(path)
-    if (actual !== null && actual !== old.target_hash) conflicts.push(`投影已被手工修改：${old.target}`)
-    if (!skills.some(item => item.target === old.target)) changes.push({ name: old.name, action: 'remove', old })
+    if (repo === undefined || !/^[a-z0-9-]+$/.test(old.name)) throw Error(`历史 Skill 路径无效：${old.target}`)
+    const path = inside(root, old.target)
+    if (!exists(path)) continue
+    if (realpathSync(dirname(path)) !== dirname(path)) throw Error(`历史 Skill 父目录须为实体目录：${old.target}`)
+    const repository = join(root, repo)
+    if (git(repository, ['--literal-pathspecs', 'ls-files', '--', relative(repository, path)])) continue
+    if (targetHash(path) !== old.target_hash) {
+      conflicts.push(`历史 Skill 副本已被修改：${old.target}`)
+      continue
+    }
+    changes.push({ name: old.name, action: 'remove', target: old.target, digest: old.target_hash })
   }
-  for (const item of skills) {
-    if (item.mode === 'source') continue
-    const old = previous?.skills?.find((entry: any) => entry.target === item.target), actual = targetHash(join(root, item.target))
-    if (!old && actual !== null) conflicts.push(`目标不属于同步器，保留现有文件：${item.target}`)
-    if (!equal(old, item) || actual !== item.target_hash || (item.mode === 'symlink' && !existsSync(join(root, item.target)))) changes.push({ name: item.name, action: old ? 'update' : 'add', old: old ?? null, next: item })
-  }
-  checkUnmanagedSkills(root, previous, skills, conflicts)
   const desired = { schema_version: 1, generator: `hep-lab-space/${version}`, workspace, repositories, skills }
   const { generated_at: _time, ...previousContent } = previous ?? {}
   return { desired, previous, changes, conflicts, context_issues: [...contextIssues(root), ...boundaryIssues(root), ...managerWorkspaceIssues(root)], manifest_changed: !equal(desired, previousContent) }
 }
-export function sync(root: string, mode?: 'symlink' | 'copy') {
+export function sync(root: string) {
   directory(root, '.hep/state', true)
   ensureManagerWorkspaceMarker(root)
-  const state = plan(root, mode)
+  const state = plan(root)
   if (state.conflicts.length) throw Error(state.conflicts.join('\n'))
   if (state.context_issues.length) throw Error(state.context_issues.join('\n'))
   for (const change of state.changes) {
-    if (change.action === 'remove') { rmSync(inside(root, change.old.target), { recursive: true, force: true }); continue }
-    const item = change.next, target = join(root, item.target), temporary = `${target}.${randomUUID()}.tmp`
-    // 来源变化但链接目标相同，无需重建链接。
-    if (targetHash(target) === item.target_hash) continue
-    mkdirSync(dirname(target), { recursive: true })
-    if (realpathSync(dirname(target)) !== dirname(target)) throw Error(`非法投影路径：${item.target}`)
-    try {
-      if (item.mode === 'symlink') symlinkSync(item.link_target, temporary, 'dir')
-      else cpSync(join(root, item.source), temporary, { recursive: true, preserveTimestamps: true })
-      rmSync(target, { recursive: true, force: true }); renameSync(temporary, target)
-    } finally { rmSync(temporary, { recursive: true, force: true }) }
+    const target = inside(root, change.target)
+    if (realpathSync(dirname(target)) !== dirname(target) || targetHash(target) !== change.digest) throw Error(`历史 Skill 副本发生变化：${change.target}`)
+    rmSync(target, { recursive: true })
   }
-  if (state.manifest_changed) writeJson(join(root, '.hep/state/manifest.json'), { ...state.desired, generated_at: new Date().toISOString() })
+  if (state.manifest_changed) writeJson(root, join(root, '.hep/state/manifest.json'), { ...state.desired, generated_at: new Date().toISOString() })
   const repositories = Object.fromEntries(Object.entries(state.desired.repositories).map(([key, value]) => [key, { url: value.url, ...(value.ref ? { ref: value.ref } : {}), commit: value.commit, path: join(root, value.path) }]))
   const runtimePath = join(root, '.hep/state/hep-lab.yaml')
   let previousRuntime: any
   try { previousRuntime = json(runtimePath) } catch { previousRuntime = null }
   const runtime = { schema_version: 1, initializer_version: 2, created_at: previousRuntime?.created_at ?? new Date().toISOString(), repositories, paths: { dsh_home: join(root, names.platform_manager_dsh_home), business_agents_root: join(root, repositoryPaths.business_agents), manager_workspace_root: join(root, managerWorkspaceName) } }
-  const runtime_changed = writeJson(runtimePath, runtime, 0o600)
+  const runtime_changed = writeJson(root, runtimePath, runtime, 0o600)
   const checkPackage = cacheBusinessCheck(root)
   return { command: 'sync', changed: state.manifest_changed || runtime_changed || state.changes.length > 0 || checkPackage?.changed === true,
     changes: state.changes, manager_workspace_root: join(root, managerWorkspaceName), repositories: state.desired.repositories,
@@ -410,7 +384,7 @@ async function cloneRepository(root: string, key: string, name: string, repo: Re
   if (lastError) throw lastError
 }
 
-export async function initialize(root: string, allowFloating = false, mode?: 'symlink' | 'copy') {
+export async function initialize(root: string, allowFloating = false) {
   const config = load(root)
   const boundaries = boundaryIssues(root)
   if (boundaries.length) throw Error(boundaries.join('\n'))
@@ -436,17 +410,14 @@ export async function initialize(root: string, allowFloating = false, mode?: 'sy
     await cloneRepository(root, key, name, repo, path, index)
   }
   for (const path of [root, ...Object.values(repositoryPaths).map(name => join(root, name))]) configureCheckHooks(path)
-  console.error('hep-lab: 正在同步共享 Skill 与工作区上下文')
-  const result = sync(root, mode)
+  console.error('hep-lab: 正在核对 Skill 来源与工作区上下文')
+  const result = sync(root)
   console.error(`hep-lab: 工作区初始化完成，${Object.keys(repositoryPaths).length} 个子仓库已就绪`)
   return { ...result, command: 'init', warnings: Object.entries(result.repositories).filter(([, repo]) => repo.configured_commit && repo.commit !== repo.configured_commit).map(([key]) => `${key} 保留已有版本，与来源锁定不同；未切换工作树`) }
 }
 export function verify(root: string) {
   const state = plan(root)
-  const projectionChanges = state.changes.filter(item => item.action === 'remove' || !item.next
-    || targetHash(join(root, item.next.target)) !== item.next.target_hash
-    || item.next.mode === 'symlink' && !existsSync(join(root, item.next.target)))
-  const issues = [...state.conflicts, ...state.context_issues, ...projectionChanges.map(item => `Skill 投影需要同步：${item.name}`)]
+  const issues = [...state.conflicts, ...state.context_issues, ...state.changes.map(item => `历史 Skill 副本需同步退役：${item.target}`)]
   const warnings: string[] = []
   const actual = state.desired.repositories
   const controlLock = readWorkspaceLock(root)
@@ -560,7 +531,7 @@ function printUsage(suiteNames: Iterable<string>) {
 
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-    apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, root: { type: 'string' }, mode: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
+    apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, root: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
     report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' }, journey: { type: 'string' }, 'journey-target': { type: 'string' }, handoff: { type: 'string' },
     chain: { type: 'boolean' }, restart: { type: 'boolean' }, 'scratch-root': { type: 'string' }, 'feedback-review': { type: 'string' }, holdout: { type: 'string' }, 'standalone-archive': { type: 'string' },
     'assistant-behavior-report': { type: 'string' }, 'candidate-program-root': { type: 'string' }, 'resume-diagnosis': { type: 'string' },
@@ -591,7 +562,7 @@ async function main() {
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
     const timeoutMs = values['timeout-ms'] === undefined ? undefined : Number(values['timeout-ms'])
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1000)) throw Error('--timeout-ms 必须是大于等于 1000 的整数')
-    autoClean(root)
+    await autoClean(root)
     const result = await runTests({ root, suite: positionals[1], report: values.report, timeoutMs, environment: values.environment, agent: values.agent,
       release: values.release, runtimeImage: values['runtime-image'], journey: values.journey, journeyTarget: values['journey-target'], handoff: values.handoff,
       chain: values.chain, restart: values.restart, scratchRoot: values['scratch-root'], feedbackReview: values['feedback-review'], holdout: values.holdout, standaloneArchive: values['standalone-archive'],
@@ -627,11 +598,14 @@ async function main() {
     throw Error('--chain、--feedback-review、--holdout 和 --standalone-archive 仅用于 test journeys')
   }
   if (positionals.length !== 1 || !['init', 'sync', 'diff', 'status', 'verify', 'doctor'].includes(command)) throw Error('未知命令，使用 --help')
-  if (values.mode && !['symlink', 'copy'].includes(values.mode)) throw Error('--mode 只能是 symlink 或 copy')
-  if (values.mode && !['init', 'sync', 'diff'].includes(command)) throw Error('当前命令不支持 --mode')
-  const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..')), mode = values.mode as 'symlink' | 'copy' | undefined
-  if (command === 'init' || command === 'sync') autoClean(root)
-  const result = command === 'status' ? status(root) : command === 'init' ? await initialize(root, values['allow-floating-ref'], mode) : command === 'sync' ? sync(root, mode) : command === 'diff' ? plan(root, mode) : command === 'verify' ? verify(root) : await doctor(root, values.environment)
+  const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
+  const result = command === 'status' ? status(root) : command === 'init' ? await initialize(root, values['allow-floating-ref']) : command === 'sync' ? sync(root) : command === 'diff' ? plan(root) : command === 'verify' ? verify(root) : await doctor(root, values.environment)
+  if (command === 'verify') {
+    const contract = await layoutContract(root)
+    const layout = contract.inspectLayout(root)
+    Object.assign(result, { layout, valid: layout.ok && 'valid' in result && result.valid })
+  }
+  if (command === 'init' || command === 'sync') await autoClean(root)
   console.log(JSON.stringify(result, null, 2))
   if ('valid' in result && !result.valid) process.exitCode = 1
 }

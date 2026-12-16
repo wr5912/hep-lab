@@ -12,6 +12,7 @@ import { readStandaloneLifecycleEvidence } from './operations-journey-standalone
 
 type Handoff = ReturnType<typeof readOperationsHandoff>
 const digest = /^[a-f0-9]{64}$/
+const imageDigest = /^sha256:[a-f0-9]{64}$/
 const scenarioIds = ['module-start', 'async-reject', 'mcp-upstream', 'optional-plugin', 'model-429', 'supervisor-restart', 'evidence-disk', 'postgres-offline']
 
 function receipt(file: string) {
@@ -30,12 +31,17 @@ export function readOperationsRecovery(scope: { image: string; faults: string[] 
   const image = media.value
   const { imported, original, updated, rollback, archive_sha256 } = image.offline_image ?? {}
   const { hosted, standalone } = source.delivery
+  // 交付可共用一个标准镜像。离线更新另用实际不同的标准镜像，并绑定交付镜像参与本轮切换。
+  const deliveredImages = new Set([hosted.image, standalone.image])
   assert.ok(image.mode === 'image' && image.state === 'pass' && image.cleanup?.state === 'complete' && image.cleanup.home_preserved === true
     && image.checks?.length >= 17 && image.checks.every((item: any) => item.ok === true)
-    && /\blinux\/(?:amd64|arm64)$/.test(image.selected_image?.platform ?? '') && image.selected_image.id === hosted.image
-    && original?.running === true && original.image === hosted.image && original.workspace === image.workspace_id
+    && ['amd64', 'arm64'].includes(source.installBatch.arch) && image.selected_image?.platform === `linux/${source.installBatch.arch}`
+    && original?.running === true && original.image === image.selected_image.id && original.workspace === image.workspace_id
+    && [original.image, imported?.id, image.selected_image.fingerprint, imported?.fingerprint].every(value => imageDigest.test(value ?? ''))
+    && (deliveredImages.has(original.image) || deliveredImages.has(imported?.id))
     && original.workspace !== source.workspaceId && digest.test(archive_sha256) && imported?.source?.kind === 'build-evidence'
-    && imported.id === standalone.image && imported.id !== original.image && updated?.image?.image_id === imported.id
+    && digest.test(imported.source.evidence_sha256 ?? '') && imported.os === 'linux' && imported.arch === source.installBatch.arch
+    && imported.id !== original.image && updated?.image?.image_id === imported.id
     && rollback?.image?.image_id === original.image && [updated, rollback].every(item => item.image_verified === true
       && item.home?.verified === true && item.dsh_running === true && item.asset_status?.status === 'current')
     && Array.isArray(image.retained_files) && image.retained_files.some((entry: any) => digest.test(entry.sha256)),

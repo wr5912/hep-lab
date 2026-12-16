@@ -4,11 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
 import { workflowEvidence } from './harness-journey-runtime.mts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
-import { businessSource } from '../harness-engineering-platform/platform/plugin/src/agents/business-source.ts'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { businessSource } from '../harness-engineering-platform/packages/host/hep-assets/src/source.ts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 test('04 依据实际挂载定位原生 Skill，旧工作区路径和相邻目录均不得通过 v2 回执', () => {
   const skillName = 'zz-test-j04-12345678', toolName = 'mock_asset_detail', marker = 'HEP-J04-12345678'

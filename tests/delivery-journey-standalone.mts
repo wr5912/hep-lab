@@ -10,10 +10,12 @@ import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseEnv, promisify } from 'node:util'
-import { inspectImageArchive } from '../harness-engineering-platform/platform/deploy/image.mts'
-import { collectEntries, sha256File } from '../harness-engineering-platform/platform/deploy/manifest.mts'
-import { withHttpClient } from '../harness-engineering-platform/platform/plugin/src/mcp/client-http.ts'
-import { standaloneInstallRoot } from '../harness-engineering-platform/runtime/adapters/dsh-container/install-location.mts'
+import { inspectImageArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/image.mts'
+import { collectEntries, sha256File } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { withHttpClient } from '../harness-engineering-platform/packages/host/hep-mcp/src/client-http.ts'
+import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
+import { harnessDigest } from '../harness-engineering-platform/packages/host/hep-assets/contracts/installed-harness-digest.ts'
+import { deployToolRoot } from './deploy-tool-path.mts'
 import { publicOutput } from '../tools/package.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
@@ -21,12 +23,12 @@ import { deepSeekFlash1017 } from './configuration-settings.mts'
 import type { inspectStandaloneMedia } from './delivery-journey-artifact.mts'
 import { fixedDeliverySource } from './delivery-journey-hosted.mts'
 import { confirmCodeOnlyAssetTurn } from './instance-journey-native.mts'
-import { isCodeOnlyModelRoute } from '../harness-engineering-platform/platform/plugin/src/workflows/code-only-route.ts'
+import { isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/src/workflows/code-only-route.ts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { resolveRegressionCredential } from './regression-private-workspace.mts'
 import { idleWatch, readStatus } from './journey-status.mts'
 
-const require = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
+const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 const run = promisify(execFile)
 const agentId = journeyAgentId
 const sourceServer = 'ai-soc-master'
@@ -84,21 +86,20 @@ export function standaloneMockMcp(declared: readonly string[], endpoint: string)
 
 async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: Source, endpoint: string) {
   const identity = fixedDeliverySource(sourceId)
-  const [{ inspectAgentSnapshot }, connections] = await Promise.all([
-    import(pathToFileURL(join(program, 'platform/deploy/agent/snapshot.mts')).href),
-    import(pathToFileURL(join(program, 'platform/plugin/src/mcp/connections.ts')).href),
+  const [{ inspectAgentSnapshot }, connections, { standalonePathsForSource, standaloneSourcePatches }] = await Promise.all([
+    import(pathToFileURL(join(deployToolRoot(program), 'agent/snapshot.mts')).href),
+    import(pathToFileURL(join(program, 'packages/host/hep-mcp/contracts/harness-connections.ts')).href),
+    import(pathToFileURL(join(program, 'packages/runtime/hep-business-runtime/adapter/standalone/source.mts')).href),
   ])
   const snapshot = inspectAgentSnapshot({ programRoot: program, assetRoot: data, agentId, experimentId: sourceId, arch, mode: 'offline' })
   assert.ok(snapshot.git.commit === identity.tag && !snapshot.git.dirty
     && snapshot.source.preset_id === agentId && (snapshot.source.profile ?? 'web') === 'web', '独立导出来源或原生 Profile 不符')
-  const nativeHome = snapshot.source.harness_schema_version === '2.0'
+  const paths = standalonePathsForSource(snapshot.source)
+  const nativeHome = Boolean(paths)
   const managed = join(snapshot.candidate, 'dsh/managed')
-  let declarations
-  if (nativeHome) {
-    const { nativeStandalonePaths, standaloneSourcePatches } = await import(pathToFileURL(join(program, 'platform/plugin/src/standalone/source.ts')).href)
-    const paths = nativeStandalonePaths(snapshot.source.profile)
-    declarations = connections.mcpConnectionsFromPatches(standaloneSourcePatches(snapshot.candidate, managed, snapshot.source.patch, paths))
-  } else declarations = connections.harnessMcpConnections(managed, snapshot.source.patch)
+  const declarations = paths
+    ? connections.mcpConnectionsFromPatches(standaloneSourcePatches(snapshot.candidate, managed, snapshot.source.patch, paths))
+    : connections.harnessMcpConnections(managed, snapshot.source.patch)
   const ids = declarations.servers.map(({ id }: { id: string }) => id)
   const declared = new Set(snapshot.source.optional_env_names)
   const environment = Object.fromEntries(Object.entries(runtimeEnvironment).filter(([name]) => declared.has(name)))
@@ -237,11 +238,12 @@ export function confirmStandaloneTurn(rows: any[], requestId: string, codeOnlySe
     requestSequence: start.seq, completionSequence: end.seq }
 }
 
-function isolatedStandalone(scratch: string, progress: Progress, temporary?: string) {
+function isolatedStandalone(scratch: string, progress: Progress, homeDirectory: Medium['homeDirectory'], temporary?: string) {
   const home = join(scratch, 'home'), temp = temporary ?? join(scratch, 'tmp')
   mkdirSync(home, { mode: 0o700 })
   if (!temporary) mkdirSync(temp, { mode: 0o700 })
   const target = standaloneInstallRoot(agentId, home)
+  const runtimeHome = join(target, homeDirectory)
   const owner = digest(target), project = `hep-agent-${agentId}-${owner.slice(0, 12)}`
   const cli = join(target, 'dsh-dev')
   const account = userInfo()
@@ -268,27 +270,26 @@ function isolatedStandalone(scratch: string, progress: Progress, temporary?: str
     assert.ok(labels.every(label => label === owner), '独立验收项目包含其它容器，保留现场')
     if (existsSync(join(target, 'state/instance.json'))) await command('清理本次独立验收的容器与网络', cli, ['cleanup'])
     assert.ok(!(await containers()).length && !(await networks()), '本次独立验收仍有容器或网络，保留安装目录')
-    const nativeHome = join(target, 'state/home')
-    if (!retainHome || !existsSync(nativeHome)) {
+    if (!retainHome || !existsSync(runtimeHome)) {
       rmSync(scratch, { recursive: true, force: true })
       return
     }
-    assert.ok(realpathSync(nativeHome) === nativeHome && lstatSync(nativeHome).isDirectory(), '独立验收 HOME 归属异常，保留现场')
+    assert.ok(realpathSync(runtimeHome) === runtimeHome && lstatSync(runtimeHome).isDirectory(), '独立验收 HOME 归属异常，保留现场')
     // 演练只保留原生会话。释放已停机安装中的镜像归档和仅供本次启动的配置。
     const reservedHome = join(scratch, 'retained-home')
-    renameSync(nativeHome, reservedHome)
+    renameSync(runtimeHome, reservedHome)
     rmSync(target, { recursive: true, force: true })
-    mkdirSync(dirname(nativeHome), { recursive: true, mode: 0o700 })
-    renameSync(reservedHome, nativeHome)
+    mkdirSync(dirname(runtimeHome), { recursive: true, mode: 0o700 })
+    renameSync(reservedHome, runtimeHome)
   }
-  return { scratch, home, target, owner, project, cli, command, docker, containers, networks, cleanup }
+  return { scratch, home, target, owner, project, cli, command, docker, containers, networks, cleanup, runtimeHome, homeDirectory }
 }
 
 type StandaloneLaunch = ReturnType<typeof isolatedStandalone>
 
 async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, medium: Medium, sourceId: string,
   exportSha256: string, mcp: ReturnType<typeof standaloneMockMcp>) {
-  const { target, owner, project, containers, docker } = launch
+  const { target, owner, project, containers, docker, runtimeHome } = launch
   const installed = read(join(target, 'state/instance.json'))
   assert.ok(installed.root === target && installed.owner === owner && installed.project === project && installed.harness === join(target, 'harness')
     && installed.host === path.hostname && installed.port === Number(path.port) && installed.image === medium.image.id && installed.profile === 'web',
@@ -303,12 +304,13 @@ async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, med
   '独立容器的实际镜像、启动范围、健康状态或 Harness 装载点不符')
   assert.equal(await docker(['image', 'inspect', '--format', '{{index .Config.Labels "org.harness-engineering-platform.dsh.image-build-fingerprint"}}', info.image]),
     medium.image.fingerprint, '实际运行的独立镜像指纹不同')
-  assert.equal(digest(JSON.stringify(collectEntries(join(target, 'harness')))), medium.harnessSha256, '独立容器绑定的只读 Harness 与离线介质不同')
-  assert.equal(sha256File(join(target, 'manifest.json')), medium.manifestSha256, '独立安装后的清单与介质不同')
-  const initialized = read(join(target, 'state/home/standalone/initialized.json'))
+  const manifest = join(target, 'manifest.json')
+  assert.equal(sha256File(manifest), medium.manifestSha256, '独立安装后的清单与介质不同')
+  assert.equal(harnessDigest(join(target, 'harness'), read(manifest).source.files), medium.harnessSha256, '独立容器绑定的 Harness 资产与离线介质不同')
+  const initialized = read(join(runtimeHome, 'standalone/initialized.json'))
   assert.ok(initialized.agentId === agentId && initialized.experimentId === sourceId && initialized.sourceDigest === exportSha256,
     '独立运行 HOME 的已装载来源或摘要与交付冻结项不同')
-  const configured = read(join(target, 'state/home/standalone/config.json'))
+  const configured = read(join(runtimeHome, 'standalone/config.json'))
   assertMcp(configured.mcp, mcp, true)
   const page = await fetch(path, { redirect: 'error', signal: AbortSignal.timeout(15_000) })
   assert.ok(page.ok && page.headers.get('content-type')?.includes('text/html'), '独立原生 Web 未返回 HTML 页面')
@@ -318,7 +320,7 @@ async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, med
     mcpToken: configured.mcp.sharedToken as string }
 }
 
-async function configureStandaloneModel({ scratch, target, cli, command }: StandaloneLaunch, program: string, data?: string) {
+async function configureStandaloneModel({ scratch, cli, command, runtimeHome, homeDirectory }: StandaloneLaunch, program: string, data?: string) {
   const credential = await resolveRegressionCredential(program, join(dirname(program), 'platform-manager-dsh-home'), data)
   const configuration = join(scratch, 'standalone-configuration.json')
   try {
@@ -326,8 +328,8 @@ async function configureStandaloneModel({ scratch, target, cli, command }: Stand
     await command('用统一配置写入本次验收的 DeepSeek 凭据引用', cli, ['configure', '--config-file', configuration])
   } finally { rmSync(configuration, { force: true }) }
   await command('重启独立运行使统一配置生效', cli, ['up', '--replace'])
-  const runtimeHome = join(target, 'state/home')
-  const nativeModel = require('js-yaml').load(readFileSync(join(runtimeHome, 'profiles/web/cordis.patch.yml'), 'utf8'))
+  const modelFile = homeDirectory === 'harness/dsh-home' ? 'standalone/model.patch.yml' : 'profiles/web/cordis.patch.yml'
+  const nativeModel = require('js-yaml').load(readFileSync(join(runtimeHome, modelFile), 'utf8'))
   const keyFile = join(runtimeHome, 'standalone/environment.llm-api-key')
   const keyStat = lstatSync(keyFile)
   assert.ok(isDeepStrictEqual(nativeModel, modelPatch) && keyStat.isFile() && (keyStat.mode & 0o077) === 0
@@ -395,7 +397,7 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
   const expected = await requireSafeMedium(medium, source, mock.upstream, exportSha256)
   const scratch = mkdtempSync(join(realpathSync(basic?.directory ?? '/var/tmp'), 'hep-journey-10-'))
   const temporary = reuse?.temporaryRoot ? mkdtempSync(join(realpathSync(reuse.temporaryRoot), 'hep-standalone-unpack-')) : undefined
-  const launch = isolatedStandalone(scratch, progress, temporary)
+  const launch = isolatedStandalone(scratch, progress, medium.homeDirectory, temporary)
   const { home, target, project, command, containers, networks } = launch
   let primaryFailure: unknown
   try {
@@ -423,7 +425,7 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
     save('standalone-runtime.json', { ...runtime, previousContainerId: installed.id, model: expected.defaultModel, mock })
     const business = await runStandaloneAssetTurn(entry, mcpToken, save, source.computeRoute === 'code-only', basic && { idle: basic.idle, progress })
     save('standalone-business.json', { runtime, business })
-    return { installation: { target, project, mode: 'offline' as const, archiveSha256: medium.archiveSha256 }, runtime, business }
+    return { installation: { target, project, mode: 'offline' as const, archiveSha256: medium.archiveSha256, homeDirectory: medium.homeDirectory }, runtime, business }
   } catch (error) { primaryFailure = error; throw error }
   finally {
     try {
@@ -433,7 +435,7 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
         let cleaned = false
         try { await launch.cleanup(reuse?.retainHome ?? false); cleaned = true }
         catch (error) { if (!primaryFailure) throw error }
-        finally { save('standalone-cleanup.json', { project, target, cleaned, ...(reuse ? { retainedHome: existsSync(join(target, 'state/home')) } : {}) }) }
+        finally { save('standalone-cleanup.json', { project, target, cleaned, ...(reuse ? { retainedHome: existsSync(launch.runtimeHome) } : {}) }) }
       }
     } finally { if (temporary) rmSync(temporary, { recursive: true, force: true }) }
   }
@@ -480,8 +482,8 @@ async function verifyReinstallPair(current: StandaloneEdition, previous: Standal
   catch { throw new Error('独立回退包的版本不是当前交付版本的祖先') }
 }
 
-function retainedHome(target: string) {
-  const path = join(target, 'state/home')
+function retainedHome({ target, homeDirectory }: { target: string; homeDirectory: Medium['homeDirectory'] }) {
+  const path = join(target, homeDirectory)
   assert.equal(realpathSync(path), path, '独立回退的原生 HOME 归属发生变化')
   const identity = statSync(path, { bigint: true })
   return { path, inode: `${identity.dev}:${identity.ino}`, sha256: digest(JSON.stringify(collectEntries(path))) }
@@ -491,7 +493,7 @@ async function observeStandaloneGeneration(edition: StandaloneEdition, stage: st
   options: { keepRunning?: boolean; temporaryRoot?: string } = {}) {
   const scopedSave: Save = (file, value) => save(`${stage}-${file}`, value)
   const observed = await runStandaloneInstall(edition, scopedSave, progress, { port, retainHome: true, ...options })
-  const observation = { stage, ...observed, home: retainedHome(observed.installation.target) }
+  const observation = { stage, ...observed, home: retainedHome(observed.installation) }
   save(`${stage}-standalone-generation.json`, observation)
   return observation
 }
@@ -507,7 +509,7 @@ function confirmStandaloneGenerations(initial: Awaited<ReturnType<typeof runStan
     && new Set(observations.map(item => item.business.expectationSha256)).size === 1
     && new Set(observations.map(item => item.business.resultSha256)).size === 1
     && new Set(later.map(item => item.home.inode)).size === later.length
-    && later.filter(item => item !== running).every(item => isDeepStrictEqual(item.home, retainedHome(item.installation.target))),
+    && later.filter(item => item !== running).every(item => isDeepStrictEqual(item.home, retainedHome(item.installation))),
   '独立回退的地址、分代 HOME、实例或业务验收结果不一致')
 }
 
@@ -532,7 +534,7 @@ export async function runStandaloneRollback(current: StandaloneEdition, previous
   const [initial, restored, redeployed] = observations
   confirmStandaloneGenerations(initial, [restored, redeployed], keepFinalRunning ? redeployed : undefined)
   assert.ok(![restored, redeployed].some(item => item.home.inode === initial.home.inode)
-    && isDeepStrictEqual(initial.home, retainedHome(initial.installation.target)), '独立回退更改了原生初始 HOME')
+    && isDeepStrictEqual(initial.home, retainedHome(initial.installation)), '独立回退更改了原生初始 HOME')
   const proof = { initial, previous: { sourceId: previous.source.sourceId, qualification }, restored, redeployed, deployment: 'same-address-reinstall' as const }
   save('standalone-rollback-observed.json', proof)
   return proof

@@ -20,7 +20,7 @@ const progress = (message: string) => console.error(`旅程 04 ${message}`)
 const describeError = (error: unknown) => publicOutput((error instanceof Error ? error.message : String(error)).split('\n', 1)[0])
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 type PlatformCall = Awaited<ReturnType<typeof openPrivatePlatform>>['platform']
-type Evaluation = Awaited<ReturnType<typeof authorJourneyEvaluation>>['evaluation']
+type Evaluation = Awaited<ReturnType<typeof readJourneyEvaluation>>['evaluation']
 
 export async function freezeCandidate(platform: PlatformCall, repository: string, output: string, runId: string,
   evaluation: Evaluation, assetContractSha256: string) {
@@ -59,14 +59,15 @@ export async function freezeCandidate(platform: PlatformCall, repository: string
     const selector = `${sourceId}@${commit}`
     const [pinned, test] = await Promise.all([
       platform('agents/business/detail', { source: selector }),
-      platform('agents/cases/read', { experiment_id: selector, case_id: evaluation.authoredCase.id }),
+      platform('agents/cases/read', { experiment_id: selector, case_id: evaluation.referenceCase.id }),
     ])
     assert.equal(pinned.source_id, selector)
     assert.equal(pinned.commit, commit)
     assert.equal(pinned.dirty, false)
     assert.equal(pinned.repository, repository)
     assert.deepEqual(pinned.harness, working.harness, '固定候选与运行工作树的 Harness 声明不同')
-    assert.deepEqual(test.case, evaluation.authoredCase)
+    assert.equal(test.path, evaluation.path)
+    assert.deepEqual(test.case, evaluation.referenceCase)
     assert.equal(test.sha256, evaluation.sha256)
     assert.equal(git(['rev-parse', 'HEAD']).toString().trim(), commitBefore)
     return { ref, commit, tree, parent: commitBefore, sourceId: selector, platformDigest: pinned.digest, assetContractPath: contract, assetContractSha256,
@@ -156,7 +157,7 @@ async function main() {
     record(await runHarnessDebug({ ...common, runtime }), ['business-native-readiness.json', 'business-native-turn.json', 'workflow-request.json', 'workflow-observation.json'])
 
     begin('candidate-and-evaluation')
-    const { evaluation, coverage } = await authorJourneyEvaluation({ platform, sourceId, onProgress: progress })
+    const { evaluation, coverage } = await readJourneyEvaluation({ platform, sourceId })
     progress('冻结候选并通过平台回读固定版本和评测用例')
     const [readiness, live, finalMcp, finalAccess] = await Promise.all([
       active.assertReady(), platform('instances/detail', { name: handoff.instance.name }),

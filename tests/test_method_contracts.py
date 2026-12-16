@@ -30,7 +30,7 @@ def node(script, *, env=None, args=()):
 
 @pytest.fixture(scope="module")
 def public_contracts():
-    path = (PROGRAM / "platform/plugin/src/assistant/tool-contracts.ts").as_uri()
+    path = (PROGRAM / "packages/tooling/hep-deploy/platform-support/plugin/src/assistant/tool-contracts.ts").as_uri()
     return node(
         f"const api=await import({json.dumps(path)});"
         "console.log(JSON.stringify(Object.fromEntries(api.assistantActions.agents.map(action=>"
@@ -132,7 +132,7 @@ def test_native_business_files_register_buildable_source_and_public_edit(tmp_pat
             env[key] = os.environ[key]
     Path(env["HOME"]).mkdir()
     Path(env["HARNESS_MANAGER_DSH_HOME"]).mkdir()
-    module = (PROGRAM / "platform/plugin/src/agents/index.ts").as_uri()
+    module = (PROGRAM / "packages/tooling/hep-deploy/platform-support/plugin/src/agents/index.ts").as_uri()
     result = node(f"""
       import assert from 'node:assert/strict';
       import {{readFileSync}} from 'node:fs';

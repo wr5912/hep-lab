@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants, createReadStream, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -6,15 +7,19 @@ import { testScratch } from '../tools/storage.mts'
 import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseEnv } from 'node:util'
-import { sha256File, type FileEntry } from '../harness-engineering-platform/platform/deploy/manifest.mts'
-import { standaloneAdapterFiles } from '../harness-engineering-platform/runtime/adapters/dsh-container/runtime-role.mts'
+import { sha256File, type FileEntry } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { standaloneAdapterFiles } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/runtime-role.mts'
+import { standaloneRuntimeAdapterPath } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/standalone-runtime-adapter.mts'
+import { nativeHarnessHome } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
+import { nativeStandalonePaths } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/standalone/source.mts'
+import { deployToolRoot } from './deploy-tool-path.mts'
 
-const require = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
+const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 const digest = /^[a-f0-9]{64}$/
 const identity = /^sha256:[a-f0-9]{64}$/
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
-const runtimeFiles = ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh',
-  ...standaloneAdapterFiles.map(file => `runtime/standalone-adapter/${file}` as const)] as const
+const runtimeFiles = ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh'] as const
+const legacyAdapterFiles = standaloneAdapterFiles.map(file => `runtime/standalone-adapter/${file}` as const)
 const configurationFiles = ['config/deployment.env', 'config/seed/standalone.json', 'config/seed/environment.llm-api-key'] as const
 const harnessDefinition = 'harness/harness.yaml'
 const metadataFiles = ['manifest.json', harnessDefinition, 'runtime-dependencies.validation.json', ...configurationFiles.slice(0, 2)]
@@ -31,8 +36,8 @@ export async function verifyStandaloneExportSource(input: {
   programRoot: string; assetRoot: string; agentId: string; experimentId: string; arch: 'amd64' | 'arm64'; mode: 'offline';
 }, expected: { sourceCommit: string; candidateSha256: string }, preview: ExportPreview & { candidateSha256: string }) {
   const [{ inspectAgentSnapshot }, { candidateDigest }] = await Promise.all([
-    import(pathToFileURL(join(input.programRoot, 'platform/deploy/agent/snapshot.mts')).href),
-    import(pathToFileURL(join(input.programRoot, 'platform/plugin/src/tasks/files.ts')).href),
+    import(pathToFileURL(join(deployToolRoot(input.programRoot), 'agent/snapshot.mts')).href),
+    import(pathToFileURL(join(input.programRoot, 'packages/tooling/hep-deploy/platform-support/plugin/src/tasks/files.ts')).href),
   ])
   const snapshot = inspectAgentSnapshot(input)
   assert.deepEqual(snapshot.git, { commit: expected.sourceCommit, dirty: false }, '独立导出器未使用评测所在的固定 Git 提交')
@@ -72,15 +77,17 @@ function readConfigurationObject(bytes: Buffer, name: string) {
 function verifyProfileLayout(definition: Buffer, source: any, seed: any, profile: string, recorded: Map<string, string>) {
   const declaration = require('js-yaml').load(definition.toString('utf8'))
   assert.ok(['web', 'sdk'].includes(profile), '独立离线介质缺少有效 Profile')
-  if (declaration?.schema_version === '2.0') {
+  const home = nativeHarnessHome(declaration?.schema_version)
+  if (home) {
     const assets = declaration.loadable_assets
-    const root = `harness/dsh/profiles/${profile}`, bundle = `${root}/harness-bundle`
+    const paths = nativeStandalonePaths(profile, home)
+    const root = `harness/${paths.profileDirectory}`, bundle = `harness/${paths.bundle}`
     const preset = `${bundle}/presets/${assets?.preset_file ?? `${assets?.preset_id}/agent.cordis.yml`}`
-    assert.ok(assets?.home === 'dsh' && assets.profile === profile && assets.preset_id === seed.presetId
-      && seed.profilePatch === 'cordis.patch.yml' && source.paths?.home === 'harness/dsh'
+    assert.ok(assets?.home === home && assets.profile === profile && assets.preset_id === seed.presetId
+      && seed.profilePatch === 'cordis.patch.yml' && source.paths?.home === `harness/${home}`
       && source.paths.profileManifest === `${root}/package.json` && source.paths.profilePatch === `${bundle}/cordis.patch.yml`
       && source.paths.managed === `${bundle}/plugins` && source.paths.presets === `${bundle}/presets` && source.paths.preset === preset
-      && ['harness/dsh/AGENTS.md', source.paths.profileManifest, `${root}/cordis.patch.yml`,
+      && [`harness/${home}/AGENTS.md`, source.paths.profileManifest, `${root}/cordis.patch.yml`,
         `${bundle}/package.json`, source.paths.profilePatch, preset].every(file => recorded.has(file)),
     '独立离线介质配置种子的原生 HOME、Profile 或 Bundle 与冻结源码不一致')
     return { nativeHome: true, knowledgeDirectory: 'knowledge/offline' }
@@ -128,7 +135,8 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
       assert.ok(!type || type === constants.S_IFREG || type === constants.S_IFLNK, '独立离线介质含特殊文件')
       const target = name as File
       const asset = name.startsWith('harness/') ? name.slice('harness/'.length) : undefined
-      if (!asset && !files.includes(target)) {
+      const adapterFile = name.startsWith(standaloneRuntimeAdapterPath + '/')
+      if (!asset && !files.includes(target) && !adapterFile && !legacyAdapterFiles.some(path => path === name)) {
         if (name === 'images/dsh-runtime.tar') {
           assert.ok((!type || type === constants.S_IFREG) && entry.uncompressedSize > 0, '随包 Runtime 镜像不是有效文件')
           imageArchiveSha256 = await streamDigest(await zip.openReadStreamPromise(entry), signal)
@@ -167,6 +175,17 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
   const manifestBytes = metadata['manifest.json']!
   const manifest = JSON.parse(manifestBytes.toString('utf8'))
   const { source, image } = manifest
+  const currentAdapter = typeof manifest.runtimeAdapterSha256 === 'string'
+  const adapterFiles = [...recorded.keys()].filter(path => path.startsWith(standaloneRuntimeAdapterPath + '/')).sort()
+  if (currentAdapter) {
+    assert.match(manifest.runtimeAdapterSha256, identity)
+    assert.ok(!legacyAdapterFiles.some(path => recorded.has(path)) &&
+      [...standaloneAdapterFiles, 'package.json', 'runtime-environment.mts', 'web/build.outputs.json']
+        .every(file => recorded.has(join(standaloneRuntimeAdapterPath, file))), '独立离线介质的运行适配器不完整')
+  } else {
+    assert.ok(adapterFiles.length === 0 && legacyAdapterFiles.every(path => recorded.has(path)),
+      '独立离线介质缺少运行适配器或固定摘要')
+  }
   assert.ok(manifest.schemaVersion === 3 && manifest.kind === 'standalone-agent' && manifest.package?.mode === 'offline'
     && manifest.package?.arch === expected.arch && manifest.package?.name === basename(archive, '.zip')
     && image?.arch === expected.arch && image.archive === 'images/dsh-runtime.tar'
@@ -200,30 +219,45 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
     && Array.isArray(audit.agents) && audit.agents.includes(expected.agentId), '独立离线介质缺少同镜像、同智能体的 Runtime 依赖验证')
 
   assert.deepEqual([archive, installer, sidecar].map(fileStamp), stamps, '核对期间独立离线介质发生变化')
-  const identities = (paths: readonly File[]) => Object.fromEntries(paths.map(name => [name, recorded.get(name)]))
+  const identities = (paths: readonly string[]) => Object.fromEntries(paths.map(name => [name, recorded.get(name)]))
   return {
     kind: 'standalone-agent' as const, mode: 'offline' as const, arch: expected.arch, archive, installer, archiveSha256,
-    installerSha256, manifestSha256: sha256(manifestBytes), harnessSha256, nativeHome,
+    installerSha256, manifestSha256: sha256(manifestBytes), harnessSha256, nativeHome, profile,
+    homeDirectory: source.paths?.home === 'harness/dsh-home' ? 'harness/dsh-home' : 'state/home',
+    runtimeAdapterSha256: currentAdapter ? manifest.runtimeAdapterSha256 as string : undefined,
     image: { id: image.id, fingerprint: image.fingerprint, archiveSha256: imageArchiveSha256, role: image.role },
     dependenciesSha256: recorded.get('runtime-dependencies.validation.json'),
     configurationSha256: sha256(JSON.stringify(identities(configurationFiles))),
-    programFiles: identities(runtimeFiles),
+    programFiles: identities([...runtimeFiles, ...(currentAdapter ? adapterFiles : legacyAdapterFiles)]),
   }
 }
 
 /** 用同批安装程序原有打包逻辑复现入口。仅临时生成启动文件，无需重新归档镜像。 */
 export async function verifyStandaloneProgram(program: string, medium: Awaited<ReturnType<typeof inspectStandaloneMedia>>) {
-  const [{ copyStandaloneAdapter, writeRuntimeEntrypoint }, { writeZipInstaller }] = await Promise.all([
-    import(pathToFileURL(join(program, 'platform/deploy/agent/runtime/compact.mts')).href),
-    import(pathToFileURL(join(program, 'platform/deploy/fsutil.mts')).href),
+  const tooling = deployToolRoot(program)
+  const [runtime, { writeZipInstaller }] = await Promise.all([
+    import(pathToFileURL(join(tooling, 'agent/runtime/compact.mts')).href),
+    import(pathToFileURL(join(tooling, 'fsutil.mts')).href),
   ])
   const scratch = testScratch()
   try {
-    writeRuntimeEntrypoint(scratch, program, medium.arch)
-    copyStandaloneAdapter(scratch, program)
+    runtime.writeRuntimeEntrypoint(scratch, program, medium.arch, medium.profile)
+    if (medium.runtimeAdapterSha256) {
+      const adapter = 'packages/runtime/hep-business-runtime/adapter'
+      const [{ stageStandalone }, { standaloneRuntimeAdapterDigest }] = await Promise.all([
+        import(pathToFileURL(join(program, adapter, 'stage-standalone.mts')).href),
+        import(pathToFileURL(join(program, adapter, 'standalone-runtime-adapter.mts')).href),
+      ])
+      const target = join(scratch, standaloneRuntimeAdapterPath)
+      stageStandalone(target, program)
+      assert.equal(standaloneRuntimeAdapterDigest(target), medium.runtimeAdapterSha256, '独立适配器与同批安装程序不一致')
+    } else {
+      assert.equal(typeof runtime.copyStandaloneAdapter, 'function', '旧版独立适配器需要对应的安装程序')
+      runtime.copyStandaloneAdapter(scratch, program)
+    }
     writeZipInstaller(scratch, 'agent', program)
-    for (const name of runtimeFiles) {
-      const path = name === 'runtime/bootstrap-docker.sh' ? join(program, 'platform/deploy/bootstrap-docker.sh') : join(scratch, name)
+    for (const name of Object.keys(medium.programFiles)) {
+      const path = name === 'runtime/bootstrap-docker.sh' ? join(tooling, 'bootstrap-docker.sh') : join(scratch, name)
       assert.equal(sha256File(path), medium.programFiles[name], `独立离线介质的 ${name} 源于不同程序或运行解释器`)
     }
     assert.equal(sha256File(join(scratch, 'install.sh')), medium.installerSha256, '独立离线介质安装器与同批程序不一致')

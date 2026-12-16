@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { composeProcessEnvironment } from '../harness-engineering-platform/runtime/adapters/dsh-container/instance-compose.mts'
-import { standaloneInstallRoot } from '../harness-engineering-platform/runtime/adapters/dsh-container/install-location.mts'
-import { managedState } from '../harness-engineering-platform/platform/lifecycle.mts'
+import { composeProcessEnvironment } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/instance-compose.mts'
+import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
+import { managedState } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { occupiedPaths, persistentOutput } from '../tools/storage.mts'
 import { repositoryPaths } from '../tools/hep-lab-space.mts'
 import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
@@ -98,7 +98,7 @@ function stop(target: Install) {
     && environment.includes(`HOME=${target.home}`) && environment.includes(`HARNESS_ASSET_ROOT=${target.data}`)
     && environment.includes(`HARNESS_PROGRAM_ROOT=${target.program}`), '无法确认待停止的进程属于本次私有安装')
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HEP_|HARNESS_|DSH_|PYTHONHOME$|PYTHONPATH$|NODE_PATH$)/.test(key)))
-  execFileSync('/bin/bash', ['-c', 'source ./tools/hep-env.sh --inherit && exec ./harness-engineering-platform/platform/hep platform stop',
+  execFileSync('/bin/bash', ['-c', 'source ./tools/hep-env.sh --inherit && exec ./harness-engineering-platform/packages/tooling/hep-deploy/platform-support/hep platform stop',
   ], { cwd: target.installation, timeout: 45_000, stdio: ['ignore', 'pipe', 'pipe'], env: {
     ...env, HOME: target.home, XDG_CONFIG_HOME: join(target.home, '.config'), XDG_DATA_HOME: join(target.home, '.local/share'),
     XDG_CACHE_HOME: join(target.home, '.cache'), XDG_RUNTIME_DIR: join(target.home, '.runtime'), DBUS_SESSION_BUS_ADDRESS: undefined,

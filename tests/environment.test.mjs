@@ -2,12 +2,20 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import test from 'node:test'
-import { resolve, join, relative, isAbsolute } from 'node:path'
+import { dirname, resolve, join, relative, isAbsolute } from 'node:path'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const root = resolve(import.meta.dirname, '..')
 const run = (args, env = {}) => spawnSync(args[0], args.slice(1), { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8' })
+
+function copyPathsCli(program) {
+  for (const file of ['apps/cli/package.json', 'apps/cli/paths.mts', 'packages/host/hep-context/contracts/paths.ts']) {
+    const target = join(program, file)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(join(root, 'harness-engineering-platform', file), target)
+  }
+}
 
 test('控制仓环境入口导出统一的解释器路径', () => {
   const result = run(['bash', '-c', 'set -e; source tools/hep-env.sh; printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" "$HEP_NODE" "$HEP_PYTHON" "$HEP_ENV_ACTIVE" "$HARNESS_PROGRAM_ROOT" "$HARNESS_ASSET_ROOT" "$HARNESS_MANAGER_DSH_HOME"'])
@@ -35,7 +43,7 @@ test('统一环境的国内源默认值与显式选择实际传递给 pnpm，两
     ...variables.map(name => [{ [name]: 'https://explicit-registry.example.test/' }, 'https://explicit-registry.example.test/']),
     [{ HEP_NPM_REGISTRY: 'https://preferred.example.test/', pnpm_config_registry: 'https://pnpm.example.test/', npm_config_registry: 'https://npm.example.test/' }, 'https://preferred.example.test/'],
   ]
-  for (const source of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh']) {
+  for (const source of ['tools/hep-env.sh', 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/tool-env.sh']) {
     for (const [selected, expected] of cases) {
       const result = run(['bash', '-c', 'set -e; source "$1" --inherit; "$HEP_NODE" -e "$2"', 'fixture', source, probe], { ...empty, ...selected })
       assert.equal(result.status, 0, `${source}: ${result.stderr}`)
@@ -63,7 +71,7 @@ test('pnpm 委托的 npm 来自已选工具目录，保留显式 Python', t => {
   write('pnpm', 'npm', 'printf "%s\\n" "$npm_config_registry"')
   write('pnpm', 'python3', 'exit 91')
   const registry = 'https://explicit-registry.example.test/'
-  for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh']) {
+  for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/tool-env.sh']) {
     const result = run(['bash', '-ec', 'source "$1" --inherit; "$HEP_PNPM" config get registry; python3 -c "import sys; print(sys.executable)"', 'fixture', entry],
       { HEP_NODE: selectedNode, HEP_PYTHON: selectedPython, HEP_PNPM: pnpm, HEP_NPM_REGISTRY: registry,
         HEP_TEST_NPM_DELEGATION_NODE: process.execPath, HEP_TEST_NPM_DELEGATION_PYTHON: python })
@@ -120,8 +128,9 @@ test('默认优先项目已准备的 Python，两入口与子进程使用其依�
   const temporary = temporaryDirectory(t, 'hep-prepared-python-')
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64', program = join(temporary, 'program')
   const prepared = join(program, '.hep/state/deploy-platform-assets', arch, 'python')
-  mkdirSync(join(program, 'platform'), { recursive: true })
-  for (const file of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'paths-cli.mts', 'paths.mts']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(program, 'platform', file))
+  mkdirSync(join(program, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
+  for (const file of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(program, 'platform', file))
+  copyPathsCli(program)
   const base = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
   assert.ok(base, '请通过统一入口运行环境测试')
   const created = run([base, '-m', 'venv', '--without-pip', prepared])
@@ -130,7 +139,7 @@ test('默认优先项目已准备的 Python，两入口与子进程使用其依�
   const installed = run([executable, '-c', 'import pathlib,sysconfig; pathlib.Path(sysconfig.get_path("purelib"),"hep_prepared_dependency.py").write_text("value = \'prepared-project\'\\n")'])
   assert.equal(installed.status, 0, installed.stderr)
   const env = { HARNESS_PROGRAM_ROOT: program, HEP_PYTHON: '', HARNESS_PYTHON: '', HEP_LFX_PYTHON: '', HEP_DSH: '', HARNESS_DSH_ENTRY: '', PYTHONHOME: '', PYTHONPATH: '' }
-  for (const source of ['tools/hep-env.sh', join(program, 'platform/tool-env.sh')]) {
+  for (const source of ['tools/hep-env.sh', join(program, 'packages/tooling/hep-deploy/platform-support/tool-env.sh')]) {
     const result = run(['bash', '-c', 'set -e; source "$1" --inherit; "$HEP_PYTHON" -c \'import hep_prepared_dependency; print(hep_prepared_dependency.value)\'; python3 -c \'import hep_prepared_dependency; print(hep_prepared_dependency.value)\'; printf "%s\\n" "$HEP_PYTHON"', 'fixture', source], env)
     assert.equal(result.status, 0, `${source}: ${result.stderr}`)
     assert.deepEqual(result.stdout.trim().split('\n'), ['prepared-project', 'prepared-project', executable])
@@ -142,29 +151,36 @@ test('默认优先项目已准备的 Python，两入口与子进程使用其依�
 test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 PATH 转发器及同名工具', t => {
   const temporary = temporaryDirectory(t, 'hep prepared pnpm '), program = join(temporary, 'program')
   const write = (file, value, mode = 0o755) => { mkdirSync(resolve(file, '..'), { recursive: true }); writeFileSync(file, value, { mode }) }
-  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'paths-cli.mts', 'paths.mts', 'build-env.mts']) {
-    mkdirSync(join(program, 'platform'), { recursive: true })
+  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) {
+    mkdirSync(join(program, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
     copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
   }
-  const shim = join(program, 'platform/bin/pnpm'), pathBin = join(temporary, 'path-bin')
+  copyPathsCli(program)
+  const toolDirectory = 'packages/tooling/hep-deploy/build'
+  mkdirSync(join(program, toolDirectory), { recursive: true })
+  for (const name of ['build-env.mts', 'build-npm.mts', 'pnpm-lock.mts', 'platform-build-entry.mts']) {
+    copyFileSync(join(root, 'harness-engineering-platform', toolDirectory, name), join(program, toolDirectory, name))
+  }
+  const shim = join(program, 'packages/tooling/hep-deploy/platform-support/bin/pnpm'), pathBin = join(temporary, 'path-bin')
   mkdirSync(resolve(shim, '..'), { recursive: true })
-  copyFileSync(join(root, 'harness-engineering-platform/platform/bin/pnpm'), shim); chmodSync(shim, 0o755)
+  copyFileSync(join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/bin/pnpm'), shim); chmodSync(shim, 0o755)
   const fake = join(pathBin, 'pnpm'), explicit = join(temporary, 'explicit-pnpm')
-  const script = label => `#!/usr/bin/env node\nconsole.log(process.argv.includes('--version') ? '11.28.5' : '${label}');\n`
-  write(fake, script('path')); write(explicit, script('explicit'))
+  const script = (label, version = '11.28.5') => `#!/usr/bin/env node\nconsole.log(process.argv.includes('--version') ? '${version}' : '${label}');\n`
+  write(fake, script('path', '12.0.0')); write(explicit, script('explicit'))
   write(join(pathBin, 'node'), '#!/bin/sh\necho "不能使用 PATH 中的旧 Node" >&2\nexit 97\n')
-  const lock = join(program, 'runtime/adapters/dsh-container/source.lock.json')
+  const lock = join(program, 'packages/runtime/hep-business-runtime/adapter/source.lock.json')
   write(lock, JSON.stringify({ package_manager: 'pnpm@11.28.5' }), 0o644)
-  const lockReader = 'runtime/adapters/dsh-container/source-lock.mts'
+  const lockReader = 'packages/runtime/hep-business-runtime/adapter/source-lock.mts'
   copyFileSync(join(root, 'harness-engineering-platform', lockReader), join(program, lockReader))
   const cache = join(program, '.hep/state/toolchain/pnpm/11.28.5/node_modules/pnpm/bin/pnpm.cjs')
   const wrongCache = join(program, '.hep/state/toolchain/pnpm/12.0.0/node_modules/pnpm/bin/pnpm.cjs')
   const packageManifest = version => JSON.stringify({ name: 'pnpm', version, bin: { pnpm: 'bin/pnpm.cjs' } })
-  write(wrongCache, script('unlocked'))
+  write(wrongCache, script('unlocked', '12.0.0'))
   write(join(wrongCache, '../../package.json'), packageManifest('12.0.0'), 0o644)
   const env = { HARNESS_PROGRAM_ROOT: program, HEP_NODE: process.execPath, HEP_PNPM: '', HEP_DSH: '', HARNESS_DSH_ENTRY: '', HEP_LFX_PYTHON: '',
-    PATH: `${resolve(shim, '..')}:${pathBin}:${process.env.PATH}` }
-  const entries = ['tools/hep-env.sh', join(program, 'platform/tool-env.sh')]
+    COREPACK_HOME: join(temporary, 'corepack'),
+    PATH: `${resolve(shim, '..')}:${pathBin}:/usr/bin:/bin` }
+  const entries = ['tools/hep-env.sh', join(program, 'packages/tooling/hep-deploy/platform-support/tool-env.sh')]
   for (const source of entries) {
     const before = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s" "${HEP_PNPM:-}"', 'fixture', source], env)
     assert.equal(before.status, 0, before.stderr)
@@ -196,7 +212,7 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
     assert.equal(missingLock.status, 0, missingLock.stderr); assert.equal(missingLock.stdout, '', '来源锁未就绪不阻塞非构建入口')
     write(lock, JSON.stringify({ package_manager: 'pnpm@11.28.5' }), 0o644)
   }
-  const bundled = join(program, 'runtime/pnpm/bin/pnpm'); write(bundled, script('bundled'))
+  const bundled = join(program, '.hep/toolchain/installed/pnpm/bin/pnpm'); write(bundled, script('bundled'))
   for (const source of entries) {
     const selected = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s\\n" "$HEP_PNPM"; pnpm selected', 'fixture', source], env)
     assert.equal(selected.status, 0, selected.stderr)
@@ -212,13 +228,16 @@ test('程序仓尚未初始化时环境不依赖构建模块或创建 pnpm 缓�
 })
 test('已有程序仓缺少可选 pnpm 发现 getter 时仍可加载环境并进入 workspace init', t => {
   const temporary = temporaryDirectory(t, 'hep old build env '), program = join(temporary, 'program')
-  mkdirSync(join(program, 'platform/bin'), { recursive: true })
-  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh', 'paths-cli.mts', 'paths.mts']) copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
-  writeFileSync(join(program, 'platform/build-env.mts'), 'export async function prepareBuildEnvironment() { throw new Error("环境发现不应准备依赖") }\n')
-  const shim = join(program, 'platform/bin/pnpm')
-  copyFileSync(join(root, 'harness-engineering-platform/platform/bin/pnpm'), shim); chmodSync(shim, 0o755)
+  mkdirSync(join(program, 'packages/tooling/hep-deploy/platform-support/bin'), { recursive: true })
+  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
+  copyPathsCli(program)
+  const buildEnv = join(program, 'packages/tooling/hep-deploy/build/build-env.mts')
+  mkdirSync(resolve(buildEnv, '..'), { recursive: true })
+  writeFileSync(buildEnv, 'export async function prepareBuildEnvironment() { throw new Error("环境发现不应准备依赖") }\n')
+  const shim = join(program, 'packages/tooling/hep-deploy/platform-support/bin/pnpm')
+  copyFileSync(join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/bin/pnpm'), shim); chmodSync(shim, 0o755)
   const env = { HARNESS_PROGRAM_ROOT: program, HEP_NODE: process.execPath, HEP_PNPM: '', HEP_DSH: '', HARNESS_DSH_ENTRY: '', HEP_LFX_PYTHON: '', PATH: `${resolve(shim, '..')}:${process.env.PATH}` }
-  for (const source of ['tools/hep-env.sh', join(program, 'platform/tool-env.sh')]) {
+  for (const source of ['tools/hep-env.sh', join(program, 'packages/tooling/hep-deploy/platform-support/tool-env.sh')]) {
     const selected = run(['bash', '-c', 'set -e; source "$1" --inherit; printf "%s" "${HEP_PNPM:-}"', 'fixture', source], env)
     assert.equal(selected.status, 0, selected.stderr)
     assert.equal(selected.stdout, '', '旧模块缺可选 getter 时仍不选自身转发器')
@@ -226,20 +245,21 @@ test('已有程序仓缺少可选 pnpm 发现 getter 时仍可加载环境并进
   const init = run(['./tools/hep-lab', 'workspace', 'init', '--help'], env)
   assert.equal(init.status, 0, init.stderr)
   assert.match(init.stdout, /init/)
-  assert.equal(existsSync(join(program, '.local')), false, '非构建入口不下载或创建私有缓存')
+  assert.equal(existsSync(join(program, '.hep/state')), false, '非构建入口不下载或创建私有缓存')
 })
 test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相同安装', t => {
   const temporary = temporaryDirectory(t, 'hep-env-dsh-')
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
-  mkdirSync(join(temporary, 'platform'), { recursive: true })
-  for (const file of ['runtime-env.sh', 'paths-cli.mts', 'paths.mts']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(temporary, 'platform', file))
-  mkdirSync(join(temporary, 'platform/bin'), { recursive: true })
-  const wrapper = join(temporary, 'platform/bin/dsh')
-  copyFileSync(join(root, 'harness-engineering-platform/platform/bin/dsh'), wrapper); chmodSync(wrapper, 0o755)
+  mkdirSync(join(temporary, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
+  copyFileSync(join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/runtime-env.sh'), join(temporary, 'packages/tooling/hep-deploy/platform-support/runtime-env.sh'))
+  copyPathsCli(temporary)
+  mkdirSync(join(temporary, 'packages/tooling/hep-deploy/platform-support/bin'), { recursive: true })
+  const wrapper = join(temporary, 'packages/tooling/hep-deploy/platform-support/bin/dsh')
+  copyFileSync(join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/bin/dsh'), wrapper); chmodSync(wrapper, 0o755)
   const entry = join(temporary, '.hep/state/deploy-platform-assets', arch, 'dsh/apps/cli/lib/bin.js')
   mkdirSync(resolve(entry, '..'), { recursive: true })
   writeFileSync(entry, '#!/usr/bin/env node\nconsole.log("prepared");\n'); chmodSync(entry, 0o755)
-  const lock = join(temporary, 'runtime/adapters/dsh-container/source.lock.json')
+  const lock = join(temporary, 'packages/runtime/hep-business-runtime/adapter/source.lock.json')
   mkdirSync(resolve(lock, '..'), { recursive: true })
   writeFileSync(lock, JSON.stringify({ cli_package: '@deepseek-ai/dsh', cli_version: '0.3.0-rc.1' }))
   writeFileSync(resolve(entry, '../../package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.1' }))
@@ -251,7 +271,7 @@ test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相
   writeFileSync(explicit, '#!/usr/bin/env node\nconsole.log("explicit");\n'); chmodSync(explicit, 0o755)
   const env = { HARNESS_PROGRAM_ROOT: temporary, HEP_DSH: '', HARNESS_DSH_ENTRY: '', HEP_LFX_PYTHON: '' }
   const read = source => run(['bash', '-c', `source ${source}\nprintf '%s\\n%s' "$HARNESS_DSH_ENTRY" "$HEP_DSH"`], env)
-  const control = read('tools/hep-env.sh'), platform = read('harness-engineering-platform/platform/tool-env.sh')
+  const control = read('tools/hep-env.sh'), platform = read('harness-engineering-platform/packages/tooling/hep-deploy/platform-support/tool-env.sh')
   assert.equal(control.status, 0, control.stderr); assert.equal(platform.status, 0, platform.stderr)
   assert.deepEqual(control.stdout.split('\n'), [realpathSync(entry), realpathSync(entry)])
   assert.equal(control.stdout, platform.stdout)
@@ -261,7 +281,7 @@ test('统一 DSH 来源优先显式入口和准备资源，两个入口使用相
   assert.equal(bare.status, 0, bare.stderr); assert.equal(bare.stdout.trim(), 'prepared')
   const missing = run(['bash', '-c', 'source tools/hep-env.sh'], { ...env, HARNESS_DSH_ENTRY: join(temporary, 'missing') })
   assert.equal(missing.status, 2)
-  for (const source of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh']) {
+  for (const source of ['tools/hep-env.sh', 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/tool-env.sh']) {
     const invalid = run(['bash', '-c', `source ${source}`], { ...env, HARNESS_DSH_ENTRY: join(temporary, 'missing') })
     assert.equal(invalid.status, 2, source)
   }
@@ -340,7 +360,7 @@ test('选定工具使用异名文件时，裸命令和env shebang仍使用同一
   const pythonShebang = join(directory, 'python-shebang')
   writeFileSync(pythonShebang, '#!/usr/bin/env python3\nimport sys; print(sys.executable)\n'); chmodSync(pythonShebang, 0o755)
   const probe = `const {spawnSync}=require('node:child_process');const call=(command,args=[])=>{const r=spawnSync(command,args,{encoding:'utf8'});if(r.status!==0)throw Error(r.stderr);return r.stdout.trim()};console.log(JSON.stringify({node:process.version,python:call('python',['-c','import sys; print(sys.executable)']),python3:call('python3',['-c','import sys; print(sys.executable)']),pnpm:call('pnpm',['--version']),nodeShebang:call(${JSON.stringify(nodeShebang)}),pythonShebang:call(${JSON.stringify(pythonShebang)})}));`
-  for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh']) {
+  for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/tool-env.sh']) {
     const result = run(['bash', '-c', `source ${entry}\nnode -e ${quote(probe)}`], { HEP_NODE: node, HEP_PYTHON: python, HEP_PNPM: pnpm })
     assert.equal(result.status, 0, `${entry}: ${result.stderr}`)
     assert.deepEqual(JSON.parse(result.stdout), { node: process.version, python: expectedPython.stdout.trim(), python3: expectedPython.stdout.trim(), pnpm: 'selected-pnpm', nodeShebang: process.version, pythonShebang: expectedPython.stdout.trim() })
@@ -375,7 +395,7 @@ test('相对工具路径生效后换cwd仍支持真实venv与env shebang，业�
   mkdirSync(data); mkdirSync(manager)
   for (const [entry, programRoot] of [
     [join(root, 'tools/hep-env.sh'), program],
-    [join(program, 'platform/tool-env.sh'), program],
+    [join(program, 'packages/tooling/hep-deploy/platform-support/tool-env.sh'), program],
     [join(root, 'manager-workspace/business-agents/tools/hep-env.sh'), program],
     [join(fallback, 'hep-env.sh'), ''],
   ]) {
@@ -403,7 +423,7 @@ test('当前用户的~根目录生效后不被子进程cwd重新解释', t => {
   const directory = temporaryDirectory(t, 'hep roots '), data = join(directory, 'data'), manager = join(directory, 'manager'), nested = join(directory, 'nested')
   for (const path of [data, manager, nested]) mkdirSync(path)
   const program = join(root, 'harness-engineering-platform'), homePath = path => '~/' + relative(process.env.HOME, path)
-  for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/platform/tool-env.sh', 'manager-workspace/business-agents/tools/hep-env.sh']) {
+  for (const entry of ['tools/hep-env.sh', 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/tool-env.sh', 'manager-workspace/business-agents/tools/hep-env.sh']) {
     const result = spawnSync('bash', ['-c', 'set -e; source "$1" --inherit; cd "$2"; "$HEP_NODE" -e \'console.log(JSON.stringify([process.env.HARNESS_PROGRAM_ROOT,process.env.HARNESS_ASSET_ROOT,process.env.HARNESS_MANAGER_DSH_HOME]))\'',
       'fixture', join(root, entry), nested], { cwd: directory, encoding: 'utf8', env: { ...process.env,
       HARNESS_PROGRAM_ROOT: homePath(program), HARNESS_ASSET_ROOT: homePath(data), HARNESS_MANAGER_DSH_HOME: homePath(manager) } })
@@ -421,24 +441,24 @@ test('标准镜像构建与装载验证入口按需选择解释器，帮助命�
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
   const python = join(directory, 'python-selected')
   writeFileSync(python, `#!/bin/sh\nprintf 'probe\\n' >> ${quote(log)}\n[ "$HEP_TEST_DENY_PYTHON" != 1 ] || exit 14\nexec ${quote(selected.stdout.trim())} "$@"\n`); chmodSync(python, 0o755)
-  for (const [name, needsPython] of [['build-image.sh', false], ['verify-load.sh', true]]) {
-    const entry = join(root, 'harness-engineering-platform/runtime/adapters/dsh-container', name)
+  for (const name of ['build-image.sh', 'verify-load.sh']) {
+    const entry = join(root, 'harness-engineering-platform/packages/runtime/hep-business-runtime/adapter', name)
     const env = { ...process.env, HEP_NODE: process.execPath, HEP_PYTHON: './python-selected' }
     const valid = spawnSync('bash', [entry, '--help'], { cwd: directory, env, encoding: 'utf8' })
     assert.equal(valid.status, 0, `${name}: ${valid.stderr}`)
     assert.match(valid.stdout, /Usage:/)
     const invalid = spawnSync('bash', [entry, '--help'], { cwd: directory, env: { ...env, HEP_TEST_DENY_PYTHON: '1' }, encoding: 'utf8' })
-    assert.equal(invalid.status, needsPython ? 2 : 0, name)
-    if (needsPython) assert.match(invalid.stderr, /Python 3\.10/)
-    else assert.match(invalid.stdout, /Usage:/)
+    assert.equal(invalid.status, 0, name)
+    assert.match(invalid.stdout, /Usage:/)
   }
+  assert.equal(existsSync(log), false)
 })
 
 test('命令适配器拒绝缺失目标、自身及交叉适配器，避免PATH再次选择导致递归', () => {
   const variables = { node: 'HEP_NODE', python: 'HEP_PYTHON', python3: 'HEP_PYTHON', pnpm: 'HEP_PNPM' }
   for (const [name, variable] of Object.entries(variables)) {
-    const file = join(root, 'harness-engineering-platform/platform/bin', name)
-    for (const target of ['', file, join(root, 'harness-engineering-platform/platform/bin', name === 'python' ? 'python3' : 'node')]) {
+    const file = join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/bin', name)
+    for (const target of ['', file, join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/bin', name === 'python' ? 'python3' : 'node')]) {
       const result = spawnSync(file, ['--version'], { encoding: 'utf8', env: { ...process.env, [variable]: target }, timeout: 1500 })
       assert.equal(result.status, 2, `${name}: ${result.stderr}`)
       assert.equal(result.error, undefined)

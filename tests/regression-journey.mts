@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { isDeepStrictEqual } from 'node:util'
-import { managedState, ownsPort } from '../harness-engineering-platform/platform/lifecycle.mts'
+import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../tools/package.mts'
 import { deriveFixture, verifyBaselineCatalog, verifyLiveMcp, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { startBaselineMock, verifyBaselineMockService } from './baseline-journey-mock.mts'
@@ -153,13 +153,13 @@ export function regressionExecutionPlan(input: ReturnType<typeof readRegressionH
   }
   const leftMode = 'always'
   const rightMode = route === 'optimized' ? 'on-failure' : 'always'
-  const leftProgram = input.route === 'optimized' ? input.optimization.baseline.executionProgram : undefined
-  const rightProgram = input.route === 'optimized' ? input.optimization.candidate.executionProgram : undefined
+  const leftProgram = baseline.executionProgram
+  const rightProgram = candidate.executionProgram
   const toolReadiness = input.route === 'optimized' ? input.optimization.toolReadiness : undefined
   const inheritedRequiredMcpTools = baselineRegressionMcpTools(source)
-  if (route === 'optimized' && (Boolean(leftProgram) !== Boolean(rightProgram)
+  if (Boolean(leftProgram) !== Boolean(rightProgram)
     || input.optimization.baseline.executionSha256 !== regressionExecutionDigest(leftMode, leftProgram)
-    || input.optimization.candidate.executionSha256 !== regressionExecutionDigest(rightMode, rightProgram))) {
+    || input.optimization.candidate.executionSha256 !== regressionExecutionDigest(rightMode, rightProgram)) {
     throw new Error('冻结执行策略不同于本轮已核验的源码诊断对照')
   }
   return { authorized, authoredCase, budget, leftMode, rightMode,
@@ -241,8 +241,7 @@ async function main() {
   assert.equal(original.source.candidate_sha256, baseline.candidateSha256)
   const originalProgram = original.source.program_origin?.commit
   assert.match(originalProgram, /^[a-f0-9]{40}$/, '封存基线缺实际程序提交')
-  const expectedPrograms = route === 'optimized'
-    ? [input.optimization.baseline.programCommit, input.optimization.candidate.programCommit] : [originalProgram, originalProgram]
+  const expectedPrograms = [baseline.programCommit, candidate.programCommit]
   const preflight = { workspaceId, priorRunId: runId, dispatchedRuns: 0, route, evaluationSha256,
     developmentCaseIds, holdoutCaseIds, baseline, candidate, expectedPrograms, availableProgramCommit: programCommit }
   save('preflight.json', preflight)
@@ -255,7 +254,7 @@ async function main() {
     for (const [index, selected] of [plan.leftProgram, plan.rightProgram].entries()) {
       const observed = selected ? execFileSync('git', ['rev-parse', 'HEAD'],
         { cwd: selected.root, encoding: 'utf8', timeout: 8000 }).trim() : programCommit
-      assert.equal(observed, expectedPrograms[index], '当前隔离安装需要按 07 冻结身份提供两侧程序制品')
+      assert.equal(observed, expectedPrograms[index], '当前隔离安装需要按交接的冻结身份提供两侧程序制品')
       verifyEvaluationHomeControls(selected?.root ?? program)
     }
     if (plan.leftProgram) assert.equal(plan.leftProgram.commit, originalProgram, '原版执行程序与 05 封存提交不同')
@@ -383,7 +382,7 @@ async function main() {
       const frozen = restored?.frozen ?? fresh
       if (archive) saveRun('baseline-preview.json', frozen.preview)
       assert.equal(frozen.preview.fixtureSha256, fixture?.mcpProjection.fixtureSha256)
-      assert.deepEqual(frozen.preview.executionProgram, selected, '实际评测程序目录或执行文件已偏离 07 冻结版本')
+      assert.deepEqual(frozen.preview.executionProgram, selected, '实际评测程序目录或执行文件已偏离交接的冻结版本')
       return { frozen, saveRun, label, side, sourceDiagnosis, requiredMcpTools, archived: restored?.previous }
     }
     const left = await frozenRun('baseline', 'baseline', developmentCaseIds)

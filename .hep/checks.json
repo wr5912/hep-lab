@@ -10,13 +10,15 @@
     "C-DOC-02",
     "C-TEST-01",
     "C-TEST-02",
+    "C-TS-01",
     "C-REV-01",
     "C-CFG-01",
     "C-CFG-05"
   ],
   "test_suites": {
     "smoke": [
-      "tests/*.test.mjs"
+      "tests/*.test.mjs",
+      "tests/features/*.test.mjs"
     ],
     "python": [
       "tests/**/test_*.py"

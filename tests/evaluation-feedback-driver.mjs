@@ -42,6 +42,8 @@ async function verifyFeedbackJourney(context, page, panel) {
     const saved = business.waitForResponse(response => new URL(response.url()).pathname.endsWith('/api/business-control/evaluation-feedback')
       && response.request().postDataJSON()?.native_version)
     await dialog.getByRole('button', { name: '提交', exact: true }).click()
+    const scope = business.getByRole('dialog', { name: '评测反馈', exact: true })
+    await scope.getByRole('button', { name: '保存评测反馈', exact: true }).click()
     const captured = await saved
     assert.equal(captured.status(), 200, '平台接收本次原生评分')
     const native = captured.request().postDataJSON()
@@ -50,7 +52,7 @@ async function verifyFeedbackJourney(context, page, panel) {
     assert.ok(native.session_id && native.message_id && native.native_version)
     assert.equal(captureReceipt.native_version, native.native_version)
     assert.match(captureReceipt.feedback_id, /^feedback-[a-f0-9-]{36}$/)
-    await dialog.waitFor({ state: 'hidden' })
+    await scope.waitFor({ state: 'hidden' })
     report.journey = { runId, instance, sessionId: native.session_id, messageId: native.message_id,
       turnCount: native.turn_count, nativeVersion: native.native_version, feedbackId: captureReceipt.feedback_id }
   } catch (error) {

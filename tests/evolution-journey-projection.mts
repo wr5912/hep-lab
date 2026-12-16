@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { measureRunModelUsage } from '../harness-engineering-platform/platform/plugin/src/evaluation/model-usage.ts'
+import { measureRunModelUsage } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
 import { reviewAssetSummary } from './evolution-journey-minimization.mts'
 import { checkpointEvidence } from './journey-checks.mts'
 import { mockAssetDetailPrompt, mockAssetFollowup } from './mock-asset-followup.mts'
@@ -203,7 +203,7 @@ export function readProjectionQualification({ evidence, liveDirectory, reference
     assert.equal(projection.moduleSha256, moduleSha256)
     assert.deepEqual(current.localOutput, result.localOutput)
     assert.deepEqual(current.usage, result.usage)
-    const meter = measureRunModelUsage(run, inputs, traces)
+    const meter = evaluationModelUsage().measureRunModelUsage(run, inputs, traces)
     const bothCalls = current.usage.targetRequests + (publicIdentity?.usage.targetRequests ?? 0)
     const bothTokens = current.usage.tokens + (publicIdentity?.usage.tokens ?? 0)
     assert.ok(meter.model_calls_complete && meter.token_usage_complete && meter.actual_model_calls === bothCalls

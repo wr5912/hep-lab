@@ -122,7 +122,7 @@ async function collectAssistantAttribution(input: ReturnType<typeof readOptimiza
   }
   const principlesSha256 = asset('AGENTS.md', 'AGENTS.md')
   const skillSha256 = Object.fromEntries(behaviorSkillNames
-    .map(name => [name, asset(name, `.agents/skills/${name}/SKILL.md`)]))
+    .map(name => [name, asset(name, `skills/${name}/SKILL.md`)]))
   const profileSha256 = sha256(readFileSync(checkpointEvidence(active.manager, 'profiles/harness-platform/cordis.patch.yml')))
   const referenceSha256 = assistantReferenceDigests(active.manager, active.program)
   const permissionSha256 = assistantPermissionDigest(active.data, mcp.revision, control.configuration)
@@ -182,8 +182,12 @@ async function runFormalOptimization(input: ReturnType<typeof readOptimizationHa
         { state: 'inconclusive', evidence: ['diagnosis-pair/result.json', 'diagnosis-pair/original/independent-review.json',
           'diagnosis-pair/original/tool-readiness.json'] })
     }
-    if (!(Number.isSafeInteger(always.diagnosis.requiredParts) && always.diagnosis.requiredParts > 0)) {
-      throw Object.assign(new Error('对照组缺少业务通过后仍进行源码诊断的真实证据'), { state: 'inconclusive' })
+    const diagnosis = always.diagnosis
+    if (diagnosis.status !== 'completed' || !Number.isSafeInteger(diagnosis.requiredParts)
+      || diagnosis.requiredParts <= 0 || diagnosis.readParts !== diagnosis.requiredParts) {
+      throw Object.assign(new Error('对照组业务复核完成，冻结源码诊断的阅读证据仍不完整'), {
+        state: 'inconclusive', evidence: ['diagnosis-pair/result.json', 'diagnosis-pair/always/independent-review.json'],
+      })
     }
     const scope = { baselineRunId: previous.runId, reproductionRunId: left.runId, caseIds,
       rootCause: readiness ? '原生会话创建完成后，MCP 发现仍在后台执行，原评测首轮已发送模型请求。'
@@ -191,7 +195,7 @@ async function runFormalOptimization(input: ReturnType<typeof readOptimizationHa
       objective: '在固定本地只读开发用例中验证实际工具调用、诊断策略、资源和恢复。',
       authorizedScope: readiness ? '固定模拟资产 9106，在本地开发评测中对照首轮工具就绪及按需源码诊断，使用相同的独立业务复核。'
         : '固定模拟资产 9106，在本地开发评测中对照全量与按需源码诊断，使用相同的独立业务复核。',
-      feedbackEvaluationSha256: feedback.evaluationSha256, diagnosis: always.diagnosis,
+      feedbackEvaluationSha256: feedback.evaluationSha256, diagnosis,
       ...(readiness ? { toolReadiness: { caseId: readiness.caseId, fixedWithFullDiagnosisRunId: always.runId } } : {}),
       ...(assistantAttribution ? { assistantAttribution } : {}) }
     const readinessEvidence = readiness ? ['diagnosis-pair/original/independent-review.json', 'diagnosis-pair/original/tool-readiness.json',

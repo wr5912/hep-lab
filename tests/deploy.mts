@@ -2,19 +2,25 @@ import { persistentOutput, testScratch } from '../tools/storage.mts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { constants, createReadStream, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { createServer, type Server } from 'node:net'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { addAbortSignal } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { managedState, ownsPort } from '../harness-engineering-platform/platform/lifecycle.mts'
+import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { listRepositories } from '../tools/hep-lab-repos.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { mcpInstallationHost, runMcpAcceptance } from './mcp.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { checkpointEvidence, readConfigurationHandoff } from './journey-checks.mts'
+import { assertOfflineInstallCapacity, OfflineInstallCapacityError } from './operation-capacity.mts'
+import { beginOperation, reconcileOperations } from '../tools/operation-registry.mts'
+import { postgresAuditEntry, postgresCoreEntry, postgresStoreEntry } from './deploy-tool-path.mts'
+import { bundlePaths, cliApplicationEntries, cliDataImport, deployToolDirectory, deployToolDirectoryForManifest, legacyDeployToolDirectory } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
@@ -67,9 +73,13 @@ export function selectRelease(workspace: string, explicit?: string, hostArch = a
     const path = resolve(workspace, explicit)
     return candidate(locate(path), path.endsWith('.zip') ? path : undefined)
   }
-  const candidates = existsSync(releases) ? readdirSync(releases, { withFileTypes: true }).filter(item => item.isDirectory()).flatMap(item => {
-    try { return [candidate(join(releases, item.name))] } catch { return [] }
-  }) : []
+  const candidates = ['.hep/releases', '.hep-lab/releases'].flatMap(relativePath => {
+    const releases = join(workspace, relativePath)
+    if (!existsSync(releases) || realpathSync(releases) !== releases) return []
+    return readdirSync(releases, { withFileTypes: true }).filter(item => item.isDirectory()).flatMap(item => {
+      try { return [candidate(join(releases, item.name))] } catch { return [] }
+    })
+  })
   candidates.sort((a, b) => String(b.manifest.finishedAt ?? b.manifest.createdAt).localeCompare(String(a.manifest.finishedAt ?? a.manifest.createdAt)))
   if (!candidates.length) throw blocked(`没有本机 ${hostArch} 已完成的平台 ZIP；请先运行 tools/hep-lab package --environment <环境> --kind platform --resilience-report <报告>，或传 --release <已完成发布目录或ZIP>`)
   return candidates[0]
@@ -144,33 +154,86 @@ export function readComponentResume(workspace: string, file: string, hostArch = 
     installCommandLog, installCommandLogSha256: createHash('sha256').update(logBytes).digest('hex') }
   return { source, release, original, originalManifest, paths, target, receipt }
 }
-export const inspectZip = String.raw`
-import json, os, sys, zipfile
-archive, target = sys.argv[1:]
-with zipfile.ZipFile(archive) as bundle:
-    entries = bundle.infolist()
-    names = [item.filename for item in entries]
-    if len(names) != len(set(names)): raise ValueError("ZIP 包含重复路径")
-    if any(name.startswith("/") or "\\" in name or ".." in name.split("/") for name in names): raise ValueError("ZIP 包含越界路径")
-    raw = bundle.read("install/manifest.json")
-    manifest = json.loads(raw)
-    expected = {item["path"] for item in manifest["files"]} | {"install/manifest.json"}
-    actual = {item.filename for item in entries if not item.is_dir()}
-    if actual != expected: raise ValueError("ZIP 内容与文件清单不一致")
-    aliases = {"program", "data", "workspace", "offline", "images", "host-resources", "repositories", "manifest.json", "install.sh"}
-    if any(name.split("/", 1)[0] in aliases for name in names): raise ValueError("ZIP 含非当前布局的根目录别名")
-    for path in ["install/install.sh", "tools/hep-lab", "harness-engineering-platform/platform/hep", "harness-engineering-platform/platform/dsh-platform", "harness-engineering-platform/platform/deploy/cli.mts", "platform-manager-dsh-home/AGENTS.md", "manager-workspace/.manager-workspace", "manager-workspace/harness-engineering-platform-data/workspace.json", "manager-workspace/business-agents/AGENTS.md"]:
-        if path not in actual: raise ValueError("ZIP 缺少正式安装/平台入口：" + path)
-    for prefix in ["install/offline/node/", "install/offline/python/", "install/offline/dsh/", "install/offline/standard-node/node_modules/", "install/repositories/", "install/images/", "install/host-resources/"]:
-        if not any(path.startswith(prefix) for path in actual): raise ValueError("ZIP 缺少离线资源：" + prefix)
-    with open(target, "wb") as output: output.write(raw)
-    os.chmod(target, 0o600)
-    environment = "harness-engineering-platform/config/hep-platform.env"
-    preconfigured_database = (environment in actual and any(
-        line.startswith(b"HEP_DATABASE_URL_FILE=") for line in bundle.read(environment).splitlines()
-    )) or any(name.startswith("manager-workspace/harness-engineering-platform-data/.hep/state/postgres/") for name in actual)
-    print(json.dumps({"zip_entries":len(entries), "manifest_files":len(manifest["files"]), "uncompressed_bytes":sum(item.file_size for item in entries), "package":manifest["package"], "image":manifest.get("image"), "preconfigured_database":preconfigured_database}))
-`
+const zipLibrary = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
+const rootAliases = new Set(['program', 'data', 'workspace', 'offline', 'images', 'host-resources', 'repositories', 'manifest.json', 'install.sh'])
+
+export async function inspectZip(archive: string, target: string, signal = new AbortController().signal) {
+  const zip = await zipLibrary('yauzl').openPromise(archive, { strictFileNames: true })
+  const names = new Set<string>()
+  const files = new Map<string, number>()
+  const metadata = new Map<string, Buffer>()
+  const program = bundlePaths.program + '/'
+  const environments = [program + '.hep/state/config/hep-platform.env', program + 'config/hep-platform.env']
+  const cliManifest = program + 'apps/cli/package.json'
+  const inspected = new Set([bundlePaths.manifest, ...environments, cliManifest])
+  let uncompressedBytes = 0
+  try {
+    for await (const entry of zip.eachEntry()) {
+      signal.throwIfAborted()
+      const name = entry.fileName.replace(/\/$/, '')
+      assert.ok(!names.has(name), 'ZIP 包含重复路径')
+      assert.ok(!name.includes('\\') && !name.includes('\0')
+        && name.split('/').every((part: string) => part && part !== '.' && part !== '..'), 'ZIP 包含越界路径')
+      assert.ok(!rootAliases.has(name.split('/')[0]), 'ZIP 含非当前布局的根目录别名')
+      names.add(name)
+      uncompressedBytes += entry.uncompressedSize
+      if (entry.fileName.endsWith('/')) continue
+      files.set(name, entry.uncompressedSize)
+      if (!inspected.has(name)) continue
+      const type = (entry.externalFileAttributes >>> 16) & constants.S_IFMT
+      assert.ok(!type || type === constants.S_IFREG, 'ZIP 的配置和清单须为普通文件')
+      const chunks: Buffer[] = []
+      const stream = await zip.openReadStreamPromise(entry)
+      addAbortSignal(signal, stream)
+      for await (const chunk of stream) chunks.push(chunk)
+      metadata.set(name, Buffer.concat(chunks))
+    }
+  } finally {
+    zip.close()
+  }
+  const raw = metadata.get(bundlePaths.manifest)
+  assert.ok(raw, 'ZIP 缺少安装清单')
+  const manifest = JSON.parse(raw.toString('utf8'))
+  const expected = new Set<string>(manifest.files.map((entry: { path: string }) => entry.path))
+  assert.ok(expected.size === manifest.files.length && files.size === expected.size + 1
+    && [...expected].every(path => path !== bundlePaths.manifest && files.has(path)), 'ZIP 内容与文件清单不一致')
+  const paths = [...files.keys()]
+  const hasPrefix = (prefix: string) => paths.some(path => path.startsWith(prefix))
+  const deploy = deployToolDirectoryForManifest(manifest)
+  const current = deploy === deployToolDirectory
+  assert.ok(current ? !hasPrefix(program + legacyDeployToolDirectory + '/')
+    : !files.has(program + deployToolDirectory + '/cli.mts'), 'ZIP 含与声明不符的部署工具目录')
+  const support = program + deployToolDirectory + '/platform-support/'
+  const required = ['install/install.sh', 'tools/hep-lab', support + 'hep', support + 'dsh-platform', program + deploy + '/cli.mts',
+    'platform-manager-dsh-home/AGENTS.md', 'manager-workspace/.manager-workspace', bundlePaths.data + '/workspace.json',
+    'manager-workspace/business-agents/AGENTS.md']
+  if (current) required.push(program + deploy + '/package.json', program + deploy + '/install.sh', support + 'dsh-deploy')
+  for (const path of required) assert.ok(files.has(path), 'ZIP 缺少正式安装/平台入口：' + path)
+  const cli = manifest.package.cliLayout
+  if (cli !== undefined || hasPrefix(program + 'apps/cli/')) {
+    assert.ok(['apps-cli-v1', 'apps-cli-v2'].includes(cli)
+      && cliApplicationEntries.every(entry => files.has(program + entry)), 'ZIP 缺少完整 apps/cli 入口和布局声明')
+    assert.ok(!files.has(program + 'platform/hep.mts'), 'ZIP 含旧 CLI 分派实现')
+    const hasImport = files.has(program + cliDataImport)
+    assert.equal(cli === 'apps-cli-v2', hasImport, 'ZIP 的 CLI 布局与数据迁移入口不一致')
+    if (hasImport) {
+      assert.ok(files.has(program + 'apps/cli/instance-io.mts'), 'ZIP 的实例登记 CLI 入口缺失')
+      assert.equal(JSON.parse(metadata.get(cliManifest)!.toString()).exports?.['./instance-io'],
+        './instance-io.mts', 'ZIP 的实例登记 CLI 入口未声明')
+    }
+  }
+  for (const prefix of ['install/offline/node/', 'install/offline/python/', 'install/offline/dsh/',
+    'install/offline/standard-node/node_modules/', 'install/repositories/', 'install/images/', 'install/host-resources/']) {
+    assert.ok(hasPrefix(prefix), 'ZIP 缺少离线资源：' + prefix)
+  }
+  const installed = [...files].filter(([path]) => !path.startsWith('install/') || path.startsWith('install/offline/'))
+  const preconfigured = environments.some(path => /^HEP_DATABASE_URL_FILE=/m.test(metadata.get(path)?.toString() ?? ''))
+    || hasPrefix(bundlePaths.data + '/.hep/state/postgres/')
+  writeFileSync(target, raw, { mode: 0o600, flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW })
+  return { zip_entries: names.size, manifest_files: expected.size, uncompressed_bytes: uncompressedBytes,
+    installed_entries: installed.length, installed_bytes: installed.reduce((sum, [, size]) => sum + size, 0),
+    package: manifest.package, image: manifest.image ?? null, preconfigured_database: preconfigured }
+}
 
 export async function main(argv = process.argv.slice(2)) {
   const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'journey-install': { type: 'boolean' }, basic: { type: 'boolean' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'resume-components': { type: 'string' }, 'component-asset-plan': { type: 'string' }, 'scratch-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
@@ -224,11 +287,11 @@ export async function main(argv = process.argv.slice(2)) {
   const temporary = values['scratch-root'] ? mkdtempSync(join(realpathSync(values['scratch-root']), 'hep-offline-install-')) : testScratch(root)
   const program = join(installation, 'harness-engineering-platform'), data = join(installation, 'manager-workspace/harness-engineering-platform-data')
   const manager = join(installation, 'platform-manager-dsh-home')
-  for (const path of [home, temporary, join(home, '.config'), join(home, '.cache'), join(home, '.local/share'), join(home, '.runtime'), join(evidence, 'commands')]) mkdirSync(path, { recursive: true, mode: 0o700 })
+  for (const path of [home, join(home, '.config'), join(home, '.cache'), join(home, '.local/share'), join(home, '.runtime'), join(evidence, 'commands')]) mkdirSync(path, { recursive: true, mode: 0o700 })
   // 从白名单构造；不把调用者的管理 HOME、Python/Node 模块路径、代理及 systemd 用户总线带入目标。
   const environment: NodeJS.ProcessEnv = { HOME: home, USER: process.env.USER || 'admin', LOGNAME: process.env.LOGNAME || process.env.USER || 'admin',
     PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
-    XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local/share'), XDG_RUNTIME_DIR: join(home, '.runtime'), TMPDIR: temporary,
+    XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local/share'), XDG_RUNTIME_DIR: join(home, '.runtime'),
     HARNESS_PROGRAM_ROOT: program, HARNESS_ASSET_ROOT: data, HARNESS_MANAGER_DSH_HOME: manager, DSH_HOME: manager,
     HEP_OFFLINE: '1', PYTHONDONTWRITEBYTECODE: '1', GIT_TERMINAL_PROMPT: '0', NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1' }
   if (process.env.DOCKER_HOST) environment.DOCKER_HOST = process.env.DOCKER_HOST
@@ -239,12 +302,17 @@ export async function main(argv = process.argv.slice(2)) {
     writeFileSync(join(temporary, 'journey-scratch-owner.json'), JSON.stringify({ id, temporary, evidence }) + '\n', { mode: 0o600, flag: 'wx' })
     persist()
   }
-  const command = async (label: string, executable: string, args: string[], env = environment, allowFailure = false): Promise<{ code: number | null; stdout: string }> => {
+  function beginCommand(label: string, executable: string, args: string[], entrypoint?: string) {
     if (!cleaning) cancellation.signal.throwIfAborted()
     const log = join(evidence, 'commands', `${String(report.commands.length + 1).padStart(3, '0')}-${label}.log`)
     const fd = openSync(log, 'wx', 0o600), started = Date.now()
-    const entry = { label, executable, args, log: relative(evidence, log), startedAt: new Date().toISOString(), code: null as number | null, elapsed_ms: 0 }
+    const entry = { label, executable, args, ...(entrypoint && { entrypoint }), log: relative(evidence, log),
+      startedAt: new Date().toISOString(), code: null as number | null, elapsed_ms: 0 }
     report.commands.push(entry); persist(); console.error(`阶段：${label}；日志 ${relative(root, log)}`)
+    return { log, fd, started, entry }
+  }
+  const command = async (label: string, executable: string, args: string[], env = environment, allowFailure = false): Promise<{ code: number | null; stdout: string }> => {
+    const { log, fd, started, entry } = beginCommand(label, executable, args)
     return await new Promise((done, reject) => {
       let stdout = '', timedOut = false, problem: Error | undefined
       const child = spawn(executable, args, { cwd: evidence, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
@@ -293,7 +361,7 @@ export async function main(argv = process.argv.slice(2)) {
   const cli = async (action: string, args: string[] = []) => {
     if (resumed && action === 'stop') assert.ok(resumedPlatform(), '仅可停止本次仍在运行的私有进程')
     if (resumed && action === 'start') args = ['--host', resumed.original.ports.host, '--port', String(resumed.original.ports.platform), ...args]
-    return command(`platform-${action}`, join(program, 'platform/hep'), ['platform', action, ...args])
+    return command(`platform-${action}`, join(program, 'packages/tooling/hep-deploy/platform-support/hep'), ['platform', action, ...args])
   }
   let reserved: Server[] = [], started = false, cookie = '', base: URL | undefined, businessOrigin: URL | undefined
   let eventsBefore: any[] = [], configurations: Record<string, string> = {}
@@ -366,7 +434,7 @@ export async function main(argv = process.argv.slice(2)) {
       while (!ownsPort(status.pid, host, port) && Date.now() < deadline) await delay(200, undefined, { signal: cancellation.signal })
       check(`${stage}本次平台在 Docker 私网监听业务网关`, ownsPort(status.pid, host, port), { origin: businessOrigin.origin })
     }
-    const verified = await command(`deployment-verify-${report.pids?.length ?? 0}`, join(program, 'platform/hep'), ['deploy', 'verify', '--prefix', program, '--data-root', data, '--url', base.href, '--json'])
+    const verified = await command(`deployment-verify-${report.pids?.length ?? 0}`, join(program, 'packages/tooling/hep-deploy/platform-support/hep'), ['deploy', 'verify', '--prefix', program, '--data-root', data, '--url', base.href, '--json'])
     const verification = parse(verified.stdout)
     if (!verification.ok) warn(`${stage}安装后verify存在诊断提醒，保留实际检查记录；不因元信息差异拒绝验收`)
     check(`${stage}安装后正式verify取得真实在线身份`, verification.onlineVerified === true, verification.checks)
@@ -408,7 +476,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     const before = parse((await cli('status', ['--json'])).stdout)
     const boot = await sha256(join(program, '.hep/state/applied-platform.json'))
-    const update = (args: string[], allowFailure = false) => command(`component-${component}`, join(program, 'platform/dsh-deploy'),
+    const update = (args: string[], allowFailure = false) => command(`component-${component}`, join(program, 'packages/tooling/hep-deploy/platform-support/dsh-deploy'),
       ['update', '--component', component, '--json', ...args], accountEnvironment, allowFailure)
     const bad = join(evidence, `invalid-${component}.zip`)
     writeFileSync(bad, 'invalid update media\n', { flag: 'wx', mode: 0o600 })
@@ -508,8 +576,8 @@ export async function main(argv = process.argv.slice(2)) {
       || !/^sha256:[a-f0-9]{64}$/.test(image) || realpathSync(data) !== data) {
       throw blocked('阶段 01 需要由此安装创建的独立 PostgreSQL 和已校验的离线数据库镜像')
     }
-    const { corePostgresPaths } = await import(pathToFileURL(join(program, 'platform/store/core.mts')).href) as typeof import('../harness-engineering-platform/platform/store/core.mts')
-    const { databaseUrlFile, readDatabaseUrl } = await import(pathToFileURL(join(program, 'platform/store/store.mts')).href) as typeof import('../harness-engineering-platform/platform/store/store.mts')
+    const { corePostgresPaths } = await import(pathToFileURL(join(program, 'packages/tooling/hep-deploy/platform-support/store/core.mts')).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/postgres-core.mts')
+    const { databaseUrlFile, readDatabaseUrl } = await import(pathToFileURL(join(program, 'packages/tooling/hep-deploy/platform-support/store/store.mts')).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/store/store.mts')
     const local = corePostgresPaths(data, workspaceId)
     if (database.project !== local.project || databaseUrlFile(program) !== local.appUrlFile
       || realpathSync(local.appUrlFile) !== local.appUrlFile || realpathSync(local.adminSecret) !== local.adminSecret) {
@@ -602,7 +670,7 @@ export async function main(argv = process.argv.slice(2)) {
 
   async function verifyJourneyRecovery(ownedPostgres: PrivatePostgres, workspaceId: string) {
     await journeyRecoveryCheck('process-recovery', async () => {
-      const { managedState, ownsPort, processBirth } = await import(pathToFileURL(join(program, 'platform/lifecycle.mts')).href) as typeof import('../harness-engineering-platform/platform/lifecycle.mts')
+      const { managedState, ownsPort, processBirth } = await import(pathToFileURL(join(program, 'platform/lifecycle.mts')).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts')
       const before = managedState(data, program)
       assert.ok(before && base && before.phase === 'running' && before.detached && before.pid === report.pids.at(-1)
         && ownsPort(before.pid, before.host, before.port), '仅可停止本次验收启动并监听私有端口的进程')
@@ -634,7 +702,7 @@ export async function main(argv = process.argv.slice(2)) {
       // 仅在前后实际运行配置仍指向同一个私有容器和数据卷时停止数据库。
       const before = await findPrivatePostgres()
       assert.deepEqual(before, ownedPostgres, '数据库故障注入前安装身份变化')
-      const { recordWorkspaceAudit, listWorkspaceAudit } = await import(pathToFileURL(join(program, 'platform/store/audit.mts')).href) as typeof import('../harness-engineering-platform/platform/store/audit.mts')
+      const { recordWorkspaceAudit, listWorkspaceAudit } = await import(pathToFileURL(join(program, 'packages/tooling/hep-deploy/platform-support/store/audit.mts')).href) as typeof import('../harness-engineering-platform/packages/host/hep-persistence-postgres/contracts/audit.ts')
       const marker = async () => {
         const requestId = randomUUID()
         await recordWorkspaceAudit(data, before.appUrlFile, { actor: 'isolated-acceptance', action: 'journey-db-probe',
@@ -657,7 +725,7 @@ export async function main(argv = process.argv.slice(2)) {
       const unavailable = parse((await cli('status', ['--json'])).stdout)
       check('停止私有数据库后，原平台进程报告数据库不可达', unavailable.database?.state === 'unreachable'
         && unavailable.status === 'running' && unavailable.pid === initial.pid && unavailable.birth === initial.birth)
-      const recovered = parse((await command('private-postgres-recover', join(program, 'platform/hep'),
+      const recovered = parse((await command('private-postgres-recover', join(program, 'packages/tooling/hep-deploy/platform-support/hep'),
         ['db', 'init', '--root', program, '--data-root', data, '--postgres-image', before.image, '--json'])).stdout)
       check('正式数据库入口恢复本次私有项目', recovered.location === 'local' && recovered.workspace_id === workspaceId
         && recovered.project === before.project && recovered.status?.state === 'ready')
@@ -689,6 +757,7 @@ export async function main(argv = process.argv.slice(2)) {
 
   try {
     if (resumed) {
+      prepareTemporary()
       await resumeComponents(resumed)
       report.state = 'pass'
       return
@@ -718,11 +787,33 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(`阶段：release-checksum；安装包 ${release.archive}`)
     const checksum = await sha256(release.archive, cancellation.signal), sidecar = readFileSync(release.archive + '.sha256', 'utf8').trim().split(/\s+/)[0]
     check('ZIP摘要同时匹配发布清单和随包sha256', /^[a-f0-9]{64}$/.test(checksum) && checksum === release.artifact.sha256 && checksum === sidecar, { sha256: checksum })
-    const hostPython = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
-    if (!hostPython || !isAbsolute(hostPython)) throw blocked('ZIP验收需要通过统一环境入口提供绝对 HEP_PYTHON')
-    const inspectionEnv = { ...environment, ...(process.env.PYTHONHOME ? { PYTHONHOME: process.env.PYTHONHOME } : {}), ...(process.env.PYTHONPATH ? { PYTHONPATH: process.env.PYTHONPATH } : {}), ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) }
-    report.zip = parse((await command('zip-content', hostPython, ['-c', inspectZip, release.archive, join(evidence, 'bundle.manifest.json')], inspectionEnv)).stdout)
-    packageManifest = read(join(evidence, 'bundle.manifest.json'))
+    const manifestPath = join(evidence, 'bundle.manifest.json')
+    const { log, fd, started, entry } = beginCommand('zip-content', process.execPath, [release.archive, manifestPath], 'tests/deploy.mts#inspectZip')
+    const zipTimeout = AbortSignal.timeout(timeoutMs)
+    try {
+      report.zip = await inspectZip(release.archive, manifestPath, AbortSignal.any([cancellation.signal, zipTimeout]))
+      writeSync(fd, JSON.stringify(report.zip) + '\n')
+      entry.code = 0
+    } catch (error) {
+      writeSync(fd, String(error) + '\n')
+      entry.code = 1
+      throw new Error(`zip-content${zipTimeout.aborted ? '超时' : '失败'}；详见 ${log}`, { cause: error })
+    } finally {
+      closeSync(fd)
+      entry.elapsed_ms = Date.now() - started
+      persist()
+    }
+    const temporary = prepareTemporary(release.archive, checksum)
+    try {
+      report.capacity = assertOfflineInstallCapacity(report.zip, { scratch: temporary, installation: home })
+    } catch (error) {
+      if (error instanceof OfflineInstallCapacityError) {
+        report.capacity = { measurement: 'zip-payload-estimate', volumes: error.budgets }
+        throw blocked(error.message)
+      }
+      throw error
+    }
+    packageManifest = read(manifestPath)
     if (values['journey-install'] && (report.zip.preconfigured_database !== false || !packageManifest.postgres?.id)) {
       throw blocked('阶段 01 需要随包 PostgreSQL 镜像和全新的私有数据库配置，安装包不得引用现有数据库')
     }
@@ -758,9 +849,11 @@ export async function main(argv = process.argv.slice(2)) {
     report.ports = { platform: port, gateway: gatewayPort, host }
     const sitesEntry = packageManifest.files.find((item: any) => item.path === 'manager-workspace/harness-engineering-platform-data/config/sites.json')
     check('包内包含实际平台站点配置', sitesEntry)
+    const hostPython = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
+    const installEnvironment = hostPython && isAbsolute(hostPython) ? { ...accountEnvironment, HEP_PYTHON: hostPython } : accountEnvironment
     const installed = await command('offline-install', '/bin/bash', [release.installer, '--archive', release.archive,
       '--host', host, '--port', String(port), '--gateway-port', String(gatewayPort), '--start=false', '--json'],
-    { ...accountEnvironment, HEP_PYTHON: hostPython })
+    installEnvironment)
     report.install = parse(installed.stdout)
     check('正式外部安装器完整离线准备且未配置自启动', report.install.status === 'installed' && report.install.prefix === program && report.install.dataRoot === data
       && report.install.prepare === 'ok' && report.install.autostart === 'skipped' && report.install.image?.id === packageManifest.image.id, { status: report.install.status, prepare: report.install.prepare, autostart: report.install.autostart, image: report.install.image })
@@ -777,7 +870,7 @@ export async function main(argv = process.argv.slice(2)) {
       writeFileSync(temporary, JSON.stringify(configuration, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
       renameSync(temporary, file)
     }
-    if (values['journey-install']) {
+    if (values['journey-install'] || report.install.database?.location === 'local' && packageManifest.postgres?.id) {
       privatePostgres = await findPrivatePostgres()
       if (!basic) check('随包浏览器工具镜像安装后身份一致', report.install.browserTools?.id === browserTools.id
         && report.install.browserTools?.tag === browserTools.tag, report.install.browserTools)
@@ -872,6 +965,18 @@ export async function main(argv = process.argv.slice(2)) {
       }
     } catch (error) {
       report.state = 'fail'; report.cleanup_failure = [report.cleanup_failure, (error as Error).message].filter(Boolean).join('；')
+    }
+    if (operation) {
+      try {
+        const disposition = report.interrupted ? 'cancelled' : report.state === 'pass' ? 'succeeded' : 'failed'
+        const cleanup = operation.close(disposition)
+        report.scratchCleanup = cleanup
+        if (cleanup.failed.length) throw new Error('本批解包暂存清理失败，详见运行报告和批次清单')
+        if (existsSync(report.paths.temporary ?? '')) warn('本批解包暂存仍有引用，已登记待回收')
+      } catch (error) {
+        report.state = 'fail'
+        report.cleanup_failure = [report.cleanup_failure, (error as Error).message].filter(Boolean).join('；')
+      }
     }
     report.finishedAt = new Date().toISOString(); persist()
     process.off('SIGINT', onInterrupt); process.off('SIGTERM', onTerminate)

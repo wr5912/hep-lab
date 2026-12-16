@@ -7,9 +7,9 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
-import { managedState, ownsPort } from '../harness-engineering-platform/platform/lifecycle.mts'
-import { corePostgresPaths, corePostgresResources } from '../harness-engineering-platform/platform/store/core.mts'
-import { createStore, databaseUrlFile, readDatabaseUrl } from '../harness-engineering-platform/platform/store/store.mts'
+import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
+import { corePostgresPaths, corePostgresResources } from '../harness-engineering-platform/packages/tooling/hep-deploy/postgres-core.mts'
+import { createStore, databaseUrlFile, readDatabaseUrl } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/store/store.mts'
 import { publicOutput } from '../tools/package.mts'
 import { registerMcpTestGroup, verifyMcpTestGroup } from './configuration-mcp.mts'
 import { configureBusinessDefault, configureImageAndAssistant, configureRuntimeAccess, observeBusinessDefault } from './configuration-settings.mts'
@@ -22,7 +22,7 @@ import { readJourneyMcpSnapshot, switchJourneyMcpAddresses } from './journey-mcp
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const execute = promisify(execFile)
-const { sql } = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))('kysely')
+const { sql } = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))('kysely')
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
 const imagePattern = /^sha256:[a-f0-9]{64}$/
@@ -61,7 +61,7 @@ export function verifyConfigurationForInstance(expected: { mcpRevision: string; 
 
 async function installedPlatform(installation: string, home: string, args: string[]) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HEP_|HARNESS_|DSH_|PYTHONHOME$|PYTHONPATH$|NODE_PATH$)/.test(key)))
-  const { stdout } = await execute('/bin/bash', ['-c', 'source ./tools/hep-env.sh --inherit && exec ./harness-engineering-platform/platform/hep "$@"', 'journey-02', ...args], {
+  const { stdout } = await execute('/bin/bash', ['-c', 'source ./tools/hep-env.sh --inherit && exec ./harness-engineering-platform/packages/tooling/hep-deploy/platform-support/hep "$@"', 'journey-02', ...args], {
     cwd: installation, timeout: 180_000, maxBuffer: 4 * 1024 * 1024,
     env: { ...env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'),
       XDG_CACHE_HOME: join(home, '.cache'), XDG_RUNTIME_DIR: join(home, '.runtime'), DBUS_SESSION_BUS_ADDRESS: undefined },
@@ -227,8 +227,18 @@ export async function openPrivatePlatform(base: URL, data: string, workspaceId: 
       && path.split('/').every(part => part && part !== '.' && part !== '..'), '评测证据路径须在同一 Run 内')
     const url = new URL('api/harness-platform/runs/download', base)
     url.search = new URLSearchParams({ kind: 'file', run_id: runId, path }).toString()
-    const response = await fetch(url, { headers: { cookie }, redirect: 'error', signal: AbortSignal.timeout(90_000) })
-    assert.equal(response.status, 200, '评测原始证据下载失败')
+    const signal = AbortSignal.timeout(90_000)
+    const observe = () => fetch(url, { headers: { cookie }, redirect: 'error', signal })
+    let response = await observe()
+    for (const interval of [250, 750]) {
+      const pending = response.status === 409
+        && (await response.json().catch(() => null))?.error?.code === 'run_not_sealed'
+      if (!pending && ![500, 502, 503, 504].includes(response.status)) break
+      if (!response.bodyUsed) await response.body?.cancel()
+      await delay(interval, undefined, { signal })
+      response = await observe()
+    }
+    assert.equal(response.status, 200, `评测原始证据下载失败（HTTP ${response.status}）`)
     const chunks: Buffer[] = []
     let size = 0
     for await (const chunk of response.body ?? []) {

@@ -97,7 +97,8 @@ try {
   check('原生事件连接无非预期重连', !report.console.some(event => /\[connection\].*(connection lost|not ready)/.test(event.text)))
   check('长连接覆盖三分钟对话观察', report.sockets.some(socket => socket.received > 0 && !socket.closed))
   check('原生事件连接未关闭或报错', report.sockets.length > 0 && report.sockets.every(socket => !socket.closed && !socket.error))
-  check('业务页面不装载管理端客户端', report.clientBundles.length > 0 && report.clientBundles.every(url => !url.includes('harness-platform/client.js')))
+  check('业务页面不装载管理端客户端', report.clientBundles.length > 0 && report.clientBundles.every(url =>
+    !/\b(?:harness-platform|hep-platform-client)\/client\.js(?:[?,&]|$)/.test(url)))
   check('并发智能体目录、详情和版本来源查询正常完成', report.queries.length >= 18)
   report.state = 'pass'
 } catch (error) {

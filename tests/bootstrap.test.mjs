@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const root = resolve(import.meta.dirname, '..')
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
@@ -166,9 +166,13 @@ function repositories(f) {
     writeFileSync(join(path, 'AGENTS.md'), 'fixture development\n')
     writeFileSync(join(path, 'README.md'), 'fixture source\n')
     if (key === 'platform') {
-      mkdirSync(join(path, 'platform'), { recursive: true })
-      for (const file of ['runtime-env.sh', 'paths-cli.mts', 'paths.mts']) cpSync(join(root, 'harness-engineering-platform/platform', file), join(path, 'platform', file))
-      cpSync(join(root, 'harness-engineering-platform/platform/bin'), join(path, 'platform/bin'), { recursive: true })
+      mkdirSync(join(path, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
+      for (const file of ['packages/tooling/hep-deploy/platform-support/runtime-env.sh', 'apps/cli/package.json', 'apps/cli/paths.mts', 'packages/host/hep-context/contracts/paths.ts']) {
+        const target = join(path, file)
+        mkdirSync(dirname(target), { recursive: true })
+        cpSync(join(root, 'harness-engineering-platform', file), target)
+      }
+      cpSync(join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/bin'), join(path, 'packages/tooling/hep-deploy/platform-support/bin'), { recursive: true })
     }
     git(path, 'add', '.')
     git(path, 'commit', '-qm', '创建测试来源')

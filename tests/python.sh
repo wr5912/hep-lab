@@ -59,7 +59,7 @@ for path in "$ROOT/.tmp" "$ROOT/.tmp/cache" "$ROOT/.tmp/cache/pytest" "$ROOT/.tm
 done
 
 # 各仓单独收集，避免同名 Skill 测试模块互相覆盖。
-"$ROOT/harness-engineering-platform/platform/test.sh" test-python "$@"
+"$ROOT/harness-engineering-platform/packages/tooling/hep-deploy/platform-support/test.sh" test-python "$@"
 cd "$ROOT"
 cache="$ROOT/.tmp/cache/pytest/default"
 "$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" tests "$@"
@@ -73,7 +73,7 @@ cache="$ROOT/.tmp/cache/pytest/data"
 cd "$ROOT/manager-workspace/business-agents"
 cache="$ROOT/.tmp/cache/pytest/business"
 "$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" tools agents/security-operations-expert/tests "$@"
-cd "$ROOT/harness-engineering-platform/platform/mcp/lfx"
+cd "$ROOT/harness-engineering-platform/packages/tooling/hep-deploy/platform-support/mcp/lfx"
 cache="$ROOT/.tmp/cache/pytest/lfx"
 "$LFX_PYTHON" -m pytest -q -o "cache_dir=$cache" test_runtime.py \
-  "$ROOT/manager-workspace/harness-engineering-platform-data/mcp/compositions/asset-discovery/tests/test_lfx.py" "$@"
+  "$ROOT/manager-workspace/harness-engineering-platform-data/mcp/tests/asset-discovery/test_lfx.py" "$@"

@@ -4,8 +4,8 @@ import { constants, copyFileSync, createReadStream, lstatSync, mkdirSync, mkdtem
   realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
-import { baseImageSource } from '../harness-engineering-platform/platform/deploy/base-image-resources.mts'
-import { agentCommand } from '../harness-engineering-platform/platform/deploy/agent/process.mts'
+import { baseImageSource } from '../harness-engineering-platform/packages/tooling/hep-deploy/base-image-resources.mts'
+import { agentCommand } from '../harness-engineering-platform/packages/tooling/hep-deploy/agent/process.mts'
 import { directory } from './storage.mts'
 
 type Arch = 'amd64' | 'arm64'
@@ -153,7 +153,7 @@ function buildTarget(root: string, arch: Arch): Target {
   if (!native) throw Error('APT 缓存传输需要 AMD64 或 ARM64 Linux Docker 引擎')
   const program = join(root, 'harness-engineering-platform')
   const image = copyImage(program, checkedArch(native[1]))
-  return { builder, image, platform: native[0], adapter: join(program, 'runtime/adapters/dsh-container'), arch }
+  return { builder, image, platform: native[0], adapter: join(program, 'packages/runtime/hep-business-runtime/adapter'), arch }
 }
 
 function transfer(target: Target, action: 'export' | 'import', path: string, signal: AbortSignal) {

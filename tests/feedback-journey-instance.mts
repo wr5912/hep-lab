@@ -6,9 +6,9 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { readGatewayProjection } from '../harness-engineering-platform/platform/plugin/src/business-control/route-projection.ts'
-import { instanceOperation } from '../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
-import { instanceContainerName } from '../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { readGatewayProjection } from '../harness-engineering-platform/packages/host/hep-instances/contracts/route-projection.ts'
+import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
+import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
 import { verifyLiveMcp } from './baseline-journey-coverage.mts'
 import type { activateHandoff, openPrivatePlatform } from './configuration.mts'
 import type { readBaselineHandoff } from './journey-checks.mts'
@@ -22,7 +22,7 @@ type OperationTarget = { name: string; operation: Operation; operation_id: strin
 type Options = { onOperation?: (target: OperationTarget) => void | Promise<void>; onProgress?: (message: string) => void }
 
 const docker = promisify(execFile)
-const yaml = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))('js-yaml')
+const yaml = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))('js-yaml')
 const agentId = journeyAgentId
 const hash = /^[a-f0-9]{64}$/
 const digest = /^sha256:[a-f0-9]{64}$/

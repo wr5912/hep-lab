@@ -154,7 +154,8 @@ export function readEvolutionHandoff(root: string, file: string) {
     sourceDigest: recreated.feedback.sourceDigest, runtimeGeneration: recreated.feedback.runtimeGeneration } : undefined
   if (restored && (!Number.isFinite(Date.parse(restored.startedAt)) || !Number.isFinite(Date.parse(restored.finishedAt)))) throw new Error('旅程 11 缺少重建后反馈代次的原始时间')
   const inputs = readOperationsEvolutionInputs(evidence, feedback?.evidence ?? [], { ...source, restored })
-  return { path, runId, releaseId, archiveSha256, workspaceId, environment, sha256: reportSha256, delivery, selection, inputs, platform: source.platform }
+  return { path, runId, releaseId, archiveSha256, workspaceId, environment, sha256: reportSha256, delivery, selection, inputs,
+    platform: source.platform, installBatch: source.installBatch }
 }
 
 type EvolutionHandoff = ReturnType<typeof readEvolutionHandoff>

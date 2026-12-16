@@ -20,7 +20,7 @@ import type { openPrivatePlatform } from './configuration.mts'
 
 type Client = Awaited<ReturnType<typeof openPrivatePlatform>>
 type Platform = Client['platform']
-const yaml = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))('js-yaml')
+const yaml = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))('js-yaml')
 const working = 'business:' + agent
 const digest = (text: string | Buffer) => createHash('sha256').update(text).digest('hex')
 

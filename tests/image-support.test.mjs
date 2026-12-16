@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { interruptImageSwitch, selectedImageMatchesInspection } from './image-support.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 test('元数据选择合同只核对真实选中ID和实际架构，提醒不会被当成拒绝或候选回执', () => {
   const actual = { Id: 'sha256:' + 'a'.repeat(64), Architecture: 'arm64' }

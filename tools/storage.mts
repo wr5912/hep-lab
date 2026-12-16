@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
 
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false })
 const under = (path: string, parent: string) => path === parent || path.startsWith(parent + sep)
@@ -60,81 +59,16 @@ export function occupiedPaths(): string[] {
   return paths
 }
 
-const caches = new Set(['default', 'platform', 'home', 'data', 'business', 'lfx'])
-const managed = [
-  { name: '.tmp/work', days: 7, accepts: (name: string) => /^(?:test|bootstrap|clone)-[\w.-]+$/.test(name) },
-  { name: '.tmp/cache/pytest', days: 30, accepts: (name: string) => caches.has(name) },
-]
-function snapshot(path: string) {
-  const top = stat(path)
-  if (!top?.isDirectory()) return
-  let newest = top.mtimeMs, bytes = 0
-  function scan(parent: string): boolean {
-    for (const name of readdirSync(parent)) {
-      const file = join(parent, name), info = stat(file)
-      if (!info || info.dev !== top!.dev || name === '.git' || (!info.isFile() && !info.isDirectory())) return false
-      newest = Math.max(newest, info.mtimeMs)
-      if (info.isDirectory()) { if (!scan(file)) return false }
-      else bytes += info.size
+export async function autoClean(root: string) {
+  try {
+    const { autoClean } = await import('../harness-engineering-platform/packages/tooling/hep-deploy/layout/temporary-gc.mts')
+    const result = autoClean(root)
+    if ('failed' in result) {
+      for (const item of result.failed) console.error(`hep-lab 临时清理 ${item.path} ${item.message}`)
     }
-    return true
+  } catch (error) {
+    console.error(`hep-lab 临时清理跳过，${(error as Error).message}`)
   }
-  if (scan(path)) return { dev: top.dev, ino: top.ino, newest, bytes }
-}
-
-function collect(root: string, apply: boolean, now: number) {
-  const candidates: { path: string, bytes: number }[] = [], skipped: string[] = [], removed: string[] = [], failed: string[] = []
-  let occupied: string[] | undefined
-  function consider(group: typeof managed[number], base: string, name: string) {
-    const path = join(base, name), label = relative(root, path)
-    try {
-      const cutoff = now - group.days * 86400000
-      if (!group.accepts(name) || (stat(path)?.mtimeMs ?? now) > cutoff) return skipped.push(label)
-      occupied ??= occupiedPaths()
-      if (occupied.some(item => under(item, path))) return skipped.push(label)
-      const before = snapshot(path)
-      if (!before || before.newest > cutoff) return skipped.push(label)
-      candidates.push({ path: label, bytes: before.bytes })
-      if (!apply) return
-      if (directory(root, group.name) !== base || JSON.stringify(before) !== JSON.stringify(snapshot(path))) return skipped.push(label)
-      rmSync(path, { recursive: true })
-      removed.push(label)
-    } catch (error) { failed.push(`${label}：${(error as Error).message}`) }
-  }
-  for (const group of managed) {
-    const base = directory(root, group.name)
-    if (!existsSync(base)) continue
-    for (const name of readdirSync(base)) consider(group, base, name)
-  }
-  return { candidates, removed, skipped, failed }
-}
-
-export function cleanTmp(root: string, apply = false, automatic = false, now = Date.now()) {
-  if (!apply) return collect(root, false, now)
-  const date = new Date(now)
-  const day = new Intl.DateTimeFormat('sv-SE').format(date)
-  const receipts = directory(root, '.hep/state/gc-runs', true)
-  const daily = join(receipts, `tmp-${day}.json`), lock = join(receipts, 'tmp.lock')
-  if (automatic && existsSync(daily)) return
-  try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }) }
-  catch (error) {
-    if (automatic && (error as NodeJS.ErrnoException).code === 'EEXIST') return
-    throw error
-  }
-  try {
-    if (automatic && existsSync(daily)) return
-    const result = collect(root, true, now)
-    writeFileSync(automatic ? daily : join(receipts, `tmp-${day}-${randomUUID()}.json`),
-      JSON.stringify({ automatic, at: date.toISOString(), ...result }, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-    return result
-  } finally { rmSync(lock, { force: true }) }
-}
-
-export function autoClean(root: string) {
-  try {
-    const result = cleanTmp(root, true, true)
-    if (result?.failed.length) console.error(result.failed.join('\n'))
-  } catch (error) { console.error(`hep-lab: 临时清理跳过，${(error as Error).message}`) }
 }
 
 export function storageInventory(root: string) {

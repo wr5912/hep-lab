@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { deployToolRoot } from './deploy-tool-path.mts'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const program = process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform')
@@ -9,19 +10,19 @@ const data = process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/har
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const state = read(join(data, '.hep/state/platform-service/state.json'))
 const base = state.publicUrl || state.url
-if (!base || state.status === 'stopped') throw new Error('GUI 验收需要已启动的平台；使用 platform/hep platform start')
+if (!base || state.status === 'stopped') throw new Error('GUI 验收需要已启动的平台；使用 packages/tooling/hep-deploy/platform-support/hep platform start')
 const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
 const imageIndex = process.argv.indexOf('--image')
-const browserTools = join(program, 'runtime/adapters/dsh-container/browser-tools.mts')
+const browserTools = join(program, 'packages/runtime/hep-business-runtime/adapter/browser-tools.mts')
 const tools = imageIndex < 0 && existsSync(browserTools) ? JSON.parse(execFileSync(process.execPath, [browserTools,
   'inspect-tools', '--arch', arch, '--json'], { encoding: 'utf8' })) : null
 const image = tools?.id ? tools : await browserRuntime()
 async function browserRuntime() {
-  const identity = JSON.parse(execFileSync(process.env.HEP_PYTHON || 'python3', [join(program, 'runtime/adapters/dsh-container/source_contract.py'),
+  const identity = JSON.parse(execFileSync(process.env.HEP_NODE || process.execPath, [join(program, 'packages/runtime/hep-business-runtime/adapter/image-identity.mts'),
     '--image-identity-for', `linux/${arch}`], { encoding: 'utf8' }))
   const imageTarget = imageIndex < 0 ? identity.tag : process.argv[imageIndex + 1]
   if (!imageTarget || imageTarget.startsWith('--')) throw new Error('--image 需要标准 Runtime 镜像标签或 ID')
-  const { inspectRuntimeImage } = await import(pathToFileURL(join(program, 'platform/deploy/runtime-image.mts')).href)
+  const { inspectRuntimeImage } = await import(pathToFileURL(join(deployToolRoot(program), 'runtime-image.mts')).href)
   const { image } = inspectRuntimeImage(program, data, imageTarget, 'lab', arch)
   if (!image.standard) throw new Error(`GUI 浏览器 Runtime 校验失败：${image.warnings.join('；')}`)
   return image

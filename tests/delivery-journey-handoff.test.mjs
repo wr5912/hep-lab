@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { harnessDigest } from '../harness-engineering-platform/platform/deploy/agent/layout.mts'
-import { zipCreate } from '../harness-engineering-platform/platform/deploy/fsutil.mts'
-import { standaloneAdapterFiles } from '../harness-engineering-platform/runtime/adapters/dsh-container/runtime-role.mts'
+import { harnessDigest } from '../harness-engineering-platform/packages/tooling/hep-deploy/agent/layout.mts'
+import { zipCreate } from '../harness-engineering-platform/packages/tooling/hep-deploy/fsutil.mts'
+import { standaloneAdapterFiles } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/runtime-role.mts'
 import { inspectStandaloneMedia, verifyStandaloneExportSource } from './delivery-journey-artifact.mts'
 import { journeyContract, journeyContractVersion } from './journey-deep.mts'
 import { deliveryJourneyCheckpoints, readDeliveryHandoff, readVariantDeliveryProofs, verifyVariantDeliveryProofs } from './delivery-journey-handoff.mts'
@@ -57,10 +57,10 @@ test('10 独立导出的准备制品可以扩大装载集合，仍要核对冻�
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, body)
   }
-  writeModule('platform/deploy/agent/snapshot.mts', `export const inspectAgentSnapshot = () => (${JSON.stringify({
+  writeModule('packages/tooling/hep-deploy/agent/snapshot.mts', `export const inspectAgentSnapshot = () => (${JSON.stringify({
     git: { commit: sourceCommit, dirty: false }, candidate: join(root, 'assets'), candidateSha256: exportSha256, files,
   })})`)
-  writeModule('platform/plugin/src/tasks/files.ts', `export const candidateDigest = () => ${JSON.stringify(sourceSha256)}`)
+  writeModule('packages/tooling/hep-deploy/platform-support/plugin/src/tasks/files.ts', `export const candidateDigest = () => ${JSON.stringify(sourceSha256)}`)
   const input = { programRoot, assetRoot: root, agentId: 'fixture', experimentId: `business:fixture@${sourceCommit}`, arch: 'amd64', mode: 'offline' }
   const expected = { sourceCommit, candidateSha256: sourceSha256 }
   const preview = { candidateSha256: exportSha256, files: files.map(file => ({ path: `harness/${file.sourcePath}`, sha256: file.sha256 })) }
@@ -69,7 +69,8 @@ test('10 独立导出的准备制品可以扩大装载集合，仍要核对冻�
   await assert.rejects(verifyStandaloneExportSource(input, expected, { ...preview, files: preview.files.slice(0, 1) }), /文件范围/)
 })
 
-for (const nativeHome of [false, true]) test(`10 核对${nativeHome ? '原生 HOME ' : '旧版'}离线介质的冻结资产并拒绝摘要重写后的漂移`, async t => {
+for (const home of [undefined, 'dsh', 'dsh-home']) test(`10 核对${home ?? '旧版'}离线介质的冻结资产并拒绝摘要重写后的漂移`, async t => {
+  const nativeHome = Boolean(home)
   const { root, write } = fixture(t)
   const name = 'fixture-agent-retained-offline'
   const zip = join(root, name + '.zip')
@@ -87,18 +88,18 @@ for (const nativeHome of [false, true]) test(`10 核对${nativeHome ? '原生 HO
   }
   const sourceFile = 'harness/harness.yaml'
   const definition = nativeHome
-    ? { schema_version: '2.0', loadable_assets: { home: 'dsh', profile: 'web', preset_id: agentId } }
+    ? { schema_version: home === 'dsh-home' ? '3.0' : '2.0', loadable_assets: { home, profile: 'web', preset_id: agentId } }
     : { declaration: '冻结资产' }
   const original = write(`staging/${sourceFile}`, definition)
-  const profile = 'harness/dsh/profiles/web', bundle = `${profile}/harness-bundle`
+  const profile = `harness/${home}/profiles/web`, bundle = `${profile}/harness-bundle`
   const patch = nativeHome ? 'cordis.patch.yml' : 'fixture.patch.yml'
   const patchFile = nativeHome ? `${bundle}/${patch}` : `harness/dsh/managed/${patch}`
   const patchSha256 = write(`staging/${patchFile}`, { profile: '测试' })
   const paths = { profilePatch: patchFile, ...(nativeHome ? {
-    home: 'harness/dsh', managed: `${bundle}/plugins`, presets: `${bundle}/presets`,
+    home: `harness/${home}`, managed: `${bundle}/plugins`, presets: `${bundle}/presets`,
     profileManifest: `${profile}/package.json`, preset: `${bundle}/presets/${agentId}/agent.cordis.yml`,
   } : {}) }
-  const nativeFiles = nativeHome ? ['harness/dsh/AGENTS.md', paths.profileManifest, `${profile}/cordis.patch.yml`,
+  const nativeFiles = nativeHome ? [`harness/${home}/AGENTS.md`, paths.profileManifest, `${profile}/cordis.patch.yml`,
     `${bundle}/package.json`, paths.preset].map(path => ({ path, sha256: write(`staging/${path}`, {}) })) : []
   if (nativeHome) write('staging/harness/knowledge/offline/index.json', { sources: [] })
   const seed = { agentId, experimentId: sourceId, sourceDigest: candidateSha256, profile: 'web', profilePatch: patch, presetId: agentId }

@@ -102,7 +102,7 @@ async function verifiedParentMedium(input: ResumeInput, parent: Version, archive
   assert.ok(detail.id && detail.dirty === false && detail.commit === sourceCommit && detail.source_id === parent.sourceId
     && detail.digest === `sha256:${parent.candidateSha256}`, '回退父版的固定 Harness 与 08 不一致')
   const arch = medium.arch
-  const preview = JSON.parse(execFileSync(join(program, 'platform/dsh-deploy'), [
+  const preview = JSON.parse(execFileSync(join(program, 'packages/tooling/hep-deploy/platform-support/dsh-deploy'), [
     'agent-preview', '--program-root', program, '--data-root', data, '--agent-id', detail.id,
     '--source', parent.sourceId, '--arch', arch, '--mode', 'offline',
   ], { cwd: program, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))

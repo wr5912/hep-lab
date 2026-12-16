@@ -5,9 +5,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { assertLocked, frozenSourceDigest, inspectPackageInputs, main, repositorySnapshot, reusePlatformBundle } from '../tools/package.mts'
+import { assertLocked, candidateChecker, frozenSourceDigest, inspectPackageInputs, main, repositorySnapshot, reusePlatformBundle } from '../tools/package.mts'
 import { loadSources, repositoryPaths } from '../tools/hep-lab-space.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
@@ -50,6 +50,31 @@ test('合包仅独立包失败后复用已完成的平台 ZIP，重新校验文�
   assert.equal(readFileSync(join(output, archive), 'utf8'), zip)
 })
 
+test('候选检查入口和版本按同一 Git 提交定位新旧布局', t => {
+  const program = temporaryDirectory(t, 'hep-candidate-checker-')
+  git(program, 'init', '-b', 'main')
+  git(program, 'config', 'user.name', 'Checker Fixture')
+  git(program, 'config', 'user.email', 'fixture@example.invalid')
+  git(program, 'config', 'core.hooksPath', '/dev/null')
+  const legacy = join(program, 'platform/check'), current = join(program, 'scripts/check')
+  write(join(legacy, 'runner.mts'), 'export {}\n')
+  write(join(legacy, 'package.json'), '{"version":"1.0.3"}\n')
+  git(program, 'add', '.')
+  git(program, 'commit', '-qm', '历史检查器')
+  const oldCommit = git(program, 'rev-parse', 'HEAD')
+  write(join(current, 'runner.mts'), 'export {}\n')
+  write(join(current, 'package.json'), '{"version":"1.1.0"}\n')
+  git(program, 'add', '.')
+  git(program, 'commit', '-qm', '检查器新布局')
+  const newCommit = git(program, 'rev-parse', 'HEAD')
+  write(join(legacy, 'package.json'), '{"version":"9.9.0"}\n')
+  write(join(current, 'package.json'), '{"version":"9.9.1"}\n')
+  assert.deepEqual(candidateChecker(program, oldCommit), { runner: join(legacy, 'runner.mts'), checkerVersion: '1.0.3' })
+  assert.deepEqual(candidateChecker(program, newCommit), { runner: join(current, 'runner.mts'), checkerVersion: '1.1.0' })
+  rmSync(join(legacy, 'runner.mts'))
+  assert.throws(() => candidateChecker(program, oldCommit), /缺少该提交的程序仓检查入口/)
+})
+
 async function until(check, ms = 5000) {
   const deadline = Date.now() + ms
   while (!check()) {
@@ -58,9 +83,69 @@ async function until(check, ms = 5000) {
   }
 }
 
+test('固定业务合同范围从对应提交的 H02 元数据读取并兼容旧提交', async t => {
+  const root = temporaryDirectory(t, 'hep-contract-owner-'), repositories = {}
+  for (const [key, path] of Object.entries({ workspace: '.', ...repositoryPaths })) {
+    const directory = join(root, path)
+    mkdirSync(directory, { recursive: true })
+    git(directory, 'init', '-b', 'main')
+    git(directory, 'config', 'user.name', 'Contract Test')
+    git(directory, 'config', 'user.email', 'contract@example.invalid')
+    git(directory, 'remote', 'add', 'origin', directory)
+    git(directory, 'commit', '--allow-empty', '-qm', '源仓')
+    if (key !== 'workspace') repositories[key] = { url: directory, ref: 'main' }
+  }
+  write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
+  const lock = join(root, '.hep/workspace.lock.yaml')
+  const originalLock = '{"schemaVersion":1}'
+  write(lock, originalLock)
+  const program = join(root, repositoryPaths.platform), business = join(root, repositoryPaths.business_agents)
+  const legacy = join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'), owner = join(program, 'packages/host/hep-assets/package.json')
+  const contract = 'contract/asset-contract.v1.schema.json'
+  const schema = JSON.stringify({ $id: 'https://example.invalid/business-contract' })
+  write(legacy, '{"hepAssetContract":"^1.0.0"}')
+  write(join(business, contract), schema)
+  for (const directory of [program, business]) {
+    git(directory, 'add', '.')
+    git(directory, 'commit', '-qm', '锁定旧来源合同')
+  }
+  const log = t.mock.method(console, 'log', () => {})
+  const inspect = async () => {
+    await main(['lock', '--root', root, '--sources-only', '--dry-run'])
+    return JSON.parse(log.mock.calls.at(-1).arguments[0]).assetContract
+  }
+  const expected = { range: '^1.0.0', schemaId: JSON.parse(schema).$id,
+    sha256: createHash('sha256').update(schema).digest('hex'), path: contract }
+  assert.deepEqual(await inspect(), expected)
+
+  write(owner, JSON.stringify({ hepAssetContract: '^1.2.0', exports: { './business-asset-contract': './contracts/business-asset-contract.ts' } }))
+  assert.deepEqual(await inspect(), expected, '固定版本不读取工作树中的新所有者')
+  git(program, 'add', '.')
+  git(program, 'commit', '-qm', '交由 H02 声明兼容范围')
+  assert.deepEqual(await inspect(), { ...expected, range: '^1.2.0' })
+
+  const current = 'contract/asset-contract.v3.schema.json'
+  const currentSchema = JSON.stringify({ $id: 'https://example.invalid/business-contract/v3' })
+  write(join(business, current), currentSchema)
+  write(owner, JSON.stringify({ hepAssetContract: '^1.2.0', hepHarnessAssetContract: '^2.0.0 || ^3.0.0',
+    hepHarnessAssetContractPath: current }))
+  for (const directory of [program, business]) {
+    git(directory, 'add', '.')
+    git(directory, 'commit', '-qm', '冻结 v3 业务资产合同')
+  }
+  assert.deepEqual(await inspect(), { range: '^2.0.0 || ^3.0.0', schemaId: JSON.parse(currentSchema).$id,
+    sha256: createHash('sha256').update(currentSchema).digest('hex'), path: current })
+
+  write(owner, JSON.stringify({ exports: { './business-asset-contract': './contracts/business-asset-contract.ts' } }))
+  git(program, 'add', '.')
+  git(program, 'commit', '-qm', '移除 H02 兼容范围')
+  await assert.rejects(inspect(), /H02 业务资产合同缺少 hepAssetContract/)
+  assert.equal(readFileSync(lock, 'utf8'), originalLock)
+})
+
 test('计划准备实时输出且保留 JSON，静默有心跳，分块凭据在终端与日志中均脱敏', async t => {
   const root = temporaryDirectory(t, 'hep-release-progress-')
-  const cli = join(root, 'harness-engineering-platform/platform/dsh-deploy')
+  const cli = join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/dsh-deploy')
   write(cli, '#!' + process.execPath + '\n' + `
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../..');
@@ -95,7 +180,7 @@ const wait=setInterval(()=>{
 
 test('取消打包终止其下载子进程组并及时返回', { skip: process.platform === 'win32' }, async t => {
   const root = temporaryDirectory(t, 'hep-release-cancel-')
-  const cli = join(root, 'harness-engineering-platform/platform/dsh-deploy')
+  const cli = join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/dsh-deploy')
   write(cli, '#!' + process.execPath + '\n' + `
 const {spawn}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path');
@@ -139,48 +224,69 @@ test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台�
   write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep/releases/\n/.hep/state/\n/.tmp/\n')
   write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
   const plan = { environment: 'lab', arch: 'arm64', image: { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), arch: 'arm64' },
+    agentImage: undefined,
     runtime: { sha256: '3'.repeat(64) }, config: { sha256: '4'.repeat(64), references: [] }, platform: { assetsDir: '/prepared', imageArchive: '/image.tar' },
     agent: { resourcesDir: '/prepared-agent', mode: 'online', platformUrl: 'http://lan.example/hep/' } }
   const program = join(root, repositoryPaths.platform)
   const candidateDrift = join(program, 'candidate-drift')
   const changedConfig = join(program, 'changed-config')
-  write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/checks-run\n')
+  write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n')
+  plan.agentImage = { ...plan.image }
   write(join(program, 'plan.json'), JSON.stringify(plan))
-  write(join(program, 'platform/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0', hepHarnessAssetContract: '^2.0.0' }))
+  write(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0', hepHarnessAssetContract: '^2.0.0' }))
   write(join(root, repositoryPaths.business_agents, 'contract/asset-contract.v2.schema.json'), JSON.stringify({ $id: 'https://example.invalid/business-contract/v2' }))
   write(join(program, 'platform/deploy/release-config.mts'), `
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-export function releasePlan(program, data, environment) {
+export function releasePlan(program, data, environment, { strictImage } = {}) {
   const plan = JSON.parse(readFileSync(join(program, 'plan.json'), 'utf8'))
   if (existsSync(join(program, 'changed-config'))) plan.config.sha256 = '5'.repeat(64)
+  plan.agentImage = { ...plan.image }
+  if (existsSync(join(program, 'changed-agent-image'))) plan.agentImage.id = 'sha256:' + '8'.repeat(64)
+  if (existsSync(join(program, 'stale-image'))) {
+    if (strictImage) throw new Error('正式候选：镜像构建指纹不符')
+    plan.warnings = ['镜像构建指纹不符']
+  }
   return { ...plan, environment }
 }
 `)
   write(join(program, 'platform/check/runner.mts'), `
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-const [rootFlag, root, pointFlag, point, idFlag, id] = process.argv.slice(2)
-assert.deepEqual([rootFlag, pointFlag, point, idFlag], ['--root', '--point', 'B', '--id'])
-assert.match(id, /^C-CFG-0[234]$/)
+const [rootFlag, root, pointFlag, point, idFlag, id, jsonFlag] = process.argv.slice(2)
+assert.deepEqual([rootFlag, pointFlag, point, idFlag, jsonFlag], ['--root', '--point', 'B', '--id', '--json'])
+assert.match(id, /^(C-CFG-0[234]|C-DEP-07)$/)
+const startedAt = new Date().toISOString()
+const commit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 appendFileSync(join(root, 'checks-run'), id + '\\n')
-if (existsSync(join(root, 'block-check')) && id === 'C-CFG-03') process.exitCode = 1
+const ok = !(existsSync(join(root, 'block-check')) && id === 'C-CFG-03')
+console.log(JSON.stringify({ schema_version: 1, ok,
+  checker: { version: '1.0.3', nodeVersion: process.versions.node, platform: process.platform, arch: process.arch },
+  repositories: [{ root, point, ok, startedAt, finishedAt: new Date().toISOString(), source: { commit, dirty: false, changedOnly: false },
+    checks: [{ id, mode: 'block', status: ok ? 'pass' : 'fail', findings: ok ? [] : [{ message: 'blocked by fixture' }] }] }] }))
+if (!ok) process.exitCode = 1
 `)
   // 单元替身只检查进程边界，不代表真实 ARM 部署验收。
-  const cli = join(program, 'platform/dsh-deploy')
+  const cli = join(program, 'packages/tooling/hep-deploy/platform-support/dsh-deploy')
   write(cli, '#!' + process.execPath + '\n' + `
 const fs = require('node:fs'), path = require('node:path');
 const args = process.argv.slice(2), at = key => args[args.indexOf(key) + 1];
-if (args[0] === 'release-plan') { console.log(fs.readFileSync(path.join(__dirname, '../plan.json'), 'utf8')); process.exit(0); }
-if (fs.existsSync(path.join(__dirname, '../fail'))) process.exit(7);
-if (args[0] === 'release-prepare') {
-  fs.writeFileSync(path.join(__dirname, '../prepared'), JSON.stringify(args));
-  if (fs.existsSync(path.join(__dirname, '../advance-head'))) require('node:child_process').execFileSync('git', ['-C', path.join(__dirname, '..'), 'commit', '--allow-empty', '-qm', 'source advanced']);
-  if (fs.existsSync(path.join(__dirname, '../candidate-drift'))) fs.writeFileSync(path.join(__dirname, '../changed-config'), '');
+const root = path.resolve(__dirname, '../../../..');
+if (args[0] === 'release-plan') {
+  if (fs.existsSync(path.join(root, 'block-release-plan'))) process.exit(7);
+  console.log(fs.readFileSync(path.join(root, 'plan.json'), 'utf8'));
   process.exit(0);
 }
-if (!fs.existsSync(path.join(__dirname, '../prepared'))) process.exit(8);
+if (fs.existsSync(path.join(root, 'fail'))) process.exit(7);
+if (args[0] === 'release-prepare') {
+  fs.writeFileSync(path.join(root, 'prepared'), JSON.stringify(args));
+  if (fs.existsSync(path.join(root, 'advance-head'))) require('node:child_process').execFileSync('git', ['-C', root, 'commit', '--allow-empty', '-qm', 'source advanced']);
+  if (fs.existsSync(path.join(root, 'candidate-drift'))) fs.writeFileSync(path.join(root, 'changed-config'), '');
+  process.exit(0);
+}
+if (!fs.existsSync(path.join(root, 'prepared'))) process.exit(8);
 const out = at('--out'); fs.mkdirSync(out, {recursive:true});
 fs.writeFileSync(path.join(out, 'fixture.zip'), 'fixture');
 fs.writeFileSync(path.join(out, 'fixture.zip.sha256'), 'digest  fixture.zip\\n');
@@ -243,6 +349,11 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   await main(['package', '--root', root, '--environment', 'lab', '--kind', 'all', '--agent', 'alpha', '--output', out, '--dry-run'])
   assert.equal(existsSync(out), false)
   const before = repositorySnapshot(root)
+  git(program, 'switch', '-qc', 'feat/verify-source-ref')
+  assert.equal(repositorySnapshot(root).platform.ref, 'feat/verify-source-ref')
+  git(program, 'switch', '-q', '--detach')
+  assert.equal(repositorySnapshot(root).platform.ref, null)
+  git(program, 'switch', '-q', before.platform.ref)
   await main(['package', '--root', root, '--environment', 'lab', '--kind', 'all', '--agent', 'alpha', '--output', out, ...verifyArgs])
   assert.deepEqual(repositorySnapshot(root), before)
   assert.equal(json(join(out, 'release.manifest.yaml')).status, 'completed')
@@ -253,11 +364,14 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   const agentArgs = json(join(out, 'agent-bundles/arguments.json'))
   assert.ok(agentArgs.includes('business:alpha'))
   const platformArgsForDevelopment = json(join(out, 'platform-bundle/arguments.json'))
-  assert.equal(agentArgs[agentArgs.indexOf('--image-archive') + 1], platformArgsForDevelopment[platformArgsForDevelopment.indexOf('--image-archive') + 1])
-  assert.equal(agentArgs[agentArgs.indexOf('--expected-image-id') + 1], platformArgsForDevelopment[platformArgsForDevelopment.indexOf('--image-id') + 1])
-  assert.match(agentArgs[agentArgs.indexOf('--expected-image-id') + 1], /^sha256:[a-f0-9]{64}$/)
+  assert.equal(platformArgsForDevelopment[platformArgsForDevelopment.indexOf('--image-archive') + 1], '/image.tar')
+  assert.equal(platformArgsForDevelopment[platformArgsForDevelopment.indexOf('--image-id') + 1], plan.image.id)
+  assert.ok(!agentArgs.includes('--image-archive'))
+  assert.ok(agentArgs.includes('--current-runtime'))
+  assert.equal(agentArgs[agentArgs.indexOf('--resources-dir') + 1], '/prepared-agent')
+  assert.equal(agentArgs[agentArgs.indexOf('--expected-image-id') + 1], plan.agentImage.id)
   assert.deepEqual(agentArgs.slice(agentArgs.indexOf('--target-platform-url'), agentArgs.indexOf('--target-platform-url') + 2), ['--target-platform-url', 'http://lan.example/hep/'])
-  assert.equal(existsSync(join(root, repositoryPaths.data, '.local')), false)
+  assert.equal(existsSync(join(root, repositoryPaths.data, '.hep/state')), false)
   assert.equal(existsSync(join(out, 'evidence/export.json')), true)
   const candidate = join(root, '.hep/releases/official')
   const candidateArgs = [...packageArgs, '--release-candidate', '--kind', 'all', '--agent', 'alpha', '--output', candidate, ...verifyArgs]
@@ -270,6 +384,16 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   rmSync(join(assetRoot, 'dirty'))
   await assert.rejects(main([...candidateArgs, '--environment', 'different']), /打包输入与工作区锁不同：environment/)
   await assert.rejects(main([...candidateArgs, '--accept-risk']), /正式候选要求通过 resilience/)
+  write(join(program, 'stale-image'), '')
+  assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, [])
+  await assert.rejects(main([...candidateArgs, '--dry-run']), /正式候选.*镜像构建指纹不符/)
+  assert.equal(existsSync(candidate), false)
+  rmSync(join(program, 'stale-image'))
+  write(join(program, 'changed-agent-image'), '')
+  assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, ['agentImage'])
+  await assert.rejects(main([...candidateArgs, '--dry-run']), /共享标准 Runtime|须共用同一架构|打包输入与工作区锁不同：agentImage/)
+  await main([...candidateArgs, '--kind', 'platform', '--dry-run'])
+  rmSync(join(program, 'changed-agent-image'))
   await main([...candidateArgs, '--dry-run'])
   assert.equal(existsSync(candidate), false)
   assert.equal(existsSync(join(program, 'checks-run')), false)
@@ -277,11 +401,12 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   write(join(program, 'block-check'), '')
   await assert.rejects(main([...candidateArgs, '--output', blockedCandidate]), /构建前检查 C-CFG-03 未通过/)
   assert.equal(json(join(blockedCandidate, 'release.manifest.yaml')).status, 'failed')
+  assert.equal(json(join(blockedCandidate, 'evidence/C-CFG-03.json')).repositories[0].checks[0].status, 'fail')
   assert.equal(existsSync(join(blockedCandidate, 'logs/prepare.log')), false)
   rmSync(join(program, 'block-check'))
   rmSync(join(program, 'checks-run'))
   await main(candidateArgs)
-  assert.deepEqual(readFileSync(join(program, 'checks-run'), 'utf8').trim().split('\n'), ['C-CFG-02', 'C-CFG-03', 'C-CFG-04'])
+  assert.deepEqual(readFileSync(join(program, 'checks-run'), 'utf8').trim().split('\n'), ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-DEP-07'])
   const official = json(join(candidate, 'release.manifest.yaml'))
   const officialConfig = json(join(candidate, 'config.snapshot.json'))
   const platformArgs = json(join(candidate, 'platform-bundle/arguments.json'))
@@ -290,8 +415,22 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(officialConfig.sourceMode, 'committed')
   assert.deepEqual(officialConfig.assetContract, lock.assetContract)
   assert.equal(official.sourceSha256, frozenSourceDigest(official.repositories, official.configSnapshotSha256))
+  assert.equal(official.buildCheckEvidence.sourceSha256, official.sourceSha256)
+  assert.equal(official.buildCheckEvidence.checkerVersion, '1.0.3')
+  assert.equal(official.buildCheckEvidence.workspaceLockSha256, createHash('sha256').update(readFileSync(join(candidate, 'workspace.lock.yaml'))).digest('hex'))
+  for (const id of ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-DEP-07']) {
+    const original = readFileSync(join(candidate, 'evidence', `${id}.json`))
+    assert.equal(official.buildCheckEvidence.reports[id], createHash('sha256').update(original).digest('hex'))
+    assert.equal(JSON.parse(original).repositories[0].source.commit, official.repositories.platform.commit)
+  }
   assert.ok(!platformArgs.includes('--include-working-tree'))
   assert.equal(platformArgs[platformArgs.indexOf('--image-id') + 1], official.image.id)
+  assert.deepEqual(official.agentImage, plan.agentImage)
+  assert.deepEqual(officialConfig.agentImage, plan.agentImage)
+  assert.deepEqual(json(join(candidate, 'workspace.lock.yaml')).agentImage, plan.agentImage)
+  const officialAgentArgs = json(join(candidate, 'agent-bundles/arguments.json'))
+  assert.ok(officialAgentArgs.includes('--current-runtime'))
+  assert.equal(officialAgentArgs[officialAgentArgs.indexOf('--expected-image-id') + 1], plan.agentImage.id)
   assert.ok(json(join(candidate, 'agent-bundles/arguments.json')).includes(`business:alpha@${official.repositories.business_agents.commit}`))
   const configDrift = join(root, '.hep/releases/official-config-drift')
   write(candidateDrift, '')

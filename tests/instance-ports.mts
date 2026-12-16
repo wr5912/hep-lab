@@ -5,8 +5,10 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSy
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { instanceOperation } from '../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
-import { businessAgentsRoot, instanceContainerName, instanceStateRoot, workspaceIdentity } from '../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
+import { businessAgentsRoot, workspaceIdentity } from '../harness-engineering-platform/packages/host/hep-context/contracts/workspace.ts'
+import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
+import { instanceStateRoot } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
 import { runHarnessCommand } from './harness-support.mts'
 
@@ -53,11 +55,11 @@ const privateEnvironment: NodeJS.ProcessEnv = { ...process.env }
 for (const key of Object.keys(privateEnvironment)) if (/^(?:HARNESS_|DSH_|XDG_)/.test(key) || /(?:_API_KEY|_TOKEN)$/.test(key)) delete privateEnvironment[key]
 Object.assign(privateEnvironment, { HOME: join(directory, 'host-home'), HARNESS_PROGRAM_ROOT: program, HARNESS_ASSET_ROOT: privateData,
   HARNESS_BUSINESS_AGENTS_ROOT: business, HARNESS_MANAGER_DSH_HOME: join(directory, 'host-home/manager'), HEP_PROGRAM_ROOT: program, HEP_ASSET_ROOT: privateData })
-const instance = (target: string, args: string[], env = process.env) => command(join(program, 'platform/hep'), ['instance', '--repo', target, ...args], env)
+const instance = (target: string, args: string[], env = process.env) => command(join(program, 'packages/tooling/hep-deploy/platform-support/hep'), ['instance', '--repo', target, ...args], env)
 async function configurePrivate() {
   mkdirSync(privateEnvironment.HOME!, { recursive: true, mode: 0o700 })
-  const yaml = createRequire(join(program, 'platform/plugin/package.json'))('js-yaml')
-  const defaults = yaml.load(readFileSync(join(program, 'runtime/adapters/dsh-container/runtime-model.patch.yml'), 'utf8')).find((row: any) => row.id === 'agent-default-model').config
+  const yaml = createRequire(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'))('js-yaml')
+  const defaults = yaml.load(readFileSync(join(program, 'packages/runtime/hep-business-runtime/adapter/runtime-model.patch.yml'), 'utf8')).find((row: any) => row.id === 'agent-default-model').config
   write(join(privateData, 'workspace.json'), { schemaVersion: 1, id: 'workspace-' + randomUUID() })
   write(join(privateData, 'config/repositories.json'), { schemaVersion: 1, repositories: [{ id: 'business-agents', path: business }] })
   write(join(privateData, 'config/sites.json'), { assistant: '/assistant/', platform: '/hep/' })
@@ -66,7 +68,7 @@ async function configurePrivate() {
   write(join(agent, 'harness.yaml'), yaml.dump({ schema_version: '1.0', agent: { id: agentId, name: '跨工作区端口验收', retention: 'ephemeral' }, loadable_assets: { workspace: 'dsh/workspace', preset_root: 'dsh/presets', managed_root: 'dsh/managed', preset_id: agentId, preset_file: agentId + '/agent.cordis.yml', profile_patch: 'dsh/managed/main.patch.yml' }, credential_environment_keys: [] }))
   write(join(agent, 'evaluation.md'), '# 私有端口验收\n')
   write(join(agent, 'dsh/workspace/AGENTS.md'), '# 私有端口验收\n不调用模型或外部系统。\n')
-  copyFileSync(join(program, 'runtime/adapters/dsh-container/verification-home-controls/locked-bootstrap.env'), join(agent, 'dsh/workspace/.env'))
+  copyFileSync(join(program, 'packages/runtime/hep-business-runtime/adapter/verification-home-controls/locked-bootstrap.env'), join(agent, 'dsh/workspace/.env'))
   write(join(agent, 'dsh/presets', agentId, 'agent.cordis.yml'), yaml.dump([{ id: 'persona', name: '/opt/dsh/packages/preset/persona/lib/index.js', config: { prefix: '私有端口验收。' } }]))
   write(join(agent, 'dsh/managed/main.patch.yml'), yaml.dump([{ id: 'agent-preset-registry', config: { default: agentId } }, { insert: [{ id: 'ports-preset', name: '@deepseek-ai/dsh-agent-preset', config: { id: agentId, plugins: [{ id: 'identity', name: 'cordis:include', config: { path: '/opt/dsh-presets/' + agentId + '/agent.cordis.yml' } }] } }] }]))
   function readable(path: string) { chmodSync(path, 0o755); for (const item of readdirSync(path, { withFileTypes: true })) { const file = join(path, item.name); if (item.isDirectory()) readable(file); else chmodSync(file, 0o644) } }

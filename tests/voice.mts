@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
-import { preparedBuildNpm } from '../harness-engineering-platform/platform/build-env.mts'
+import { preparedBuildNpm } from '../harness-engineering-platform/packages/tooling/hep-deploy/build/build-env.mts'
 
 const business = realpathSync(process.cwd())
 const packages = new Map<string, string[]>()

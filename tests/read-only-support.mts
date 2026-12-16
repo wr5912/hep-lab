@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { isPlatformGroupReference } from '../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
-import { platformEntryProjectionPath } from '../harness-engineering-platform/platform/plugin/src/platform-entry.ts'
-import { readMcpFixtureServers } from '../harness-engineering-platform/runtime/adapters/dsh-container/mcp-fixture.mts'
+import { isPlatformGroupReference } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/connections.ts'
+import { platformEntryProjectionPath } from '../harness-engineering-platform/packages/host/hep-context/contracts/platform-entry.ts'
+import { readMcpFixtureServers } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/mcp-fixture.mts'
 
 /** 调用方先核对托管 Mock 的 MCP 发布修订和固定 Harness。 */
 export function verifyAssetReadOnlySupport({ data, base, workspaceId, groups, candidatePath }: {

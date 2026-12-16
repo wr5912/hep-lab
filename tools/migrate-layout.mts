@@ -35,7 +35,7 @@ function planMoves(root: string, blockers: string[]) {
     add('.local', '.hep/operations/legacy/local')
   }
   for (const [repo, name] of [
-    ['', 'default'], ['harness-engineering-platform', 'platform'], ['harness-engineering-platform/platform/mcp/lfx', 'lfx'],
+    ['', 'default'], ['harness-engineering-platform', 'platform'], ['harness-engineering-platform/packages/tooling/hep-deploy/platform-support/mcp/lfx', 'lfx'],
     ['platform-manager-dsh-home', 'home'], ['manager-workspace/harness-engineering-platform-data', 'data'], ['manager-workspace/business-agents', 'business'],
   ]) add(join(repo, '.pytest_cache'), `.tmp/cache/pytest/${name}`)
   if (stat(join(root, '.hep-lab'))) {

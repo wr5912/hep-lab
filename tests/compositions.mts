@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { mcpCredentialFile } from '../harness-engineering-platform/platform/plugin/src/mcp/credential-path.ts'
+import { readCompositionConfiguration } from './composition-configuration.mts'
 
 const { values } = parseArgs({ options: {
   'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
@@ -32,14 +32,7 @@ const publicValue = (value: any): any => Array.isArray(value) ? value.map(public
   : typeof value === 'string' ? value.replace(/Bearer\s+[^\s"']+/gi, 'Bearer [redacted]').replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, '[redacted]') : value
 const save = (name: string, value: unknown) => writeFileSync(join(directory, name), JSON.stringify(publicValue(value), null, 2) + '\n', { mode: 0o600 })
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', scope: '真实平台发现、调用、原运行与报告读回；本地固定 Mock 结果不代表外部业务系统效果', tools: [], drafts: [], gui: null }
-const managerPath = join(data, existsSync(join(data, 'mcp/manager.json')) ? 'mcp/manager.json' : 'config/mcp-manager.json')
-const managerBefore = createHash('sha256').update(readFileSync(managerPath)).digest('hex')
-const credentialFile = mcpCredentialFile(data)
-const credentialBefore = createHash('sha256').update(readFileSync(credentialFile)).digest('hex')
-const manager = read(managerPath)
-for (const server of manager.servers) {
-  assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(server.specUrl || server.url).hostname), `组合验收需要本地 Mock 服务：${server.id}`)
-}
+const configuration = readCompositionConfiguration(data, program)
 const account = read(join(data, '.hep/state/credentials/admin.json'))
 let cookie = ''
 async function request(path: string, payload: unknown) {
@@ -169,10 +162,10 @@ try {
   }
   if (values.gui) {
     const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
-    const identity = JSON.parse(execFileSync(process.env.HEP_PYTHON || 'python3', [join(program, 'runtime/adapters/dsh-container/source_contract.py'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8' }))
+    const identity = JSON.parse(execFileSync(process.env.HEP_NODE || process.execPath, [join(program, 'packages/runtime/hep-business-runtime/adapter/image-identity.mts'), '--image-identity-for', `linux/${arch}`], { encoding: 'utf8' }))
     const child = spawn('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-size', '256m', '--workdir', '/opt/dsh/apps/web', '--mount', `type=bind,src=${directory},dst=/evidence`, '--entrypoint', 'node', identity.tag, '--input-type=module', '-e', browserSource()], { stdio: ['pipe', 'pipe', 'pipe'] })
     child.stdin.end(JSON.stringify({ base: base.href, account,
-      optionalCredentialServers: manager.servers.filter((server: any) => server.specUrl && server.authType !== 'login').map((server: any) => server.id),
+      optionalCredentialServers: configuration.optionalCredentialServers,
       cases: report.tools.map((row: any) => ({ name: row.name, input: row.request?.arguments })) }))
     child.stdout.pipe(process.stdout); child.stderr.pipe(process.stderr)
     report.gui = { exitCode: await new Promise<number>((done, reject) => { child.once('error', reject); child.once('close', code => done(code ?? 1)) }) }
@@ -185,8 +178,16 @@ try {
     ? 'fail' : rows.some(row => row.configuration_gap) || report.gui?.state === 'blocked' ? 'blocked' : 'pass'
 } catch (error) { report.state = 'fail'; report.error = { message: (error as Error).message } }
 finally {
-  report.configuration_unchanged = managerBefore === createHash('sha256').update(readFileSync(managerPath)).digest('hex')
-  report.credentials_unchanged = credentialBefore === createHash('sha256').update(readFileSync(credentialFile)).digest('hex')
+  try {
+    const current = readCompositionConfiguration(data, program)
+    report.configuration_unchanged = configuration.configurationSha256 === current.configurationSha256
+    report.credentials_unchanged = configuration.authority === current.authority
+      && configuration.credentialSha256 === current.credentialSha256
+  } catch {
+    report.configuration_unchanged = false
+    report.credentials_unchanged = false
+    report.configuration_verification_error = '无法复核本机 MCP 管理配置与有效凭据'
+  }
   if (!report.configuration_unchanged || !report.credentials_unchanged) report.state = 'fail'
   save('result.json', report)
   console.log(JSON.stringify({ state: report.state, published: report.tools.length, drafts: report.drafts.length, gui: report.gui?.state || 'not_run', evidence: directory }))

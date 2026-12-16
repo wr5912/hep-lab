@@ -11,11 +11,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { deepSeekFlash1017 } from './configuration-settings.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { sample } from './mock.mts'
-import { instanceOperation } from '../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
-import { instanceContainerName } from '../harness-engineering-platform/platform/plugin/src/workspace.ts'
-import { bindPlatformGroupConnection } from '../harness-engineering-platform/platform/plugin/src/mcp/connections.ts'
-import { collectEntries, sha256File } from '../harness-engineering-platform/platform/deploy/manifest.mts'
-import { standaloneInstallRoot } from '../harness-engineering-platform/runtime/adapters/dsh-container/install-location.mts'
+import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
+import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
+import { bindPlatformGroupConnection } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/connections.ts'
+import { collectEntries, sha256File } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
 
 type Command = (label: string, executable: string, args: string[], environment?: NodeJS.ProcessEnv, allowFailure?: boolean) => Promise<{ code: number | null; stdout: string }>
 export type McpAcceptanceContext = {
@@ -181,7 +181,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     return { id, port: listen, fault, origin: `http://127.0.0.1:${listen}`, local: `http://host.docker.internal:${listen}`, releaseHeld() { for (const response of held) response.destroy(); held.clear() } }
   }
   async function sdk(entry: URL, token: string) {
-    const require = createRequire(join(context.program, 'platform/plugin/package.json'))
+    const require = createRequire(join(context.program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'))
     const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/client')).href)
     const client = new Client({ name: 'hep-mcp-acceptance', version: '1' }, { versionNegotiation: { mode: 'auto' } })
     await client.connect(new StreamableHTTPClientTransport(entry, { requestInit: { headers: { Authorization: `Bearer ${token}` } } }))
@@ -431,8 +431,8 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     sites.platform = `/uat-${name}/hep/`
     const movedBase = new URL(sites.platform, base)
     writeFileSync(sitesPath, JSON.stringify(sites, null, 2) + '\n')
-    await context.command('mcp-platform-prefix-prepare', join(context.program, 'platform/hep'), ['platform', 'prepare', '--offline', '--use-prebuilt'])
-    await context.command('mcp-platform-prefix-restart', join(context.program, 'platform/hep'), ['platform', 'restart', '--host', base.hostname, '--port', base.port, '--public-url', movedBase.href])
+    await context.command('mcp-platform-prefix-prepare', join(context.program, 'packages/tooling/hep-deploy/platform-support/hep'), ['platform', 'prepare', '--offline', '--use-prebuilt'])
+    await context.command('mcp-platform-prefix-restart', join(context.program, 'packages/tooling/hep-deploy/platform-support/hep'), ['platform', 'restart', '--host', base.hostname, '--port', base.port, '--public-url', movedBase.href])
     check('平台地址切换保持业务配置原文', readFileSync(accessPath, 'utf8') === originalAccess)
     base = movedBase
     const account = read(join(context.data, '.hep/state/credentials/admin.json'))
@@ -479,8 +479,8 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     if (originalSites !== undefined && originalAccess !== undefined) {
       try {
         writeFileSync(join(context.data, 'config/sites.json'), originalSites)
-        await context.cleanupCommand('mcp-platform-prefix-restore-prepare', join(context.program, 'platform/hep'), ['platform', 'prepare', '--offline', '--use-prebuilt'])
-        await context.cleanupCommand('mcp-platform-prefix-restore', join(context.program, 'platform/hep'), ['platform', 'restart', '--host', context.base.hostname, '--port', context.base.port, '--public-url', context.base.href])
+        await context.cleanupCommand('mcp-platform-prefix-restore-prepare', join(context.program, 'packages/tooling/hep-deploy/platform-support/hep'), ['platform', 'prepare', '--offline', '--use-prebuilt'])
+        await context.cleanupCommand('mcp-platform-prefix-restore', join(context.program, 'packages/tooling/hep-deploy/platform-support/hep'), ['platform', 'restart', '--host', context.base.hostname, '--port', context.base.port, '--public-url', context.base.href])
         const entry = read(join(context.data, '.hep/state/platform-service/public/entry.json'))
         check('恢复私有平台原站点和运行入口', readFileSync(join(context.data, 'config/sites.json'), 'utf8') === originalSites
           && entry.publicUrl === context.base.href)

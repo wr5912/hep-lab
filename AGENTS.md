@@ -14,15 +14,15 @@
 先定位唯一事实源，再修改实现和直接消费者。业务设计、需求、验收标准和当前 Harness 统一位于 `manager-workspace/business-agents/agents/<id>/`；期望状态（Harness、业务设计与验收、代码、组合编排、部署定义）以文件形式入 Git。实例、端口、Run 与评测、MCP 服务登记与凭据、审计按各域切换顺序迁入 PostgreSQL，由其唯一保存。DSH 原生 Session 和 HOME 保持原生，旧 Experiment/Candidate 资产不作为当前输入。归属见[ADR-0001](harness-engineering-platform/docs/adr/0001-data-ownership.md)。不添加多余包装层或逐智能体研发说明。复用 DSH 原生装载与执行能力。
 平台管理助手只绑定 `manager-workspace/` 一个原生工作区，普通新建管理会话的初始 cwd 使用该目录；其中 `harness-engineering-platform-data/` 和 `business-agents/` 是真实、独立的 Git 工作树，不使用目录链接。业务范围由数据仓 `config/assistant-workspace.json` 定义；harness-engineering-platform 仅作工具实现来源，platform-manager-dsh-home 仅作运行身份与 Skill/Profile 来源。`manager-workspace/.manager-workspace` 用于 DSH 原生项目根发现，管理身份仍从 HOME 装载。
 
-【判断】管理任务通过 `platform/hep data task-files` 使用 `manager-workspace/.tmp/<UUID>/{tmp,out}`。控制仓只跟踪该工作区的标记。五仓按所属对象维护研发文件。临时产物、交付、留存及发布边界见 ADR-0001，明确的文件路径检查见 C-SSOT-06。
+【判断】管理任务通过 `packages/tooling/hep-deploy/platform-support/hep data task-files` 使用 `manager-workspace/.tmp/<UUID>/{tmp,out}`。控制仓只跟踪该工作区的标记。五仓按所属对象维护研发文件。临时产物、交付、留存及发布边界见 ADR-0001，明确的文件路径检查见 C-SSOT-06。
 
 平台通过业务仓的版本化资产合同消费 Harness。Schema、业务专属实现和行为测试由业务仓维护，通用装载、调度和发布由平台仓维护。业务仓的提交检查从可查版本的工具或本仓入口执行。见 [ADR-0006](harness-engineering-platform/docs/adr/0006-business-asset-contract.md)。
 
-【判断】工作区入口为 `tools/hep-lab workspace`：`init` 准备四个子仓，`sync` 物化允许的共享 Skill，`diff` 查看漂移，`verify --fast` 核对五仓锁和上下文，`doctor` 定位环境问题。共享 Skill 源码直接维护在控制仓 `.agents/skills/`，清单位于 `.hep/sources.json`，只向子仓分发受管副本。控制仓长期管理文件归入 `.hep/`。可丢弃缓存和临时任务使用 `.tmp/{cache,work}/`，不得存放平台运行依赖、工作树和验收证据。平台完整运行检查使用程序仓的 `platform/hep platform status` 与 `platform/hep test ...`。
+【判断】工作区入口为 `tools/hep-lab workspace`。用 `init` 准备四个子仓，`sync` 记录当前来源与研发上下文，`diff` 查看漂移，`verify --fast` 核对五仓身份、版本锁与目录合同，`doctor` 定位环境问题。研发 Skill 由控制仓和程序仓各自在 `.agents/skills/` 维护。控制仓来源清单位于 `.hep/sources.json`。长期管理文件归入 `.hep/`，可重建缓存和临时任务归入 `.tmp/{cache,work}/`。平台运行检查使用程序仓的 `packages/tooling/hep-deploy/platform-support/hep platform status` 与 `packages/tooling/hep-deploy/platform-support/hep test ...`。
 
 `./tools/hep-lab-repos status` 一次查看控制仓和四个子仓的本地 Git 状态；`--json` 输出结构化结果。`pull` 更新五仓，`pull --dry-run` 预览更新。
 
-五仓提交、镜像和配置摘要统一锁在 `.hep/workspace.lock.yaml`；来源地址与 Skill 清单仍在 `sources.json`。统一打包使用 `tools/hep-lab package`，只委托程序仓 `platform/dsh-deploy`；环境配置唯一来源为数据仓 `config/deployment.yaml`，发布产物写入忽略的 `.hep/releases/<id>/`。
+五仓提交、镜像和配置摘要统一锁在 `.hep/workspace.lock.yaml`；来源地址与 Skill 清单仍在 `sources.json`。统一打包使用 `tools/hep-lab package`，只委托程序仓 `packages/tooling/hep-deploy/platform-support/dsh-deploy`；环境配置唯一来源为数据仓 `config/deployment.yaml`，发布产物写入忽略的 `.hep/releases/<id>/`。
 
 【判断】项目正式发布必须使用 `tools/hep-lab release` 核对同批 01 至 12 核心用户旅程各一条主路径通过。签发所需的验收证据见 [旅程合同](tests/journey-contract.mts)。
 

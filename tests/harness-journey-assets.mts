@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { assetContractPath, nativeHarnessContractPath } from '../harness-engineering-platform/platform/plugin/src/business-asset-contract.ts'
-import { nativeHarnessBundle } from '../harness-engineering-platform/platform/plugin/src/agents/version-source.ts'
+import { assetContractPath, nativeHarnessContractPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
+import { nativeHarnessBundle } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
 
 type Platform = (method: string, payload?: any) => Promise<any>
 type Asset = { path: string, kind: string, content?: string, sha256: string | null, editable: boolean }
