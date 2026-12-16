@@ -514,7 +514,7 @@ export async function doctor(root: string, environment?: string) {
 function printUsage(suiteNames: Iterable<string>) {
   console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，复用已备平台与独立离线包，默认续跑，添加 --restart 启动新一轮。--timeout-ms 设置单步无进展等待。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单项深度诊断 01：test journeys --journey 01 --release <与当前源码一致的候选包>。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON>，固定验证 security-operations-expert。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
   console.log('workspace migrate-layout [--dry-run | --apply] 预览或迁移旧工作区的本地文件')
-  console.log('阶段 01 和同批验收可加 --scratch-root <目录>，指定安装时临时解包的位置。')
+  console.log('阶段 01 和同批验收在控制仓 .tmp/work 登记解包暂存，可显式传入 --scratch-root .tmp/work。')
   console.log('单独验收 05：test journeys --journey 05 --handoff <04通过报告JSON>，冻结适用范围并执行同一候选的基线评测。')
   console.log('单独验收 06：test journeys --journey 06 --handoff <05通过报告JSON> [--feedback-review <业务复核JSON> --holdout <独立冻结目录>]，核对原生反馈、用例复核与补充基线。')
   console.log('单独验收 07：test journeys --journey 07 --handoff <06通过报告JSON> [--candidate-program-root <准备好的本机候选程序根>] [--assistant-behavior-report <同次私有安装的管理助手复核JSON>]，核对问题归属、开发集与独立留出集。')

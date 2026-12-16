@@ -1,16 +1,18 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
-  closeSync, constants, fsyncSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync,
+  closeSync, constants, fsyncSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync,
   readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { gcDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 import { repositoryPaths } from './hep-lab-space.mts'
-import { directory } from './storage.mts'
+import { directory as storageDirectory } from './storage.mts'
 
 const batchName = /^hep-operation-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const resourceName = /^[a-z0-9][a-z0-9-]{0,39}$/
 const manifestName = 'operation.json'
+const operationWork = '.tmp/work'
 const stateNames = ['active', 'held', 'succeeded', 'failed', 'cancelled'] as const
 type State = typeof stateNames[number]
 type Identity = { dev: number; ino: number }
@@ -74,15 +76,24 @@ function operationsDirectory(root: string, create: boolean, layout = '.hep') {
 }
 
 function writeManifest(directory: string, manifest: Manifest) {
-  const temporary = join(directory, '.operation-' + randomUUID())
-  const fd = openSync(temporary, 'wx', 0o600)
+  const root = resolve(directory, '../../..')
+  const work = storageDirectory(root, operationWork, true)
+  if (checkedDirectory(directory, true).dev !== checkedDirectory(work).dev) {
+    throw Error('验收登记与 .tmp/work 须在同一文件系统')
+  }
+  const staging = mkdtempSync(join(work, 'operation-registry-'))
   try {
-    writeFileSync(fd, JSON.stringify(manifest, null, 2) + '\n')
-    fsyncSync(fd)
-  } finally { closeSync(fd) }
-  renameSync(temporary, join(directory, manifestName))
-  const parent = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-  try { fsyncSync(parent) } finally { closeSync(parent) }
+    const temporary = join(staging, manifestName)
+    gcDirectory(root, relative(root, staging))
+    const fd = openSync(temporary, 'wx', 0o600)
+    try {
+      writeFileSync(fd, JSON.stringify(manifest, null, 2) + '\n')
+      fsyncSync(fd)
+    } finally { closeSync(fd) }
+    renameSync(temporary, join(directory, manifestName))
+    const parent = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+    try { fsyncSync(parent) } finally { closeSync(parent) }
+  } finally { rmSync(staging, { recursive: true }) }
 }
 
 function validIdentity(value: Identity | undefined) {
@@ -144,8 +155,9 @@ function processStart(pid: number) {
   }
 }
 
-function scratchPath(directory: string, manifest: Manifest, scratch: Scratch) {
-  const name = scratch.base === directory ? scratch.name : 'hep-scratch-' + manifest.id.slice('hep-operation-'.length) + '-' + scratch.name
+function scratchPath(root: string, directory: string, manifest: Manifest, scratch: Scratch) {
+  const prefix = scratch.base === join(root, operationWork) ? 'operation-' : 'hep-scratch-'
+  const name = scratch.base === directory ? scratch.name : prefix + manifest.id.slice('hep-operation-'.length) + '-' + scratch.name
   return join(scratch.base, name)
 }
 
@@ -287,11 +299,17 @@ function guardScratch(root: string, actual: string, named: string, manifest: Man
 
 function reconcileScratch(root: string, directory: string, manifest: Manifest, scratch: Scratch, options: ReconcileOptions, result: OperationGcResult) {
   if (scratch.removedAt !== undefined) return
-  const named = scratchPath(directory, manifest, scratch), tomb = join(scratch.base, '.' + named.slice(scratch.base.length + 1) + '.reclaim')
+  const named = scratchPath(root, directory, manifest, scratch)
+  const currentLayout = scratch.base === join(root, operationWork)
+  const tomb = join(scratch.base, currentLayout ? basename(named) + '.reclaim' : '.' + basename(named) + '.reclaim')
   const entry = { operationId: manifest.id, state: manifest.state, path: named, reason: '已登记且无引用的派生暂存' }
   const held = retainedReason(manifest, options.now ?? Date.now())
   if (held) { result.retained.push({ ...entry, reason: held }); return }
   try {
+    if (currentLayout) {
+      gcDirectory(root, relative(root, named))
+      gcDirectory(root, relative(root, tomb))
+    }
     if (!optionalStat(named) && !optionalStat(tomb) && !optionalStat(scratch.base)) {
       if (options.apply) {
         scratch.removedAt = options.now ?? Date.now()
@@ -374,13 +392,14 @@ export function beginOperation(root: string, options: { kind: string; archiveSha
     createScratch(name: string, base?: string) {
       return edit(manifest => {
         if (!resourceName.test(name) || manifest.scratch.some(row => row.name === name)) throw Error('暂存名称无效或已经登记')
-        const scratchRoot = directory(root, '.tmp/operations', true)
-        const target = base ? resolve(base) : scratchRoot
-        if (!isUnder(scratchRoot, target)) throw Error('验收暂存必须位于控制仓 .tmp/operations 内')
-        const row = { name, base: target, baseIdentity: identity(checkedDirectory(target)) } as Scratch
+        const target = join(root, operationWork)
+        if (base !== undefined && resolve(root, base) !== target) throw Error('验收暂存根须为控制仓 .tmp/work')
+        storageDirectory(root, operationWork, true)
+        const row: Scratch = { name, base: target, baseIdentity: identity(checkedDirectory(target)) }
+        const scratch = scratchPath(root, directory, manifest, row)
+        gcDirectory(root, relative(root, scratch))
         manifest.scratch.push(row)
         writeManifest(directory, manifest)
-        const scratch = scratchPath(directory, manifest, row)
         mkdirSync(scratch, { mode: 0o700 })
         row.identity = identity(checkedDirectory(scratch, true))
         writeManifest(directory, manifest)

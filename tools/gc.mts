@@ -279,9 +279,10 @@ async function main() {
   if (temporary) {
     if (values.operations) throw Error('--operations 须单独执行')
     const result = cleanTmp(worktree, { automatic: values.automatic, apply, repository })
+    const operations = values.automatic ? reconcileOperations(worktree, { apply }) : undefined
     const artifacts = values.hep ? await executeGc(worktree, apply, progress) : undefined
-    console.log(JSON.stringify({ ...result, artifacts }, null, 2))
-    if (('failed' in result && result.failed.length) || artifacts?.failed.length) process.exitCode = 1
+    console.log(JSON.stringify({ ...result, operations, artifacts }, null, 2))
+    if (('failed' in result && result.failed.length) || operations?.failed.length || artifacts?.failed.length) process.exitCode = 1
     return
   }
   if (values.operations) {

@@ -73,7 +73,7 @@ source ./tools/hep-env.sh --inherit
   --report .hep/evidence/journey-01.json
 ```
 
-验证私有平台与 PostgreSQL 的故障恢复。阶段 01 使用显式候选包，可选 `--scratch-root` 指定已有的临时工作目录。
+验证私有平台与 PostgreSQL 的故障恢复。阶段 01 使用显式候选包，在控制仓 `.tmp/work/` 下登记本次解包暂存。显式传入 `--scratch-root` 时，须指向同一个登记根。
 
 ### 02 单独验收
 

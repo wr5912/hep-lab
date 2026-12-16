@@ -1,8 +1,8 @@
-import { persistentOutput, testScratch } from '../tools/storage.mts'
+import { persistentOutput } from '../tools/storage.mts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { constants, createReadStream, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { constants, createReadStream, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync, writeSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer, type Server } from 'node:net'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -284,7 +284,6 @@ export async function main(argv = process.argv.slice(2)) {
   const onInterrupt = () => interrupt('SIGINT'), onTerminate = () => interrupt('SIGTERM')
   process.on('SIGINT', onInterrupt); process.on('SIGTERM', onTerminate)
   const home = resumed?.paths.home ?? join(evidence, 'home'), installation = join(home, 'hep-lab')
-  const temporary = values['scratch-root'] ? mkdtempSync(join(realpathSync(values['scratch-root']), 'hep-offline-install-')) : testScratch(root)
   const program = join(installation, 'harness-engineering-platform'), data = join(installation, 'manager-workspace/harness-engineering-platform-data')
   const manager = join(installation, 'platform-manager-dsh-home')
   for (const path of [home, join(home, '.config'), join(home, '.cache'), join(home, '.local/share'), join(home, '.runtime'), join(evidence, 'commands')]) mkdirSync(path, { recursive: true, mode: 0o700 })
@@ -297,10 +296,24 @@ export async function main(argv = process.argv.slice(2)) {
   if (process.env.DOCKER_HOST) environment.DOCKER_HOST = process.env.DOCKER_HOST
   if (process.env.HEP_TEST_PROCESS_SCOPE) environment.HEP_TEST_PROCESS_SCOPE = process.env.HEP_TEST_PROCESS_SCOPE
   const accountEnvironment = privateAccountEnvironment(evidence, home, environment)
-  report.paths = { evidence, home, temporary, installation, program, data, manager }
-  if (basic) {
-    writeFileSync(join(temporary, 'journey-scratch-owner.json'), JSON.stringify({ id, temporary, evidence }) + '\n', { mode: 0o600, flag: 'wx' })
+  report.paths = { evidence, home, installation, program, data, manager }
+  let operation: ReturnType<typeof beginOperation> | undefined
+  const prepareTemporary = (release?: string, archiveSha256?: string) => {
+    cancellation.signal.throwIfAborted()
+    const previous = reconcileOperations(root, { apply: true })
+    report.priorScratchCleanup = previous
+    if (previous.failed.length) warn('部分旧批解包暂存回收失败，已记录路径和原因')
+    operation = beginOperation(root, { kind: resumed ? 'offline-component-update' : 'offline-install',
+      report: join(evidence, 'result.json'), release, archiveSha256 })
+    operation.recordRetained(home, '保留私有安装与会话供验收和交接')
+    const temporary = operation.createScratch('install-tmp', values['scratch-root'])
+    const temporaryEnvironment = { TMPDIR: temporary, TMP: temporary, TEMP: temporary }
+    Object.assign(environment, temporaryEnvironment)
+    Object.assign(accountEnvironment, temporaryEnvironment)
+    report.paths.temporary = temporary
+    report.operationId = operation.id
     persist()
+    return temporary
   }
   function beginCommand(label: string, executable: string, args: string[], entrypoint?: string) {
     if (!cleaning) cancellation.signal.throwIfAborted()
@@ -865,10 +878,11 @@ export async function main(argv = process.argv.slice(2)) {
     check('安装器路径迁移无旧引用', report.install.oldReferences?.length === 0, report.install.oldReferences)
     if (gatewayHost) {
       businessOrigin = new URL(`http://${gatewayHost}:${gatewayPort}`)
-      const file = join(data, 'config/business-access.json'), configuration = read(file), temporary = `${file}.journey-01.tmp`
+      const file = join(data, 'config/business-access.json'), configuration = read(file)
+      const nextConfiguration = join(temporary, 'business-access.json')
       Object.assign(configuration.gateway, { host: gatewayHost, publicOrigin: businessOrigin.origin, publicOriginMode: 'explicit' })
-      writeFileSync(temporary, JSON.stringify(configuration, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-      renameSync(temporary, file)
+      writeFileSync(nextConfiguration, JSON.stringify(configuration, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+      renameSync(nextConfiguration, file)
     }
     if (values['journey-install'] || report.install.database?.location === 'local' && packageManifest.postgres?.id) {
       privatePostgres = await findPrivatePostgres()
@@ -937,10 +951,6 @@ export async function main(argv = process.argv.slice(2)) {
       if (privatePostgres) await command('stop-private-postgres', 'docker', ['container', 'stop', privatePostgres.container])
     } catch (error) {
       report.state = 'fail'; report.cleanup_failure = [report.cleanup_failure, (error as Error).message].filter(Boolean).join('；')
-    }
-    if (basic) {
-      try { rmSync(temporary, { recursive: true, force: true }) }
-      catch (error) { report.state = 'fail'; report.cleanup_failure = (error as Error).message }
     }
     if (resumedPostgres && report.resume_components.platform.before) {
       try {
