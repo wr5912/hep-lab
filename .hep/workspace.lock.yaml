@@ -5,13 +5,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "abcd5b5ff40ed44e6021d628f760d88d5915975f"
+      "commit": "6e151ff8828c4bfeae1b22ac2de1be732082d350"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "e6b695a98bf00fbf38560f210dd689b0acaab432"
+      "commit": "bce45d4fa71887dc0202f66dbc48b0fa909719c6"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
