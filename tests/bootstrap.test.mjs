@@ -40,7 +40,7 @@ function fixture(t) {
   cpSync(join(root, 'tools'), join(lab, 'tools'), { recursive: true })
   writeFileSync(join(lab, 'AGENTS.md'), 'bootstrap fixture\n')
   writeFileSync(join(home, 'user-file'), '应保留的用户文件\n')
-  for (const name of ['bash', 'sh', 'dirname', 'basename', 'uname', 'mkdir', 'mktemp', 'rm', 'mv', 'cp', 'chmod', 'ln', 'cat', 'tar', 'gzip', 'sha256sum', 'curl', 'wget', 'git', 'sed', 'awk', 'grep', 'head', 'tail', 'cut', 'tr', 'find', 'sort', 'readlink', 'sleep', 'date', 'wc', 'touch', 'rmdir']) {
+  for (const name of ['bash', 'sh', 'dirname', 'basename', 'uname', 'mkdir', 'mktemp', 'rm', 'mv', 'cp', 'chmod', 'ln', 'cat', 'tar', 'gzip', 'sha256sum', 'curl', 'wget', 'git', 'sed', 'awk', 'grep', 'head', 'tail', 'cut', 'tr', 'find', 'sort', 'readlink', 'sleep', 'date', 'wc', 'touch', 'rmdir', 'flock']) {
     const command = systemCommand(name, !['curl', 'wget'].includes(name))
     if (command) symlinkSync(command, join(systemBin, name))
   }
@@ -165,9 +165,15 @@ function repositories(f) {
     git(path, 'init', '-b', 'main')
     writeFileSync(join(path, 'AGENTS.md'), 'fixture development\n')
     writeFileSync(join(path, 'README.md'), 'fixture source\n')
+    const ignore = join(root, paths[key], '.gitignore')
+    if (existsSync(ignore)) cpSync(ignore, join(path, '.gitignore'))
     if (key === 'platform') {
       mkdirSync(join(path, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
-      for (const file of ['packages/tooling/hep-deploy/platform-support/runtime-env.sh', 'apps/cli/package.json', 'apps/cli/paths.mts', 'packages/host/hep-context/contracts/paths.ts']) {
+      for (const file of ['packages/tooling/hep-deploy/platform-support/runtime-env.sh', 'apps/cli/package.json',
+        'apps/cli/paths.mts', 'packages/host/hep-context/package.json', 'packages/host/hep-context/contracts/paths.ts',
+        'packages/host/hep-context/contracts/directory-layout.ts',
+        'packages/host/hep-context/resources/directory-layout.json', 'packages/host/hep-context/resources/plugin-catalog.json',
+        'packages/tooling/hep-deploy/layout/temporary-gc.mts']) {
         const target = join(path, file)
         mkdirSync(dirname(target), { recursive: true })
         cpSync(join(root, 'harness-engineering-platform', file), target)
@@ -179,6 +185,8 @@ function repositories(f) {
     repositories[key] = { url: path, ref: 'main', commit: git(path, 'rev-parse', 'HEAD') }
   }
   mkdirSync(join(f.lab, '.hep'), { recursive: true })
+  cpSync(join(root, '.gitignore'), join(f.lab, '.gitignore'))
+  git(f.lab, 'init', '-b', 'main')
   writeFileSync(join(f.lab, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', repositories, skills: [] }))
   return { repositories, paths, git }
 }
@@ -548,7 +556,13 @@ test('无子仓时自动准备解释器并真实克隆四仓，加载真实程�
   assert.equal(repeated.status, 0, repeated.stderr)
   assert.equal(JSON.parse(repeated.stdout).changed, false)
   const verified = await run(t, f, 'exec ./tools/hep-lab workspace verify --fast', { HEP_OFFLINE: '1' })
-  assert.equal(verified.status, 0, verified.stderr)
+  assert.equal(verified.status, 0, verified.stderr + verified.stdout)
   assert.equal(JSON.parse(verified.stdout).valid, true)
+  const allocated = await run(t, f, `set -e
+source tools/hep-env.sh --node-only --inherit
+hep_command_storage "$HARNESS_PROGRAM_ROOT"
+printf '%s\\n' "$TMPDIR"`, { HEP_OFFLINE: '1' })
+  assert.equal(allocated.status, 0, allocated.stderr)
+  assert.match(allocated.stdout.trim(), /\/harness-engineering-platform\/\.tmp\/work\/operation-command-[0-9a-f-]{36}$/)
   assert.deepEqual(server.requests, downloaded)
 })

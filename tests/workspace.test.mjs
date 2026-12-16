@@ -14,7 +14,7 @@ const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { enco
 const save = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n')
 test('控制仓两个工作区入口在无 Python 时保留 unit 参数顺序与帮助', t => {
   const root = temporaryDirectory(t, 'hep-workspace-node-only-')
-  const platform = join(root, 'harness-engineering-platform/platform')
+  const platform = join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support')
   const support = join(root, 'harness-engineering-platform/tests/support')
   const data = join(root, 'manager-workspace/harness-engineering-platform-data')
   const home = join(root, 'home'), noPython = join(root, 'no-python/bin/python')
@@ -50,7 +50,7 @@ test('控制仓两个工作区入口在无 Python 时保留 unit 参数顺序与
 
 test('控制仓平台入口向纯 Node 检查和配置命令转发原参数，无需解析 Python', t => {
   const root = temporaryDirectory(t, 'hep-platform-node-only-')
-  const platform = join(root, 'harness-engineering-platform/platform')
+  const platform = join(root, 'harness-engineering-platform/apps/cli')
   mkdirSync(platform, { recursive: true })
   writeFileSync(join(platform, 'hep'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 })
   const env = { PATH: process.env.PATH, HOME: root, HEP_LAB_ROOT: root, HEP_NODE: process.execPath,
@@ -66,16 +66,19 @@ test('控制仓平台入口向纯 Node 检查和配置命令转发原参数，�
 test('控制仓编排合同入口解析独立 LFX Python 并导出给平台', t => {
   const root = temporaryDirectory(t, 'hep-platform-composition-environment-')
   const program = join(root, 'harness-engineering-platform'), platform = join(program, 'packages/tooling/hep-deploy/platform-support')
+  const cli = join(program, 'apps/cli')
   const local = join(program, '.hep/state'), python = join(root, 'fixture-python')
   const lfx = join(local, 'lfx-runtime', process.arch === 'arm64' ? 'arm64' : 'amd64', 'python/bin/python3')
   mkdirSync(platform, { recursive: true })
+  mkdirSync(cli, { recursive: true })
   mkdirSync(dirname(lfx), { recursive: true })
   cpSync(resolve('harness-engineering-platform/packages/tooling/hep-deploy/platform-support/runtime-env.sh'), join(platform, 'runtime-env.sh'))
-  writeFileSync(join(platform, 'paths-cli.mts'), `console.log(${JSON.stringify(local)})\n`)
-  writeFileSync(join(platform, 'hep'), '#!/bin/sh\nprintf "%s\\n" "$@" "$HEP_LFX_PYTHON"\n', { mode: 0o755 })
+  save(join(cli, 'package.json'), { exports: { './paths': './paths.mts' } })
+  writeFileSync(join(cli, 'paths.mts'), `console.log(${JSON.stringify(local)})\n`)
+  writeFileSync(join(cli, 'hep'), '#!/bin/sh\nprintf "%s\\n" "$@" "$HEP_LFX_PYTHON"\n', { mode: 0o755 })
   for (const path of [python, lfx]) writeFileSync(path, '#!/bin/sh\n[ "$1" = -c ]\n', { mode: 0o755 })
   const env = { PATH: process.env.PATH, HOME: root, HEP_LAB_ROOT: root, HEP_NODE: process.execPath, HEP_PYTHON: python }
-  const command = ['packages/tooling/hep-deploy/platform-support', 'test', 'test-composition-contract']
+  const command = ['platform', 'test', 'test-composition-contract']
   const run = overrides => spawnSync(resolve('tools/hep-lab'), command, { cwd: root, env: { ...env, ...overrides }, encoding: 'utf8', timeout: 15000 })
   const discovered = run({})
   assert.equal(discovered.status, 0, discovered.stderr)
@@ -89,9 +92,12 @@ test('控制仓 Node 环境沿用原生作用域，跳过 LFX 校验并保留原
   const root = temporaryDirectory(t, 'hep-node-only-scope-')
   const platform = join(root, 'packages/tooling/hep-deploy/platform-support'), noPython = join(root, 'no-python/bin/python')
   const pythonFixture = join(root, 'fixture-python')
-  mkdirSync(platform)
+  mkdirSync(platform, { recursive: true })
   cpSync(resolve('harness-engineering-platform/packages/tooling/hep-deploy/platform-support/runtime-env.sh'), join(platform, 'runtime-env.sh'))
-  writeFileSync(join(platform, 'paths-cli.mts'), `console.log(${JSON.stringify(join(root, '.hep/state'))})\n`)
+  const cli = join(root, 'apps/cli')
+  mkdirSync(cli, { recursive: true })
+  save(join(cli, 'package.json'), { exports: { './paths': './paths.mts' } })
+  writeFileSync(join(cli, 'paths.mts'), `console.log(${JSON.stringify(join(root, '.hep/state'))})\n`)
   writeFileSync(pythonFixture, '#!/bin/sh\n[ "$1" = -c ]\n', { mode: 0o755 })
   const run = (scope, python) => {
     const command = `set -e; source "$1" ${scope} --inherit; "$HEP_NODE" -e 'console.log(JSON.stringify([process.env.HEP_PYTHON, process.env.HEP_LFX_PYTHON, process.env.PATH]))'`

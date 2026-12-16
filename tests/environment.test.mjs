@@ -8,6 +8,7 @@ import { temporaryDirectory } from '../harness-engineering-platform/tests/suppor
 
 const root = resolve(import.meta.dirname, '..')
 const run = (args, env = {}) => spawnSync(args[0], args.slice(1), { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8' })
+const support = 'packages/tooling/hep-deploy/platform-support'
 
 function copyPathsCli(program) {
   for (const file of ['apps/cli/package.json', 'apps/cli/paths.mts', 'packages/host/hep-context/contracts/paths.ts']) {
@@ -15,6 +16,15 @@ function copyPathsCli(program) {
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(join(root, 'harness-engineering-platform', file), target)
   }
+}
+
+function copyPlatformEnvironment(program) {
+  const directory = join(program, support)
+  mkdirSync(directory, { recursive: true })
+  for (const file of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) {
+    copyFileSync(join(root, 'harness-engineering-platform', support, file), join(directory, file))
+  }
+  copyPathsCli(program)
 }
 
 test('控制仓环境入口导出统一的解释器路径', () => {
@@ -115,7 +125,7 @@ test('with-env 将裸解释器命令映射到已生效路径', () => {
 })
 
 test('platform tool-env 同时提供源码工作区的程序根和数据根', () => {
-  const result = run(['bash', '-c', 'cd harness-engineering-platform; source platform/tool-env.sh; printf "%s\\n%s\\n%s\\n%s\\n" "$HARNESS_PROGRAM_ROOT" "$HARNESS_ASSET_ROOT" "$HEP_PROGRAM_ROOT" "$HEP_ASSET_ROOT"'])
+  const result = run(['bash', '-ec', 'cd harness-engineering-platform; source "$1/tool-env.sh"; printf "%s\\n%s\\n%s\\n%s\\n" "$HARNESS_PROGRAM_ROOT" "$HARNESS_ASSET_ROOT" "$HEP_PROGRAM_ROOT" "$HEP_ASSET_ROOT"', 'fixture', support])
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(result.stdout.trim().split('\n'), [
     resolve('harness-engineering-platform'),
@@ -128,9 +138,7 @@ test('默认优先项目已准备的 Python，两入口与子进程使用其依�
   const temporary = temporaryDirectory(t, 'hep-prepared-python-')
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64', program = join(temporary, 'program')
   const prepared = join(program, '.hep/state/deploy-platform-assets', arch, 'python')
-  mkdirSync(join(program, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
-  for (const file of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) copyFileSync(join(root, 'harness-engineering-platform/platform', file), join(program, 'platform', file))
-  copyPathsCli(program)
+  copyPlatformEnvironment(program)
   const base = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
   assert.ok(base, '请通过统一入口运行环境测试')
   const created = run([base, '-m', 'venv', '--without-pip', prepared])
@@ -151,11 +159,7 @@ test('默认优先项目已准备的 Python，两入口与子进程使用其依�
 test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 PATH 转发器及同名工具', t => {
   const temporary = temporaryDirectory(t, 'hep prepared pnpm '), program = join(temporary, 'program')
   const write = (file, value, mode = 0o755) => { mkdirSync(resolve(file, '..'), { recursive: true }); writeFileSync(file, value, { mode }) }
-  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) {
-    mkdirSync(join(program, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
-    copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
-  }
-  copyPathsCli(program)
+  copyPlatformEnvironment(program)
   const toolDirectory = 'packages/tooling/hep-deploy/build'
   mkdirSync(join(program, toolDirectory), { recursive: true })
   for (const name of ['build-env.mts', 'build-npm.mts', 'pnpm-lock.mts', 'platform-build-entry.mts']) {
@@ -170,8 +174,10 @@ test('固定 pnpm 私有缓存由两入口和 with-env 自动发现，优先于 
   write(join(pathBin, 'node'), '#!/bin/sh\necho "不能使用 PATH 中的旧 Node" >&2\nexit 97\n')
   const lock = join(program, 'packages/runtime/hep-business-runtime/adapter/source.lock.json')
   write(lock, JSON.stringify({ package_manager: 'pnpm@11.28.5' }), 0o644)
-  const lockReader = 'packages/runtime/hep-business-runtime/adapter/source-lock.mts'
-  copyFileSync(join(root, 'harness-engineering-platform', lockReader), join(program, lockReader))
+  for (const file of ['source-lock.ts', 'program-io.ts', 'strict-json.ts']) {
+    const contract = join('packages/host/hep-context/contracts', file)
+    copyFileSync(join(root, 'harness-engineering-platform', contract), join(program, contract))
+  }
   const cache = join(program, '.hep/state/toolchain/pnpm/11.28.5/node_modules/pnpm/bin/pnpm.cjs')
   const wrongCache = join(program, '.hep/state/toolchain/pnpm/12.0.0/node_modules/pnpm/bin/pnpm.cjs')
   const packageManifest = version => JSON.stringify({ name: 'pnpm', version, bin: { pnpm: 'bin/pnpm.cjs' } })
@@ -229,8 +235,7 @@ test('程序仓尚未初始化时环境不依赖构建模块或创建 pnpm 缓�
 test('已有程序仓缺少可选 pnpm 发现 getter 时仍可加载环境并进入 workspace init', t => {
   const temporary = temporaryDirectory(t, 'hep old build env '), program = join(temporary, 'program')
   mkdirSync(join(program, 'packages/tooling/hep-deploy/platform-support/bin'), { recursive: true })
-  for (const name of ['tool-env.sh', 'interpreters.sh', 'runtime-env.sh']) copyFileSync(join(root, 'harness-engineering-platform/platform', name), join(program, 'platform', name))
-  copyPathsCli(program)
+  copyPlatformEnvironment(program)
   const buildEnv = join(program, 'packages/tooling/hep-deploy/build/build-env.mts')
   mkdirSync(resolve(buildEnv, '..'), { recursive: true })
   writeFileSync(buildEnv, 'export async function prepareBuildEnvironment() { throw new Error("环境发现不应准备依赖") }\n')
