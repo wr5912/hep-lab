@@ -17,7 +17,7 @@ import { prepareMockConnectivity, verifyRuntimeProjection } from './instance-jou
 import { checkEvaluationCaseBrowser } from './journey-browser.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { readConfigurationHandoff } from './journey-checks.mts'
-import { journeyContract } from './journey-contract.mts'
+import { journeyContract } from './journey-deep.mts'
 import { readJourneyMcpSnapshot, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -72,7 +72,7 @@ async function installedPlatform(installation: string, home: string, args: strin
 export async function activateHandoff(handoff: ReturnType<typeof readConfigurationHandoff>) {
   const receipt = handoff.installation
   const details = receipt.journey01Details['installation-handoff']
-  const recovered = receipt.journey01Details['database-recovery']
+  const recovered = receipt.journey01Details['database-recovery'] ?? receipt.journey01Details.database
   const evidence = dirname(handoff.installationEvidence)
   const home = join(evidence, 'home'), installation = receipt.paths.installation
   assert.equal(receipt.paths.evidence, evidence)
@@ -162,6 +162,7 @@ export async function activateHandoff(handoff: ReturnType<typeof readConfigurati
     '正在使用的 PostgreSQL 镜像、卷或凭据挂载与 01 不一致')
     assert.ok(ports['5432/tcp']?.some((item: any) => item.HostIp === connection.hostname && item.HostPort === connection.port),
       '当前私有连接文件与 PostgreSQL 容器的环回端口不一致')
+    if (receipt.journey01Details.database) return { pid: state.pid, birth: state.birth, postgresContainer: container, restoredMarkers: [] }
     const restoredMarkers = [recovered.beforeMarker, recovered.afterMarker]
     assert.ok(restoredMarkers.every(marker => typeof marker === 'string') && new Set(restoredMarkers).size === 2, '01 恢复标记无效')
     const db = createStore(connection.href)

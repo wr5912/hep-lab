@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { developmentResumeDirectory, hasPendingIndependentRegression, researchReceipts, runJourneyChain, runTests, summarizeJourneys } from './runner.mts'
-import { journeyContract, journeyContractVersion } from './journey-contract.mts'
+import { researchReceipts, runJourneyChain, runTests, summarizeJourneys } from './runner.mts'
+import { journeyContract, journeyContractVersion } from './journey-deep.mts'
+import { journeyContract as core, journeyContractVersion as current } from './journey-contract.mts'
 import { openJourneyProgress } from './journey-progress.mts'
 import { harnessReloadCheckpoint, installationCheckpoints, instanceLifecycleCheckpoint, readInstanceHandoff, validateCheckpointReceipts } from './journey-checks.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
@@ -110,8 +111,7 @@ test('十二条旅程的报告和摘要按编号排序，缺少隔离平台时�
   const root = workspace(t, 'process.exit(99)')
   const result = await runTests({ root, suite: 'journeys', report: 'journeys.json' })
   assert.ok(result.results.every(item => item.state === 'blocked' && item.steps.every(step => !step.command)))
-  const contract = readFileSync(new URL('./README.md', import.meta.url), 'utf8')
-  const expected = [...contract.matchAll(/^\| \*\*(\d{2}) ([^|]+?)\*\* \|/gm)].map(match => match.slice(1, 3))
+  const expected = journeyContract.map(({ id, title }) => [id, title])
   assert.deepEqual(expected.map(([id]) => id), Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(2, '0')))
   assert.equal(result.schemaVersion, 3)
   assert.equal(result.journeyContractVersion, journeyContractVersion)
@@ -141,7 +141,7 @@ test('十二条旅程的报告和摘要按编号排序，缺少隔离平台时�
   assert.notEqual(result.state, 'pass')
 })
 
-test('单独验收 01 先准备当前源码候选包，再只运行私有安装和恢复驱动', async t => {
+test('深度诊断 01 复用指定候选，单独运行私有安装和恢复驱动', async t => {
   const root = workspace(t, 'process.exit(99)')
   const release = 'fixture-release'
   const folder = join(root, release, 'platform-bundle')
@@ -179,27 +179,27 @@ test('单独验收 01 先准备当前源码候选包，再只运行私有安装�
   const sourceSha256 = 'a'.repeat(64)
   const createCandidate = async ({ root: actualRoot, release: explicitRelease, evidenceDir, onProgress }) => {
     assert.equal(actualRoot, root)
-    onProgress?.('夹具候选包开始构建')
+    onProgress?.('夹具复验候选')
     if (!explicitRelease) writeFileSync(join(evidenceDir, 'candidate-build.log'), '候选包构建日志')
     return { release: explicitRelease ?? release, environment: 'private-fixture', sourceSha256, reused: Boolean(explicitRelease) }
   }
   const options = { root, suite: 'journeys', journey: '01' }
   const progress = []
-  const result = await runTests({ ...options, report: 'journey.json', onProgress(message) {
+  const result = await runTests({ ...options, release, report: 'journey.json', onProgress(message) {
     progress.push(message)
     if (message.endsWith('解压安装介质')) writeFileSync(join(root, 'phase-observed'), '')
   } }, createCandidate)
   assert.equal(result.schemaVersion, 3)
   assert.equal(result.journeyScope, '01')
   assert.equal(result.state, 'pass')
-  assert.match(progress.join('\n'), /开始 journeys 旅程 01[\s\S]*夹具候选包开始构建[\s\S]*候选包已构建并验证[\s\S]*offline-zip-install-e2e 开始[\s\S]*执行离线安装[\s\S]*解压安装介质[\s\S]*offline-zip-install-e2e 通过[\s\S]*journeys 旅程 01 通过/)
+  assert.match(progress.join('\n'), /开始 journeys 旅程 01[\s\S]*夹具复验候选[\s\S]*候选包已复用并验证[\s\S]*offline-zip-install-e2e 开始[\s\S]*执行离线安装[\s\S]*解压安装介质[\s\S]*offline-zip-install-e2e 通过[\s\S]*journeys 旅程 01 通过/)
   assert.doesNotMatch(progress.join('\n'), /private-fixture-output|never-display-child-text/)
   assert.equal(result.online, undefined)
   assert.equal(result.options.environment, 'private-fixture')
   assert.equal(result.options.release, release)
   assert.equal(result.installCandidate.sourceSha256, sourceSha256)
-  assert.equal(result.installCandidate.reused, false)
-  assert.equal(readFileSync(join(root, result.installCandidate.log), 'utf8'), '候选包构建日志')
+  assert.equal(result.installCandidate.reused, true)
+  assert.equal(result.installCandidate.log, undefined)
   assert.deepEqual(result.results.map(row => row.suite), ['deploy'])
   assert.deepEqual(result.journeys.map(row => row.id), ['01'])
   assert.deepEqual(result.journeys[0].suites, ['deploy'])
@@ -223,41 +223,10 @@ test('单独验收 01 先准备当前源码候选包，再只运行私有安装�
 
   const chain = await runTests({ root, suite: 'journeys', chain: true, release, scratchRoot, report: 'chain.json' }, createCandidate)
   assert.equal(chain.state, 'blocked')
-  assert.equal(chain.options.environment, 'private-fixture')
-  assert.deepEqual(chain.journeyChain.map(stage => stage.id), ['01', '02'])
-  assert.deepEqual(chain.journeys.map(phase => phase.state), ['pass', ...Array(11).fill('blocked')])
-  const archivedRoot = join(root, chain.evidence)
-  for (const stage of chain.journeyChain) {
-    const archived = readFileSync(join(archivedRoot, stage.report))
-    assert.equal(stage.sha256, createHash('sha256').update(archived).digest('hex'))
-  }
-  const chainInstall = JSON.parse(readFileSync(join(archivedRoot, chain.journeyChain[0].report), 'utf8'))
-  const chainConfiguration = JSON.parse(readFileSync(join(archivedRoot, chain.journeyChain[1].report), 'utf8'))
-  assert.equal(chainInstall.options.scratchRoot, scratchRoot)
-  assert.equal(chainConfiguration.options.scratchRoot, undefined)
-  const chainArgs = JSON.parse(readFileSync(join(root, chainInstall.results[0].steps[0].log), 'utf8').trim().split('\n').at(-1))
-  assert.deepEqual(chainArgs, ['--output', join(root, chainInstall.evidence, 'offline-install'), '--release', release,
-    '--scratch-root', scratchRoot, '--match-environment', 'private-fixture', '--journey-install'])
-  const proof = chain.journeys[0].checkpoints[0].evidence[0]
-  assert.match(proof, /^stages\/01\.logs\//)
-  assert.equal(chain.evidenceSha256[proof], createHash('sha256').update(readFileSync(join(archivedRoot, proof))).digest('hex'))
-  assert.match(chain.journeys[1].reason, /缺少旅程 02.*驱动/)
-  assert.match(chain.journeys[2].reason, /旅程 02 受阻/)
-  const chainOptions = { root, suite: 'journeys', chain: true, release, scratchRoot, report: 'chain.json' }
-  const resumed = await runTests(chainOptions, () => assert.fail('续跑不重新准备候选'))
-  assert.equal(resumed.runId, chain.runId)
-  assert.deepEqual(resumed.journeyChain[0], chain.journeyChain[0])
-  assert.notEqual(resumed.journeyChain[1].runId, chain.journeyChain[1].runId)
-  writeFileSync(join(folder, 'platform.zip'), 'changed')
-  const changed = await runTests(chainOptions, () => assert.fail('候选 ZIP 变化后不得执行'))
-  assert.equal(changed.state, 'blocked')
-  assert.match(changed.journeys[0].reason, /候选平台 ZIP 的实际摘要/)
-  writeFileSync(join(folder, 'platform.zip'), 'fixture')
-  const restarted = await runTests({ ...chainOptions, restart: true }, createCandidate)
-  assert.notEqual(restarted.runId, chain.runId)
-  assert.notEqual(restarted.journeyChain[0].runId, chain.journeyChain[0].runId)
-  assert.equal(JSON.parse(readFileSync(join(archivedRoot, 'stages/01.json'), 'utf8')).runId, chain.journeyChain[0].runId)
-  await assert.rejects(runTests({ root, suite: 'journeys', journey: '02', scratchRoot }), /--scratch-root 仅用于/)
+  assert.equal(chain.journeyContractVersion, current)
+  assert.equal(chain.journeyChain.length, 0)
+  assert.ok(chain.journeys.every(phase => phase.state === 'blocked' && phase.checkpoints.length === 1))
+  assert.match(chain.journeys[0].reason, /独立离线包/)
 
   const wrongEnvironment = await runTests({ ...options, release, environment: 'other', report: 'wrong-env.json' }, createCandidate)
   assert.equal(wrongEnvironment.state, 'blocked')
@@ -285,21 +254,13 @@ test('单独验收 01 先准备当前源码候选包，再只运行私有安装�
   assert.ok(invalid.journeys[0].checkpoints.every(item => item.reason === invalid.journeys[0].reason))
 })
 
-test('01 保留构建失败和陈旧候选诊断，且阻塞缺少安装文件的候选', async t => {
+test('01 禁止自动构建，拒绝陈旧候选和缺少安装文件的候选', async t => {
   const root = workspace(t, 'process.exit(99)')
   const options = { root, suite: 'journeys', journey: '01' }
-  const unbuilt = await runTests({ ...options, report: 'build-failed.json' }, async ({ release, evidenceDir }) => {
-    assert.equal(release, undefined)
-    writeFileSync(join(evidenceDir, 'candidate-build.log'), '构建失败详情')
-    throw Object.assign(new Error('当前源码候选包构建失败'), { state: 'fail' })
-  })
-  assert.equal(unbuilt.state, 'fail')
-  const step = unbuilt.results[0].steps[0]
-  assert.equal(step.name, 'installation-candidate')
-  assert.equal(step.command, undefined)
-  assert.equal(readFileSync(join(root, step.log), 'utf8'), '构建失败详情')
-  assert.equal(unbuilt.journeys[0].reason, '当前源码候选包构建失败')
-  assert.ok(unbuilt.journeys[0].checkpoints.every(item => item.state === 'blocked' && item.reason === unbuilt.journeys[0].reason))
+  const unbuilt = await runTests({ ...options, report: 'missing.json' }, () => assert.fail('禁止自动构建'))
+  assert.equal(unbuilt.state, 'blocked')
+  assert.match(unbuilt.journeys[0].reason, /--release/)
+  assert.equal(unbuilt.results[0].steps[0].command, undefined)
   const stale = await runTests({ ...options, release: 'old-batch', report: 'old-batch.json' }, async ({ release }) => {
     assert.equal(release, 'old-batch')
     throw Object.assign(new Error('候选包不匹配当前源码摘要'), { state: 'blocked' })
@@ -329,6 +290,9 @@ test('同批验收缺候选时保存十二阶段卡点且不运行任何驱动',
   assert.equal(result.state, 'blocked')
   assert.deepEqual(result.journeyChain, [])
   assert.equal(result.journeys.length, 12)
+  const contractDoc = readFileSync(new URL('./README.md', import.meta.url), 'utf8')
+  const documented = [...contractDoc.matchAll(/^\| (\d{2}) ([^|]+?) \|/gm)].map(match => match.slice(1, 3))
+  assert.deepEqual(documented, core.map(({ id, title }) => [id, title]))
   assert.ok(result.journeys.every(row => row.state === 'blocked' && /--release/.test(row.reason)))
   await assert.rejects(runTests({ root, suite: 'journeys', chain: true, journeyTarget: 'other.json' }), /--chain/)
 })
@@ -343,21 +307,21 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
   const evidence = join(logs, first.runId)
   const execute = passConfiguration => async (id, file, handoff) => {
     calls.push(id)
-    const spec = journeyContract[Number(id) - 1]
+    const spec = core[Number(id) - 1]
     const runId = randomUUID()
     const child = file.replace(/\.json$/, '.logs/') + runId
     const state = id === '01' || id === '02' && passConfiguration ? 'pass' : 'fail'
     const proof = id === '01' ? 'offline-install/result.json' : 'example.json'
-    const value = id === '01' ? { state, arch: batch.arch, release: { id: batch.id }, checks: installationChecks(batch.archiveSha256),
-      journey01: ['process-recovery', 'database-recovery', 'installation-handoff'].map(id => ({ id, state, evidence: ['result.json'] })),
-      journey01Details: { 'installation-handoff': { releaseId: batch.id, archiveSha256: batch.archiveSha256, workspaceId } } } : { state }
+    const value = id === '01' ? { state, arch: batch.arch, release: { id: batch.id }, checks: [...installationChecks(batch.archiveSha256), { name: '首次启动默认管理员凭据', ok: true }],
+      journey01: ['installation-handoff'].map(id => ({ id, state, evidence: ['result.json'] })),
+      journey01Details: { database: { workspaceId }, 'installation-handoff': { releaseId: batch.id, archiveSha256: batch.archiveSha256, workspaceId } } } : { state }
     const proofBytes = JSON.stringify(value)
     mkdirSync(join(child, id === '01' ? 'offline-install' : ''), { recursive: true })
     writeFileSync(join(child, proof), proofBytes)
     const source = handoff && readFileSync(handoff)
     const reference = source && { report: handoff, runId: JSON.parse(source.toString()).runId, workspaceId,
       releaseId: batch.id, archiveSha256: batch.archiveSha256, sha256: createHash('sha256').update(source).digest('hex') }
-    const report = { runId, state, suite: 'journeys', journeyScope: id, schemaVersion: 3, journeyContractVersion,
+    const report = { runId, state, suite: 'journeys', journeyScope: id, schemaVersion: 3, journeyContractVersion: current,
       evidence: child, batch: { release: batch }, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), results: [],
       ...(id === '02' ? { configurationHandoff: reference } : {}),
       journeys: [{ id, title: spec.title, state, checkpoints: spec.checkpoints.map(item => ({ id: item.id, state, evidence: [proof] })) }],
@@ -748,69 +712,6 @@ test('07 保留尚未通过的 06 检查并阻止优化驱动启动', async t =>
   assert.equal(report.journeyScope, '07')
   assert.equal(report.results[0].steps[0].command, undefined)
   assert.match(report.journeys[0].reason, /confirm-and-persist、coverage-and-split、baseline-replay、feedback-handoff/)
-})
-
-test('同批续跑只承接同一上游且证据未变的 07 和 08 开发运行', t => {
-  const root = workspace(t, '')
-  const handoff = join(root, 'handoff.json')
-  const parent = JSON.stringify({ state: 'pass' })
-  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-  writeFileSync(handoff, parent)
-  for (const [stage, field, folder, names] of [
-    ['07', 'optimizationHandoff', 'optimization/diagnosis-pair', ['pair-inputs.json']],
-    ['08', 'regressionHandoff', 'regression', ['preflight.json', 'development-budget.json']],
-  ]) {
-    const runId = randomUUID()
-    const reportPath = join(root, `${stage}.json`)
-    const original = join(root, `${stage}.logs`, runId, 'report.json')
-    const directory = join(root, `${stage}.logs`, runId, folder)
-    const evidence = Object.fromEntries(names.map(name => [`${folder}/${name}`, digest('{}')]))
-    const report = JSON.stringify({ runId, journeyScope: stage, state: 'fail', [field]: { sha256: digest(parent) }, evidenceSha256: evidence })
-    mkdirSync(directory, { recursive: true })
-    writeFileSync(reportPath, report)
-    writeFileSync(original, report)
-    assert.equal(developmentResumeDirectory(reportPath, handoff, stage), undefined)
-    for (const name of names) writeFileSync(join(directory, name), '{}')
-    assert.equal(developmentResumeDirectory(reportPath, handoff, stage), directory)
-    writeFileSync(handoff, '{ "state": "pass" }')
-    assert.equal(developmentResumeDirectory(reportPath, handoff, stage), undefined)
-    writeFileSync(handoff, parent)
-    writeFileSync(join(directory, names[0]), '{}\n')
-    assert.throws(() => developmentResumeDirectory(reportPath, handoff, stage), /续跑证据摘要不一致/)
-  }
-})
-
-test('08 等待独立留出时保留已完成的开发配对和复验', () => {
-  const checkpoint = (id, state, file) => ({ id, state, evidence: [`regression/${file}.json`] })
-  const report = { state: 'blocked', journeys: [{ id: '08', state: 'blocked', checkpoints: [
-    checkpoint('full-paired-regression', 'blocked', 'development-pair'),
-    checkpoint('key-scenario-repeat', 'pass', 'key-scenario-repeat'),
-    checkpoint('independent-holdout', 'blocked', 'independent-review-handoff'),
-  ] }] }
-  assert.equal(hasPendingIndependentRegression(report), true)
-  report.journeys[0].checkpoints[1].state = 'fail'
-  assert.equal(hasPendingIndependentRegression(report), false)
-})
-
-test('07 预检未派发 Run 时保留上次可接续的配对证据', t => {
-  const root = workspace(t, '')
-  const upstream = join(root, '06.json')
-  const parent = '{}'
-  const sha256 = createHash('sha256').update(parent).digest('hex')
-  writeFileSync(upstream, parent)
-  const outer = join(root, '07.json')
-  const logs = join(root, '07.logs')
-  const earlier = { runId: randomUUID(), journeyScope: '07', state: 'fail', optimizationHandoff: { sha256 } }
-  const previous = join(logs, earlier.runId, 'optimization/diagnosis-pair')
-  mkdirSync(previous, { recursive: true })
-  writeFileSync(join(logs, earlier.runId, 'report.json'), JSON.stringify(earlier))
-  writeFileSync(join(previous, 'pair-inputs.json'), '{}')
-  const latest = { ...earlier, runId: randomUUID(), options: { resumeDiagnosis: previous } }
-  mkdirSync(join(logs, latest.runId))
-  const report = JSON.stringify(latest)
-  writeFileSync(outer, report)
-  writeFileSync(join(logs, latest.runId, 'report.json'), report)
-  assert.equal(developmentResumeDirectory(outer, upstream, '07'), previous)
 })
 
 test('08 明确列出尚未通过的 07 检查且不派发回归驱动', async t => {

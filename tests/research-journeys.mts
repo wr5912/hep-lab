@@ -7,7 +7,7 @@ import { networkInterfaces } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { journeyAgentId, journeyContract } from './journey-contract.mts'
+import { journeyAgentId, journeyContract } from './journey-deep.mts'
 
 type Budget = { max_model_calls: number; max_tokens: number }
 type SourcePlan = { agent: string; commits: string[] }

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { journeyAgentId } from './journey-contract.mts'
 
-type Batch = { id: string; archiveSha256: string; manifestSha256: string; environment: string }
+type Batch = { id: string; archiveSha256: string; manifestSha256: string; environment: string; version?: number; standalone?: unknown }
 type Cursor = { runId: string; startedAt: string; agentId: string; batch?: Batch }
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 
@@ -39,13 +39,16 @@ export function openJourneyProgress(directory: string, restart: boolean) {
   const release = lease(join(directory, 'chain.lock'))
   const path = join(directory, 'chain-progress.json')
   try {
-    const resume = !restart && existsSync(path)
-    if (resume) assert.ok(lstatSync(path).isFile() && realpathSync(path) === path, '续跑记录必须是普通文件')
-    const cursor: Cursor = resume ? JSON.parse(readFileSync(path, 'utf8'))
+    const hasCursor = existsSync(path)
+    const resume = !restart && hasCursor
+    if (hasCursor) assert.ok(lstatSync(path).isFile() && realpathSync(path) === path, '续跑记录必须是普通文件')
+    const previous: Cursor | undefined = hasCursor ? JSON.parse(readFileSync(path, 'utf8')) : undefined
+    if (previous) assert.match(previous.runId, uuid)
+    const cursor: Cursor = resume ? previous!
       : { runId: randomUUID(), startedAt: new Date().toISOString(), agentId: journeyAgentId }
     assert.ok(uuid.test(cursor.runId) && Number.isFinite(Date.parse(cursor.startedAt)) && cursor.agentId === journeyAgentId,
       '续跑记录与本轮旅程对象不符，请指定 --restart 开始新批次')
-    return { ...cursor, resume, release, bind(batch: Batch) {
+    return { ...cursor, resume, previousRunId: restart ? previous?.runId : undefined, release, bind(batch: Batch) {
       if (cursor.batch && !isDeepStrictEqual(cursor.batch, batch)) throw Error('续跑候选包或环境已变化，请指定 --restart 开始新批次')
       if (!cursor.batch) {
         writeCursor(path, { ...cursor, batch })

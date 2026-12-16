@@ -10,7 +10,7 @@ import { activateHandoff, openPrivatePlatform, verifyConfigurationForInstance } 
 import { runInstanceLifecycle } from './instance-journey-lifecycle.mts'
 import { prepareMockConnectivity, probeInstanceSession } from './instance-journey-native.mts'
 import { readInstanceHandoff } from './journey-checks.mts'
-import { journeyAgentId, journeyContract } from './journey-contract.mts'
+import { journeyAgentId, journeyContract } from './journey-deep.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { hasJourneyHarness } from './mock-asset-followup.mts'
 
@@ -30,7 +30,7 @@ function businessGateway(data: string, expected: string | undefined) {
   return gateway.publicOrigin as string
 }
 
-function isolateOptionalNotifications(data: string) {
+export function isolateOptionalNotifications(data: string) {
   // 03 使用资产查询。通知订阅须留在开发容器内部，禁止访问 Harness 内的历史上游。
   const path = join(data, 'config/deployment.yaml'), key = 'SECURITY_NOTIFICATIONS_NATS_URL', endpoint = 'nats://127.0.0.1:14222'
   const configuration = yaml.load(readFileSync(path, 'utf8'))
@@ -157,4 +157,4 @@ async function main() {
   process.exitCode = report.state === 'pass' ? 0 : report.state === 'blocked' ? 2 : 1
 }
 
-main().catch(error => { console.error(publicOutput((error as Error).message)); process.exitCode = 1 })
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(publicOutput((error as Error).message)); process.exitCode = 1 })

@@ -10,14 +10,17 @@ import { stripVTControlCharacters } from 'node:util'
 import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../tools/hep-lab-space.mts'
 import { publicOutput } from '../tools/package.mts'
 import { managerHome } from '../harness-engineering-platform/platform/manager-home.mts'
-import { journeyAgentId, journeyContract as userJourneys, journeyContractVersion, type JourneyDefinition, type JourneyId } from './journey-contract.mts'
-import { baselineJourneyCheckpoints, checkpointEvidence, configurationCheckpoints, feedbackJourneyCheckpoints, harnessJourneyCheckpoints, harnessReloadCheckpoint, installationCheckpoints, instanceJourneyCheckpoints, instanceLifecycleCheckpoint, journeyHandoffFields, optimizationJourneyCheckpoints, readBaselineHandoff, readConfigurationHandoff, readFeedbackHandoff, readHarnessHandoff, readInstanceHandoff, readOptimizationHandoff, readPassedJourneyReport, regressionResumeOrigin, resultStates,
+import { journeyAgentId, journeyContract as userJourneys, journeyContractVersion, type JourneyDefinition, type JourneyId } from './journey-deep.mts'
+import { baselineJourneyCheckpoints, checkpointEvidence, configurationCheckpoints, feedbackJourneyCheckpoints, harnessJourneyCheckpoints, harnessReloadCheckpoint, installationCheckpoints, instanceJourneyCheckpoints, instanceLifecycleCheckpoint, journeyHandoffFields, optimizationJourneyCheckpoints, readBaselineHandoff, readConfigurationHandoff, readFeedbackHandoff, readHarnessHandoff, readInstanceHandoff, readOptimizationHandoff, readPassedJourneyReport, resultStates,
   validateCheckpointReceipts, verifyJourneyChainHandoff, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { readRegressionHandoff, regressionJourneyCheckpoints } from './regression-journey-handoff.mts'
 import { readVariantHandoff, variantJourneyCheckpoints } from './variant-journey-handoff.mts'
 import { readDeliveryHandoff, deliveryJourneyCheckpoints } from './delivery-journey-handoff.mts'
 import { readOperationsHandoff, operationsJourneyCheckpoints } from './operations-journey-handoff.mts'
 import { readEvolutionHandoff, evolutionJourneyCheckpoints } from './evolution-journey-handoff.mts'
+import { journeyContract as coreJourneys, journeyContractVersion as currentVersion } from './journey-contract.mts'
+import { verifyCoreProof } from './journey-proof.mts'
+import { executeStage, persist } from './journey-stage.mts'
 import { openJourneyProgress } from './journey-progress.mts'
 import { readJourneyMcpSnapshot, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 
@@ -27,7 +30,7 @@ const researchJourneyIds = ['05', '06', '07', '08', '09'] as const
 type ResearchReceipt = { state: ResultState; reason?: string; checkpoints: CheckpointReceipt[] }
 type InstallCandidatePreparer = typeof import('./journey-install-candidate.mts').prepareInstallCandidate
 type RunIdentity = { id: string; startedAt: string; inputSha256: string }
-type Step = { name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, blockedExitCode?: number, inconclusiveExitCode?: number, validateJson?: { field: string, expected: unknown } }
+type Step = { idle?: boolean, name: string, command: string, args: string[], cwd?: string, timeoutMs?: number, env?: Record<string, string>, optional?: boolean, blockedExitCode?: number, inconclusiveExitCode?: number, validateJson?: { field: string, expected: unknown } }
 type StepResult = { name: string, state: ResultState, command?: string, exitCode?: number | null, signal?: string | null, durationMs?: number, timeoutMs?: number, log?: string, reason?: string }
 type SuiteResult = { suite: SuiteName | 'configuration', state: ResultState, steps: StepResult[] }
 type TestProgress = (message: string) => void
@@ -138,7 +141,7 @@ const progressLabels = new Map([['offline-zip-install-e2e', installLabels], ['co
   ['delivery-journey-e2e', deliveryLabels], ['operations-journey-e2e', operationsLabels]])
 
 // 只提取驱动的已知阶段，子命令实际输出和路径保留在本次日志。
-function driverProgress(labels: Map<string, string>, publish: TestProgress) {
+function driverProgress(labels: Map<string, string>, publish: TestProgress, idle = false) {
   const decoder = new StringDecoder('utf8')
   let pending = ''
   return (chunk: Buffer) => {
@@ -146,6 +149,10 @@ function driverProgress(labels: Map<string, string>, publish: TestProgress) {
     pending = lines.pop() ?? ''
     if (pending.length > 4096) pending = ''
     for (const line of lines) {
+      if (idle && /^(进展|通过)：/.test(line)) {
+        publish(publicOutput(line.slice(3, 300)))
+        continue
+      }
       const id = /^阶段：([a-z0-9-]+|流式计算ZIP摘要)(?:；|\r?$)/.exec(line)?.[1]
       if (!id) continue
       const label = labels.get(id) ?? (labels === installLabels && /^deployment-verify-\d+$/.test(id) ? '验证实际安装状态' : undefined)
@@ -228,10 +235,14 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
     const stdout = step.validateJson ? Buffer.allocUnsafe(4 * 1024 * 1024) : undefined
     let stdoutLength = 0
     let stdoutExceeded = false
-    const showPhase = (message: string) => { phase = message; progress(message) }
-    const labels = onProgress ? progressLabels.get(step.name) : undefined
-    const stdoutProgress = labels ? driverProgress(labels, showPhase) : undefined
-    const stderrProgress = labels ? driverProgress(labels, showPhase) : undefined
+    const showPhase = (message: string) => {
+      if (step.idle && phase !== message) timer.refresh()
+      phase = message
+      progress(message)
+    }
+    const labels = step.idle ? progressLabels.get(step.name) ?? new Map() : onProgress ? progressLabels.get(step.name) : undefined
+    const stdoutProgress = labels ? driverProgress(labels, showPhase, step.idle) : undefined
+    const stderrProgress = labels ? driverProgress(labels, showPhase, step.idle) : undefined
     child.stdout.on('data', (chunk: Buffer) => {
       writeSync(log, chunk)
       if (stdout && !stdoutExceeded) {
@@ -281,6 +292,14 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
     }
     let killTimer: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(() => { timedOut = true; signalTree('SIGTERM'); killTimer = setTimeout(() => signalTree('SIGKILL'), 3000); killTimer.unref() }, timeoutMs)
+    const interrupt = () => {
+      signalTree('SIGTERM')
+      killTimer ??= setTimeout(() => signalTree('SIGKILL'), 5000)
+    }
+    if (step.idle) {
+      process.once('SIGTERM', interrupt)
+      process.once('SIGINT', interrupt)
+    }
     let spawnError: Error | undefined
     child.once('error', error => {
       spawnError = error
@@ -288,6 +307,8 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
     })
     child.once('close', (code, signal) => {
       clearTimeout(timer)
+      process.off('SIGTERM', interrupt)
+      process.off('SIGINT', interrupt)
       if (heartbeat) clearInterval(heartbeat)
       if (killTimer) clearTimeout(killTimer)
       if (timedOut) signalTree('SIGKILL')
@@ -306,7 +327,7 @@ async function runStep(root: string, step: Step, evidenceDir: string, defaultTim
           validationReason = `无法解析 JSON 结果：${(error as Error).message}`
         }
       }
-      const reason = timedOut ? `超时（${timeoutMs}ms）` : spawnError?.message ?? validationReason ?? (code === 0 ? undefined : `退出码 ${code ?? 'null'}${signal ? `，信号 ${signal}` : ''}`)
+      const reason = timedOut ? `${step.idle ? '单步无进展' : ''}超时（${timeoutMs}ms）` : spawnError?.message ?? validationReason ?? (code === 0 ? undefined : `退出码 ${code ?? 'null'}${signal ? `，信号 ${signal}` : ''}`)
       const state = timedOut || validationFailed ? 'fail' : code === 0 ? 'pass' : code === step.blockedExitCode || step.optional ? 'blocked' : code === step.inconclusiveExitCode ? 'inconclusive' : 'fail'
       const durationMs = Date.now() - started
       progress(`${resultLabels[state]}（${(durationMs / 1000).toFixed(1)} 秒）${state === 'pass' ? '' : `，详见 ${logRef}`}`)
@@ -705,63 +726,6 @@ async function chainMcpAddresses(installation: ReturnType<typeof readConfigurati
   return { ...result.evidence, runtimeProjectionRevision: verifyRuntimeProjection(target.data, result.readback) }
 }
 
-function validatedDevelopmentEvidence(evidence: string, stage: '07' | '08', hashes: Record<string, string>) {
-  const directory = stage === '07' ? 'optimization/diagnosis-pair' : 'regression'
-  const files = stage === '07' ? ['pair-inputs.json'] : ['preflight.json', 'development-budget.json']
-  if (!files.every(name => existsSync(join(evidence, directory, name)))) return
-  for (const file of files) checkpointEvidence(evidence, `${directory}/${file}`)
-  for (const [path, digest] of Object.entries(hashes)) {
-    if (path.startsWith(directory + '/') && sha256(checkpointEvidence(evidence, path)) !== digest) {
-      throw new Error(`旅程 ${stage} 的续跑证据摘要不一致：${path}`)
-    }
-  }
-  return join(evidence, directory)
-}
-
-export function developmentResumeDirectory(report: string, handoff: string, stage: '07' | '08') {
-  if (!existsSync(report)) return
-  const original = readFileSync(checkpointEvidence(dirname(report), basename(report)))
-  const saved = JSON.parse(original.toString('utf8'))
-  const parentSha256 = sha256(handoff)
-  const matches = (previous: typeof saved) => previous.journeyScope === stage && resultStates.includes(previous.state)
-    && previous.state !== 'pass'
-    && parentSha256 !== null && previous[journeyHandoffFields[stage]]?.sha256 === parentSha256
-  if (!matches(saved)) return
-  const validRunId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
-  if (!validRunId.test(saved.runId)) throw new Error(`旅程 ${stage} 的续跑报告缺少有效 Run ID`)
-  const evidence = join(report.replace(/\.json$/i, '.logs'), saved.runId)
-  if (!original.equals(readFileSync(checkpointEvidence(evidence, 'report.json')))) {
-    throw new Error(`旅程 ${stage} 的续跑报告与同次原件不一致`)
-  }
-  const hashes = saved.evidenceSha256 ?? {}
-  const direct = validatedDevelopmentEvidence(evidence, stage, hashes)
-  const beganRegression = Object.keys(hashes).some(path => /^regression\/[^/]+-baseline-operation\.json$/.test(path))
-  const previous = stage === '08' && !beganRegression
-    ? regressionResumeOrigin(saved.environment?.root ?? dirname(report), dirname(evidence), saved)
-    : stage === '07' && !direct ? saved.options?.resumeDiagnosis : undefined
-  if (typeof previous !== 'string') return direct
-  const directory = stage === '08' ? 'regression' : 'optimization/diagnosis-pair'
-  const previousRun = stage === '08' ? dirname(previous) : dirname(dirname(previous))
-  if (!isAbsolute(previous) || previous !== join(previousRun, directory)
-    || previousRun === evidence || !validRunId.test(basename(previousRun)) || realpathSync(previousRun) !== previousRun) {
-    throw new Error(`旅程 ${stage} 的早期证据目录与原 Run 不一致`)
-  }
-  const prior = JSON.parse(readFileSync(checkpointEvidence(previousRun, 'report.json'), 'utf8'))
-  if (!matches(prior) || prior.runId !== basename(previousRun)) throw new Error(`旅程 ${stage} 的早期 Run 未绑定同一阶段与前序交接`)
-  return validatedDevelopmentEvidence(previousRun, stage, prior.evidenceSha256 ?? {})
-}
-
-export function hasPendingIndependentRegression(report?: { state?: string; journeys?: ReturnType<typeof summarizeJourneys> }) {
-  if (report?.state !== 'blocked') return false
-  const stage = report.journeys?.[0]
-  if (stage?.id !== '08' || stage.state !== 'blocked') return false
-  const hasCheckpoint = (id: string, state: ResultState, evidence: string) => stage.checkpoints.some(check =>
-    check.id === id && check.state === state && check.evidence?.includes(`regression/${evidence}`))
-  return hasCheckpoint('full-paired-regression', 'blocked', 'development-pair.json')
-    && hasCheckpoint('key-scenario-repeat', 'pass', 'key-scenario-repeat.json')
-    && hasCheckpoint('independent-holdout', 'blocked', 'independent-review-handoff.json')
-}
-
 export async function runJourneyChain(
   root: string, evidenceDir: string, startedAt: string,
   batch: { id: string; archiveSha256: string } | undefined, batchError: string | undefined,
@@ -769,7 +733,7 @@ export async function runJourneyChain(
     runId: string; state: ResultState; startedAt: string; finishedAt: string; results: SuiteResult[];
     journeys?: ReturnType<typeof summarizeJourneys>; evidenceSha256?: Record<string, string>
   }>,
-  publish?: TestProgress, resume = false, preservePendingRegression = false,
+  publish?: TestProgress, resume = false, signal?: AbortSignal,
 ) {
   const journeys: ReturnType<typeof summarizeJourneys> = []
   const results: SuiteResult[] = []
@@ -778,8 +742,9 @@ export async function runJourneyChain(
   let installation: ReturnType<typeof readConfigurationHandoff> | undefined
   let previous: string | undefined
   let previousFinished = Date.parse(startedAt)
-  for (const definition of userJourneys) {
+  for (const definition of coreJourneys) {
     const { id } = definition
+    if (!stop && signal?.aborted) stop = { state: 'fail', reason: '旅程收到中断，已保存断点' }
     const missing = () => summarizeJourneys([], {}, {
       [id]: definition.checkpoints.map(check => ({ id: check.id, state: 'blocked', reason: stop!.reason })),
     }, [definition])[0]
@@ -791,16 +756,13 @@ export async function runJourneyChain(
     try {
       const localReport = relative(evidenceDir, outer)
       const saved = resume && existsSync(outer) ? JSON.parse(readFileSync(checkpointEvidence(evidenceDir, localReport), 'utf8')) : undefined
-      const awaitingReview = id === '08' && preservePendingRegression && hasPendingIndependentRegression(saved)
-      if (awaitingReview) verifyJourneyChainHandoff(root, id, saved, { ...phases.at(-1)!, path: previous! }, installation!)
-      const reuse = saved?.state === 'pass' || awaitingReview
+      const reuse = saved?.state === 'pass'
       if (resume && !reuse && Number(id) >= 3) {
         const addresses = await chainMcpAddresses(installation, 'mock')
         if (addresses) publish?.('续跑前已重新接入本机 Mock')
       }
       if (!reuse) resume = false
-      publish?.(awaitingReview ? '保留已完成的 08 开发回归，等待独立留出评测证据'
-        : `${reuse ? '复用已通过的' : '同批验收'} ${id}/12 ${definition.title}`)
+      publish?.(`${reuse ? '复用已通过的' : '同批验收'} ${id}/12 ${definition.title}`)
       const child = reuse ? saved : await execute(id, outer, previous)
       const reportBytes = readFileSync(checkpointEvidence(evidenceDir, localReport))
       const directory = join(evidenceDir, 'stages', `${id}.logs`, child.runId)
@@ -820,10 +782,10 @@ export async function runJourneyChain(
       } : {}) }))
       const digest = createHash('sha256').update(reportBytes).digest('hex')
       if (child.state === 'pass') {
-        const verified = readPassedJourneyReport(root, outer, id)
+        const verified = readPassedJourneyReport(root, outer, id, currentVersion)
         if (verified.sha256 !== digest) throw new Error('读取期间单项报告发生变化')
         if (id === '01') {
-          installation = readConfigurationHandoff(root, outer)
+          installation = readConfigurationHandoff(root, outer, currentVersion)
           if (installation.releaseId !== batch!.id || installation.archiveSha256 !== batch!.archiveSha256) throw new Error('安装与指定批次不符')
         } else {
           const prior = phases.at(-1)!
@@ -866,13 +828,30 @@ export async function runTests(options: TestOptions, prepareCandidate?: InstallC
   const report = resolve(root, options.report ?? join('.hep/evidence', `journeys-${candidate}.json`))
   persistentOutput(root, report)
   const jsonPath = /\.json$/i.test(report) ? report : report + '.json'
+  for (const option of ['feedbackReview', 'holdout', 'assistantBehaviorReport', 'candidateProgramRoot', 'resumeDiagnosis', 'resumeRegression',
+    'regressionProof', 'variantEvidence', 'deliveryRecoveryEvidence', 'componentUpdateEvidence', 'operationsEvidence', 'iterationEvidence'] as const) {
+    if (options[option] !== undefined) throw Error(`${option} 仅用于单项深度诊断`)
+  }
   const progress = openJourneyProgress(jsonPath.replace(/\.json$/i, '.logs'), options.restart === true)
-  try { return await runTestsWithProgress({ ...options, root, report: jsonPath }, prepareCandidate, progress) }
-  finally { progress.release() }
+  const cancellation = new AbortController()
+  const interrupt = () => cancellation.abort(Error('旅程收到中断，已保存断点'))
+  process.on('SIGINT', interrupt)
+  process.on('SIGTERM', interrupt)
+  try {
+    if (progress.previousRunId && progress.previousRunId !== progress.runId) {
+      const { cleanupJourneyRuntime } = await import('./journey-cleanup.mts')
+      await cleanupJourneyRuntime({ root, directory: join(jsonPath.replace(/\.json$/i, '.logs'), progress.previousRunId), apply: true })
+    }
+    return await runTestsWithProgress({ ...options, root, report: jsonPath }, prepareCandidate, progress, cancellation.signal)
+  } finally {
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', interrupt)
+    progress.release()
+  }
 }
 
 async function runTestsWithProgress(options: TestOptions, prepareCandidate?: InstallCandidatePreparer,
-  progress?: ReturnType<typeof openJourneyProgress>) {
+  progress?: ReturnType<typeof openJourneyProgress>, signal?: AbortSignal) {
   if (options.release && !['core', 'deploy', 'mcp', 'journeys'].includes(options.suite)) throw new Error('--release 仅用于 deploy、mcp、core 或 journeys 套件')
   const onlyInstall = options.journey === '01'
   const handoffJourney = options.journey && Object.hasOwn(handoffJourneys, options.journey) ? options.journey as HandoffJourney : undefined
@@ -958,6 +937,19 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   }
   const evidenceDir = join(`${jsonPath.replace(/\.json$/i, '')}.logs`, runId)
   mkdirSync(evidenceDir, { recursive: true, mode: 0o700 })
+  const finalizationPath = join(evidenceDir, 'runtime-finalization.json')
+  if (progress?.resume && existsSync(join(evidenceDir, 'runtime-cleanup.json')) && !existsSync(finalizationPath)) {
+    throw Error('本轮隔离安装已清理，请使用 --restart 开始新一轮')
+  }
+  const priorInstall = join(evidenceDir, 'stages/01.json')
+  if (progress?.resume && existsSync(priorInstall) && !existsSync(finalizationPath)) {
+    const prior = JSON.parse(readFileSync(checkpointEvidence(evidenceDir, 'stages/01.json'), 'utf8'))
+    if (prior.state === 'pass') {
+      const installed = readConfigurationHandoff(root, priorInstall, currentVersion)
+      const restored = await chainMcpAddresses(installed, 'restore')
+      if (restored) onProgress?.('已核对上次运行的原 MCP 配置')
+    }
+  }
   let candidate: Awaited<ReturnType<InstallCandidatePreparer>> | undefined
   let preparationFailure: StepResult | undefined
   let handoff: ScopedHandoff | undefined
@@ -976,8 +968,9 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   }
   const candidateLog = join(evidenceDir, 'candidate-build.log')
   if (onlyInstall) {
-    onProgress?.(options.release ? '正在核对指定候选包' : '正在准备当前源码候选包')
+    onProgress?.('正在核对指定候选包')
     try {
+      if (!options.release) throw Object.assign(Error('旅程 01 需要 --release 指定已准备的候选包'), { state: 'blocked' })
       const prepare = prepareCandidate ?? (await import('./journey-install-candidate.mts')).prepareInstallCandidate
       candidate = await prepare({ root, environment: options.environment, release: options.release, evidenceDir, timeoutMs: options.timeoutMs, onProgress })
       onProgress?.(`候选包已${candidate.reused ? '复用并验证' : '构建并验证'}`)
@@ -989,25 +982,23 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     }
   }
   const releaseRef = onlyInstall ? candidate?.release : options.release
-  const batch = exactBatch && releaseRef ? await import('./deploy.mts').then(async ({ selectRelease, sha256: hashArchive }) => {
+  const batch = exactBatch && releaseRef ? await import('./deploy.mts').then(async ({ selectRelease }) => {
     const release = selectRelease(root, releaseRef)
     const expectedEnvironment = options.environment ?? candidate?.environment ?? (options.chain ? release.snapshot.environment : 'lab')
     if (typeof expectedEnvironment !== 'string' || !expectedEnvironment || release.snapshot.environment !== expectedEnvironment) throw new Error('验收环境与所选发布批次不符')
     if (!/^[a-f0-9]{64}$/.test(release.artifact.sha256)) throw new Error('验收发布缺少 ZIP 摘要')
-    if (progress?.resume && await hashArchive(release.archive) !== release.artifact.sha256) {
-      throw new Error('续跑候选平台 ZIP 的实际摘要与发布清单不符')
-    }
+    const standalone = options.chain ? await (await import('./journey-media.mts')).journeyMedia(root, release, options.standaloneArchive) : undefined
     if (onlyInstall) {
       const missing = [release.archive, release.archive + '.sha256', release.installer].filter(path => !statSync(path, { throwIfNoEntry: false })?.isFile())
       if (missing.length) throw new Error(`候选批次缺少安装所需文件：${missing.map(path => relative(root, path)).join('、')}`)
     }
-    return { release: { id: release.manifest.id, arch: release.snapshot.arch, environment: release.snapshot.environment, image: release.manifest.image, archiveSha256: release.artifact.sha256,
+    return { release: { standalone, id: release.manifest.id, arch: release.snapshot.arch, environment: release.snapshot.environment, image: release.manifest.image, archiveSha256: release.artifact.sha256,
       manifestSha256: sha256(join(release.directory, 'release.manifest.yaml')), repositories: release.manifest.repositories } }
   }).catch(error => ({ error: (error as Error).message })) : undefined
   const release = batch && 'release' in batch ? batch.release : undefined
   const batchError = batch && 'error' in batch ? batch.error : undefined
   if (release && progress) progress.bind({ id: release.id, archiveSha256: release.archiveSha256,
-    manifestSha256: release.manifestSha256, environment: release.environment })
+    manifestSha256: release.manifestSha256, environment: release.environment, version: currentVersion, standalone: release.standalone })
   const testEnvironment = options.environment ?? handoff?.environment ?? candidate?.environment ?? (options.chain ? release?.environment : undefined) ?? 'lab'
   const inputSha256 = createHash('sha256').update(JSON.stringify({ options, environment, targetSha256, batch, candidate, handoff })).digest('hex')
   const run = { id: runId, startedAt, inputSha256 }
@@ -1019,25 +1010,24 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     : [options.suite]
   const results: SuiteResult[] = []
   const observedByJourney: Partial<Record<string, CheckpointReceipt[]>> = {}
-  const chain = options.chain ? await runJourneyChain(root, evidenceDir, startedAt, release, batchError, (id, report, handoff) =>
-    runTests({ root, suite: 'journeys', journey: id, report, handoff, release: id === '01' ? options.release : undefined,
-      environment: testEnvironment, timeoutMs: options.timeoutMs, onProgress,
-      scratchRoot: id === '01' ? scratchRoot : undefined,
-      feedbackReview: id === '06' ? options.feedbackReview : undefined,
-      holdout: id === '06' || id === '08' ? options.holdout : undefined,
-      assistantBehaviorReport: id === '07' ? options.assistantBehaviorReport : undefined,
-      candidateProgramRoot: id === '07' ? options.candidateProgramRoot : undefined,
-      resumeDiagnosis: id === '07' ? options.resumeDiagnosis ?? (progress?.resume && handoff ? developmentResumeDirectory(report, handoff, id) : undefined) : undefined,
-      resumeRegression: id === '08' && !options.regressionProof ? options.resumeRegression
-        ?? (progress?.resume && handoff ? developmentResumeDirectory(report, handoff, id) : undefined) : undefined,
-      regressionProof: id === '08' ? options.regressionProof : undefined,
-      variantEvidence: id === '09' ? options.variantEvidence : undefined,
-      standaloneArchive: id === '10' ? options.standaloneArchive : undefined,
-      deliveryRecoveryEvidence: id === '10' ? options.deliveryRecoveryEvidence : undefined,
-      componentUpdateEvidence: id === '11' ? options.componentUpdateEvidence : undefined,
-      operationsEvidence: id === '11' ? options.operationsEvidence : undefined,
-      iterationEvidence: id === '12' ? options.iterationEvidence : undefined }, prepareCandidate), onProgress, progress?.resume,
-    !options.regressionProof && !options.resumeRegression) : undefined
+  let preflightError = batchError
+  if (release && options.chain && !existsSync(finalizationPath)) {
+    try {
+      const { journeyPreflight } = await import('./journey-media.mts')
+      await journeyPreflight(root)
+    } catch (error) { preflightError = publicOutput((error as Error).message) }
+  }
+  const chain = options.chain ? await runJourneyChain(root, evidenceDir, startedAt, preflightError ? undefined : release, preflightError,
+    async (id, file, handoff) => {
+      if ((id === '01' || id === '10') && progress?.resume) {
+        const { cleanupJourneyRuntime } = await import('./journey-cleanup.mts')
+        await cleanupJourneyRuntime({ root, directory: evidenceDir, apply: true, onlyFailedInstall: id === '01', onlyFailedStandalone: id === '10' })
+      }
+      signal?.throwIfAborted()
+      return executeStage({ root, release, candidate: options.release!, id, file, handoff, scratchRoot, timeoutMs: options.timeoutMs },
+        (name, args, output, idle) => runStep(root, { name, command: 'node', args, idle: true, blockedExitCode: 2, inconclusiveExitCode: 3 },
+          output, idle, onProgress))
+    }, onProgress, progress?.resume, signal) : undefined
   if (handoffJourney && handoffSpec) {
     const result: Awaited<ReturnType<typeof runHandoffDriver>> = handoff
       ? await runHandoffDriver(root, evidenceDir, handoffJourney, handoff, { ...options, agent: instanceAgent })
@@ -1047,17 +1037,21 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   }
   let online: Omit<Awaited<ReturnType<typeof journeyEnvironment>>, 'env'> | undefined
   let chainIdentityError: string | undefined
+  const finalized = chain?.state === 'pass' && existsSync(finalizationPath)
+    ? JSON.parse(readFileSync(checkpointEvidence(evidenceDir, 'runtime-finalization.json'), 'utf8')) : undefined
   if (chain) {
     results.push(...chain.results)
     if (chain.state === 'pass') {
       try {
         const target = chain.installation?.installation.journey01Details['installation-handoff']
-        const { env, ...actual } = await journeyEnvironment(root, { ...target, workspace: chain.installation!.workspaceId })
+        const { env, ...actual } = finalized?.online ?? await journeyEnvironment(root, { ...target, workspace: chain.installation!.workspaceId })
+        if (actual.workspace !== chain.installation!.workspaceId) throw Error('终验工作区与隔离安装不符')
         const expected = Object.fromEntries(Object.entries(release!.repositories).map(([key, value]) => [key, value.commit]))
         if (Object.keys(actual.revisions).length !== Object.keys(expected).length
           || Object.entries(actual.revisions).some(([key, commit]) => expected[key] !== commit)) {
           throw new Error('实际隔离平台的五仓提交与发布候选不符')
         }
+        verifyCoreProof(evidenceDir, chain.phases, release, actual.workspace)
         online = actual
       } catch (error) {
         chainIdentityError = (error as Error).message
@@ -1073,7 +1067,11 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     const switched = chain.journeys[1]?.checkpoints.some(check => check.id === 'models-and-mcp' && check.state === 'pass')
     let proof: Record<string, unknown>
     try {
-      const result = await chainMcpAddresses(chain.installation, 'restore')
+      const priorRestore = finalized && JSON.parse(readFileSync(checkpointEvidence(evidenceDir, proofPath), 'utf8'))
+      if (finalized && (priorRestore.state !== 'pass' || finalized.restoreSha256 !== sha256(join(evidenceDir, proofPath)))) {
+        throw Error('已保存的 MCP 恢复回执发生变化')
+      }
+      const result = priorRestore ?? await chainMcpAddresses(chain.installation, 'restore')
       if (!result && (switched || chain.state === 'pass')) throw Error('旅程已切换 MCP 地址，缺少恢复快照')
       proof = result ? { state: 'pass', ...result } : { state: 'blocked', reason: '本轮尚未切换 MCP 地址' }
       if (result) onProgress?.('已恢复原 MCP 配置并核对运行投影')
@@ -1087,6 +1085,19 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     const file = join(evidenceDir, proofPath)
     writeReport(file, JSON.stringify(proof, null, 2) + '\n', runId)
     mcpAddressRestore = { state: proof.state as ResultState, evidence: proofPath, sha256: sha256(file)! }
+  }
+  let cleanupError: string | undefined
+  if (chain?.state === 'pass' && online && mcpAddressRestore?.state === 'pass' && !chainIdentityError) {
+    try {
+      persist(finalizationPath, { online, restoreSha256: mcpAddressRestore.sha256 })
+      const { cleanupJourneyRuntime } = await import('./journey-cleanup.mts')
+      await cleanupJourneyRuntime({ root, directory: evidenceDir, apply: true, onProgress })
+      onProgress?.('已清理私有运行资源，保留签发证据')
+    } catch (error) {
+      cleanupError = publicOutput((error as Error).message)
+      results.push({ suite: 'deploy', state: 'fail', steps: [{ name: 'journey-cleanup', state: 'fail', reason: cleanupError }] })
+      onProgress?.(`清理失败 · ${cleanupError}`)
+    }
   }
   for (const suite of suites) {
     if (exactBatch && !release) {
@@ -1187,7 +1198,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   }))
   const report = {
     schemaVersion: exactBatch ? 3 : 1,
-    ...(exactBatch ? { journeyContractVersion, evidenceSha256 } : {}),
+    ...(exactBatch ? { journeyContractVersion: options.chain ? currentVersion : journeyContractVersion, evidenceSha256 } : {}),
     ...(scope ? { journeyScope: scope } : {}),
     ...(handoff && handoffJourney ? { [journeyHandoffFields[handoffJourney]]: { report: relative(root, handoff.path), sha256: handoff.sha256, runId: handoff.runId,
       releaseId: handoff.releaseId, archiveSha256: handoff.archiveSha256, workspaceId: handoff.workspaceId } } : {}),
@@ -1197,7 +1208,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     evidence: relative(root, evidenceDir),
     command: 'hep-lab-space test',
     suite: options.suite,
-    state: chainIdentityError || mcpAddressRestore?.state === 'fail' ? 'fail' as const : chain?.state ?? stateFor(journeys ?? results.flatMap(result => result.steps)),
+    state: cleanupError || chainIdentityError || mcpAddressRestore?.state === 'fail' ? 'fail' as const : chain?.state ?? stateFor(journeys ?? results.flatMap(result => result.steps)),
     startedAt,
     finishedAt: now(),
     options: { offlineInstall: !handoffSpec && ['core', 'deploy', 'mcp', 'journeys'].includes(options.suite), environment: testEnvironment, agent: options.chain ? journeyAgentId : instanceAgent ?? options.agent ?? null, release: releaseRef ?? options.release ?? null, runtimeImage: options.runtimeImage ?? null,
@@ -1231,7 +1242,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     `运行 ID 为 \`${runId}\`。报告 SHA-256 为 \`${createHash('sha256').update(json).digest('hex')}\`。`, '',
     ...(chain && report.state !== 'pass' ? [
       '## 同批验收停止原因', '',
-      ...[chain.journeys.find(row => row.state !== 'pass')?.reason, chainIdentityError, mcpAddressRestoreError]
+      ...[chain.journeys.find(row => row.state !== 'pass')?.reason, chainIdentityError, mcpAddressRestoreError, cleanupError]
         .flatMap(reason => reason ? reason.split(/\r?\n/).map(line => `> ${line}`) : []), '',
     ] : []),
     '| 套件 | 结果 | 通过 | 失败 | 受阻 | 证据不足 |',

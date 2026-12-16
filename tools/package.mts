@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { listRepositories } from './hep-lab-repos.mts'
 import { readWorkspaceLock } from './workspace-lock.mts'
+import { journeyAgentId } from '../tests/journey-contract.mts'
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const save = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
@@ -321,10 +322,10 @@ export async function main(argv = process.argv.slice(2)) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
     'sources-only': { type: 'boolean' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
-    'reuse-platform': { type: 'string' },
+    'reuse-platform': { type: 'string' }, 'journey-standalone': { type: 'boolean' },
   } })
   if (values.help || !positionals.length) {
-    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出：.hep/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
+    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n离线环境可用 --kind all --agent security-operations-expert --journey-standalone 准备旅程专用独立包。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出：.hep/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
     return
   }
   const [command] = positionals
@@ -333,6 +334,10 @@ export async function main(argv = process.argv.slice(2)) {
   if (values['reuse-platform'] !== undefined
     && (!values['reuse-platform'] || command !== 'package' || !values['release-candidate'] || kind !== 'platform')) {
     throw Error('--reuse-platform 仅用于 package --release-candidate --kind platform')
+  }
+  if (values['journey-standalone'] && (command !== 'package' || kind !== 'all' ||
+    values.agent !== journeyAgentId || !values['release-candidate'])) {
+    throw Error('--journey-standalone 需要 package --release-candidate --kind all --agent security-operations-expert')
   }
   if (command !== 'package' && (values['resilience-report'] !== undefined || values['accept-risk'] || values['release-candidate'])) throw Error('resilience 报告、风险参数与 --release-candidate 仅用于 package')
   if (values['sources-only']) {
@@ -357,6 +362,7 @@ export async function main(argv = process.argv.slice(2)) {
     throw Error(`C-ISO-03 ${evidence.result.reason}；请提供 --resilience-report <文件>${frozen ? '' : '，或显式 --accept-risk'}`)
   }
   const plan = frozen ? await candidatePlan(root, values.environment, frozen, lock) : await platformPlan(root, values.environment)
+  if (values['journey-standalone'] && plan.agent?.mode !== 'offline') throw Error('旅程独立包需要 deployment.yaml 中的离线目标环境')
   if (command === 'lock') {
     const repositories = repositorySnapshot(root)
     const lock = { schemaVersion: 1, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD', ...plan }
@@ -369,7 +375,7 @@ export async function main(argv = process.argv.slice(2)) {
   await packageWithPlan(root, { ...values, environment: values.environment }, plan, evidence!, frozen && { repositories: frozen, lock })
 }
 
-type PackageOptions = { environment: string; agent?: string; kind?: string; output?: string; 'dry-run'?: boolean; 'reuse-platform'?: string }
+type PackageOptions = { environment: string; agent?: string; kind?: string; output?: string; 'dry-run'?: boolean; 'reuse-platform'?: string; 'journey-standalone'?: boolean }
 type FrozenSources = { repositories: ReturnType<typeof repositorySnapshot>; lock: any }
 
 async function verifyPackageAtFinish(root: string, environment: string, manifest: any, checkSource: () => void, frozen?: FrozenSources) {
@@ -403,6 +409,22 @@ function initializePackageOutput(root: string, out: string, plan: any, evidence:
   return { repositories, snapshot, configSnapshotSha256: digest(readFileSync(snapshotPath)) }
 }
 
+async function writeJourneySeed(root: string, plan: any, commit: string, seed: string) {
+  const { writeStandaloneAcceptanceSeed } = await import('../tests/delivery-journey-standalone.mts')
+  const program = join(root, 'harness-engineering-platform'), data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  await writeStandaloneAcceptanceSeed({ program, data, arch: plan.arch,
+    sourceId: `business:${journeyAgentId}@${commit}` }, seed)
+}
+
+function recordArtifacts(out: string, step: string, artifacts: any[]) {
+  const folder = join(out, step === 'platform' ? 'platform-bundle' : 'agent-bundles')
+  for (const name of readdirSync(folder).filter(name => name.endsWith('.zip'))) {
+    const path = join(folder, name)
+    const sha256 = readFileSync(path + '.sha256', 'utf8').split(/\s+/)[0]
+    artifacts.push({ path: relative(out, path), size: statSync(path).size, sha256 })
+  }
+}
+
 async function packageWithPlan(root: string, values: PackageOptions, plan: any, evidence: ReturnType<typeof resilienceEvidence>,
   frozen?: FrozenSources) {
   const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
@@ -418,6 +440,8 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
   persistentOutput(root, out)
   const steps = values['reuse-platform'] ? [{ name: 'reuse-platform', args: [resolve(root, values['reuse-platform'])] }]
     : commands(root, plan, out, kind, values.agent, frozen?.repositories)
+  const seed = values['journey-standalone'] ? join(out, 'evidence', 'standalone-journey-seed.json') : undefined
+  if (seed) steps.find(step => step.name === 'agent')!.args.push('--seed-file', seed)
   const sourceMode = frozen ? 'committed' : 'working-tree'
   const checkSource = () => {
     if (frozen) {
@@ -436,6 +460,7 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
   save(manifestPath, manifest)
   try {
     if (frozen) checkCandidateBuild(root)
+    if (seed) await writeJourneySeed(root, plan, repositories.business_agents.commit, seed)
     for (const step of steps) {
       checkSource()
       if (step.name === 'reuse-platform') {
@@ -468,11 +493,7 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
         save(join(out, 'workspace.lock.yaml'), { ...readWorkspaceLock(root), ...snapshot, repositories, controlCommit: 'exact' })
         continue
       }
-      const folder = join(out, step.name === 'platform' ? 'platform-bundle' : 'agent-bundles')
-      for (const name of readdirSync(folder).filter(name => name.endsWith('.zip'))) {
-        const sha256 = readFileSync(join(folder, name + '.sha256'), 'utf8').split(/\s+/)[0]
-        manifest.artifacts.push({ path: relative(out, join(folder, name)), size: statSync(join(folder, name)).size, sha256 })
-      }
+      recordArtifacts(out, step.name, manifest.artifacts)
     }
     await verifyPackageAtFinish(root, values.environment, manifest, checkSource, frozen)
     manifest.status = 'completed'

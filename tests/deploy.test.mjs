@@ -5,7 +5,7 @@ import { mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { inspectZip, main, readComponentResume, selectRelease } from './deploy.mts'
-import { journeyContractVersion } from './journey-contract.mts'
+import { journeyContractVersion } from './journey-deep.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
 
 function workspace(t) {

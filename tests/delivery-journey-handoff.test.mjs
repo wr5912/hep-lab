@@ -8,7 +8,7 @@ import { harnessDigest } from '../harness-engineering-platform/platform/deploy/a
 import { zipCreate } from '../harness-engineering-platform/platform/deploy/fsutil.mts'
 import { standaloneAdapterFiles } from '../harness-engineering-platform/runtime/adapters/dsh-container/runtime-role.mts'
 import { inspectStandaloneMedia, verifyStandaloneExportSource } from './delivery-journey-artifact.mts'
-import { journeyContract, journeyContractVersion } from './journey-contract.mts'
+import { journeyContract, journeyContractVersion } from './journey-deep.mts'
 import { deliveryJourneyCheckpoints, readDeliveryHandoff, readVariantDeliveryProofs, verifyVariantDeliveryProofs } from './delivery-journey-handoff.mts'
 
 const checks = phase => journeyContract.find(row => row.id === phase).checkpoints.map(row => row.id)

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { idleWatch, readStatus, transient } from './journey-status.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 
@@ -29,6 +30,7 @@ type ExecutionOptions = {
   submitInBrowser?: (frozen: Frozen) => Promise<void>
   publishedMock?: { data: string; mcpRevision: string; runtimeProjectionRevision: string }
   timeoutMs?: number
+  submission?: 'once' | 'resume'
 }
 
 const runPattern = /^run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -200,7 +202,7 @@ async function recoverFromStatus(platform: PlatformCall, frozen: Frozen, submiss
   const deadline = Date.now() + 25_000
   do {
     signal?.throwIfAborted()
-    const observed = await platform('agents/eval/status', { run_id: frozen.preview.runId }).catch(() => undefined)
+    const observed = await readStatus(() => platform('agents/eval/status', { run_id: frozen.preview.runId }), signal)
     if (observed?.run_created) return checkedReceipt(observed, frozen)
     await delay(1500, undefined, { signal })
   } while (Date.now() < deadline)
@@ -215,7 +217,7 @@ async function submit(platform: PlatformCall, frozen: Frozen, signal?: AbortSign
     response = await platform('agents/eval/start', { ...frozen.request, run_id: frozen.preview.runId })
   } catch (error) {
     const code = (error as { rpcCode?: string } | null)?.rpcCode
-    if (code && !uncertainRpcCodes.has(code)) throw error
+    if ((error as any)?.httpStatus && !transient(error) || code && !uncertainRpcCodes.has(code)) throw error
     return { receipt: await recoverFromStatus(platform, frozen, error, signal), via: 'status' as const }
   }
   return { receipt: checkedReceipt(response, frozen), via: 'submission' as const }
@@ -227,22 +229,18 @@ function logReference(value: unknown) {
 }
 
 async function waitForSeal(platform: PlatformCall, runId: string, options: ExecutionOptions) {
-  const start = Date.now(), deadline = start + (options.timeoutMs ?? 780_000)
-  let nextProgress = start
-  do {
-    options.signal?.throwIfAborted()
-    const status = await platform('agents/eval/status', { run_id: runId }).catch(() => undefined)
-    if (status) {
-      assert.equal(status.run_id, runId, '轮询回执不能切换 Run')
-      if (states.has(status.status) && status.process_finished === true) return status
-    }
-    if (Date.now() >= nextProgress) {
-      options.onProgress?.(`等待基线 Run ${runId} 封存，已等待 ${Math.round((Date.now() - start) / 1000)} 秒`)
-      nextProgress = Date.now() + 20_000
-    }
+  const watch = idleWatch(options.timeoutMs)
+  for (;;) {
+    const status = await readStatus(() => platform('agents/eval/status', { run_id: runId }), options.signal)
+    assert.equal(status?.run_id, runId, '轮询回执不能切换 Run')
+    if (states.has(status.status) && status.process_finished === true) return status
+    const observation = [status.status, status.process_finished, status.completed_cases, status.actual_model_calls,
+      status.observed_model_calls, status.stdout?.length, status.stderr?.length, status.token_usage?.total_tokens]
+    const progress = watch(observation)
+    if (progress === 'stalled') throw inconclusive(`Run ${runId} 无进展，续跑时查询原 Run`)
+    if (progress === 'changed') options.onProgress?.(`Run ${runId} ${JSON.stringify(observation)}`)
     await delay(2000, undefined, { signal: options.signal })
-  } while (Date.now() < deadline)
-  throw inconclusive(`Run ${runId} 尚未返回可核对的封存状态，应查询原 Run`)
+  }
 }
 
 type EvidenceKind = 'trace' | 'tools' | 'answer' | 'judge' | 'judgeTrace' | 'checks'
@@ -321,15 +319,18 @@ export async function executeBaselineRun(platform: PlatformCall, frozen: Frozen,
   const runId = frozen.preview.runId
   save('baseline-operation.json', { runId, inputsSha256: frozen.preview.inputsSha256, requestSha256: frozen.requestSha256 })
   let first: Awaited<ReturnType<typeof submit>>
-  if (options.submitInBrowser) {
+  if (options.submission === 'resume') {
+    const status = await readStatus(() => platform('agents/eval/status', { run_id: runId }), options.signal)
+    first = { receipt: checkedReceipt(status, frozen), via: 'status' }
+  } else if (options.submitInBrowser) {
     await options.submitInBrowser(frozen)
     const status = await platform('agents/eval/status', { run_id: runId })
     first = { receipt: checkedReceipt(status, frozen), via: 'status' }
   } else first = await submit(platform, frozen, options.signal)
   assert.equal(requestDigest(frozen.request), frozen.requestSha256)
-  const duplicate = await submit(platform, frozen, options.signal)
-  assert.deepEqual(duplicate.receipt, first.receipt, '重复提交改变了 Run ID 或冻结输入')
-  const repeated = { first, duplicate, verified: duplicate.via === 'submission', inputsSha256: frozen.preview.inputsSha256 }
+  const duplicate = options.submission ? undefined : await submit(platform, frozen, options.signal)
+  if (duplicate) assert.deepEqual(duplicate.receipt, first.receipt, '重复提交改变了 Run ID 或冻结输入')
+  const repeated = { first, duplicate, verified: duplicate?.via === 'submission', inputsSha256: frozen.preview.inputsSha256 }
   save('baseline-submit.json', repeated)
   const status = await waitForSeal(platform, runId, options)
   save('baseline-status.json', { runId, status: status.status, processFinished: status.process_finished,

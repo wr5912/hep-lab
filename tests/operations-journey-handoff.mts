@@ -6,7 +6,7 @@ import { selectRelease } from './deploy.mts'
 import { operationsContinuationProofs, readOperationsContinuation } from './operations-journey-evidence.mts'
 import { deliveryJourneyCheckpoints, readDeliveryHandoff } from './delivery-journey-handoff.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, scopedDriverCheckpoints, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
-import { journeyAgentId, journeyContract } from './journey-contract.mts'
+import { journeyAgentId, journeyContract } from './journey-deep.mts'
 import { componentAssetStages, readComponentAssetPlan } from './operations-journey-component-observer.mts'
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')

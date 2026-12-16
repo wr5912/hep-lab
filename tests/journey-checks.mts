@@ -4,7 +4,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util'
 import { baselineReviewEvidenceNames } from './baseline-journey-review.mts'
 import { publishedAssetTool } from './baseline-journey-run.mts'
-import { journeyAgentId, journeyContract, journeyContractVersion, type JourneyId } from './journey-contract.mts'
+import { journeyContract as core, journeyContractVersion as currentVersion } from './journey-contract.mts'
+import { journeyAgentId, journeyContract, journeyContractVersion, type JourneyId } from './journey-deep.mts'
 import { firstRequestHasTool } from './read-only-support.mts'
 
 export const resultStates = ['pass', 'fail', 'blocked', 'inconclusive'] as const
@@ -137,7 +138,7 @@ export function regressionResumeOrigin(root: string, logs: string, report: Recor
   return directory
 }
 
-export function readPassedJourneyReport(root: string, file: string, phaseId: JourneyId) {
+export function readPassedJourneyReport(root: string, file: string, phaseId: JourneyId, version = journeyContractVersion) {
   const path = resolve(root, file)
   if (!/\.json$/i.test(path) || !lstatSync(path, { throwIfNoEntry: false })?.isFile() || realpathSync(path) !== path) {
     throw new Error(`交接需要普通文件保存的旅程 ${phaseId} JSON 通过报告`)
@@ -146,8 +147,8 @@ export function readPassedJourneyReport(root: string, file: string, phaseId: Jou
   const report = JSON.parse(content.toString('utf8'))
   const runId = report.runId
   const phase = report.journeys?.[0]
-  const required = journeyContract[Number(phaseId) - 1].checkpoints.map(check => check.id)
-  if (report.schemaVersion !== 3 || report.journeyContractVersion !== journeyContractVersion || report.suite !== 'journeys'
+  const required = (version === currentVersion ? core : journeyContract)[Number(phaseId) - 1].checkpoints.map(check => check.id)
+  if (report.schemaVersion !== 3 || report.journeyContractVersion !== version || report.suite !== 'journeys'
     || report.journeyScope !== phaseId || report.state !== 'pass' || phase?.id !== phaseId || phase.state !== 'pass'
     || !Array.isArray(report.journeys) || report.journeys.length !== 1 || !Array.isArray(phase.checkpoints)
     || phase.checkpoints.length !== required.length
@@ -172,8 +173,8 @@ export function readPassedJourneyReport(root: string, file: string, phaseId: Jou
 }
 
 /** 旅程 02 接续 01 的同次私有安装。 */
-export function readConfigurationHandoff(root: string, file: string) {
-  const { path, runId, report, phase, required, directory, sha256 } = readPassedJourneyReport(root, file, '01')
+export function readConfigurationHandoff(root: string, file: string, version = journeyContractVersion) {
+  const { path, runId, report, phase, required, directory, sha256 } = readPassedJourneyReport(root, file, '01', version)
   const release = report.batch?.release
   if (typeof release?.id !== 'string' || !release.id || !['amd64', 'arm64'].includes(release.arch)
     || typeof release.environment !== 'string' || !release.environment || !sha256Pattern.test(release.archiveSha256)) {
@@ -190,6 +191,11 @@ export function readConfigurationHandoff(root: string, file: string) {
   const details = JSON.parse(installationBytes.toString('utf8'))
   const target = details.journey01Details?.['installation-handoff']
   const verified = installationProofs(details, release, directory, evidenceName)
+  if (version === currentVersion && (!verified.some(item => item.id === 'artifact-install')
+    || !['首次启动状态属于本次安装且就绪', '首次启动私有安装密码认证', '首次启动默认管理员凭据', '首次启动真实清单RPC绑定私有数据根',
+      '首次启动安装后正式verify取得真实在线身份', '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录']
+      .every(name => details.checks.some((check: any) => check.name === name && check.ok))
+    || details.journey01Details?.database?.workspaceId !== target?.workspaceId)) throw Error('旅程 01 缺少离线安装、登录或实际运行身份')
   if (details.state !== 'pass' || !required.every(id => verified.some(item => item.id === id && item.state === 'pass'))
     || target?.releaseId !== release.id || target.archiveSha256 !== release.archiveSha256
     || typeof target.workspaceId !== 'string' || !target.workspaceId) {

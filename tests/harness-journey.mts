@@ -11,7 +11,7 @@ import { authorAndReadback, buildAuthoredHarness, prepareHarnessAuthoring, rebui
 import { authorJourneyEvaluation } from './harness-journey-cases.mts'
 import { assertHarnessOperationsSettled, captureHarnessRuntime, rollbackHarnessRuntime, runHarnessDebug, runHarnessReload } from './harness-journey-runtime.mts'
 import { readHarnessHandoff, type CheckpointReceipt } from './journey-checks.mts'
-import { journeyAgentId, journeyContract } from './journey-contract.mts'
+import { journeyAgentId, journeyContract } from './journey-deep.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const agentId = journeyAgentId
@@ -22,7 +22,7 @@ const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex
 type PlatformCall = Awaited<ReturnType<typeof openPrivatePlatform>>['platform']
 type Evaluation = Awaited<ReturnType<typeof authorJourneyEvaluation>>['evaluation']
 
-async function freezeCandidate(platform: PlatformCall, repository: string, output: string, runId: string,
+export async function freezeCandidate(platform: PlatformCall, repository: string, output: string, runId: string,
   evaluation: Evaluation, assetContractSha256: string) {
   const dir = `agents/${agentId}`
   const index = join(output, '.candidate-index')
@@ -199,4 +199,4 @@ async function main() {
   process.exitCode = report.state === 'pass' ? 0 : report.state === 'blocked' ? 2 : 1
 }
 
-main().catch(error => { console.error(describeError(error)); process.exitCode = 1 })
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(describeError(error)); process.exitCode = 1 })

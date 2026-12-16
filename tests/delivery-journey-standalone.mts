@@ -24,6 +24,7 @@ import { confirmCodeOnlyAssetTurn } from './instance-journey-native.mts'
 import { isCodeOnlyModelRoute } from '../harness-engineering-platform/platform/plugin/src/workflows/code-only-route.ts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { resolveRegressionCredential } from './regression-private-workspace.mts'
+import { idleWatch, readStatus } from './journey-status.mts'
 
 const require = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
 const run = promisify(execFile)
@@ -118,8 +119,8 @@ async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: S
 /** 此种子用于验收媒体的 --seed-file，真实模型 Key 由首次安装后的统一配置入口写入。 */
 export async function writeStandaloneAcceptanceSeed(source: Source, path: string) {
   const endpoint = `http://${dockerBridgeAddress()}:18087/mcp/`
-  const { seed } = await standaloneSeed(source, endpoint)
-  writeFileSync(path, JSON.stringify(seed, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
+  const { seed, environment } = await standaloneSeed(source, endpoint)
+  writeFileSync(path, JSON.stringify({ ...seed, environment }, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
   return { path, endpoint, sha256: sha256File(path) }
 }
 
@@ -317,8 +318,8 @@ async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, med
     mcpToken: configured.mcp.sharedToken as string }
 }
 
-async function configureStandaloneModel({ scratch, target, cli, command }: StandaloneLaunch, program: string) {
-  const credential = await resolveRegressionCredential(program, join(dirname(program), 'platform-manager-dsh-home'))
+async function configureStandaloneModel({ scratch, target, cli, command }: StandaloneLaunch, program: string, data?: string) {
+  const credential = await resolveRegressionCredential(program, join(dirname(program), 'platform-manager-dsh-home'), data)
   const configuration = join(scratch, 'standalone-configuration.json')
   try {
     writeFileSync(configuration, JSON.stringify({ environment: credential, defaultModel: model, modelPatch }), { flag: 'wx', mode: 0o600 })
@@ -333,7 +334,7 @@ async function configureStandaloneModel({ scratch, target, cli, command }: Stand
     && realpathSync(keyFile) === keyFile && isDeepStrictEqual(read(keyFile), credential), '统一配置生效后的模型或凭据范围不符')
 }
 
-async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, codeOnly = false) {
+async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, codeOnly = false, timing?: { idle: number; progress: Progress }) {
   const mcp = new URL(`mcp/servers/${sourceServer}/v2`, entry)
   const signal = AbortSignal.timeout(15_000)
   await withHttpClient({ id: sourceServer, url: mcp.href, headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
@@ -359,8 +360,15 @@ async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, 
   let completed = false
   try {
     const deadline = Date.now() + 180_000
-    while (Date.now() < deadline) {
-      const page = await native(entry, 'session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 })
+    const watch = idleWatch(timing?.idle)
+    while (timing || Date.now() < deadline) {
+      const page = await readStatus(() => native(entry, 'session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 }))
+      if (timing) {
+        const sequence = page.records.at(-1)?.event?.seq
+        const state = watch(sequence ?? null)
+        if (state === 'stalled') throw Error(`独立会话 ${sessionId} 无进展`)
+        if (state === 'changed') timing.progress(`独立会话 ${sessionId} · 事件 ${sequence}`)
+      }
       assert.ok(Array.isArray(page.records) && !page.hasMore, '独立原生事件已超出可关联范围')
       const proof = confirmStandaloneTurn(page.records.map((item: any) => item.event), requestId, codeOnly ? sessionId : undefined)
       if (proof) {
@@ -375,7 +383,7 @@ async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, 
 }
 
 async function runStandaloneInstall({ source, medium, exportSha256 }: StandaloneEdition, save: Save, progress: Progress,
-  reuse?: { port: number; retainHome: true; keepRunning?: boolean; temporaryRoot?: string }) {
+  reuse?: { port: number; retainHome: true; keepRunning?: boolean; temporaryRoot?: string }, basic?: { directory: string; idle: number }) {
   assert.equal(medium.arch, source.arch, '独立介质架构与安装来源不一致')
   const archiveIdentity = () => {
     const item = lstatSync(medium.archive)
@@ -385,7 +393,7 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
   const archiveStat = archiveIdentity()
   const mock = await verifyBaselineMockService()
   const expected = await requireSafeMedium(medium, source, mock.upstream, exportSha256)
-  const scratch = mkdtempSync(join(realpathSync('/var/tmp'), 'hep-journey-10-'))
+  const scratch = mkdtempSync(join(realpathSync(basic?.directory ?? '/var/tmp'), 'hep-journey-10-'))
   const temporary = reuse?.temporaryRoot ? mkdtempSync(join(realpathSync(reuse.temporaryRoot), 'hep-standalone-unpack-')) : undefined
   const launch = isolatedStandalone(scratch, progress, temporary)
   const { home, target, project, command, containers, networks } = launch
@@ -410,10 +418,10 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
       && packedImage.labels['io.hep.runtime-role'] === medium.image.role, '随包镜像归档不包含已经核对的平台标准 Runtime')
     save('standalone-install.json', { archiveSha256: medium.archiveSha256, installerSha256: medium.installerSha256,
       target, project, source: source.sourceId, mode: 'offline', ...installed })
-    if (source.computeRoute !== 'code-only') await configureStandaloneModel(launch, source.program)
+    if (source.computeRoute !== 'code-only') await configureStandaloneModel(launch, source.program, source.data)
     const { mcpToken, ...runtime } = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp)
     save('standalone-runtime.json', { ...runtime, previousContainerId: installed.id, model: expected.defaultModel, mock })
-    const business = await runStandaloneAssetTurn(entry, mcpToken, save, source.computeRoute === 'code-only')
+    const business = await runStandaloneAssetTurn(entry, mcpToken, save, source.computeRoute === 'code-only', basic && { idle: basic.idle, progress })
     save('standalone-business.json', { runtime, business })
     return { installation: { target, project, mode: 'offline' as const, archiveSha256: medium.archiveSha256 }, runtime, business }
   } catch (error) { primaryFailure = error; throw error }
@@ -431,8 +439,8 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
   }
 }
 
-export function runStandaloneDelivery(source: Source, medium: Medium, exportSha256: string, save: Save, progress: Progress) {
-  return runStandaloneInstall({ source, medium, exportSha256 }, save, progress)
+export function runStandaloneDelivery(source: Source, medium: Medium, exportSha256: string, save: Save, progress: Progress, basic?: { directory: string; idle: number }) {
+  return runStandaloneInstall({ source, medium, exportSha256 }, save, progress, undefined, basic)
 }
 
 /** 已复核的旧托管版本须同时确认工具返回和真实提供方，裸提交散列不能作为回退资格。 */

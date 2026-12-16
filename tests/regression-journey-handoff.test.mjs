@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { behaviorCaseIds, behaviorSkillNames } from './assistant-behavior-contract.mts'
 import { publishedAssetTool } from './baseline-journey-run.mts'
-import { journeyContract, journeyContractVersion } from './journey-contract.mts'
+import { journeyContract, journeyContractVersion } from './journey-deep.mts'
 import { firstRequestHasTool, verifyAssetReadOnlySupport } from './read-only-support.mts'
 import {
   noOptimizationVersions, readIndependentHoldoutManifest, readRegressionHandoff, regressionExecutionDigest, regressionJourneyCheckpoints,

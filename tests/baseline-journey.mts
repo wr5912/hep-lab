@@ -13,7 +13,7 @@ import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './bas
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
 import { launchJourneyBrowser, lockedBrowser } from './journey-browser.mts'
 import { firstRequiredToolsProof, readBaselineHandoff, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
-import { journeyAgentId, journeyContract } from './journey-contract.mts'
+import { journeyAgentId, journeyContract } from './journey-deep.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const checks = journeyContract[4].checkpoints

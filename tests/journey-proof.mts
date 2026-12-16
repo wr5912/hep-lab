@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { checkpointEvidence } from './journey-checks.mts'
+import { journeyAgentId, journeyContract } from './journey-contract.mts'
+import { proofPath } from './journey-stage.mts'
+
+/** 执行结束和签发时都从阶段原件回读关键业务身份，清理安装副本后仍能复验。 */
+export function verifyCoreProof(directory: string, phases: any[], release: any, workspaceId: string) {
+  const [, config, hosted, edit, baseline, feedback, candidate, regression, variant, delivery, restart, switched] =
+    journeyContract.map(({ id }, index) => {
+      const entry = phases[index]
+      assert.ok(entry?.id === id && /^[a-f0-9-]{36}$/.test(entry.runId), '旅程阶段身份无效')
+      const path = `stages/${id}.logs/${entry.runId}/${proofPath(id)}`
+      const record = JSON.parse(readFileSync(checkpointEvidence(directory, path), 'utf8'))
+      assert.ok(record.state === 'pass' && (id === '01' || record.id === id && record.workspaceId === workspaceId
+        && record.agentId === journeyAgentId), `旅程 ${id} 业务回执与同批工作区不符`)
+      return record
+    })
+  const media = release.standalone
+  const original = release.repositories.business_agents.commit, prefix = 'business:' + journeyAgentId
+  const source = prefix + '@' + original
+  assert.ok(config.image?.id === release.image.id && config.image.fingerprint === release.image.fingerprint &&
+    config.selection?.provider && config.selection.model, '旅程 02 模型或标准镜像不符')
+  const mock = (value: any) => value?.assetId === 9106 && value.hostname === 'mock-app' &&
+    value.simulated === true && value.sideEffect === false
+  for (const instance of [hosted, variant, switched]) {
+    assert.ok(instance.containerId && instance.turn?.sourceId === instance.source && instance.turn?.harnessContainerId === instance.containerId
+      && instance.turn.replyVerified && instance.turn.sessionId && instance.turn.requestId && mock(instance.turn.tool),
+    '原生会话、实际容器或 Mock 业务结果不符')
+  }
+  assert.ok(hosted.source === source && edit.edited && edit.reloaded?.digest && edit.before !== edit.reloaded.digest
+    && edit.evaluation?.authoredCase?.id, '旅程 03 或 04 缺少原版实例、重载或用例回读')
+  assert.ok(feedback.feedbackId && feedback.preview && feedback.sessionId === hosted.turn.sessionId
+    && candidate.feedbackId === feedback.feedbackId && candidate.parent === original && candidate.commit !== original
+    && /^[a-f0-9]{40}$/.test(candidate.commit) && candidate.sourceId === prefix + '@' + candidate.commit, '反馈与候选父版不符')
+  assert.ok(baseline.source === source && regression.source === candidate.sourceId && baseline.runId
+    && regression.runId && baseline.runId !== regression.runId && regression.baselineRunId === baseline.runId
+    && baseline.casesSha256 && baseline.casesSha256 === regression.casesSha256 &&
+    [baseline, regression].every(item => item.caseId === edit.evaluation.authoredCase.id && item.verdict === 'passed'
+      && item.evaluationSha256 === edit.evaluation.sha256 && mock(item.actual?.mock) && item.actual?.route?.model === config.selection.model),
+  '基线与候选未在同一用例上完成真实模型和 Mock 查询')
+  assert.ok(variant.parent === candidate.sourceId && variant.source.startsWith(prefix + '/variants/' + variant.variantId + '@')
+    && variant.turn.modelCalls === 0 && variant.turn.workflowReceiptSha256, '低算力变体缺少运行证据')
+  assert.ok(media?.sourceId === source && delivery.source === source && delivery.hosted === hosted.containerId
+    && delivery.arch === release.arch && delivery.installation?.mode === 'offline' && delivery.installation.archiveSha256 === media.sha256
+    && delivery.installerSha256 === media.installerSha256 && delivery.runtime?.image === release.image.id
+    && delivery.runtime.sourceId === source && delivery.image?.id === release.image.id && delivery.image.fingerprint === release.image.fingerprint
+    && /^[a-f0-9]{64}$/.test(media.runtimeSha256) && delivery.image.archiveSha256 === media.runtimeSha256
+    && delivery.business?.replyVerified && mock(delivery.business.result), '独立离线安装、标准镜像原件或业务回执不符')
+  assert.ok(restart.name === hosted.name && restart.source === source && restart.containerId && restart.containerId !== hosted.containerId
+    && restart.session?.sessionId === hosted.turn.sessionId && restart.session.requestId === hosted.turn.requestId
+    && switched.name === hosted.name && switched.previous === source && switched.source === candidate.sourceId
+    && switched.containerId !== restart.containerId, '托管实例重启、会话保留或版本切换回读不符')
+}

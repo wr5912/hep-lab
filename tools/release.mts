@@ -4,6 +4,8 @@ import { createReadStream, linkSync, lstatSync, readFileSync, realpathSync, unli
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { verifyCoreProof } from '../tests/journey-proof.mts'
+import { proofPath } from '../tests/journey-stage.mts'
 import { selectRelease } from '../tests/deploy.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from '../tests/journey-checks.mts'
 import { journeyAgentId, journeyContract, journeyContractVersion } from '../tests/journey-contract.mts'
@@ -147,14 +149,17 @@ function bindJourneyEvidence(root: string, evidenceDirectory: string, expectedEv
     const entry = report.journeyChain[index]
     const name = `stages/${id}.json`
     assert.ok(entry?.id === id && entry.report === name && digestPattern.test(entry.sha256), `同批单项报告身份无效 ${id}`)
-    const child = readPassedJourneyReport(root, join(evidenceDirectory, name), id)
+    const child = readPassedJourneyReport(root, join(evidenceDirectory, name), id, journeyContractVersion)
+    assert.deepEqual(child.report.batch?.release, report.batch.release, '单项报告未绑定同一候选和离线包')
+    assert.equal(child.report.options?.agent, journeyAgentId, '单项报告智能体不符')
+    assert.deepEqual(child.phase.checkpoints[0].evidence, [proofPath(id)], '单项未提供指定主路径原件')
     assert.equal(child.sha256, entry.sha256, `同批单项报告摘要不一致 ${id}`)
     assert.equal(child.runId, entry.runId, `同批单项运行 ID 不一致 ${id}`)
     const start = Date.parse(child.report.startedAt), end = Date.parse(child.report.finishedAt)
     assert.ok(start >= previousFinished && end >= start && end <= finished, `同批单项执行时间不一致 ${id}`)
     previousFinished = end
     if (id === '01') {
-      installation = readConfigurationHandoff(root, child.path)
+      installation = readConfigurationHandoff(root, child.path, journeyContractVersion)
       assert.equal(installation.releaseId, manifest.id, '同批安装对应不同候选批次')
       assert.equal(installation.archiveSha256, archiveSha256, '同批安装对应不同平台 ZIP')
       assert.equal(installation.workspaceId, report.online.workspace, '同批安装对应不同隔离工作区')
@@ -191,6 +196,45 @@ function bindMcpAddressRestoration(evidenceDirectory: string, expectedEvidence: 
   expectedEvidence.set(name, restore.sha256)
 }
 
+async function verifyStandaloneFiles(directory: string, manifest: any,
+  standalone: { archive: string; sha256: string; installerSha256: string }) {
+  const fileIdentities: Array<[string, number[]]> = []
+  assert.ok(isAbsolute(standalone.archive) && standalone.archive.endsWith('.zip'), '缺少验收用独立包路径')
+  const installer = join(dirname(standalone.archive), 'install.sh')
+  for (const [path, expected] of [[standalone.archive, standalone.sha256], [installer, standalone.installerSha256]]) {
+    const measured = await fileDigest(path)
+    assert.equal(measured.sha256, expected, '独立离线 ZIP 或安装器实际摘要不符')
+    fileIdentities.push([path, measured.identity])
+  }
+  const checksumPath = standalone.archive + '.sha256'
+  regularFile(checksumPath)
+  assert.equal(readFileSync(checksumPath, 'utf8').trim().split(/\s+/)[0], standalone.sha256, '独立 ZIP 随包摘要不一致')
+  const listed = manifest.artifacts.find((item: any) => item.path === relative(directory, standalone.archive))
+  if (listed) assert.equal(listed.sha256, standalone.sha256, '独立包与候选清单不符')
+  return fileIdentities
+}
+
+function issueReceipt(directory: string, binding: Record<string, unknown>, finished: number, dryRun?: boolean) {
+  const receipt = join(directory, 'evidence', 'journey-acceptance.json')
+  assert.ok(lstatSync(dirname(receipt), { throwIfNoEntry: false })?.isDirectory() && realpathSync(dirname(receipt)) === dirname(receipt),
+    '候选批次缺少本地证据目录')
+  const existing = existingReceipt(receipt, binding, finished)
+  if (existing || dryRun) return { receipt, dryRun: Boolean(dryRun), accepted: existing ?? null }
+
+  // 同一次运行可重复签发，其他回执不能被并发写入覆盖。
+  const temporary = `${receipt}.${randomUUID()}.tmp`
+  const accepted = { ...binding, acceptedAt: new Date().toISOString() }
+  writeFileSync(temporary, JSON.stringify(accepted, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+  try { linkSync(temporary, receipt) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    const current = existingReceipt(receipt, binding, finished)
+    assert.ok(current, '并发签发期间正式发布回执消失，请重新核对')
+    return { receipt, dryRun: false, accepted: current }
+  } finally { unlinkSync(temporary) }
+  return { receipt, dryRun: false, accepted }
+}
+
 export async function acceptRelease(options: { root: string; release: string; report: string; dryRun?: boolean; progress?: (message: string) => void }) {
   options.progress?.('正在核对候选批次和完整旅程报告')
   const root = realpathSync(options.root)
@@ -223,6 +267,9 @@ export async function acceptRelease(options: { root: string; release: string; re
     evidence.push([file, sha256])
     fileIdentities.push([path, identity])
   }
+  verifyCoreProof(evidenceDirectory, report.journeyChain, report.batch.release, report.online.workspace)
+  const standalone = report.batch.release.standalone
+  fileIdentities.push(...await verifyStandaloneFiles(directory, manifest, standalone))
   const sidecar = `${release.archive}.sha256`
   regularFile(sidecar)
   const sidecarBytes = readFileSync(sidecar)
@@ -244,26 +291,9 @@ export async function acceptRelease(options: { root: string; release: string; re
 
   const binding = { schemaVersion: 1, journeyContractVersion, releaseId: manifest.id, runId: report.runId,
     inputSha256: report.inputSha256, reportSha256: digest(reportBytes), manifestSha256, archiveSha256, sourceSha256: manifest.sourceSha256,
-    archive: release.artifact.path, environment: snapshot.environment, arch: snapshot.arch, runtimeImage: manifest.image.id,
+    standaloneSha256: standalone.sha256, runtimeArchiveSha256: standalone.runtimeSha256, archive: release.artifact.path, environment: snapshot.environment, arch: snapshot.arch, runtimeImage: manifest.image.id,
     workspace: report.online.workspace, repositories: commits, evidence: Object.fromEntries(evidence) }
-  const receipt = join(directory, 'evidence', 'journey-acceptance.json')
-  assert.ok(lstatSync(dirname(receipt), { throwIfNoEntry: false })?.isDirectory() && realpathSync(dirname(receipt)) === dirname(receipt),
-    '候选批次缺少本地证据目录')
-  const existing = existingReceipt(receipt, binding, finished)
-  if (existing || options.dryRun) return { receipt, dryRun: Boolean(options.dryRun), accepted: existing ?? null }
-
-  // 同一次运行可重复签发，其他回执不能被并发写入覆盖。
-  const temporary = `${receipt}.${randomUUID()}.tmp`
-  const accepted = { ...binding, acceptedAt: new Date().toISOString() }
-  writeFileSync(temporary, JSON.stringify(accepted, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-  try { linkSync(temporary, receipt) }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    const current = existingReceipt(receipt, binding, finished)
-    assert.ok(current, '并发签发期间正式发布回执消失，请重新核对')
-    return { receipt, dryRun: false, accepted: current }
-  } finally { unlinkSync(temporary) }
-  return { receipt, dryRun: false, accepted }
+  return issueReceipt(directory, binding, finished, options.dryRun)
 }
 
 async function main() {

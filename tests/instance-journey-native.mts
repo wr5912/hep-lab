@@ -1,3 +1,4 @@
+import { readStatus } from './journey-status.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -43,6 +44,8 @@ type InstanceSessionContext = {
   modelSelection: { provider: string; model: string; reasoningEffort?: string }
   cookie?: string
   signal?: AbortSignal
+  checkpoint?: { sessionId: string; requestId: string; instance: string; sourceId: string }
+  resumable?: boolean
   toolReady?: (entry: URL, sessionId: string) => Promise<boolean>
   progress?: (message: string) => void
   save?: (name: string, evidence: unknown) => void
@@ -236,7 +239,7 @@ export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: a
 
 /** 通过业务网关验收原生会话的运行路由、工具目录与固定 Mock 回执。 */
 export async function probeInstanceSession({ platform, target, instance, modelSelection, cookie, signal, progress, save, toolReady,
-  prompt = mockAssetDetailPrompt, verifyReply, codeOnly = false }: InstanceSessionContext) {
+  checkpoint, resumable = false, prompt = mockAssetDetailPrompt, verifyReply, codeOnly = false }: InstanceSessionContext) {
   const { name, source_id } = instance
   const selection = modelRoute(modelSelection)
   const selectedSource = businessIdentity(source_id)
@@ -308,8 +311,9 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
   const upstream = await discoverMockAssetTool(mock, signal)
   save?.('native-source-discovery.json', { ...upstream, runtimeProjectionRevision })
   await verifyMcpUnchanged()
-  let created = await createSession()
-  if (toolReady) {
+  if (checkpoint) assert.ok(checkpoint.instance === name && checkpoint.sourceId === source_id && checkpoint.requestId && checkpoint.sessionId)
+  let created = checkpoint ? { sessionId: checkpoint.sessionId, agentPreset: agentId } : await createSession()
+  if (!checkpoint && toolReady) {
     const discovery: Array<{ sessionId: string; ready: boolean; polls: number }> = []
     for (let attempt = 0; attempt < 2; attempt++) {
       const candidate = { sessionId: created.sessionId, ready: false, polls: 0 }
@@ -328,7 +332,7 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
       progress?.('原生会话工具目录未就绪，通过新会话触发一次来源发现恢复')
       created = await createSession()
     }
-  } else {
+  } else if (!checkpoint) {
     progress?.('等待本次原生会话注册固定 Mock 资产查询工具')
     await waitForMockAssetTool(entry, created.sessionId, { cookie: entry.origin === target.base.origin ? cookie : undefined, signal, save })
     await verifyMcpUnchanged()
@@ -344,17 +348,23 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     toolExposure: string; modelError: boolean; modelRoutes: ReturnType<typeof modelRoute>[]; calls: Array<{ name: string; callId: string }> }> = []
   let pendingRequestId: string | undefined
   async function runTurn() {
-    const requestId = randomUUID()
+    const requestId = checkpoint?.requestId ?? randomUUID()
     requestIds.push(requestId)
     save?.('native-request.json', { ...identity, requestId: requestIds[0], requestIds })
     pendingRequestId = requestId
     const started = Date.now(), deadline = started + 180_000
     let nextNotice = started + 20_000
-    const accepted = await native('session/prompt', { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: prompt }] })
+    const accepted = checkpoint ? { accepted: true } : await native('session/prompt', { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: prompt }] })
     assert.equal(accepted?.accepted, true, '业务实例未受理原生请求')
     let turn: any[] = [], rows: any[] = [], begin: any, end: any
-    while (Date.now() < deadline) {
-      const page = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 })
+    let observed = -1
+    while (resumable || Date.now() < deadline) {
+      const page = await readStatus(() => native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 }), signal)
+      const sequence = page.records.at(-1)?.event?.seq
+      if (resumable && sequence > observed) {
+        observed = sequence
+        progress?.(`会话 ${sessionId} · 事件 ${sequence}`)
+      }
       assert.ok(!page.hasMore, '验收会话超出可归因的原生事件证据窗口')
       rows = page.records.map((record: any) => record.event)
       begin = rows.find((row: any) => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
@@ -364,7 +374,7 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
         turn = rows.filter((row: any) => row.seq > begin.seq && row.seq < end.seq)
         break
       }
-      if (Date.now() >= nextNotice) {
+      if (!resumable && Date.now() >= nextNotice) {
         progress?.(`等待业务实例模型和 Mock 回执，已用时 ${Math.floor((Date.now() - started) / 1000)} 秒`)
         nextNotice = Date.now() + 20_000
       }
@@ -435,7 +445,7 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     save?.('native-turn.json', result)
     return result
   } finally {
-    if (pendingRequestId) {
+    if (pendingRequestId && !resumable) {
       const cancelled = await native('session/cancel', { sessionId }, AbortSignal.timeout(8000)).then(() => true, () => false)
       save?.('native-cancel.json', { sessionId, requestId: pendingRequestId, cancelled })
     }

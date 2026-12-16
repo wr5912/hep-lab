@@ -8,7 +8,7 @@ usage() {
   tools/hep-lab status|pull [参数]
   tools/hep-lab package|lock [参数]
   tools/hep-lab release --release <候选批次目录> --report <旅程报告.json> [--dry-run]
-  tools/hep-lab gc [--tmp] [--dry-run | --apply]
+  tools/hep-lab gc [--tmp | --journey <报告.json 或运行目录>] [--dry-run | --apply]
   tools/hep-lab check [--changed] [--strict] [--json]
   tools/hep-lab platform <platform|deploy|agent|eval|instance|mcp|test|check> [参数]
 EOF

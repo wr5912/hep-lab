@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { persist } from './journey-stage.mts'
+import { readStatus, transient } from './journey-status.mts'
+import { deepSeekFlash1017 as model } from './configuration-settings.mts'
+import { journeyAgentId } from './journey-contract.mts'
+
+type Platform = (method: string, args?: any) => Promise<any>
+type Progress = (message: string) => void
+type Request = { name: string; operation: 'create' | 'reload' | 'restart'; source: string; previous?: string; port?: number; feedback?: boolean; selection?: { provider: string; model: string; reasoningEffort?: string } }
+export const saved = (path: string) => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : undefined
+
+/** 先记下唯一操作号。断线和超时只回查，明确失败时解除该断点。 */
+export async function operate(platform: Platform, request: Request, imageId: string, path: string, progress: Progress) {
+  const { name, operation, source, port, previous, feedback } = request
+  assert.match(name, /^zz-test-[a-z0-9-]+$/)
+  let intent = saved(path), record
+  if (intent) {
+    assert.deepEqual(intent.request, request, '实例操作断点已漂移')
+    assert.equal(intent.imageId, imageId)
+  } else {
+    const args = operation === 'reload' ? { name } : { name, source, model_selection: request.selection ?? model,
+      ...(operation === 'create' ? { identity_mode: 'development', access_mode: 'anonymous', business_control: true,
+        workspace_mode: 'workspace-write', feedback_mode: Boolean(feedback) } : { port, expected_source_id: previous }) }
+    const preview = await platform('instances/preview', { ...args, operation })
+    const plan = preview.plan
+    assert.equal(plan.name, name)
+    assert.equal(plan.source_id, source)
+    assert.equal(plan.image_id, imageId)
+    if (port) assert.equal(plan.port, port)
+    if (operation !== 'reload') {
+      assert.deepEqual(plan.missing_env_names, [])
+      assert.deepEqual(preview.model_selection, request.selection ?? model)
+    }
+    if (feedback) assert.equal(plan.business_control.feedback_mode, true)
+    const target = { name, operation, operation_id: randomUUID() }
+    const payload = { ...args, ...target, expected_source_id: previous ?? source, expected_model_policy_hash: preview.model_policy_hash,
+      expected_launch_digest: plan.launch_digest, ...(operation === 'reload' ? { expected_asset_digest: plan.current_asset_digest,
+        expected_generation_digest: plan.generation_digest } : { port: plan.port, expected_source_digest: plan.business_control.source_digest,
+        expected_provider_config_sha256: preview.provider_config_sha256 }) }
+    intent = { target, request, imageId, port: plan.port }
+    persist(path, intent)
+    progress(`${operation} ${name} · ${target.operation_id}`)
+    try { record = await platform('instances/start-operation', payload) }
+    catch (error) {
+      if (!transient(error)) {
+        if ((error as any)?.rpcCode) rmSync(path)
+        throw error
+      }
+    }
+  }
+  const { target } = intent
+  let last = ''
+  for (;;) {
+    record ??= await readStatus(() => platform('instances/operation', target))
+    assert.ok(record.operation_id === target.operation_id && record.name === name && record.operation === operation, '回执操作身份不一致')
+    if (record.state === 'responded') {
+      assert.ok(record.result?.name === name && record.result.operation === operation && typeof record.result.ok === 'boolean')
+      if (!record.result.ok) {
+        rmSync(path)
+        throw Error(record.result.error?.message ?? '实例操作失败')
+      }
+      break
+    }
+    assert.ok(['running', 'queued'].includes(record.state), '操作结果未知，保留原操作号，禁止重复提交')
+    if (last !== record.state) progress(`${name} · ${target.operation_id} · ${record.state}`)
+    last = record.state
+    await delay(1000)
+    record = undefined
+  }
+  const { instance } = await platform('instances/detail', { name })
+  const loaded = instance.asset_status?.loaded
+  assert.ok(instance.state === 'running' && instance.name === name && instance.source_id === source
+    && instance.image_id === imageId && instance.port === intent.port && loaded?.verification === 'runtime-observer'
+    && loaded.source_id === source && loaded.digest === instance.asset_status.current_digest && loaded.container_id,
+  '运行实例的版本、镜像、端口或装载回执与操作目标不符')
+  return { name, operationId: target.operation_id, port: instance.port, source, imageId,
+    containerId: loaded.container_id, digest: loaded.digest }
+}
+
+async function post(entry: string, path: string, body: object) {
+  const response = await fetch(new URL(path, entry), { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
+    headers: { origin: new URL(entry).origin, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  if (!response.ok) throw Object.assign(Error(`${path} HTTP ${response.status}`), { httpStatus: response.status })
+  return response.json()
+}
+
+async function native(entry: string, method: string, request: object) {
+  const rpcId = randomUUID()
+  const response = await post(entry, 'api/' + method, { type: 'client-request', rpcId, method, payload: { args: { request } } })
+  assert.ok(response.rpcId === rpcId && response.result?.ok, `原生 ${method} 失败`)
+  return response.result.value
+}
+
+export async function originalSession(platform: Platform, hosted: any) {
+  const { url } = await platform('instances/url', { name: hosted.name })
+  const { sessionId, requestId, gatewayUrl } = hosted.turn
+  assert.equal(url, gatewayUrl)
+  const page = await native(url, 'session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 })
+  const events = page.records.map((item: any) => item.event)
+  assert.ok(events.some((e: any) => e.type === 'user/message' && e.data.source.rpcId === requestId), '原生会话缺少原请求')
+  const messageId = events.findLast((e: any) => e.type === 'assistant/message' && e.data.message.content.some((p: any) => p.type === 'text'))?.data.message.id
+  assert.ok(messageId, '无法定位原生业务答复')
+  return { messageId, sessionId, requestId }
+}
+
+export async function feedback(platform: Platform, hosted: any) {
+  const { sessionId, messageId } = await originalSession(platform, hosted)
+  const entry = hosted.turn.gatewayUrl
+  const address = { session_id: sessionId, message_id: messageId, turn_count: 1 }
+  const endpoint = 'api/business-control/evaluation-feedback'
+  const selection = await post(entry, endpoint, address)
+  assert.match(selection.selection_sha256, /^[a-f0-9]{64}$/)
+  const note = '请在答复中明确说明资产详情来自模拟服务。'
+  const lookup = async () => {
+    const list = await native(entry, 'messageFeedback/list', { sessionId })
+    assert.ok(list.ok)
+    return list.value.items.find((item: any) => item.messageId === messageId)
+  }
+  if (!await lookup()) {
+    const submitted = await native(entry, 'messageFeedback/put', { sessionId, messageId, rating: 'negative', category: 'other', note })
+    assert.ok(submitted.ok)
+  }
+  const item = await lookup()
+  assert.ok(item?.version && item.rating === 'negative' && item.note === note)
+  const find = async () => {
+    const result = await platform('agents/feedback/list', { agent_id: journeyAgentId, instance_id: hosted.name })
+    return result.items.filter((row: any) => row.session_id === sessionId && row.message_id === messageId && row.native_version === item.version)
+  }
+  if (!(await find()).length) {
+    const captured = await post(entry, endpoint, { ...address, native_version: item.version, expected_selection_sha256: selection.selection_sha256 })
+    assert.ok(captured.status === 'received' && captured.native_version === item.version)
+  }
+  const rows = await find()
+  assert.equal(rows.length, 1)
+  const row = rows[0]
+  assert.equal(row.source_id, hosted.source)
+  const query = { feedback_id: row.id }
+  if (row.state !== 'pending-review') await platform('agents/feedback/mark-pending-review', query)
+  const preview = await platform('agents/feedback/candidate-preview', query)
+  assert.ok(preview.candidate.message_id === messageId && preview.candidate.native_version === item.version)
+  return { sessionId, messageId, feedbackId: row.id, nativeVersion: item.version, preview: true }
+}

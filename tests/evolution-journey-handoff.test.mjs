@@ -8,7 +8,7 @@ import {
   evolutionEvaluationPreflight, evolutionEvaluationPreflightFile, evolutionEvaluationReadbacksFile, evolutionJourneyCheckpoints, evolutionPlan,
   evolutionPlanningCheckpoints, observeEvolutionCaseReadbacks, readEvolutionHandoff, readOperationsEvolutionInputs,
 } from './evolution-journey-handoff.mts'
-import { journeyContract, journeyContractVersion } from './journey-contract.mts'
+import { journeyContract, journeyContractVersion } from './journey-deep.mts'
 
 const identity = { runId: '99999999-0000-4000-8000-000000000011', releaseId: 'test-batch', workspaceId: 'test-workspace', archiveSha256: 'a'.repeat(64) }
 const sourceId = `business:test-delivery@${'b'.repeat(40)}`

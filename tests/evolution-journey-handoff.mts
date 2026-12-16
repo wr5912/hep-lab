@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { checkpointEvidence, readPassedJourneyReport, scopedDriverCheckpoints, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
-import { journeyContract } from './journey-contract.mts'
+import { journeyContract } from './journey-deep.mts'
 import { observeOperationsTrace, operationsEntry, operationsJourneyCheckpoints, readOperationsHandoff } from './operations-journey-handoff.mts'
 import { evolutionContinuationFile, readEvolutionContinuation } from './evolution-journey-evidence.mts'
 

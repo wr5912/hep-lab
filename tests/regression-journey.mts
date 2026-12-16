@@ -16,7 +16,7 @@ import { openPrivatePlatform } from './configuration.mts'
 import { readSupplementaryResources, regressionBudgetForCases, supplementaryBaselines,
   type ResourceBudget, type ResourceCount } from './development-resource-budget.mts'
 import { checkpointEvidence, firstRequiredToolsProof, regressionResumeOrigin, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
-import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
+import { journeyAgentId, journeyContractVersion } from './journey-deep.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 import { firstRequestHasTool, verifyAssetReadOnlySupport } from './read-only-support.mts'

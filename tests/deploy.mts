@@ -2,7 +2,7 @@ import { persistentOutput, testScratch } from '../tools/storage.mts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync, writeSync } from 'node:fs'
+import { createReadStream, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -173,13 +173,15 @@ with zipfile.ZipFile(archive) as bundle:
 `
 
 export async function main(argv = process.argv.slice(2)) {
-  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'journey-install': { type: 'boolean' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'resume-components': { type: 'string' }, 'component-asset-plan': { type: 'string' }, 'scratch-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
+  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'journey-install': { type: 'boolean' }, basic: { type: 'boolean' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'resume-components': { type: 'string' }, 'component-asset-plan': { type: 'string' }, 'scratch-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('node tests/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--journey-install --match-environment <环境>] [--timeout-ms 1800000]\n默认取 .hep/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--journey-install 对显式批次的本次私有安装注入平台进程与 PostgreSQL 故障，验证恢复与数据保留。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用 DeepSeek Flash 1017 会话，推理关闭。默认不调用模型、不配置自启动、不管理既有平台。没有合适发布返回 blocked/退出2。')
+    console.log('node tests/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--journey-install --match-environment <环境>] [--timeout-ms 1800000]\n默认取 .hep/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--journey-install --basic 仅做离线安装、登录和隔离交接。--journey-install 对显式批次的本次私有安装注入平台进程与 PostgreSQL 故障，验证恢复与数据保留。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用 DeepSeek Flash 1017 会话，推理关闭。默认不调用模型、不配置自启动、不管理既有平台。没有合适发布返回 blocked/退出2。')
     console.log('--resume-components <01通过报告> 同时需要 --business-component ZIP 与 --data-component ZIP。接续原私有隔离平台，逐一更新并回退，保留平台和 PostgreSQL；独立记录本次命令与原安装证据。')
     console.log('--component-asset-plan JSON 用于接续组件验收，在实际装载及回退时核对同批标记资产。')
     return
   }
+  const basic = values.basic === true
+  if (basic) assert.ok(values['journey-install'] && !values.mcp && !values['business-component'] && !values['data-component'])
   const timeoutMs = Number(values['timeout-ms'])
   assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms 必须是至少1000的整数')
   const resume = values['resume-components']
@@ -233,6 +235,10 @@ export async function main(argv = process.argv.slice(2)) {
   if (process.env.HEP_TEST_PROCESS_SCOPE) environment.HEP_TEST_PROCESS_SCOPE = process.env.HEP_TEST_PROCESS_SCOPE
   const accountEnvironment = privateAccountEnvironment(evidence, home, environment)
   report.paths = { evidence, home, temporary, installation, program, data, manager }
+  if (basic) {
+    writeFileSync(join(temporary, 'journey-scratch-owner.json'), JSON.stringify({ id, temporary, evidence }) + '\n', { mode: 0o600, flag: 'wx' })
+    persist()
+  }
   const command = async (label: string, executable: string, args: string[], env = environment, allowFailure = false): Promise<{ code: number | null; stdout: string }> => {
     if (!cleaning) cancellation.signal.throwIfAborted()
     const log = join(evidence, 'commands', `${String(report.commands.length + 1).padStart(3, '0')}-${label}.log`)
@@ -249,6 +255,7 @@ export async function main(argv = process.argv.slice(2)) {
         const phases = createInterface({ input: child.stderr, crlfDelay: Infinity, terminal: false })
         phases.on('line', line => {
           const phase = installerStages.get(line)
+          if (basic && phase) timer.refresh()
           if (phase) console.error(`阶段：${phase}`)
         })
       }
@@ -347,6 +354,7 @@ export async function main(argv = process.argv.slice(2)) {
         && status.database?.state === 'ready', '复用平台入口或数据库未通过当前状态核对')
     }
     const account = read(join(data, '.hep/state/credentials/admin.json'))
+    if (basic) check('首次启动默认管理员凭据', account.username === 'admin' && account.password === 'admin123')
     const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: account.username, password: account.password }), signal: AbortSignal.any([AbortSignal.timeout(30_000), cancellation.signal]) })
     cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
     check(`${stage}私有安装密码认证`, login.status === 303 && cookie.length > 0)
@@ -664,10 +672,13 @@ export async function main(argv = process.argv.slice(2)) {
       return { workspaceId, project: before.project, container: before.container, volume: before.volume, image: before.image,
         beforeMarker, afterMarker, sessionId: report.session_id, platformPid: current.pid }
     })
+    await verifyInstallation(ownedPostgres, workspaceId)
+  }
+  async function verifyInstallation(ownedPostgres: PrivatePostgres, workspaceId: string) {
     await journeyRecoveryCheck('installation-handoff', async () => {
       const result = await rpc('harness-platform', 'inventory', {})
       const active = parse((await cli('status', ['--json'])).stdout)
-      check('交接核对恢复回执、原安装身份与当前工作区', journey01.length === 2 && journey01.every(item => item.state === 'pass')
+      check('交接核对安装身份与当前工作区', (basic || journey01.length === 2 && journey01.every(item => item.state === 'pass'))
         && result.root === data && result.workspace?.id === workspaceId && active.database?.state === 'ready'
         && active.programRoot === program && active.dataRoot === data && (active.publicUrl || active.url) === base!.href)
       return { workspaceId, program, data, base: base!.href, businessOrigin: businessOrigin?.origin, postgresProject: ownedPostgres.project, pid: active.pid,
@@ -716,7 +727,7 @@ export async function main(argv = process.argv.slice(2)) {
       throw blocked('阶段 01 需要随包 PostgreSQL 镜像和全新的私有数据库配置，安装包不得引用现有数据库')
     }
     const browserTools = packageManifest.browserTools
-    if (values['journey-install'] && (!/^sha256:[a-f0-9]{64}$/.test(browserTools?.id) || browserTools.arch !== arch
+    if (values['journey-install'] && !basic && (!/^sha256:[a-f0-9]{64}$/.test(browserTools?.id) || browserTools.arch !== arch
       || !packageManifest.files.some((entry: { path: string }) => entry.path === browserTools.archive))) {
       throw blocked('阶段 01 的平台 ZIP 缺少本架构浏览器工具镜像，后续旅程无法离线验收，请重新打包')
     }
@@ -768,7 +779,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (values['journey-install']) {
       privatePostgres = await findPrivatePostgres()
-      check('随包浏览器工具镜像安装后身份一致', report.install.browserTools?.id === browserTools.id
+      if (!basic) check('随包浏览器工具镜像安装后身份一致', report.install.browserTools?.id === browserTools.id
         && report.install.browserTools?.tag === browserTools.tag, report.install.browserTools)
     }
     const units = join(home, '.config/systemd/user')
@@ -779,27 +790,34 @@ export async function main(argv = process.argv.slice(2)) {
     started = true
     await cli('start', startArguments)
     await loginAndInventory('首次启动')
-    const session = await native('session/create')
-    report.session_id = session.sessionId
-    report.session_title = `${id} 离线安装持久验收`
-    await native('session/rename', { sessionId: report.session_id, title: report.session_title })
-    const recorded = await native('session/events', { address: { kind: 'session', sessionId: report.session_id }, maxMessages: 100 })
-    eventsBefore = recorded.records.map((item: any) => item.event)
-    save('session-events-before.json', eventsBefore)
-    for (const path of ['config/sites.json', 'config/business-access.json', 'config/repositories.json', 'config/assistant-workspace.json']) if (existsSync(join(data, path))) configurations[path] = await sha256(join(data, path))
-    report.retained_configurations = configurations
-    await verifyRetention('首次启动')
-    await cli('stop')
-    check('产品stop停止自己的服务', parse((await cli('status', ['--json'])).stdout).status === 'stopped')
-    await cli('start')
-    await loginAndInventory('停止后再次启动')
-    await verifyRetention('停止后再次启动')
-    await cli('restart')
-    await loginAndInventory('原生restart后')
-    await verifyRetention('原生restart后')
-    if (values['business-component']) await verifyComponent('business-agents', values['business-component'])
-    if (values['data-component']) await verifyComponent('harness-engineering-platform-data', values['data-component'])
-    if (privatePostgres) await verifyJourneyRecovery(privatePostgres, privatePostgres.workspaceId)
+    if (basic) {
+      assert.ok(privatePostgres)
+      const { project, volume, image, workspaceId } = privatePostgres
+      report.journey01Details = { database: { project, volume, image, workspaceId } }
+      await verifyInstallation(privatePostgres, workspaceId)
+    } else {
+      const session = await native('session/create')
+      report.session_id = session.sessionId
+      report.session_title = `${id} 离线安装持久验收`
+      await native('session/rename', { sessionId: report.session_id, title: report.session_title })
+      const recorded = await native('session/events', { address: { kind: 'session', sessionId: report.session_id }, maxMessages: 100 })
+      eventsBefore = recorded.records.map((item: any) => item.event)
+      save('session-events-before.json', eventsBefore)
+      for (const path of ['config/sites.json', 'config/business-access.json', 'config/repositories.json', 'config/assistant-workspace.json']) if (existsSync(join(data, path))) configurations[path] = await sha256(join(data, path))
+      report.retained_configurations = configurations
+      await verifyRetention('首次启动')
+      await cli('stop')
+      check('产品stop停止自己的服务', parse((await cli('status', ['--json'])).stdout).status === 'stopped')
+      await cli('start')
+      await loginAndInventory('停止后再次启动')
+      await verifyRetention('停止后再次启动')
+      await cli('restart')
+      await loginAndInventory('原生restart后')
+      await verifyRetention('原生restart后')
+      if (values['business-component']) await verifyComponent('business-agents', values['business-component'])
+      if (values['data-component']) await verifyComponent('harness-engineering-platform-data', values['data-component'])
+      if (privatePostgres) await verifyJourneyRecovery(privatePostgres, privatePostgres.workspaceId)
+    }
     if (values.mcp) {
       assert.ok(base)
       report.mcp = await runMcpAcceptance({ evidence, installation, program, data, manager, base, cookie,
@@ -826,6 +844,10 @@ export async function main(argv = process.argv.slice(2)) {
       if (privatePostgres) await command('stop-private-postgres', 'docker', ['container', 'stop', privatePostgres.container])
     } catch (error) {
       report.state = 'fail'; report.cleanup_failure = [report.cleanup_failure, (error as Error).message].filter(Boolean).join('；')
+    }
+    if (basic) {
+      try { rmSync(temporary, { recursive: true, force: true }) }
+      catch (error) { report.state = 'fail'; report.cleanup_failure = (error as Error).message }
     }
     if (resumedPostgres && report.resume_components.platform.before) {
       try {

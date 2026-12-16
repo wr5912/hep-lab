@@ -110,13 +110,44 @@ test('正式发布要求候选生成时固定的来源模式和摘要', async t 
   assert.equal(existsSync(f.receiptPath), false)
 })
 
-function bindSameBatch(f) {
+function bindSameBatch(f, alter = () => {}) {
   const evidenceSha256 = {}
   const root = dirname(f.reportPath)
   const archiveSha256 = f.report.batch.release.archiveSha256
   const workspaceId = f.report.online.workspace
   const releaseId = f.manifest.id
   f.report.options.agent = 'security-operations-expert'
+  const release = f.report.batch.release, image = release.image
+  const parent = release.repositories.business_agents.commit, commit = 'b'.repeat(40)
+  const prefix = 'business:' + f.report.options.agent
+  const source = prefix + '@' + parent, next = prefix + '@' + commit
+  const archive = join(f.release, 'agent-bundles/agent.zip')
+  const standalone = { archive, sourceId: source, sha256: digest('agent'), installerSha256: digest('installer'), runtimeSha256: 'd'.repeat(64) }
+  release.standalone = standalone
+  mkdirSync(dirname(archive))
+  writeFileSync(archive, 'agent')
+  writeFileSync(archive + '.sha256', standalone.sha256 + '  agent.zip\n')
+  writeFileSync(join(dirname(archive), 'install.sh'), 'installer')
+  const mock = { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false }
+  const selection = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
+  const instance = (source, containerId) => ({ name: 'zz-test-host', source, containerId, turn: { sourceId: source,
+    harnessContainerId: containerId, replyVerified: true, sessionId: 'session-a', requestId: 'request-1', tool: mock } })
+  const sample = { caseId: 'U-ASSET-001', casesSha256: digest('case'), evaluationSha256: digest('evaluation'), actual: { mock, route: selection }, verdict: 'passed' }
+  const variant = instance(prefix + '/variants/VAR-1@' + 'c'.repeat(40), 'variant')
+  Object.assign(variant.turn, { modelCalls: 0, workflowReceiptSha256: digest('workflow') })
+  const results = {
+    '02': { image, selection }, '03': instance(source, 'original'),
+    '04': { edited: true, before: 'before', reloaded: { digest: 'after' }, evaluation: { authoredCase: { id: sample.caseId }, sha256: sample.evaluationSha256 } },
+    '05': { ...sample, source, runId: 'baseline' }, '06': { feedbackId: 'feedback', preview: true, sessionId: 'session-a' },
+    '07': { feedbackId: 'feedback', commit, parent, sourceId: next }, '08': { ...sample, source: next, runId: 'candidate', baselineRunId: 'baseline' },
+    '09': { ...variant, variantId: 'VAR-1', parent: next },
+    '10': { source, hosted: 'original', arch: 'amd64', installation: { mode: 'offline', archiveSha256: standalone.sha256 },
+      installerSha256: standalone.installerSha256, image: { ...image, archiveSha256: standalone.runtimeSha256 },
+      runtime: { sourceId: source, image: image.id }, business: { replyVerified: true, result: mock } },
+    '11': { ...instance(source, 'restarted'), session: { sessionId: 'session-a', requestId: 'request-1' } },
+    '12': { ...instance(next, 'switched'), previous: source },
+  }
+  alter(results)
   const originalSha256 = 'e'.repeat(64), mockSha256 = 'd'.repeat(64)
   let previous
   const installation = bytes({ state: 'pass', arch: 'amd64', release: { id: releaseId },
@@ -126,23 +157,22 @@ function bindSameBatch(f) {
         'Docker镜像事件连续采集完整结束', '完整连续采集期间未观察到包内镜像pull',
         '首次启动状态属于本次安装且就绪', '首次启动私有安装密码认证', '首次启动真实清单RPC绑定私有数据根',
         '首次启动安装后正式verify取得真实在线身份', '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录',
-        '首次启动保留专用原生会话与管理工作区', '首次启动原生标题事件及已有事件保持'].map(name => ({ name, ok: true })),
+        '首次启动默认管理员凭据'].map(name => ({ name, ok: true })),
     ],
-    journey01: ['process-recovery', 'database-recovery', 'installation-handoff'].map(id => ({ id, state: 'pass', evidence: ['result.json'] })),
-    journey01Details: { 'installation-handoff': { releaseId, archiveSha256, workspaceId } },
+    journey01: ['installation-handoff'].map(id => ({ id, state: 'pass', evidence: ['result.json'] })),
+    journey01Details: { database: { workspaceId }, 'installation-handoff': { releaseId, archiveSha256, workspaceId } },
   })
   f.report.journeyChain = f.report.journeys.map((phase, index) => {
     const childRunId = `b0000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`
     const childDirectory = `stages/${phase.id}.logs/${childRunId}`
     const staged = {}
     const checkpoints = phase.checkpoints.map(check => {
-      const [original] = check.evidence
       const mcpSwitch = phase.id === '02' && check.id === 'models-and-mcp'
-      const local = index === 0 ? 'offline-install/result.json' : mcpSwitch ? 'configuration/models-and-mcp.json' : `${check.id}.json`
+      const local = index === 0 ? 'offline-install/result.json' : mcpSwitch ? 'configuration/models-and-mcp.json' : 'result.json'
       const merged = `${childDirectory}/${local}`
       mkdirSync(dirname(join(f.evidence, merged)), { recursive: true })
-      const content = index === 0 ? installation : mcpSwitch ? bytes({ businessMock: { workspaceId, originalSha256,
-        mockSha256, readbackSha256: mockSha256 } }) : readFileSync(join(f.evidence, original))
+      const content = index === 0 ? installation : bytes({ state: 'pass', workspaceId, id: phase.id, agentId: f.report.options.agent,
+        ...results[phase.id], ...(mcpSwitch ? { businessMock: { workspaceId, originalSha256, mockSha256, readbackSha256: mockSha256 } } : {}) })
       writeFileSync(join(f.evidence, merged), content, { mode: 0o600 })
       staged[local] = evidenceSha256[merged] = digest(content)
       check.evidence = [merged]
@@ -206,6 +236,7 @@ test('正式发布复核同批单项原件与检查摘要，拒绝替换任一�
 })
 
 for (const [title, change, error] of [
+  ['深度诊断合同', ({ report }) => { report.journeyContractVersion = 1 }, /当前 01 至 12/],
   ['旧版 journeys 报告', ({ report }) => { report.schemaVersion = 2 }, /当前 01 至 12/],
   ['普通 core 报告', ({ report }) => { report.suite = 'core' }, /当前 01 至 12/],
   ['未完成的验收', ({ report }) => { report.state = 'inconclusive' }, /尚未全部通过/],
@@ -270,4 +301,24 @@ test('正式发布流式核验平台 ZIP 字节与随包摘要', async t => {
   writeFileSync(f.zipPath, Buffer.alloc(f.media.length, 0x30))
   await assert.rejects(f.run(), /实际摘要与候选清单不一致/)
   assert.equal(existsSync(f.receiptPath), false)
+})
+
+for (const [title, change, reason] of [
+  ['回归复用基线 Run', r => { r['08'].runId = r['05'].runId }, /同一用例/],
+  ['低算力变体仍调用远程模型', r => { r['09'].turn.modelCalls = 1 }, /低算力变体/],
+  ['独立包替换镜像原件', r => { r['10'].image.archiveSha256 = '0'.repeat(64) }, /标准镜像原件/],
+  ['未切换到候选', r => { r['12'].source = r['03'].source }, /原生会话|版本切换/],
+]) {
+  test('正式签发复验实际回执并拒绝' + title, async t => {
+    const f = fixture(t)
+    bindSameBatch(f, change)
+    await assert.rejects(f.run(true), reason)
+  })
+}
+
+test('签发前回查已实际安装的独立 ZIP', async t => {
+  const f = fixture(t)
+  bindSameBatch(f)
+  writeFileSync(f.report.batch.release.standalone.archive, 'replacement')
+  await assert.rejects(f.run(true), /独立离线 ZIP/)
 })

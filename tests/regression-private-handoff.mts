@@ -6,7 +6,7 @@ import { testScratch } from '../tools/storage.mts'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { baselineReviewEvidenceNames } from './baseline-journey-review.mts'
 import { checkpointEvidence, firstRequiredToolsProof } from './journey-checks.mts'
-import { journeyContractVersion } from './journey-contract.mts'
+import { journeyContractVersion } from './journey-deep.mts'
 import { baselineRegressionMcpTools, readRegressionHandoff, regressionMcpTools } from './regression-journey-handoff.mts'
 import { verifyRegressionProofs } from './variant-journey-handoff.mts'
 

@@ -211,12 +211,19 @@ async function executeGc(root: string, apply: boolean, progress: Progress) {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { tmp: { type: 'boolean' }, apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } } })
+  const { values } = parseArgs({ options: { tmp: { type: 'boolean' }, journey: { type: 'string' }, apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('用法：tools/hep-lab gc [--tmp] [--dry-run | --apply]\n--tmp 仅清理控制仓临时目录。默认预览工作区中过期的发布制品和测试回执。')
+    console.log('用法：tools/hep-lab gc [--tmp | --journey <报告.json 或运行目录>] [--dry-run | --apply]\n--journey 清理指定旅程的私有安装和运行资源，保留签发证据。默认预览。')
     return
   }
   if (values.apply && values['dry-run']) throw new Error('--apply 和 --dry-run 不能同时使用')
+  if (values.journey !== undefined) {
+    if (values.tmp || !values.journey) throw new Error('--journey 须提供路径且不能与 --tmp 同用')
+    const { gcJourney } = await import('../tests/journey-cleanup.mts')
+    const result = await gcJourney(worktree, values.journey, values.apply === true, message => console.error(`hep-lab gc ${message}`))
+    console.log(JSON.stringify(result, null, 2))
+    return
+  }
   if (values.tmp) {
     const result = cleanTmp(worktree, values.apply)
     console.log(JSON.stringify(result, null, 2))
