@@ -5,13 +5,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "fix/PLATFORM-v44-batch-publication",
-      "commit": "a14f1fdb7850fc2196918d55b3d3f6e9f6ed0043"
+      "commit": "767e9cef33cd49a28652566dc41581cca636a851"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "fix/PLATFORM-v44-publication-storage",
-      "commit": "11165a166fb258ac2ff1fdc38a2db6ce0856b5f7"
+      "commit": "4aa067f4ac6b376ecaaad588389db9d395a72ba0"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
