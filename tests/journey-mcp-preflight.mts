@@ -9,7 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { readCompositions, versionConfig, type Catalog } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/composition-catalog.ts'
 import { COMPOSITION_SERVICE_ID, isPlatformGroupReference } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/connections.ts'
-import { harnessMcpConnections } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/harness-connections.ts'
+import { nativeHarnessBundle, nativeHarnessHome } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
+import { mcpConnectionsFromPatches } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/harness-connections.ts'
 import { compositionQueries } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/composition-queries.ts'
 import { lfxBundleDependencies, loadFrozenLfxBundle } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/lfx-frozen-assets.ts'
 import { decode, encode } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/configuration-codec.ts'
@@ -20,7 +21,7 @@ import { platformMcpConfigurationScope } from '../harness-engineering-platform/p
 import { limitedText } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/limits.ts'
 import { migrateServiceOrigins, resolveGroupResourceAddress } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/resource-address.ts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
-import { mockAgent } from './mock-asset-followup.mts'
+import { journeyAgentId as mockAgent } from './journey-contract.mts'
 
 const scope = 'journey-test-'
 const specPath = '/v3/api-docs/mcp'
@@ -196,14 +197,17 @@ export async function preflightJourneyMcp(root: string, hostMockRoot?: string) {
   const agent = join(business, 'agents', mockAgent)
   const manifest = readFileSync(join(agent, 'harness.yaml'), 'utf8')
   const declaration = yaml.load(manifest)
-  const patchPath = declaration.loadable_assets?.profile_patch
-  assert.ok(declaration.agent?.id === mockAgent && declaration.loadable_assets?.managed_root === 'dsh/managed'
-    && typeof patchPath === 'string' && /^dsh\/managed\/[A-Za-z0-9-]+\.patch\.yml$/.test(patchPath), 'Mock Harness 装载声明不符')
-  const managed = join(agent, 'dsh/managed')
-  const seed = join(managed, 'web-profile.seed.patch.yml')
-  const profile = basename(patchPath)
-  const seedSha256 = sha256(readFileSync(seed)), profileSha256 = sha256(readFileSync(join(managed, profile)))
-  const harness = harnessMcpConnections(managed, profile)
+  const assets = declaration.loadable_assets
+  assert.equal(declaration.agent?.id, mockAgent, 'Mock Harness 的智能体身份不符')
+  const home = nativeHarnessHome(declaration.schema_version)
+  const bundle = home && nativeHarnessBundle(assets?.profile, home)
+  const patchPath = bundle ? `${bundle}/cordis.patch.yml` : assets?.profile_patch
+  assert.ok(home ? assets?.home === home && assets?.profile === 'web'
+    : assets?.managed_root === 'dsh/managed' && typeof patchPath === 'string' && /^dsh\/managed\/[A-Za-z0-9-]+\.patch\.yml$/.test(patchPath), 'Mock Harness 装载声明不符')
+  const seed = join(agent, bundle ? `${dirname(bundle)}/cordis.patch.yml` : 'dsh/managed/web-profile.seed.patch.yml')
+  const profile = join(agent, patchPath)
+  const seedSha256 = sha256(readFileSync(seed)), profileSha256 = sha256(readFileSync(profile))
+  const harness = mcpConnectionsFromPatches([seed, profile])
   const refs = harness.servers.filter(server => server.id.startsWith(scope))
   const manager = readFileSync(join(data, 'mcp/manager.json'))
   const config = decode(JSON.parse(String(manager)))
