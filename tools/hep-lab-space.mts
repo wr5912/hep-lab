@@ -127,11 +127,12 @@ function cacheBusinessCheck(root: string) {
   const current = join(cache, 'current')
   const alreadyCurrent = exists(current) && lstatSync(current).isSymbolicLink() && readlinkSync(current) === commit
   if (!alreadyCurrent) {
-    const temporary = join(cache, `current.${randomUUID()}`)
+    const staging = mkdtempSync(join(directory(root, '.tmp/work', true), 'operation-checker-link-'))
+    const temporary = join(staging, 'current')
     try {
       symlinkSync(commit, temporary, 'dir')
       renameSync(temporary, current)
-    } finally { rmSync(temporary, { force: true }) }
+    } finally { rmSync(staging, { recursive: true, force: true }) }
   }
   return { version: receipt.version, source_commit: commit, changed: !alreadyCurrent }
 }
