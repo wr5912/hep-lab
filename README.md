@@ -51,6 +51,20 @@ tools/hep-lab gc --tmp --dry-run
 tools/hep-lab gc --tmp --apply
 ```
 
+### 镜像构建缓存迁移
+
+标准 Runtime 和浏览器工具日常共用 BuildKit 的 APT 缓存。更换打包机或重建 Docker 前，可以把完整的 Debian Bookworm `.deb` 导出到工作区，再在目标机器恢复。
+
+```sh
+source ./tools/hep-env.sh --inherit
+./tools/hep-lab image-cache export --arch amd64
+./tools/hep-lab image-cache import --arch amd64 --directory <备份目录>
+```
+
+导出默认在 `.tmp/cache/image-dependencies/apt-bookworm-<arch>/<备份编号>/` 创建新目录。迁移时完整复制该目录，包括 `manifest.json` 和 `packages/`。省略 `--directory` 时，导入使用该架构最近一次完成的本地备份。省略 `--arch` 时使用本机架构。Git 已忽略该缓存目录。若要保留备份，请在清空 `.tmp/` 前把整个目录复制到目标位置。
+
+两台机器都需已有锁定的 Node 基础镜像，并使用 Docker 驱动的 BuildKit 构建器。传输步骤在禁网环境中运行。导入前核对包名、架构和 SHA-256，保留缓存中的同名包。后续安装继续按签名 APT 索引核验包内容，缺失或损坏的包会重新下载。npm、pnpm 和 pip 缓存仍由本机 BuildKit 管理。
+
 ### 从旧布局升级
 
 切换控制仓版本前先保存本地改动，移开与新源码同名的旧生成链接或副本。保留旧清单供同步核对。切换后先预演迁移，再执行初始化、同步、测试或打包。
