@@ -69,6 +69,52 @@ async function installedPlatform(installation: string, home: string, args: strin
   return stdout
 }
 
+/** 离线包保存旧 Run 时，在私有验收安装内按正式顺序启用反馈依赖的数据库域。 */
+export async function prepareJourneyDatabase(target: Awaited<ReturnType<typeof activateHandoff>>, directory: string) {
+  const installation = dirname(target.program), home = dirname(installation)
+  const cli = async (...args: string[]) => JSON.parse(await installedPlatform(installation, home, args))
+  const domains = [
+    ['instances', 'HEP_INSTANCE_PG_ENABLED'],
+    ['business-control', 'HEP_BUSINESS_CONTROL_PG_ENABLED'],
+    ['evaluation', 'HEP_EVALUATION_PG_ENABLED'],
+  ] as const
+  const settings = await cli('config', 'explain', '--json')
+  const pending = domains.filter(([, key]) => !settings.keys.some((entry: { key: string; value: unknown }) =>
+    entry.key === key && (entry.value === true || entry.value === 'true')))
+  if (!pending.length) return { changed: false, domains: domains.map(([domain]) => domain) }
+
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  assert.equal(realpathSync(directory), directory)
+  const save = (name: string, value: unknown) => writeFileSync(join(directory, name + '.json'),
+    JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
+  await installedPlatform(installation, home, ['platform', 'stop'])
+  assert.equal((await cli('platform', 'status', '--json')).status, 'stopped')
+  for (const [domain, key] of pending) {
+    const command = ['data', 'migrate-domain', domain]
+    const plan = await cli(...command, '--dry-run', '--json')
+    assert.match(plan.source_digest, /^[a-f0-9]{64}$/)
+    assert.equal(plan.issues.length, 0)
+    save(domain + '-plan', plan)
+    const file = join(directory, domain + '.dump')
+    if (!existsSync(file)) save(domain + '-backup', await cli('db', 'backup', '--file', file, '--json'))
+    const proof = ['--source-digest', plan.source_digest, '--backup-file', file, '--json']
+    if (domain === 'business-control') {
+      assert.match(plan.instance_binding_digest, /^[a-f0-9]{64}$/)
+      proof.push('--instance-binding-digest', plan.instance_binding_digest)
+    }
+    save(domain + '-apply', await cli(...command, '--apply', ...proof))
+    save(domain + '-activate', await cli(...command, '--activate', ...proof))
+    if (domain === 'business-control') await cli(...command, '--refresh-projection', '--json')
+    assert.ok((await cli('config', 'set', key + '=true', '--json')).ok)
+    const verified = await cli('data', 'reconcile', domain, '--json')
+    assert.equal(verified.issues.length, 0)
+    save(domain + '-reconcile', verified)
+  }
+  await installedPlatform(installation, home, ['platform', 'start', '--host', target.base.hostname, '--port',
+    target.base.port, '--public-url', target.base.href])
+  return { changed: true, domains: domains.map(([domain]) => domain) }
+}
+
 export async function activateHandoff(handoff: ReturnType<typeof readConfigurationHandoff>) {
   const receipt = handoff.installation
   const details = receipt.journey01Details['installation-handoff']
