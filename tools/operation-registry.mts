@@ -218,30 +218,45 @@ function mountUsesScratch(mount: { Type?: string; Source?: string }, path: strin
   return overlaps(path, actual) || overlaps(registered, actual)
 }
 
+function processLinksUse(root: string, path: string) {
+  const pointers = ['cwd', 'root', 'exe']
+  try { pointers.push(...readdirSync(join(root, 'fd')).map(fd => 'fd/' + fd)) } catch { /* 进程退出或受内核保护。 */ }
+  for (const pointer of pointers) {
+    let target: string
+    try { target = readlinkSync(join(root, pointer)) } catch { continue }
+    if (isAbsolute(target) && isUnder(path, target.replace(/ \(deleted\)$/, ''))) return true
+  }
+  return false
+}
+
+function processMetadataUses(root: string, path: string) {
+  try {
+    const temporary = readFileSync(join(root, 'environ'), 'utf8').split('\0').find(entry => entry.startsWith('TMPDIR='))?.slice(7)
+    if (temporary && isAbsolute(temporary) && isUnder(path, temporary)) return true
+  } catch { /* 进程退出或受内核保护。 */ }
+  try {
+    return readFileSync(join(root, 'maps'), 'utf8').split('\n').some(line => {
+      const target = /^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\/.*)$/.exec(line)?.[1]
+      return target && isUnder(path, target.replace(/ \(deleted\)$/, ''))
+    })
+  } catch { return false }
+}
+
 export function processUses(path: string) {
   for (const name of readdirSync('/proc').filter(name => /^\d+$/.test(name))) {
     const root = join('/proc', name)
     if (optionalStat(root)?.uid !== uid()) continue
-    const pointers = ['cwd', 'root', 'exe']
-    try { pointers.push(...readdirSync(join(root, 'fd')).map(fd => 'fd/' + fd)) } catch { /* 进程退出或受内核保护。 */ }
-    for (const pointer of pointers) {
-      let target: string
-      try { target = readlinkSync(join(root, pointer)) } catch { continue }
-      if (isAbsolute(target) && isUnder(path, target.replace(/ \(deleted\)$/, ''))) return true
-    }
-    try {
-      const temporary = readFileSync(join(root, 'environ'), 'utf8').split('\0').find(entry => entry.startsWith('TMPDIR='))?.slice(7)
-      if (temporary && isAbsolute(temporary) && isUnder(path, temporary)) return true
-    } catch { /* 进程退出或受内核保护。 */ }
-    try {
-      const maps = readFileSync(join(root, 'maps'), 'utf8').split('\n')
-      if (maps.some(line => {
-        const target = /^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\/.*)$/.exec(line)?.[1]
-        return target && isUnder(path, target.replace(/ \(deleted\)$/, ''))
-      })) return true
-    } catch { /* 进程退出或受内核保护。 */ }
+    if (processLinksUse(root, path) || processMetadataUses(root, path)) return true
   }
   return false
+}
+
+function registeredWorktreeWithin(repo: string, path: string) {
+  const listing = execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: 5000 })
+  return listing.split('\n').filter(line => line.startsWith('worktree ')).some(line => {
+    const registered = line.slice('worktree '.length)
+    return registered.startsWith('"') || isUnder(path, registered)
+  })
 }
 
 export function gitGuard(root: string, path: string) {
@@ -249,11 +264,7 @@ export function gitGuard(root: string, path: string) {
     if (!optionalStat(join(repo, '.git'))) continue
     if (isUnder(repo, path) && execFileSync('git', ['-C', repo, '--literal-pathspecs', 'ls-files', '-z', '--', relative(repo, path)],
       { encoding: 'utf8', timeout: 5000 })) throw Error('目录包含 Git 跟踪的文件')
-    const listing = execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: 5000 })
-    for (const line of listing.split('\n').filter(line => line.startsWith('worktree '))) {
-      const registered = line.slice('worktree '.length)
-      if (registered.startsWith('"') || isUnder(path, registered)) throw Error('暂存目录可能含已登记的 Git 工作树')
-    }
+    if (registeredWorktreeWithin(repo, path)) throw Error('暂存目录可能含已登记的 Git 工作树')
   }
   const directories = optionalStat(path)?.isDirectory() ? [path] : []
   for (let next: string | undefined; (next = directories.pop());) {
@@ -262,7 +273,7 @@ export function gitGuard(root: string, path: string) {
     if (names.has('.git') || names.has('.pin') || ['HEAD', 'objects', 'refs'].every(name => names.has(name))) {
       throw Error('暂存目录含 Git 数据或保留标记')
     }
-    for (const entry of entries) if (entry.isDirectory()) directories.push(join(next, entry.name))
+    for (const entry of entries.filter(entry => entry.isDirectory())) directories.push(join(next, entry.name))
   }
 }
 
@@ -297,6 +308,27 @@ function guardScratch(root: string, actual: string, named: string, manifest: Man
   if (manifestsUse(root, named, manifest) || options.isReferenced?.(named)) throw Error('证据、发布包或运行记录仍引用暂存目录')
 }
 
+function removeCheckedScratch(scratch: Scratch, named: string, tomb: string, actual: string) {
+  if (checkedScratch(scratch, named, tomb) !== actual) throw Error('暂存状态已变化')
+  if (actual === named) renameSync(named, tomb)
+  if (checkedScratch(scratch, named, tomb) !== tomb) throw Error('回收目标身份已变化')
+  rmSync(tomb, { recursive: true })
+}
+
+function finishScratch(directory: string, manifest: Manifest, scratch: Scratch, now: number) {
+  scratch.removedAt = now
+  writeManifest(directory, manifest)
+}
+
+function inspectScratch(root: string, scratch: Scratch, named: string, tomb: string, currentLayout: boolean) {
+  if (currentLayout) {
+    gcDirectory(root, relative(root, named))
+    gcDirectory(root, relative(root, tomb))
+  }
+  if (!optionalStat(named) && !optionalStat(tomb) && !optionalStat(scratch.base)) return undefined
+  return checkedScratch(scratch, named, tomb)
+}
+
 function reconcileScratch(root: string, directory: string, manifest: Manifest, scratch: Scratch, options: ReconcileOptions, result: OperationGcResult) {
   if (scratch.removedAt !== undefined) return
   const named = scratchPath(root, directory, manifest, scratch)
@@ -306,30 +338,17 @@ function reconcileScratch(root: string, directory: string, manifest: Manifest, s
   const held = retainedReason(manifest, options.now ?? Date.now())
   if (held) { result.retained.push({ ...entry, reason: held }); return }
   try {
-    if (currentLayout) {
-      gcDirectory(root, relative(root, named))
-      gcDirectory(root, relative(root, tomb))
+    const actual = inspectScratch(root, scratch, named, tomb, currentLayout)
+    if (actual) {
+      guardScratch(root, actual, named, manifest, options)
+      result.candidates.push(entry)
     }
-    if (!optionalStat(named) && !optionalStat(tomb) && !optionalStat(scratch.base)) {
-      if (options.apply) {
-        scratch.removedAt = options.now ?? Date.now()
-        writeManifest(directory, manifest)
-      }
-      return
-    }
-    const actual = checkedScratch(scratch, named, tomb)
-    if (actual) guardScratch(root, actual, named, manifest, options)
-    if (actual) result.candidates.push(entry)
     if (!options.apply) return
     if (actual) {
-      if (checkedScratch(scratch, named, tomb) !== actual) throw Error('暂存状态已变化')
-      if (actual === named) renameSync(named, tomb)
-      if (checkedScratch(scratch, named, tomb) !== tomb) throw Error('回收目标身份已变化')
-      rmSync(tomb, { recursive: true })
+      removeCheckedScratch(scratch, named, tomb, actual)
       result.deleted.push(entry)
     }
-    scratch.removedAt = options.now ?? Date.now()
-    writeManifest(directory, manifest)
+    finishScratch(directory, manifest, scratch, options.now ?? Date.now())
   } catch (error) {
     const target = options.apply && optionalStat(tomb) ? result.failed : result.retained
     target.push({ ...entry, reason: (error as Error).message })
@@ -345,21 +364,24 @@ function reconcileBatch(root: string, directory: string, id: string, options: Re
   catch (error) { result.retained.push({ operationId: id, state: 'active', path: directory, reason: (error as Error).message }) }
 }
 
+function operationBatches(base: string | undefined) {
+  if (!base) return []
+  return readdirSync(base, { withFileTypes: true }).filter(entry => entry.isDirectory() && batchName.test(entry.name))
+    .map(entry => ({ id: entry.name, path: join(base, entry.name) }))
+}
+
 export function reconcileOperations(root: string, options: ReconcileOptions = {}): OperationGcResult {
   root = resolve(root)
-  const result = emptyResult(), base = operationsDirectory(root, false)
-  if (base) for (const entry of readdirSync(base, { withFileTypes: true })) {
-    if (entry.isDirectory() && batchName.test(entry.name)) reconcileBatch(root, join(base, entry.name), entry.name, options, result)
+  const result = emptyResult()
+  for (const { id, path } of operationBatches(operationsDirectory(root, false))) {
+    reconcileBatch(root, path, id, options, result)
   }
-  const legacy = operationsDirectory(root, false, '.hep-lab')
-  if (legacy) for (const entry of readdirSync(legacy, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !batchName.test(entry.name)) continue
-    const path = join(legacy, entry.name)
+  for (const { id, path } of operationBatches(operationsDirectory(root, false, '.hep-lab'))) {
     try {
-      const manifest = readManifest(path, entry.name)
-      result.retained.push({ operationId: entry.name, path, state: manifest.state, reason: '历史批次按原路径保留' })
+      const manifest = readManifest(path, id)
+      result.retained.push({ operationId: id, path, state: manifest.state, reason: '历史批次按原路径保留' })
     } catch (error) {
-      result.retained.push({ operationId: entry.name, path, state: 'active', reason: (error as Error).message })
+      result.retained.push({ operationId: id, path, state: 'active', reason: (error as Error).message })
     }
   }
   return result

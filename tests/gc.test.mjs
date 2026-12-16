@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { applyGc, planGc } from '../tools/gc.mts'
+import { applyGc, executeGc, planGc } from '../tools/gc.mts'
 import { repositoryPaths } from '../tools/hep-lab-space.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
@@ -106,7 +106,8 @@ function gcWorkspace(t, layout) {
     else {
       fixtureFile(program, legacy + 'gc-references.mts', 'export const releaseLocks = () => []\n')
       const persistence = 'packages/host/hep-persistence-postgres/'
-      fixtureFile(program, persistence + 'package.json', JSON.stringify({ exports: { './evaluation-references': './contracts/evaluation-references.ts' } }))
+      fixtureFile(program, persistence + 'package.json', JSON.stringify({ type: 'module',
+        exports: { './evaluation-references': './contracts/evaluation-references.ts' } }))
       references = fixtureFile(program, persistence + 'contracts/evaluation-references.ts', read)
     }
   }

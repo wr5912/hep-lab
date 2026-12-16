@@ -482,84 +482,96 @@ function recordArtifacts(out: string, step: string, artifacts: any[]) {
   }
 }
 
-async function packageWithPlan(root: string, values: PackageOptions, plan: any, evidence: ReturnType<typeof resilienceEvidence>,
-  frozen?: FrozenSources) {
-  const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
-  if (!['platform', 'agent', 'all'].includes(kind)) throw Error('--kind 只能是 platform、agent 或 all')
-  const resilience = evidence.result
+function packageWarnings(root: string, plan: any, resilience: Resilience, frozen?: FrozenSources) {
   const warnings = frozen ? [] : assertLocked(root, readWorkspaceLock(root), plan)
   if (resilience.status === 'risk-accepted') {
     const warning = `C-ISO-03 已显式接受风险：${resilience.reason}`
     warnings.push(warning)
     console.error(`hep-lab warning: ${warning}`)
   }
+  return warnings
+}
+
+function plannedBuild(root: string, values: PackageOptions, plan: any, kind: string, frozen?: FrozenSources) {
   const releases = join(root, '.hep/releases'), out = resolve(root, values.output ?? join(releases, new Date().toISOString().replace(/[:.]/g, '-')))
   persistentOutput(root, out)
   const steps = values['reuse-platform'] ? [{ name: 'reuse-platform', args: [resolve(root, values['reuse-platform'])] }]
     : commands(root, plan, out, kind, values.agent, frozen?.repositories)
   const seed = values['journey-standalone'] ? join(out, 'evidence', 'standalone-journey-seed.json') : undefined
   if (seed) steps.find(step => step.name === 'agent')!.args.push('--seed-file', seed)
-  const sourceMode = frozen ? 'committed' : 'working-tree'
-  const checkSource = () => {
-    if (frozen) {
-      if (!isDeepStrictEqual(frozen.repositories, repositorySnapshot(root, true))) throw Error('正式候选打包期间五仓来源提交发生变化')
-    } else verifyPackageSource(root, resilience)
+  return { out, steps, seed }
+}
+
+type PackageBuild = {
+  root: string; out: string; environment: string; manifest: any;
+  snapshot: Awaited<ReturnType<typeof initializePackageOutput>>['snapshot']; frozen?: FrozenSources;
+}
+
+async function recordPreparedRuntime({ root, out, environment, manifest, snapshot, frozen }: PackageBuild) {
+  const { repositories, kind } = manifest
+  if (frozen) await candidatePlan(root, environment, repositories, frozen.lock, kind === 'all')
+  else {
+    const prepared = await platformPlan(root, environment)
+    manifest.image = prepared.image
+    snapshot.image = prepared.image
+    if (kind === 'all') {
+      snapshot.agentImage = prepared.agentImage ?? prepared.image
+      manifest.agentImage = snapshot.agentImage
+      assertSharedRuntime(snapshot)
+    }
+    save(join(out, 'config.snapshot.json'), snapshot)
+    manifest.configSnapshotSha256 = digest(readFileSync(join(out, 'config.snapshot.json')))
   }
-  if (frozen) checkSource()
-  if (values['dry-run']) { console.log(JSON.stringify({ out, steps, resilience, sourceMode, ...(frozen ? { buildChecks: candidateBuildChecks } : {}) }, null, 2)); return }
-  if (existsSync(out)) throw Error(`发布目录已存在，请使用新的 release-id：${out}`)
-  checkSource()
-  const { repositories, snapshot, configSnapshotSha256 } = await initializePackageOutput(root, out, plan, kind === 'all', evidence, frozen)
-  if (kind === 'all' && frozen) assertCandidateIdentity(snapshot, true)
-  const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, sourceMode,
-    repositories, resilience, warnings, configSnapshotSha256, image: plan.image, artifacts: [],
-    ...(kind === 'all' ? { agentImage: snapshot.agentImage } : {}),
-    ...(frozen ? { sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256) } : {}) }
+  const lock = frozen?.lock ?? readWorkspaceLock(root)
+  save(join(out, 'workspace.lock.yaml'), { ...lock, ...snapshot, repositories, controlCommit: 'exact' })
+}
+
+function bundleStepArgs(step: ReturnType<typeof commands>[number], build: PackageBuild) {
+  const { manifest, frozen } = build
+  if (manifest.kind !== 'all' || step.name === 'prepare') return step.args
+  const imageId = manifest.image?.id
+  if (!/^sha256:[a-f0-9]{64}$/.test(imageId ?? '')) throw Error('合并打包缺少已准备的标准 Runtime 镜像 ID')
+  if (step.name === 'agent') return [...step.args, '--expected-image-id', imageId]
+  return frozen ? step.args : [...step.args, '--image-id', imageId]
+}
+
+async function buildRelease(build: PackageBuild, steps: ReturnType<typeof commands>, checkSource: () => void) {
+  const { root, out, manifest, snapshot, frozen } = build
+  for (const step of steps) {
+    checkSource()
+    if (step.name === 'reuse-platform') {
+      const reused = await reusePlatformBundle(step.args[0], out, manifest)
+      manifest.artifacts.push(reused.artifact)
+      manifest.reusedPlatformBuild = reused.origin
+      save(join(out, 'workspace.lock.yaml'), { ...frozen!.lock, ...snapshot, repositories: manifest.repositories, controlCommit: 'exact' })
+      continue
+    }
+    const args = bundleStepArgs(step, build)
+    console.log(`正在打包 ${step.name}；日志 ${relative(root, join(out, 'logs', step.name + '.log'))}`)
+    await runPackageCommand(root, args, { log: join(out, 'logs', step.name + '.log') })
+    if (frozen) checkSource()
+    if (step.name === 'prepare') await recordPreparedRuntime(build)
+    else recordArtifacts(out, step.name, manifest.artifacts)
+  }
+}
+
+function packageSourceCheck(root: string, resilience: Resilience, frozen?: FrozenSources) {
+  if (!frozen) return () => verifyPackageSource(root, resilience)
+  return () => {
+    if (!isDeepStrictEqual(frozen.repositories, repositorySnapshot(root, true))) throw Error('正式候选打包期间五仓来源提交发生变化')
+  }
+}
+
+async function completePackage(build: PackageBuild, plan: any, steps: ReturnType<typeof commands>, checkSource: () => void, seed?: string) {
+  const { root, out, environment, manifest, frozen } = build
+  const { repositories, createdAt } = manifest
   const manifestPath = join(out, 'release.manifest.yaml')
   save(manifestPath, manifest)
   try {
-    const buildReports = frozen ? checkCandidateBuild(root, out, repositories.platform.commit, manifest.createdAt) : undefined
+    const buildReports = frozen ? checkCandidateBuild(root, out, repositories.platform.commit, createdAt) : undefined
     if (seed) await writeJourneySeed(root, plan, repositories.business_agents.commit, seed)
-    for (const step of steps) {
-      checkSource()
-      if (step.name === 'reuse-platform') {
-        const reused = await reusePlatformBundle(step.args[0], out, manifest)
-        manifest.artifacts.push(reused.artifact)
-        manifest.reusedPlatformBuild = reused.origin
-        save(join(out, 'workspace.lock.yaml'), { ...frozen!.lock, ...snapshot, repositories, controlCommit: 'exact' })
-        continue
-      }
-      const args = [...step.args]
-      const pinImage = kind === 'all' && step.name !== 'prepare'
-      const imageId = manifest.image?.id
-      if (pinImage && !/^sha256:[a-f0-9]{64}$/.test(imageId ?? '')) throw Error('合并打包缺少已准备的标准 Runtime 镜像 ID')
-      if (pinImage && step.name === 'agent') args.push('--expected-image-id', imageId)
-      else if (pinImage && !frozen) args.push('--image-id', imageId)
-      console.log(`正在打包 ${step.name}；日志 ${relative(root, join(out, 'logs', step.name + '.log'))}`)
-      await runPackageCommand(root, args, { log: join(out, 'logs', step.name + '.log') })
-      if (frozen) checkSource()
-      if (step.name === 'prepare') {
-        if (frozen) {
-          await candidatePlan(root, values.environment, repositories, frozen.lock, kind === 'all')
-          save(join(out, 'workspace.lock.yaml'), { ...frozen.lock, ...snapshot, repositories, controlCommit: 'exact' })
-          continue
-        }
-        const prepared = await platformPlan(root, values.environment)
-        manifest.image = prepared.image
-        snapshot.image = prepared.image
-        if (kind === 'all') {
-          snapshot.agentImage = prepared.agentImage ?? prepared.image
-          manifest.agentImage = snapshot.agentImage
-          assertSharedRuntime(snapshot)
-        }
-        save(join(out, 'config.snapshot.json'), snapshot)
-        manifest.configSnapshotSha256 = digest(readFileSync(join(out, 'config.snapshot.json')))
-        save(join(out, 'workspace.lock.yaml'), { ...readWorkspaceLock(root), ...snapshot, repositories, controlCommit: 'exact' })
-        continue
-      }
-      recordArtifacts(out, step.name, manifest.artifacts)
-    }
-    await verifyPackageAtFinish(root, values.environment, manifest, checkSource, frozen)
+    await buildRelease(build, steps, checkSource)
+    await verifyPackageAtFinish(root, environment, manifest, checkSource, frozen)
     if (buildReports) manifest.buildCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256,
       workspaceLockSha256: digest(readFileSync(join(out, 'workspace.lock.yaml'))), ...buildReports }
     manifest.status = 'completed'
@@ -568,6 +580,31 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
     manifest.status = 'failed'; manifest.error = (error as Error).message
     throw error
   } finally { manifest.finishedAt = new Date().toISOString(); save(manifestPath, manifest) }
+}
+
+async function packageWithPlan(root: string, values: PackageOptions, plan: any, evidence: ReturnType<typeof resilienceEvidence>,
+  frozen?: FrozenSources) {
+  const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
+  if (!['platform', 'agent', 'all'].includes(kind)) throw Error('--kind 只能是 platform、agent 或 all')
+  const resilience = evidence.result
+  const warnings = packageWarnings(root, plan, resilience, frozen)
+  const { out, steps, seed } = plannedBuild(root, values, plan, kind, frozen)
+  const sourceMode = frozen ? 'committed' : 'working-tree'
+  const checkSource = packageSourceCheck(root, resilience, frozen)
+  if (frozen) checkSource()
+  if (values['dry-run']) {
+    console.log(JSON.stringify({ out, steps, resilience, sourceMode, ...(frozen ? { buildChecks: candidateBuildChecks } : {}) }, null, 2))
+    return
+  }
+  if (existsSync(out)) throw Error(`发布目录已存在，请使用新的 release-id：${out}`)
+  checkSource()
+  const { repositories, snapshot, configSnapshotSha256 } = await initializePackageOutput(root, out, plan, kind === 'all', evidence, frozen)
+  if (kind === 'all' && frozen) assertCandidateIdentity(snapshot, true)
+  const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, sourceMode,
+    repositories, resilience, warnings, configSnapshotSha256, image: plan.image, artifacts: [],
+    ...(kind === 'all' ? { agentImage: snapshot.agentImage } : {}),
+    ...(frozen ? { sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256) } : {}) }
+  await completePackage({ root, out, environment: values.environment, manifest, snapshot, frozen }, plan, steps, checkSource, seed)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

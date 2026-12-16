@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 
 function workspace(t) {
   const root = mkdtempSync(join(tmpdir(), 'hep-check-'))
@@ -57,14 +58,14 @@ test('缺少仓库入口时保留错误和其他仓的检查结果', t => {
 })
 
 test('独立检出的仓库入口使用已安装的检查包并拒绝旧规则版本', t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-independent-check-'))
+  const root = mkdtempSync(join(workspaceScratchDirectory(homedir(), 'work'), 'hep-independent-check-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'data'), home = join(root, 'checker')
   mkdirSync(join(repo, '.hep/hooks'), { recursive: true })
   mkdirSync(join(home, 'bin'), { recursive: true })
   execFileSync('git', ['-C', repo, 'init', '-q'])
   const hook = join(repo, '.hep/hooks/hep-check')
-  copyFileSync(new URL('../../.hep/hooks/hep-check', import.meta.url), hook)
+  copyFileSync(new URL('../.hep/hooks/hep-check', import.meta.url), hook)
   chmodSync(hook, 0o755)
   writeFileSync(join(home, 'release.json'), '{}')
   const env = { ...process.env, HEP_CHECK_HOME: home, HEP_CHECK_PROGRAM_ROOT: '' }

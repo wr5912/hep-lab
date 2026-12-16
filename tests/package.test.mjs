@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -148,7 +148,7 @@ test('计划准备实时输出且保留 JSON，静默有心跳，分块凭据在
   const cli = join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/dsh-deploy')
   write(cli, '#!' + process.execPath + '\n' + `
 const fs=require('node:fs'),path=require('node:path');
-const root=path.resolve(__dirname,'../..');
+const root=${JSON.stringify(root)};
 process.stderr.write('准备开始\\n凭据 https://name:github_pat_split');
 setTimeout(()=>process.stderr.write('secret@example.invalid/repo?token=splitsecret\\n{"authorization":"Basic private-base64"}\\nProxy-Authorization: Basic private-proxy-base64\\n'),30);
 const wait=setInterval(()=>{
@@ -184,7 +184,7 @@ test('取消打包终止其下载子进程组并及时返回', { skip: process.p
   write(cli, '#!' + process.execPath + '\n' + `
 const {spawn}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path');
-const root=path.resolve(__dirname,'../..');
+const root=${JSON.stringify(root)};
 const source='process.on("SIGTERM",()=>{});require("node:fs").writeFileSync('+JSON.stringify(path.join(root,'download.pid'))+',String(process.pid));setInterval(()=>{},1000);';
 spawn(process.execPath,['-e',source],{stdio:'ignore'});
 setInterval(()=>{},1000);
@@ -223,11 +223,14 @@ test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台�
   }
   write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep/releases/\n/.hep/state/\n/.tmp/\n')
   write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
+  write(join(root, 'manager-workspace/.manager-workspace'), '')
   const plan = { environment: 'lab', arch: 'arm64', image: { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), arch: 'arm64' },
     agentImage: undefined,
     runtime: { sha256: '3'.repeat(64) }, config: { sha256: '4'.repeat(64), references: [] }, platform: { assetsDir: '/prepared', imageArchive: '/image.tar' },
     agent: { resourcesDir: '/prepared-agent', mode: 'online', platformUrl: 'http://lan.example/hep/' } }
   const program = join(root, repositoryPaths.platform)
+  const assetRoot = join(root, repositoryPaths.data)
+  write(join(assetRoot, '.gitignore'), '/.hep/state/\n/.tmp/\n')
   const candidateDrift = join(program, 'candidate-drift')
   const changedConfig = join(program, 'changed-config')
   write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n')
@@ -235,7 +238,7 @@ test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台�
   write(join(program, 'plan.json'), JSON.stringify(plan))
   write(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0', hepHarnessAssetContract: '^2.0.0' }))
   write(join(root, repositoryPaths.business_agents, 'contract/asset-contract.v2.schema.json'), JSON.stringify({ $id: 'https://example.invalid/business-contract/v2' }))
-  write(join(program, 'platform/deploy/release-config.mts'), `
+  write(join(program, 'packages/tooling/hep-deploy/release-config.mts'), `
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 export function releasePlan(program, data, environment, { strictImage } = {}) {
@@ -250,7 +253,9 @@ export function releasePlan(program, data, environment, { strictImage } = {}) {
   return { ...plan, environment }
 }
 `)
-  write(join(program, 'platform/check/runner.mts'), `
+  const checkerVersion = '1.1.0'
+  write(join(program, 'scripts/check/package.json'), JSON.stringify({ version: checkerVersion }))
+  write(join(program, 'scripts/check/runner.mts'), `
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync } from 'node:fs'
@@ -263,7 +268,7 @@ const commit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding
 appendFileSync(join(root, 'checks-run'), id + '\\n')
 const ok = !(existsSync(join(root, 'block-check')) && id === 'C-CFG-03')
 console.log(JSON.stringify({ schema_version: 1, ok,
-  checker: { version: '1.0.3', nodeVersion: process.versions.node, platform: process.platform, arch: process.arch },
+  checker: { version: ${JSON.stringify(checkerVersion)}, nodeVersion: process.versions.node, platform: process.platform, arch: process.arch },
   repositories: [{ root, point, ok, startedAt, finishedAt: new Date().toISOString(), source: { commit, dirty: false, changedOnly: false },
     checks: [{ id, mode: 'block', status: ok ? 'pass' : 'fail', findings: ok ? [] : [{ message: 'blocked by fixture' }] }] }] }))
 if (!ok) process.exitCode = 1
@@ -371,14 +376,22 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(agentArgs[agentArgs.indexOf('--resources-dir') + 1], '/prepared-agent')
   assert.equal(agentArgs[agentArgs.indexOf('--expected-image-id') + 1], plan.agentImage.id)
   assert.deepEqual(agentArgs.slice(agentArgs.indexOf('--target-platform-url'), agentArgs.indexOf('--target-platform-url') + 2), ['--target-platform-url', 'http://lan.example/hep/'])
-  assert.equal(existsSync(join(root, repositoryPaths.data, '.hep/state')), false)
+  const gcState = join(assetRoot, '.hep/state')
+  assert.deepEqual(readdirSync(gcState), ['gc-runs'])
+  const gcRuns = join(gcState, 'gc-runs')
+  const scheduledRun = readdirSync(gcRuns).find(name => /^run-.*\.json$/u.test(name))
+  assert.ok(scheduledRun)
+  const gc = json(join(gcRuns, scheduledRun))
+  assert.equal(gc.status, 'completed')
+  assert.equal(gc.mode, 'automatic')
+  assert.deepEqual(gc.removed, [])
+  assert.equal(git(assetRoot, 'status', '--porcelain'), '')
   assert.equal(existsSync(join(out, 'evidence/export.json')), true)
   const candidate = join(root, '.hep/releases/official')
   const candidateArgs = [...packageArgs, '--release-candidate', '--kind', 'all', '--agent', 'alpha', '--output', candidate, ...verifyArgs]
   await assert.rejects(main(candidateArgs), /正式候选要求五仓工作树干净/)
   git(root, 'add', '.hep/workspace.lock.yaml'); git(root, 'commit', '-qm', 'lock refreshed')
   assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, [])
-  const assetRoot = join(root, repositoryPaths.data)
   write(join(assetRoot, 'dirty'), 'deployed config')
   await assert.rejects(main(candidateArgs), /正式候选要求五仓工作树干净/)
   rmSync(join(assetRoot, 'dirty'))
@@ -416,7 +429,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.deepEqual(officialConfig.assetContract, lock.assetContract)
   assert.equal(official.sourceSha256, frozenSourceDigest(official.repositories, official.configSnapshotSha256))
   assert.equal(official.buildCheckEvidence.sourceSha256, official.sourceSha256)
-  assert.equal(official.buildCheckEvidence.checkerVersion, '1.0.3')
+  assert.equal(official.buildCheckEvidence.checkerVersion, checkerVersion)
   assert.equal(official.buildCheckEvidence.workspaceLockSha256, createHash('sha256').update(readFileSync(join(candidate, 'workspace.lock.yaml'))).digest('hex'))
   for (const id of ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-DEP-07']) {
     const original = readFileSync(join(candidate, 'evidence', `${id}.json`))
