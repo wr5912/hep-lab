@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { publicOutput } from '../tools/package.mts'
+import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { activateHandoff, openPrivatePlatform, verifyConfigurationForInstance } from './configuration.mts'
 import { runInstanceLifecycle } from './instance-journey-lifecycle.mts'
 import { prepareMockConnectivity, probeInstanceSession } from './instance-journey-native.mts'
@@ -38,9 +39,12 @@ export function isolateOptionalNotifications(data: string) {
   configuration.runtimeEnvironment ??= {}
   if (configuration.runtimeEnvironment[key] !== endpoint) {
     configuration.runtimeEnvironment[key] = endpoint
-    const temporary = `${path}.journey-03.tmp`
-    writeFileSync(temporary, yaml.dump(configuration, { lineWidth: -1, noRefs: true }), { flag: 'wx', mode: 0o600 })
-    renameSync(temporary, path)
+    const staging = mkdtempSync(join(workspaceScratchDirectory(data, 'work'), 'operation-journey-03-'))
+    try {
+      const temporary = join(staging, 'deployment.yaml')
+      writeFileSync(temporary, yaml.dump(configuration, { lineWidth: -1, noRefs: true }), { flag: 'wx', mode: 0o600 })
+      renameSync(temporary, path)
+    } finally { rmSync(staging, { recursive: true, force: true }) }
   }
   return { optionalNotifications: { endpoint, exercised: false } }
 }
@@ -115,7 +119,12 @@ async function main() {
       onProgress: progress,
     })
     const { instance, entry, sessionId, observations, preview } = lifecycle
-    record('instance-lifecycle', { instance, sessionId, observations, operations: lifecycle.lifecycle }, ['instance-operations.json'])
+    const layoutModule = pathToFileURL(join(target.program, 'packages/host/hep-context/contracts/directory-layout.ts'))
+    const { inspectLayout } = await import(layoutModule.href)
+    const directoryLayout = inspectLayout(dirname(target.program))
+    save('installed-directory-layout.json', directoryLayout)
+    assert.ok(directoryLayout.ok, directoryLayout.issues.map((issue: { path: string; message: string }) => `${issue.path} ${issue.message}`).join('\n'))
+    record('instance-lifecycle', { instance, sessionId, observations, operations: lifecycle.lifecycle }, ['instance-operations.json', 'installed-directory-layout.json'])
 
     phase('native-business-session')
     const task = await probeInstanceSession({ platform, target, instance, modelSelection: configuration.selection, progress, save })
