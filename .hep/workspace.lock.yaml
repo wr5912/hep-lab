@@ -5,13 +5,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": null,
-      "commit": "da4b214658c2e12b3bc076be5bf6dee6c7410ef6"
+      "commit": "ff5bcba857cc1ba854b8f5152932a28b7769efd0"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": null,
-      "commit": "15a4d0dbe1ee1df606be2dbfbb269588632def61"
+      "commit": "244186e348f120f66c8690b2ffb2f6e0c9d1e922"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": null,
-      "commit": "7795a4ce916d3168750c0142fb28f8e63eb064ea"
+      "commit": "6dd4e7893e2f82d03ce9aff215298c63fbf956d4"
     }
   },
   "assetContract": {
