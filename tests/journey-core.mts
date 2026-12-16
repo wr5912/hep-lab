@@ -120,7 +120,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
       }
       case '09': {
         progress('在隔离业务仓登记低算力变体')
-        const variant = await registerVariant(platform, repository, proof('07'), runId, path('variant'))
+        const variant = await registerVariant(platform, repository, data, proof('07'), runId, path('variant'))
         const hosted = await operate(platform, { operation: 'create', name: name('low'), source: variant.source, selection: codeOnlyModel }, imageId, path('create'), progress)
         const result = await turn(hosted, true)
         variant.restore()
