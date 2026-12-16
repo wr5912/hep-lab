@@ -1,6 +1,6 @@
 ---
 name: hep-code-review
-description: 审查 hep-lab 的代码变更、实现方案和研发 Skill。核对简洁性、已有实现复用、测试价值、基础能力与项目原则。管理助手和业务运行 Skill 的审查使用 reviewing-agent-skills，共享投影维护使用 hep-skill-governance。
+description: 审查 hep-lab 的代码变更、实现方案和研发 Skill。核对简洁性、已有实现复用、测试价值、基础能力与项目原则。管理助手和业务运行 Skill 的审查使用 reviewing-agent-skills，研发 Skill 归属调整使用 hep-skill-governance。
 ---
 
 # hep-lab 研发审查

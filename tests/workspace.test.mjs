@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import childProcess, { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
-import { doctor, initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls, configureCommitIdentity } from '../tools/hep-lab-space.mts'
+import { doctor, initialize, sync, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls, configureCommitIdentity } from '../tools/hep-lab-space.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -44,33 +44,85 @@ function fixture(t) {
     git(source, 'add', '.'); git(source, 'commit', '-qm', 'fixture')
     repositories[key] = { url: source, ref: 'main', commit: git(source, 'rev-parse', 'HEAD') }
   }
-  const pack = join(root, 'skills/demo'), target = join(root, '.agents/skills/demo')
+  const pack = join(root, '.agents/skills/demo'), target = join(root, repositoryPaths.data, '.agents/skills/demo')
   mkdirSync(join(pack, 'references'), { recursive: true }); mkdirSync(join(pack, 'scripts'))
   writeFileSync(join(pack, 'SKILL.md'), '---\nname: demo\ndescription: shared test method\n---\nRead references/detail.md\n')
   writeFileSync(join(pack, 'references/detail.md'), 'resource\n'); writeFileSync(join(pack, 'scripts/run'), '#!/bin/sh\nexit 0\n'); chmodSync(join(pack, 'scripts/run'), 0o755)
-  const config = { schema_version: 1, mode: 'symlink', repositories, skills: [{ name: 'demo', repository: 'workspace', path: 'skills/demo', scope: 'test task' }] }
+  const config = { schema_version: 1, repositories, skills: [{ name: 'demo', repository: 'workspace', path: '.agents/skills/demo', scope: 'test task' }] }
   const configPath = join(root, '.hep/sources.json'); save(configPath, config)
   return { temp, root, pack, target, config, configPath }
 }
 
-test('显式共享研发 Skill 投影五仓，管理 HOME 的运行目录不增加入口', async t => {
+test('同步记录控制仓和程序仓的原生研发 Skill', async t => {
   const f = fixture(t)
-  f.config.skills[0].targets = ['workspace', ...Object.keys(repositoryPaths)]
-  save(f.configPath, f.config)
   await initialize(f.root)
-  const manager = join(f.root, repositoryPaths.platform_manager_dsh_home)
-  const dataTarget = join(f.root, repositoryPaths.data, '.agents/skills/demo')
-  const targets = [f.target, dataTarget, join(manager, '.codex/skills/demo'),
-    join(f.root, repositoryPaths.platform, '.agents/skills/demo'), join(f.root, repositoryPaths.business_agents, '.agents/skills/demo')]
-  assert.ok(targets.every(path => lstatSync(path).isSymbolicLink() && realpathSync(path) === f.pack))
-  assert.equal(existsSync(join(manager, '.agents/skills/demo')), false)
   assert.deepEqual(verify(f.root).skills, ['demo'])
-  f.config.skills[0].targets = f.config.skills[0].targets.filter(item => item !== 'data')
+  for (const name of Object.values(repositoryPaths)) {
+    assert.equal(existsSync(join(f.root, name, '.agents/skills/demo')), false)
+    assert.equal(existsSync(join(f.root, name, '.codex/skills/demo')), false)
+  }
+  const source = join(f.root, repositoryPaths.platform, '.agents/skills/program-method')
+  cpSync(f.pack, source, { recursive: true })
+  writeFileSync(join(source, 'SKILL.md'), '---\nname: program-method\ndescription: platform method\n---\n')
+  f.config.skills.push({ name: 'program-method', repository: 'platform', path: '.agents/skills/program-method', scope: 'program' })
   save(f.configPath, f.config)
   sync(f.root)
-  assert.equal(existsSync(dataTarget), false)
-  assert.ok(targets.filter(path => path !== dataTarget).every(existsSync))
+  const saved = JSON.parse(readFileSync(join(f.root, '.hep/state/manifest.json')))
+  const method = saved.skills.find(item => item.name === 'program-method')
+  assert.equal(method.source_commit, f.config.repositories.platform.commit)
+  assert.equal(method.source_dirty, true)
+  assert.deepEqual(verify(f.root).skills, ['demo', 'program-method'])
 })
+
+test('同步只退役登记且内容匹配的旧 Skill 副本', async t => {
+  const f = fixture(t)
+  await initialize(f.root)
+  const path = join(f.root, '.hep/state/manifest.json')
+  const manifest = JSON.parse(readFileSync(path))
+  const oldCopy = { name: 'demo', mode: 'copy', target: repositoryPaths.data + '/.agents/skills/demo',
+    target_hash: manifest.skills[0].source_hash }
+  const manager = join(f.root, repositoryPaths.platform_manager_dsh_home)
+  const unexpected = join(manager, '.codex/skills/unregistered')
+  mkdirSync(dirname(unexpected), { recursive: true })
+  symlinkSync(f.pack, unexpected)
+  cpSync(f.pack, f.target, { recursive: true })
+  save(path, { ...manifest, skills: [oldCopy] })
+
+  const authored = join(f.target, 'references/detail.md')
+  writeFileSync(authored, '现场改动\n')
+  assert.throws(() => sync(f.root), /历史 Skill 副本已被修改/)
+  assert.equal(readFileSync(authored, 'utf8'), '现场改动\n')
+  writeFileSync(authored, 'resource\n')
+  const updated = sync(f.root)
+  assert.equal(updated.changes.length, 1)
+  assert.equal(updated.changes[0].action, 'remove')
+  assert.equal(existsSync(f.target), false)
+  assert.equal(readlinkSync(unexpected), f.pack)
+  assert.equal(statSync(join(f.pack, 'scripts/run')).mode & 0o111, 0o111)
+  f.config.skills = []
+  save(f.configPath, f.config)
+  sync(f.root)
+  assert.equal(existsSync(join(f.pack, 'SKILL.md')), true)
+})
+
+test('来源登记拒绝非研发仓库、旧入口和缺失源包', async t => {
+  const f = fixture(t)
+  await initialize(f.root)
+  const skill = f.config.skills[0]
+  skill.repository = 'data'
+  save(f.configPath, f.config)
+  assert.throws(() => sync(f.root), /Skill 来源仓库无效/)
+  skill.repository = 'workspace'
+  skill.path = 'skills/demo'
+  save(f.configPath, f.config)
+  assert.throws(() => sync(f.root), /Skill 源包须登记/)
+  skill.path = '.agents/skills/demo'
+  save(f.configPath, f.config)
+  rmSync(join(f.pack, 'SKILL.md'))
+  assert.throws(() => sync(f.root), /Skill 源包缺失/)
+  assert.equal(existsSync(f.target), false)
+})
+
 test('完整仓库 clone/fetch 实时传输，短 Git 查询仍有界且保留失败原文', async t => {
   const f = fixture(t), originalExec = childProcess.execFileSync, originalSpawn = childProcess.spawn, originalTimer = globalThis.setTimeout
   const calls = [], budgets = []
@@ -171,7 +223,7 @@ test('首次克隆固定提交，真实包资源与可执行权限可达；重�
   const f = fixture(t), first = (await initialize(f.root))
   assert.equal(first.changed, true); assert.deepEqual(first.warnings, [])
   for (const [key, name] of Object.entries(repositoryPaths)) assert.equal(git(join(f.root, name), 'rev-parse', 'HEAD'), f.config.repositories[key].commit)
-  assert.equal(readlinkSync(f.target), '../../skills/demo')
+  assert.equal(existsSync(f.target), false)
   assert.match(readFileSync(join(f.root, 'manager-workspace/.manager-workspace'), 'utf8'), /平台管理助手业务工作区/)
   for (const key of ['data', 'business_agents']) {
     const path = join(f.root, repositoryPaths[key])
@@ -179,7 +231,7 @@ test('首次克隆固定提交，真实包资源与可执行权限可达；重�
     assert.equal(realpathSync(path), path)
     assert.equal(existsSync(join(f.root, names[key])), false)
   }
-  assert.equal(readFileSync(join(f.target, 'references/detail.md'), 'utf8'), 'resource\n')
+  assert.equal(readFileSync(join(f.pack, 'references/detail.md'), 'utf8'), 'resource\n')
   const manifest = join(f.root, '.hep/state/manifest.json'), runtime = join(f.root, '.hep/state/hep-lab.yaml')
   const runtimeValue = JSON.parse(readFileSync(runtime, 'utf8'))
   assert.equal(runtimeValue.repositories.data.path, join(f.root, repositoryPaths.data))
@@ -237,48 +289,6 @@ test('优先镜像连接失败后清理未完成克隆，使用另一端的固�
   assert.equal(git(business, 'rev-parse', 'HEAD'), repo.commit)
   assert.equal(verify(f.root).valid, true)
 })
-test('复制整个包、保留脚本权限；源变化显示漂移且支持复制和链接双向切换', async t => {
-  const f = fixture(t); (await initialize(f.root)); sync(f.root, 'copy')
-  assert.equal(lstatSync(f.target).isDirectory(), true)
-  assert.equal(statSync(join(f.target, 'scripts/run')).mode & 0o111, 0o111)
-  assert.equal(verify(f.root).valid, true)
-  assert.equal(plan(f.root).changes.length, 0)
-  assert.equal(sync(f.root).changed, false)
-  writeFileSync(join(f.pack, 'references/detail.md'), 'new resource\n')
-  assert.equal(verify(f.root).valid, false)
-  const change = plan(f.root, 'copy').changes[0]
-  assert.notEqual(change.old.source_hash, change.next.source_hash)
-  sync(f.root, 'copy')
-  assert.equal(readFileSync(join(f.target, 'references/detail.md'), 'utf8'), 'new resource\n')
-  assert.equal(sync(f.root, 'copy').changed, false)
-  sync(f.root, 'symlink'); assert.equal(lstatSync(f.target).isSymbolicLink(), true)
-})
-test('复制目标手工修改不覆盖，冲突发生前其他目标也不写入', async t => {
-  const f = fixture(t); (await initialize(f.root)); sync(f.root, 'copy')
-  writeFileSync(join(f.target, 'references/detail.md'), 'user change\n')
-  const next = join(f.root, 'skills/second'); cpSync(f.pack, next, { recursive: true })
-  writeFileSync(join(next, 'SKILL.md'), '---\nname: second\ndescription: second task\n---\n')
-  f.config.skills.push({ name: 'second', repository: 'workspace', path: 'skills/second', scope: 'second task' }); save(f.configPath, f.config)
-  assert.throws(() => sync(f.root, 'copy'), /手工修改/)
-  assert.equal(readFileSync(join(f.target, 'references/detail.md'), 'utf8'), 'user change\n')
-  assert.equal(existsSync(join(f.root, '.agents/skills/second')), false)
-})
-test('清单删除只移除未改动投影，未登记的技能保持原样并报错', async t => {
-  const f = fixture(t); (await initialize(f.root))
-  f.config.skills = []; save(f.configPath, f.config)
-  sync(f.root); assert.equal(existsSync(f.target), false)
-  mkdirSync(f.target); writeFileSync(join(f.target, 'user'), 'keep')
-  assert.throws(() => sync(f.root), /未管理/)
-  assert.equal(readFileSync(join(f.target, 'user'), 'utf8'), 'keep')
-})
-test('缺失源阻止同步并保留目标；删除目标可由来源恢复', async t => {
-  const f = fixture(t); (await initialize(f.root)); sync(f.root, 'copy')
-  rmSync(f.target, { recursive: true }); assert.equal(verify(f.root).valid, false)
-  sync(f.root, 'copy'); assert.equal(existsSync(join(f.target, 'SKILL.md')), true)
-  rmSync(f.pack, { recursive: true })
-  assert.throws(() => sync(f.root, 'copy'), /源包缺失/)
-  assert.equal(existsSync(join(f.target, 'SKILL.md')), true)
-})
 test('已有版本和未提交改动保留，manifest 记录实际版本而非配置值', async t => {
   const f = fixture(t); (await initialize(f.root))
   const path = join(f.root, repositoryPaths.business_agents)
@@ -330,10 +340,10 @@ test('失败的固定提交检出不留下伪仓库，可修正配置后再次�
   f.config.repositories.platform.commit = git(f.config.repositories.platform.url, 'rev-parse', 'HEAD'); save(f.configPath, f.config)
   assert.equal((await initialize(f.root)).changed, true)
 })
-test('跨仓来源包来源提交可追踪；缺少上下文不生成投影', async t => {
+test('程序仓 Skill 来源提交可追踪，缺少研发上下文时拒绝同步', async t => {
   const f = fixture(t); (await initialize(f.root))
-  const source = join(f.root, repositoryPaths.platform, 'shared/demo'); cpSync(f.pack, source, { recursive: true })
-  f.config.skills[0] = { ...f.config.skills[0], repository: 'platform', path: 'shared/demo' }; save(f.configPath, f.config)
+  const source = join(f.root, repositoryPaths.platform, '.agents/skills/demo'); cpSync(f.pack, source, { recursive: true })
+  f.config.skills[0] = { ...f.config.skills[0], repository: 'platform', path: '.agents/skills/demo' }; save(f.configPath, f.config)
   sync(f.root)
   const skill = JSON.parse(readFileSync(join(f.root, '.hep/state/manifest.json'))).skills[0]
   assert.equal(skill.source_commit, f.config.repositories.platform.commit); assert.equal(skill.source_dirty, true)
@@ -499,14 +509,14 @@ test('平台 Bootstrap 从控制仓入口装载来源锁并接受已有控制工
   assert.equal(invoke().status, 2)
   assert.equal(invoke('--reuse').status, 0)
 })
-test('已生效的 Skill 链接只因来源 dirty 或提交记录变化时提醒，不判定投影失效', async t => {
+test('原生 Skill 来源内容变化时提示同步来源记录', async t => {
   const f = fixture(t); (await initialize(f.root))
   writeFileSync(join(f.pack, 'references/detail.md'), '当前已保存的内容\n')
   const result = verify(f.root)
   assert.equal(result.valid, true)
   assert.deepEqual(result.issues, [])
   assert.ok(result.warnings.some(item => item.includes('来源记录需要同步')))
-  assert.equal(readFileSync(join(f.target, 'references/detail.md'), 'utf8'), '当前已保存的内容\n')
+  assert.equal(readFileSync(join(f.pack, 'references/detail.md'), 'utf8'), '当前已保存的内容\n')
 })
 
 test('workspace sync 物化并复用已登记来源的业务检查版本包', async t => {
@@ -531,24 +541,4 @@ test('workspace sync 物化并复用已登记来源的业务检查版本包', as
   assert.equal(readlinkSync(current), sourceCommit)
   assert.equal(execFileSync(join(current, 'bin/hep-check'), ['--version'], { encoding: 'utf8' }).trim(), 'hep-check 1.2.3')
   assert.equal(sync(f.root).business_check_package.changed, false)
-})
-
-test('控制仓原生 Skill 是唯一源码，切换投影方式或移出清单不会覆盖或删除它', async t => {
-  const f = fixture(t)
-  cpSync(f.pack, f.target, { recursive: true })
-  f.config.skills[0].path = '.agents/skills/demo'
-  f.config.skills[0].targets = ['workspace', 'data']
-  save(f.configPath, f.config)
-  await initialize(f.root)
-  const target = join(f.root, repositoryPaths.data, '.agents/skills/demo')
-  assert.equal(realpathSync(target), f.target)
-  assert.equal(lstatSync(f.target).isDirectory(), true)
-  writeFileSync(join(f.target, 'references/detail.md'), 'edit')
-  sync(f.root, 'copy')
-  assert.equal(readFileSync(join(target, 'references/detail.md'), 'utf8'), 'edit')
-  assert.deepEqual(verify(f.root).skills, ['demo'])
-  f.config.skills = []
-  save(f.configPath, f.config)
-  assert.throws(() => sync(f.root), /未管理/)
-  assert.equal(readFileSync(join(f.target, 'references/detail.md'), 'utf8'), 'edit')
 })
