@@ -144,7 +144,7 @@ async function main() {
   const before = await verify()
   const detail = await platform('agents/business/detail', { source })
   assert.ok(detail.source_id === source && detail.commit === candidate.candidateCommit && detail.repository === resolve(data, '../business-agents') && detail.dirty === false)
-  const credential = await resolveRegressionCredential(prior.source.instance.program, prior.source.source.configuration.manager)
+  const credential = await resolveRegressionCredential(prior.source.instance.program, prior.source.source.configuration.manager, prior.source.instance.data)
   const asset = JSON.parse(execFileSync(process.env.HEP_PYTHON, [join(root, 'tests/regression-independent-asset.py'), ...args],
     { cwd: setup, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
   assert.deepEqual(asset.case_ids.toSorted(), scope.all.toSorted())

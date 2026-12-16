@@ -4,6 +4,7 @@ import { readFileSync, realpathSync, rmSync } from 'node:fs'
 import { testScratch } from '../tools/storage.mts'
 import { join } from 'node:path'
 import { checkpointEvidence, type readBaselineHandoff } from './journey-checks.mts'
+import { programIoEntry } from '../harness-engineering-platform/packages/host/hep-context/contracts/program-io.ts'
 
 const runId = /^run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
@@ -18,12 +19,13 @@ export function withOriginRunFiles<T>(origin: ReturnType<typeof readBaselineHand
   assert.equal(JSON.parse(readFileSync(checkpointEvidence(data, 'workspace.json'), 'utf8')).id, workspaceId)
   assert.ok(ids.length && new Set(ids).size === ids.length && ids.every(id => runId.test(id)))
   checkpointEvidence(installation, 'tools/hep-env.sh')
-  checkpointEvidence(program, 'packages/tooling/hep-deploy/platform-support/store/evaluation-io-cli.mts')
+  const entry = programIoEntry(program, 'evaluation-io')
+  assert.ok(entry && checkpointEvidence(program, entry.name) === entry.file, '缺少可核验的评测存储入口')
   const inherited = Object.fromEntries(Object.entries(process.env)
     .filter(([key]) => !/^(HEP_|HARNESS_|DSH_|PYTHONHOME$|PYTHONPATH$|NODE_PATH$)/.test(key)))
   const store = (...args: string[]) => JSON.parse(execFileSync('/bin/bash', ['-c',
-    'source ./tools/hep-env.sh --inherit && exec "$HEP_NODE" ./harness-engineering-platform/packages/tooling/hep-deploy/platform-support/store/evaluation-io-cli.mts "$@"',
-    'journey-08-evaluation-store', ...args, '--data-root', data], {
+    'source ./tools/hep-env.sh --inherit && exec "$HEP_NODE" "$@"',
+    'journey-08-evaluation-store', entry.file, ...args, '--data-root', data], {
     cwd: installation, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8',
     env: { ...inherited, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'),
       XDG_CACHE_HOME: join(home, '.cache'), XDG_RUNTIME_DIR: join(home, '.runtime'), DBUS_SESSION_BUS_ADDRESS: undefined },

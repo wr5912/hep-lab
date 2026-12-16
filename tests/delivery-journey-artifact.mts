@@ -37,7 +37,7 @@ export async function verifyStandaloneExportSource(input: {
 }, expected: { sourceCommit: string; candidateSha256: string }, preview: ExportPreview & { candidateSha256: string }) {
   const [{ inspectAgentSnapshot }, { candidateDigest }] = await Promise.all([
     import(pathToFileURL(join(deployToolRoot(input.programRoot), 'agent/snapshot.mts')).href),
-    import(pathToFileURL(join(input.programRoot, 'packages/tooling/hep-deploy/platform-support/plugin/src/tasks/files.ts')).href),
+    import(pathToFileURL(join(input.programRoot, 'packages/host/hep-assets/contracts/candidate-files.ts')).href),
   ])
   const snapshot = inspectAgentSnapshot(input)
   assert.deepEqual(snapshot.git, { commit: expected.sourceCommit, dirty: false }, '独立导出器未使用评测所在的固定 Git 提交')

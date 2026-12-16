@@ -60,7 +60,7 @@ test('10 独立导出的准备制品可以扩大装载集合，仍要核对冻�
   writeModule('packages/tooling/hep-deploy/agent/snapshot.mts', `export const inspectAgentSnapshot = () => (${JSON.stringify({
     git: { commit: sourceCommit, dirty: false }, candidate: join(root, 'assets'), candidateSha256: exportSha256, files,
   })})`)
-  writeModule('packages/tooling/hep-deploy/platform-support/plugin/src/tasks/files.ts', `export const candidateDigest = () => ${JSON.stringify(sourceSha256)}`)
+  writeModule('packages/host/hep-assets/contracts/candidate-files.ts', `export const candidateDigest = () => ${JSON.stringify(sourceSha256)}`)
   const input = { programRoot, assetRoot: root, agentId: 'fixture', experimentId: `business:fixture@${sourceCommit}`, arch: 'amd64', mode: 'offline' }
   const expected = { sourceCommit, candidateSha256: sourceSha256 }
   const preview = { candidateSha256: exportSha256, files: files.map(file => ({ path: `harness/${file.sourcePath}`, sha256: file.sha256 })) }

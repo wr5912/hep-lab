@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { testScratch } from '../tools/storage.mts'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { checkProgramOrigin } from './baseline-journey-run.mts'
 import { baselineReviewEvidenceNames } from './baseline-journey-review.mts'
 import { checkpointEvidence, firstRequiredToolsProof } from './journey-checks.mts'
 import { journeyContractVersion } from './journey-deep.mts'
 import { baselineRegressionMcpTools, readRegressionHandoff, regressionMcpTools } from './regression-journey-handoff.mts'
+import { withOriginRunFiles } from './regression-origin-runs.mts'
 import { verifyRegressionProofs } from './variant-journey-handoff.mts'
 
 const sha256 = (content: Buffer) => createHash('sha256').update(content).digest('hex')
@@ -144,27 +144,7 @@ function withOriginRepeatFiles<T>(input: RegressionHandoff, repeats: Development
     sameCases(run.caseIds, repeats.caseIds)
     return run.runId as string
   })
-  assert.ok(ids.length && new Set(ids).size === ids.length)
-  checkpointEvidence(installation, 'tools/hep-env.sh')
-  checkpointEvidence(program, 'packages/tooling/hep-deploy/platform-support/store/evaluation-io-cli.mts')
-  const inherited = Object.fromEntries(Object.entries(process.env)
-    .filter(([key]) => !/^(HEP_|HARNESS_|DSH_|PYTHONHOME$|PYTHONPATH$|NODE_PATH$)/.test(key)))
-  const store = (...args: string[]) => JSON.parse(execFileSync('/bin/bash', ['-c',
-    'source ./tools/hep-env.sh --inherit && exec "$HEP_NODE" ./harness-engineering-platform/packages/tooling/hep-deploy/platform-support/store/evaluation-io-cli.mts "$@"',
-    'journey-08-evaluation-store', ...args, '--data-root', data], {
-    cwd: installation, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8',
-    env: { ...inherited, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'),
-      XDG_CACHE_HOME: join(home, '.cache'), XDG_RUNTIME_DIR: join(home, '.runtime'), DBUS_SESSION_BUS_ADDRESS: undefined },
-  }))
-  const postgres = store('mode')
-  assert.equal(typeof postgres, 'boolean', '评测仓未返回确定的存储方式')
-  if (!postgres) return readFiles(data)
-  const projection = testScratch()
-  try {
-    const saved = store('view', '--destination', projection, ...ids.flatMap(id => ['--run', id]), ...(listing ? ['--listing'] : []))
-    assert.deepEqual(saved.missing, [], '评测 PostgreSQL 归档缺少本次开发复验')
-    return readFiles(projection)
-  } finally { rmSync(projection, { recursive: true, force: true }) }
+  return withOriginRunFiles(input.source.source.source.source, input.workspaceId, ids, readFiles, listing)
 }
 
 export function originRegressionInputDigests(input: RegressionHandoff, repeats: DevelopmentRepeats) {

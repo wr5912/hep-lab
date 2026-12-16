@@ -20,7 +20,8 @@ import { checkpointEvidence, readConfigurationHandoff } from './journey-checks.m
 import { assertOfflineInstallCapacity, OfflineInstallCapacityError } from './operation-capacity.mts'
 import { beginOperation, reconcileOperations } from '../tools/operation-registry.mts'
 import { postgresAuditEntry, postgresCoreEntry, postgresStoreEntry } from './deploy-tool-path.mts'
-import { bundlePaths, cliApplicationEntries, cliDataImport, deployToolDirectory, deployToolDirectoryForManifest, legacyDeployToolDirectory } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
+import { managedModelCredential } from '../harness-engineering-platform/packages/host/hep-context/contracts/model-credential.ts'
+import { bundlePaths, cliApplicationEntries, cliDataImport, deployToolDirectory, deployToolDirectoryForManifest, legacyDeployToolDirectory, platformLifecycleEntry } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
@@ -589,8 +590,8 @@ export async function main(argv = process.argv.slice(2)) {
       || !/^sha256:[a-f0-9]{64}$/.test(image) || realpathSync(data) !== data) {
       throw blocked('阶段 01 需要由此安装创建的独立 PostgreSQL 和已校验的离线数据库镜像')
     }
-    const { corePostgresPaths } = await import(pathToFileURL(join(program, 'packages/tooling/hep-deploy/platform-support/store/core.mts')).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/postgres-core.mts')
-    const { databaseUrlFile, readDatabaseUrl } = await import(pathToFileURL(join(program, 'packages/tooling/hep-deploy/platform-support/store/store.mts')).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/store/store.mts')
+    const { corePostgresPaths } = await import(pathToFileURL(postgresCoreEntry(program, packageManifest)).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/postgres-core.mts')
+    const { databaseUrlFile, readDatabaseUrl } = await import(pathToFileURL(postgresStoreEntry(program)).href) as typeof import('../harness-engineering-platform/packages/host/hep-persistence-postgres/contracts/postgres-store.ts')
     const local = corePostgresPaths(data, workspaceId)
     if (database.project !== local.project || databaseUrlFile(program) !== local.appUrlFile
       || realpathSync(local.appUrlFile) !== local.appUrlFile || realpathSync(local.adminSecret) !== local.adminSecret) {
@@ -683,7 +684,7 @@ export async function main(argv = process.argv.slice(2)) {
 
   async function verifyJourneyRecovery(ownedPostgres: PrivatePostgres, workspaceId: string) {
     await journeyRecoveryCheck('process-recovery', async () => {
-      const { managedState, ownsPort, processBirth } = await import(pathToFileURL(join(program, 'platform/lifecycle.mts')).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts')
+      const { managedState, ownsPort, processBirth } = await import(pathToFileURL(platformLifecycleEntry(program)).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts')
       const before = managedState(data, program)
       assert.ok(before && base && before.phase === 'running' && before.detached && before.pid === report.pids.at(-1)
         && ownsPort(before.pid, before.host, before.port), '仅可停止本次验收启动并监听私有端口的进程')
@@ -715,7 +716,7 @@ export async function main(argv = process.argv.slice(2)) {
       // 仅在前后实际运行配置仍指向同一个私有容器和数据卷时停止数据库。
       const before = await findPrivatePostgres()
       assert.deepEqual(before, ownedPostgres, '数据库故障注入前安装身份变化')
-      const { recordWorkspaceAudit, listWorkspaceAudit } = await import(pathToFileURL(join(program, 'packages/tooling/hep-deploy/platform-support/store/audit.mts')).href) as typeof import('../harness-engineering-platform/packages/host/hep-persistence-postgres/contracts/audit.ts')
+      const { recordWorkspaceAudit, listWorkspaceAudit } = await import(pathToFileURL(postgresAuditEntry(program)).href) as typeof import('../harness-engineering-platform/packages/host/hep-persistence-postgres/contracts/audit.ts')
       const marker = async () => {
         const requestId = randomUUID()
         await recordWorkspaceAudit(data, before.appUrlFile, { actor: 'isolated-acceptance', action: 'journey-db-probe',
@@ -801,7 +802,7 @@ export async function main(argv = process.argv.slice(2)) {
     const checksum = await sha256(release.archive, cancellation.signal), sidecar = readFileSync(release.archive + '.sha256', 'utf8').trim().split(/\s+/)[0]
     check('ZIP摘要同时匹配发布清单和随包sha256', /^[a-f0-9]{64}$/.test(checksum) && checksum === release.artifact.sha256 && checksum === sidecar, { sha256: checksum })
     const manifestPath = join(evidence, 'bundle.manifest.json')
-    const { log, fd, started, entry } = beginCommand('zip-content', process.execPath, [release.archive, manifestPath], 'tests/deploy.mts#inspectZip')
+    const { log, fd, started: inspectionStarted, entry } = beginCommand('zip-content', process.execPath, [release.archive, manifestPath], 'tests/deploy.mts#inspectZip')
     const zipTimeout = AbortSignal.timeout(timeoutMs)
     try {
       report.zip = await inspectZip(release.archive, manifestPath, AbortSignal.any([cancellation.signal, zipTimeout]))
@@ -813,7 +814,7 @@ export async function main(argv = process.argv.slice(2)) {
       throw new Error(`zip-content${zipTimeout.aborted ? '超时' : '失败'}；详见 ${log}`, { cause: error })
     } finally {
       closeSync(fd)
-      entry.elapsed_ms = Date.now() - started
+      entry.elapsed_ms = Date.now() - inspectionStarted
       persist()
     }
     const temporary = prepareTemporary(release.archive, checksum)
@@ -892,6 +893,15 @@ export async function main(argv = process.argv.slice(2)) {
     const units = join(home, '.config/systemd/user')
     check('私有HOME未产生自启动单元', !existsSync(units) || !readdirSync(units).some(unit =>
       unit === 'harness-engineering-platform.service' || /^hep-platform-.*\.service$/.test(unit)))
+    if (values['journey-install']) {
+      const binding = managedModelCredential(join(root, 'harness-engineering-platform'), join(root, bundlePaths.data))
+      if (binding?.provider === 'deepseek-official') {
+        const credential = join(data, '.hep/state/credentials/journey-deepseek.llm-api-key')
+        writeFileSync(credential, binding.read() + '\n', { mode: 0o600, flag: 'wx' })
+        await command('configure-isolated-model-credential', join(program, 'packages/tooling/hep-deploy/platform-support/hep'),
+          ['config', 'set', 'HEP_LLM_API_KEY_PROVIDER=deepseek-official', 'HEP_LLM_API_KEY_FILE=' + credential, '--json'])
+      }
+    }
     await releasePorts()
     const startArguments = ['--host', host, '--port', String(port)]
     started = true

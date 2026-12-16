@@ -14,8 +14,10 @@ import { sample } from './mock.mts'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
 import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
 import { bindPlatformGroupConnection } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/connections.ts'
-import { collectEntries, sha256File } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { sha256File } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { installedHarnessSnapshot } from '../harness-engineering-platform/packages/host/hep-assets/contracts/installed-harness-digest.ts'
 import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
+import { standaloneHostHome } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/standalone-compose.mts'
 
 type Command = (label: string, executable: string, args: string[], environment?: NodeJS.ProcessEnv, allowFailure?: boolean) => Promise<{ code: number | null; stdout: string }>
 export type McpAcceptanceContext = {
@@ -313,14 +315,15 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     assert.ok(!lstatSync(installed, { throwIfNoEntry: false }), '本次验收的独立安装目录已存在')
     standalone = true
     await context.command('mcp-standalone-install', '/bin/bash', [installer, '--archive', archive, '--prefix', installed, '--port', String(standalonePort), '--host', '127.0.0.1'],
-      privateAccountEnvironment(directory, accountHome, context.environment))
+      privateAccountEnvironment(directory, accountHome, context.environment, true))
     const instance = read(join(installed, 'state/instance.json'))
     check('独立安装在私有账户的约定目录', instance.root === installed && instance.name === 'security-operations-expert')
-    const configFile = join(installed, 'state/home/standalone/config.json'), stored = read(configFile)
+    const configFile = join(standaloneHostHome(instance), 'standalone/config.json'), stored = read(configFile)
     check('托管与独立包冻结同一业务来源', stored.agentId === 'security-operations-expert' && stored.experimentId?.split('@')[0] === managedDetail.source_id?.split('@')[0])
     const sourceRoot = join(context.installation, 'manager-workspace/business-agents/agents/security-operations-expert')
-    const manifest = read(join(installed, 'manifest.json')), packageFiles = collectEntries(join(installed, 'harness'))
-    check('独立安装实际 Harness 与包清单摘要一致', digest(packageFiles) === manifest.source.harnessSha256)
+    const manifest = read(join(installed, 'manifest.json'))
+    const { entries: packageFiles, sha256: installedSha256 } = installedHarnessSnapshot(join(installed, 'harness'), manifest.source.files)
+    check('独立安装实际 Harness 与包清单摘要一致', installedSha256 === manifest.source.harnessSha256)
     const compared: any[] = [], generated: string[] = []
     for (const item of packageFiles) {
       const relative = item.path, source = join(sourceRoot, relative)
@@ -331,7 +334,13 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
       compared.push({ path: relative, same })
     }
     save('same-harness-files.json', { compared, package_generated_files: generated })
-    check('同来源Harness实际字节一致', compared.some(item => item.path === 'harness.yaml') && compared.some(item => item.path.startsWith('dsh/managed/')) && compared.some(item => item.path.startsWith('dsh/presets/')) && compared.every(item => item.same), { files: compared.length, generated: generated.length })
+    const fromBundle = (group: 'managed' | 'presets') => {
+      const path = manifest.source.paths?.[group]
+      return typeof path === 'string' && path.startsWith('harness/')
+        && compared.some(item => (`harness/${item.path}`).startsWith(path + '/'))
+    }
+    check('同来源Harness实际字节一致', compared.some(item => item.path === 'harness.yaml')
+      && fromBundle('managed') && fromBundle('presets') && compared.every(item => item.same), { files: compared.length, generated: generated.length })
     let independentMcp = privateGroupConnections(structuredClone(stored.mcp), base, current.value.sharedToken)
     independentMcp.servers = independentMcp.servers.map((server: any) => server.id === 'ai-soc-master' ? connection(server, a, keyA, true) : server)
     const configureFile = join(directory, 'standalone-connection.llm-api-key')
