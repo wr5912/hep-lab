@@ -18,7 +18,7 @@
 
 平台通过业务仓的版本化资产合同消费 Harness。Schema、业务专属实现和行为测试由业务仓维护，通用装载、调度和发布由平台仓维护。业务仓的提交检查从可查版本的工具或本仓入口执行。见 [ADR-0006](harness-engineering-platform/docs/adr/0006-business-asset-contract.md)。
 
-【判断】工作区入口为 `tools/hep-lab workspace`：`init` 准备四个子仓，`sync` 物化允许的共享 Skill，`diff` 查看漂移，`verify --fast` 核对五仓锁和上下文，`doctor` 定位环境问题。共享 Skill 源码直接维护在控制仓 `.agents/skills/`，清单位于 `.hep/sources.json`，只向子仓分发受管副本。控制仓长期管理文件归入 `.hep/`。可丢弃缓存和临时任务使用 `.tmp/{cache,work}/`，不得存放平台运行依赖、工作树和验收证据。平台完整运行检查使用程序仓的 `platform/hep platform status` 与 `platform/hep test ...`。
+【判断】工作区入口为 `tools/hep-lab workspace`。`init` 准备四个子仓，`sync` 更新来源记录，`diff` 查看漂移，`verify --fast` 核对五仓锁和上下文，`doctor` 定位环境问题。控制仓和程序仓各自在 `.agents/skills/` 维护研发 Skill，控制仓来源清单位于 `.hep/sources.json`。控制仓长期管理文件归入 `.hep/`。可丢弃缓存和临时任务使用 `.tmp/{cache,work}/`，平台运行依赖、工作树和验收证据按各自目录保存。平台完整运行检查使用程序仓的 `platform/hep platform status` 与 `platform/hep test ...`。
 
 `./tools/hep-lab-repos status` 一次查看控制仓和四个子仓的本地 Git 状态；`--json` 输出结构化结果。`pull` 更新五仓，`pull --dry-run` 预览更新。
 

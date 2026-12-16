@@ -12,7 +12,7 @@ tools/hep-lab workspace diff
 tools/hep-lab workspace verify --fast
 ```
 
-`init` 按 [.hep/sources.json](.hep/sources.json) 的地址和 [workspace.lock.yaml](.hep/workspace.lock.yaml) 的提交准备缺失的四个子仓，复用现有仓库但不切换、清理或覆盖工作树。已有提交与配置不同会给出提示并保留当前版本；需要更新时由开发者在对应仓执行 Git 操作。`sync` 在当前五仓版本上更新上下文投影，记录实际提交及 dirty 状态，不拉取代码。已有仓库按来源地址匹配远端，支持 `gitlab` 等名称；GitHub SSH/HTTPS 表示视为同一来源。
+`init` 根据来源地址和锁定提交准备缺失的四个子仓，已有仓库继续使用当前工作树。有版本差异时会给出提示。需要更新时在对应仓执行 Git 操作。`sync` 记录五仓的实际提交和 dirty 状态。已有仓库按来源地址匹配远端，支持 `gitlab` 等名称，GitHub SSH 和 HTTPS 地址均可匹配。 [.hep/sources.json](.hep/sources.json) · [workspace.lock.yaml](.hep/workspace.lock.yaml)
 
 `business-agents` 同时登记 GitHub `url` 和 GitLab `internal_url`。本机存在非回环的 `172.16.*.*` IPv4 地址时，初始化和拉取优先使用 GitLab；其他环境优先使用 GitHub。优先来源连接失败时尝试另一端，保留现有远端名称。两端使用同一份 Harness 和固定提交，合并后的内容保持同步。
 
@@ -22,7 +22,7 @@ tools/hep-lab workspace verify --fast
 
 ```text
 hep-lab/
-├── .agents/skills/           # 控制仓共享研发 Skill 源码
+├── .agents/skills/           # 控制仓研发 Skill
 ├── .hep/                     # 控制仓配置、持久状态和运行资料
 ├── .tmp/                     # 可重建的临时内容
 ├── tools/                    # 工作区命令、打包和发布
@@ -41,8 +41,8 @@ hep-lab/
 
 ### 存储和清理
 
-- 控制仓只在 `.agents/skills/` 维护共享 Skill。同步只操作清单指定的子仓投影，控制仓源码不参与复制、链接或移除。测试说明见 [tests/README.md](tests/README.md)。
-- `.hep/` 下的检查配置、钩子、计划、验证记录、`sources.json` 和 `workspace.lock.yaml` 由 Git 管理。忽略的 `state/` 保存运行配置、投影清单和清理回执，`toolchain/` 保存解释器和虚拟环境，`operations/` 保存注册工作树、运维文件及历史资料，`evidence/`、`releases/` 保存证据及交付物。整棵 `.hep/` 必须保留。
+- 控制仓和程序仓各自在 `.agents/skills/` 维护研发 Skill。跨仓任务通过所属仓的源包使用研发方法。 [测试说明](tests/README.md)
+- `.hep/` 下的检查配置、钩子、计划、验证记录、`sources.json` 和 `workspace.lock.yaml` 由 Git 管理。忽略的 `state/` 保存运行配置、来源清单和清理回执，`toolchain/` 保存解释器和虚拟环境，`operations/` 保存注册工作树、运维文件及历史资料，`evidence/`、`releases/` 保存证据及交付物。整棵 `.hep/` 必须保留。
 - `.tmp/work/` 用于下载解压、克隆和隔离测试，正常结束时清理。pytest 缓存写入 `.tmp/cache/pytest/<范围>/`。空闲时根 `.tmp/` 可整体清空，下次使用会重建。执行中清空可能中断对应任务。独立的 `manager-workspace/.tmp/` 仍由管理任务治理。各子仓内部的原生状态沿用其所属仓库的路径。
 - 每个本地自然日首次运行 `workspace init`、`workspace sync`、`workspace test` 或 `package` 时，按最新修改时间回收超过 7 天的已知工作目录和超过 30 天的 pytest 缓存。自动清理跳过未知名称、链接、Git 工作树及发现占用的目录，回执在 `.hep/state/gc-runs/`。单独执行 `gc` 沿用发布和证据保留策略。
 
@@ -92,9 +92,7 @@ source ./tools/hep-env.sh                              # 关闭下载代理
 后续项目命令继承本次选择，不必逐条设置环境变量。使用安装包时，对应入口为程序目录中的 `bin/hep-env.sh`。
 
 ```sh
-tools/hep-lab workspace sync                 # 首次默认相对符号链接，之后沿用当前模式
-tools/hep-lab workspace sync --mode copy     # 完整复制，适合容器与交付目录
-tools/hep-lab workspace sync --mode symlink  # 切回开发链接
+tools/hep-lab workspace sync                 # 更新五仓来源记录
 tools/hep-lab workspace doctor
 tools/hep-lab workspace status               # 聚合控制仓与四个子仓的分支、提交、dirty 状态
 tools/hep-lab workspace test smoke           # 环境生效、控制仓测试与工作区检查
@@ -124,9 +122,9 @@ tools/hep-lab-repos pull --ref feat/PLATFORM-quasi-production-20261122 --dry-run
 tools/hep-lab-repos pull --ref feat/PLATFORM-quasi-production-20261122
 ```
 
-投影处理完整的 Skill 包，包括 references、scripts、assets。目标被手工修改时停止覆盖并显示路径，先保存改动或移到唯一来源。删除清单项会移除未经修改的旧投影；新增未管理文件保持原样并提示。两种模式都不复制运行时凭据、HOME 或会话。
+工作区同步根据来源登记和摘要识别历史共享 Skill 副本。同步移除内容与登记一致的历史副本，发现本地编辑时报告对应路径，由开发者决定如何保存改动。
 
-`.hep/state/manifest.json` 记录来源提交、工作树状态、包摘要和物化方式。`.hep/state/hep-lab.yaml` 保持平台运行入口兼容；这些本地结果均不提交。重复同步无变化时不改写文件。`--root <目录>` 可指定已包含本仓上下文源码与配置的工作区；命令从任意 cwd 启动都默认使用脚本所属工作区。
+`.hep/state/manifest.json` 记录来源提交、工作树状态和 Skill 摘要。`.hep/state/hep-lab.yaml` 保存本地运行入口。同步没有变化时复用现有记录。`--root <目录>` 可指定已有控制仓源码与配置的工作区，默认使用脚本所属工作区。
 
 
 根仓只管理工作区入口、来源清单和共享开发 Skill。四个子仓目录是独立克隆，均由根仓 `.gitignore` 排除；根仓不记录子仓文件、gitlink 或 `.gitmodules`。根仓 `git status` 只显示控制文件，聚合状态使用 `status`。`verify` 校验五仓来源锁、工作树和索引边界，不读取业务运行数据。
