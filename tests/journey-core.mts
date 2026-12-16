@@ -8,7 +8,7 @@ import { publicOutput } from '../tools/package.mts'
 import { platformRuntimeArchive } from '../harness-engineering-platform/platform/deploy/runtime-image-archive.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport } from './journey-checks.mts'
 import { journeyAgentId as agent, journeyContract, journeyContractVersion as version, type JourneyId } from './journey-contract.mts'
-import { activateHandoff, openPrivatePlatform } from './configuration.mts'
+import { activateHandoff, openPrivatePlatform, prepareJourneyDatabase, probeFeedbackReadiness } from './configuration.mts'
 import { configureBusinessDefault, configureImageAndAssistant, deepSeekFlash1017 as model } from './configuration-settings.mts'
 import { prepareMockConnectivity, probeInstanceSession, verifyRuntimeProjection } from './instance-journey-native.mts'
 import { isolateOptionalNotifications } from './instance-journey.mts'
@@ -45,7 +45,9 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
   const handoff = readConfigurationHandoff(root, installed, version)
   const { workspaceId } = handoff
   const { release } = readPassedJourneyReport(root, installed, '01', version).report.batch
-  const target = await activateHandoff(handoff)
+  let target = await activateHandoff(handoff)
+  const database = id === '02' ? await prepareJourneyDatabase(target, join(operations, '02-database-cutover')) : undefined
+  if (database?.changed) target = await activateHandoff(handoff)
   const { program, data, imageId, arch } = target
   const installation = dirname(program), repository = join(installation, 'manager-workspace/business-agents')
   assert.equal(imageId, release.image.id)
@@ -72,6 +74,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
   const perform = async () => {
     switch (id) {
       case '02': {
+        assert.equal((await probeFeedbackReadiness(platform)).state, 'ready', '反馈数据库尚未就绪')
         progress('核对标准镜像和模型配置')
         const setting = await configureImageAndAssistant({ platform, ...target })
         assert.equal(setting.image.fingerprint, release.image.fingerprint)
@@ -79,7 +82,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
         isolateOptionalNotifications(data)
         progress('保存全部 MCP 地址并切换本机只读 Mock')
         const { evidence: businessMock } = await prepareMockConnectivity({ platform, target: { ...target, workspaceId }, installation })
-        return { ...setting, business: business.after, businessMock }
+        return { ...setting, business: business.after, businessMock, database: { domains: database!.domains, feedbackReady: true } }
       }
       case '03': {
         const hosted = await operate(platform, { operation: 'create', name: name('host'), source, feedback: true }, imageId, path('create'), progress)
