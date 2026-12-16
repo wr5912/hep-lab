@@ -11,7 +11,7 @@ import { journeyAgentId as agent, journeyContract, journeyContractVersion as ver
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
 import { configureBusinessDefault, configureImageAndAssistant, deepSeekFlash1017 as model } from './configuration-settings.mts'
 import { prepareMockConnectivity, probeInstanceSession, verifyRuntimeProjection } from './instance-journey-native.mts'
-import { isolateOptionalNotifications } from './instance-journey.mts'
+import { inspectInstalledDirectory, isolateOptionalNotifications } from './instance-journey.mts'
 import { hashMcpConfiguration } from './journey-mcp-addresses.mts'
 import { authorJourneyEvaluation } from './harness-journey-cases.mts'
 import { inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
@@ -83,7 +83,10 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
       }
       case '03': {
         const hosted = await operate(platform, { operation: 'create', name: name('host'), source, feedback: true }, imageId, path('create'), progress)
-        return { ...hosted, turn: await turn(hosted) }
+        const task = await turn(hosted)
+        const layout = await inspectInstalledDirectory(program)
+        assert.ok(layout.ok, layout.issues.map(issue => `${issue.path} ${issue.message}`).join('\n'))
+        return { ...hosted, turn: task, directoryLayout: { verified: true, layout: layout.layout } }
       }
       case '04': {
         const request = { name: name('edit'), source: working }

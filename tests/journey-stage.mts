@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { journeyAgentId, journeyContract, journeyContractVersion, type JourneyId } from './journey-contract.mts'
 import { checkpointEvidence, journeyHandoffFields, readConfigurationHandoff, readPassedJourneyReport, type ResultState } from './journey-checks.mts'
 import { idleLimit } from './journey-status.mts'
@@ -8,9 +9,12 @@ import { publicOutput } from '../tools/package.mts'
 
 export function persist(path: string, data: unknown) {
   mkdirSync(dirname(path), { mode: 0o700, recursive: true })
-  const tmp = path + '.' + randomUUID()
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-  renameSync(tmp, path)
+  const staging = mkdtempSync(join(workspaceScratchDirectory(resolve(import.meta.dirname, '..'), 'work'), 'operation-journey-receipt-'))
+  try {
+    const temporary = join(staging, 'receipt.json')
+    writeFileSync(temporary, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+    renameSync(temporary, path)
+  } finally { rmSync(staging, { recursive: true, force: true }) }
 }
 
 export function proofPath(id: JourneyId) {

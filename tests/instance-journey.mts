@@ -12,6 +12,7 @@ import { runInstanceLifecycle } from './instance-journey-lifecycle.mts'
 import { prepareMockConnectivity, probeInstanceSession } from './instance-journey-native.mts'
 import { readInstanceHandoff } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-deep.mts'
+import { persist } from './journey-stage.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { hasJourneyHarness } from './mock-asset-followup.mts'
 
@@ -49,6 +50,12 @@ export function isolateOptionalNotifications(data: string) {
   return { optionalNotifications: { endpoint, exercised: false } }
 }
 
+export async function inspectInstalledDirectory(program: string) {
+  const path = pathToFileURL(join(program, 'packages/host/hep-context/contracts/directory-layout.ts'))
+  const { inspectLayout } = await import(path.href)
+  return inspectLayout(dirname(program)) as ReturnType<typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts').inspectLayout>
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     handoff: { type: 'string' }, output: { type: 'string' }, agent: { type: 'string', default: journeyAgentId },
@@ -63,11 +70,7 @@ async function main() {
   const report: {
     journey: '03'; state: 'running' | Checkpoint['state']; handoff: typeof handoff; checkpoints: Checkpoint[]; failure?: { message: string; detail?: string }
   } = { journey: '03', state: 'running', handoff, checkpoints: [] }
-  const save = (name: string, evidence: unknown) => {
-    const file = join(output, name), temporary = `${file}.tmp`
-    writeFileSync(temporary, JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
-    renameSync(temporary, file)
-  }
+  const save = (name: string, evidence: unknown) => persist(join(output, name), evidence)
   let current = checks[0].id
   const phase = (id: string) => { current = id; console.error(`阶段：${id}`) }
   const record = (id: string, evidence: unknown, extra: string[] = []) => {
@@ -119,11 +122,9 @@ async function main() {
       onProgress: progress,
     })
     const { instance, entry, sessionId, observations, preview } = lifecycle
-    const layoutModule = pathToFileURL(join(target.program, 'packages/host/hep-context/contracts/directory-layout.ts'))
-    const { inspectLayout } = await import(layoutModule.href)
-    const directoryLayout = inspectLayout(dirname(target.program))
+    const directoryLayout = await inspectInstalledDirectory(target.program)
     save('installed-directory-layout.json', directoryLayout)
-    assert.ok(directoryLayout.ok, directoryLayout.issues.map((issue: { path: string; message: string }) => `${issue.path} ${issue.message}`).join('\n'))
+    assert.ok(directoryLayout.ok, directoryLayout.issues.map(issue => `${issue.path} ${issue.message}`).join('\n'))
     record('instance-lifecycle', { instance, sessionId, observations, operations: lifecycle.lifecycle }, ['instance-operations.json', 'installed-directory-layout.json'])
 
     phase('native-business-session')
