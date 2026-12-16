@@ -303,7 +303,7 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
   const batch = { id: 'resume-fixture', archiveSha256: 'd'.repeat(64), manifestSha256: 'a'.repeat(64), environment: 'lab', arch: 'amd64' }
   const workspaceId = 'workspace-private'
   const calls = []
-  const first = openJourneyProgress(logs, false)
+  const first = openJourneyProgress(root, logs, false)
   const evidence = join(logs, first.runId)
   const execute = passConfiguration => async (id, file, handoff) => {
     calls.push(id)
@@ -331,12 +331,12 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
     return report
   }
   first.bind(batch)
-  assert.throws(() => openJourneyProgress(logs, false), /正在写入/)
+  assert.throws(() => openJourneyProgress(root, logs, false), /正在写入/)
   try { assert.equal((await runJourneyChain(root, evidence, first.startedAt, batch, undefined, execute(false))).state, 'fail') }
   finally { first.release() }
   assert.deepEqual(calls, ['01', '02'])
   const prior = readFileSync(join(evidence, 'stages/01.json'), 'utf8')
-  const resumed = openJourneyProgress(logs, false)
+  const resumed = openJourneyProgress(root, logs, false)
   assert.equal(resumed.runId, first.runId)
   try {
     assert.throws(() => resumed.bind({ ...batch, manifestSha256: 'b'.repeat(64) }), /续跑候选包或环境已变化/)
@@ -345,7 +345,7 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
     assert.deepEqual(result.journeys.slice(0, 3).map(row => row.state), ['pass', 'pass', 'fail'])
     assert.deepEqual(calls, ['01', '02', '02', '03'])
   } finally { resumed.release() }
-  const restarted = openJourneyProgress(logs, true)
+  const restarted = openJourneyProgress(root, logs, true)
   try {
     assert.notEqual(restarted.runId, first.runId)
     assert.equal(restarted.resume, false)
@@ -356,7 +356,7 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
 
 test('整批报告与证据使用同一个续跑身份', async t => {
   const root = workspace(t, '')
-  const progress = openJourneyProgress(join(root, 'chain.logs'), false)
+  const progress = openJourneyProgress(root, join(root, 'chain.logs'), false)
   progress.bind({ id: 'missing-fixture', archiveSha256: 'b'.repeat(64), manifestSha256: 'c'.repeat(64), environment: 'lab' })
   progress.release()
   const result = await runTests({ root, suite: 'journeys', chain: true, report: 'chain.json', release: 'missing-release' })

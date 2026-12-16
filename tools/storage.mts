@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false })
@@ -27,6 +27,19 @@ export function persistentOutput(root: string, output: string) {
     if (under(path, tmp) || (stat(path) && under(realpathSync(path), tmp))) throw Error(`持久产物不能放入 .tmp：${output}`)
     if (path === dirname(path)) break
   }
+}
+
+export function writePersistentOutput(root: string, output: string, content: string, createOnly = false) {
+  const file = resolve(root, output)
+  persistentOutput(root, file)
+  const scratch = testScratch(root)
+  const staged = join(scratch, 'output')
+  try {
+    if (statSync(scratch).dev !== statSync(dirname(file)).dev) throw Error('验收输出与工作区 .tmp 须位于同一文件系统')
+    writeFileSync(staged, content, { mode: 0o600, flag: 'wx' })
+    if (createOnly) linkSync(staged, file)
+    else renameSync(staged, file)
+  } finally { rmSync(scratch, { recursive: true, force: true }) }
 }
 
 function processPaths(pid: string, paths: string[]) {

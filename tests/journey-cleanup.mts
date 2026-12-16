@@ -182,7 +182,7 @@ async function restoreIfNeeded(root: string, directory: string, installation: In
   const result = await switchJourneyMcpAddresses(client.platform, scope, 'restore')
   const runtimeProjectionRevision = verifyRuntimeProjection(target.data, result.readback)
   await target.assertReady()
-  persist(proof, { state: 'pass', ...result.evidence, runtimeProjectionRevision })
+  persist(proof, { state: 'pass', ...result.evidence, runtimeProjectionRevision }, root)
   return action
 }
 
@@ -266,7 +266,7 @@ export async function cleanupJourneyRuntime(options: Options, runtime = host) {
     const proof = join(directory, 'mcp-address-restoration.json')
     const restoreSha256 = read(proof)?.state === 'pass'
       ? createHash('sha256').update(readFileSync(proof)).digest('hex') : undefined
-    persist(join(directory, journeyCleanupReceipt), { state: 'running', candidates, restoreSha256 })
+    persist(join(directory, journeyCleanupReceipt), { state: 'running', candidates, restoreSha256 }, root)
   }
   for (const item of installs) runtime.stop(item)
   for (const { owner } of docker) {
@@ -287,7 +287,7 @@ export async function cleanupJourneyRuntime(options: Options, runtime = host) {
     removeDirectory(path, runtime)
     removed.push({ kind: 'directory', path })
   }
-  if (!partial) persist(join(directory, journeyCleanupReceipt), { state: 'pass', at: new Date().toISOString(), ...result })
+  if (!partial) persist(join(directory, journeyCleanupReceipt), { state: 'pass', at: new Date().toISOString(), ...result }, root)
   return result
 }
 
@@ -304,7 +304,7 @@ export async function gcJourney(root: string, source: string, apply: boolean, on
   const cursor = read(join(logs, 'chain-progress.json'))
   assert.ok(cursor?.batch?.version === journeyContractVersion && cursor.agentId === journeyAgentId && uuid.test(cursor.runId),
     '找不到当前合同的旅程续跑记录')
-  const lock = openJourneyProgress(logs, false)
+  const lock = openJourneyProgress(root, logs, false)
   try {
     const report = directory ? read(join(directory, 'report.json')) : read(path)
     if (report) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, linkSync, lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync, type Stats } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
@@ -10,6 +10,7 @@ import { selectRelease } from '../tests/deploy.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from '../tests/journey-checks.mts'
 import { journeyAgentId, journeyContract, journeyContractVersion } from '../tests/journey-contract.mts'
 import { assertCandidateIdentity, frozenSourceDigest } from './package.mts'
+import { writePersistentOutput } from './storage.mts'
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repositories = ['business_agents', 'data', 'platform', 'platform_manager_dsh_home', 'workspace']
@@ -214,7 +215,7 @@ async function verifyStandaloneFiles(directory: string, manifest: any,
   return fileIdentities
 }
 
-function issueReceipt(directory: string, binding: Record<string, unknown>, finished: number, dryRun?: boolean) {
+function issueReceipt(root: string, directory: string, binding: Record<string, unknown>, finished: number, dryRun?: boolean) {
   const receipt = join(directory, 'evidence', 'journey-acceptance.json')
   assert.ok(lstatSync(dirname(receipt), { throwIfNoEntry: false })?.isDirectory() && realpathSync(dirname(receipt)) === dirname(receipt),
     '候选批次缺少本地证据目录')
@@ -222,16 +223,14 @@ function issueReceipt(directory: string, binding: Record<string, unknown>, finis
   if (existing || dryRun) return { receipt, dryRun: Boolean(dryRun), accepted: existing ?? null }
 
   // 同一次运行可重复签发，其他回执不能被并发写入覆盖。
-  const temporary = `${receipt}.${randomUUID()}.tmp`
   const accepted = { ...binding, acceptedAt: new Date().toISOString() }
-  writeFileSync(temporary, JSON.stringify(accepted, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-  try { linkSync(temporary, receipt) }
+  try { writePersistentOutput(root, receipt, JSON.stringify(accepted, null, 2) + '\n', true) }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     const current = existingReceipt(receipt, binding, finished)
     assert.ok(current, '并发签发期间正式发布回执消失，请重新核对')
     return { receipt, dryRun: false, accepted: current }
-  } finally { unlinkSync(temporary) }
+  }
   return { receipt, dryRun: false, accepted }
 }
 
@@ -293,7 +292,7 @@ export async function acceptRelease(options: { root: string; release: string; re
     inputSha256: report.inputSha256, reportSha256: digest(reportBytes), manifestSha256, archiveSha256, sourceSha256: manifest.sourceSha256,
     standaloneSha256: standalone.sha256, runtimeArchiveSha256: standalone.runtimeSha256, archive: release.artifact.path, environment: snapshot.environment, arch: snapshot.arch, runtimeImage: manifest.image.id,
     workspace: report.online.workspace, repositories: commits, evidence: Object.fromEntries(evidence) }
-  return issueReceipt(directory, binding, finished, options.dryRun)
+  return issueReceipt(root, directory, binding, finished, options.dryRun)
 }
 
 async function main() {
