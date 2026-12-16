@@ -240,6 +240,29 @@ test('交付检查发现临时工作树推送后原工作树未同步，即使�
   assert.equal(unavailableState.remoteCommit, null)
   assert.match(unavailableState.checkIssues.join('\n'), /无法核验远端.*main/)
 })
+test('交付检查按显式功能分支核对五仓的实时远端提交', t => {
+  const f = fixture(t)
+  const branch = 'feat/PLATFORM-v44'
+  const paths = listRepositories(f.root)
+  for (const { path, url: origin } of paths) {
+    git(origin, 'branch', branch)
+    git(path, 'checkout', '-qb', branch)
+  }
+  const check = () => spawnSync(process.execPath, [
+    resolve('tools/hep-lab-repos.mts'), 'status', '--root', f.root, '--check', '--ref', branch, '--json',
+  ], { encoding: 'utf8' })
+  const result = check()
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout).map(item => [item.checkedRef, item.remoteCommit]),
+    paths.map(item => [branch, commit(item.path)]))
+  git(f.sources.business_agents.url, 'branch', '-D', branch)
+  const missing = check()
+  assert.equal(missing.status, 1, missing.stderr)
+  const business = JSON.parse(missing.stdout).find(item => item.name === names.business_agents)
+  assert.equal(business.remoteCommit, null)
+  assert.match(business.checkIssues.join(' '), /无法核验远端/)
+})
+
 test('拉取按环境选择双端，优先端失败时回退，不覆盖非快进分歧', t => {
   const f = fixture(t)
   const source = f.sources.business_agents.url

@@ -94,8 +94,8 @@ function fetchSource(repository: Repository, sources: ReturnType<typeof sourceRe
   throw lastError
 }
 
-function checkDelivery(state: RepositoryState) {
-  const checkedRef = state.key === 'workspace' ? 'main' : state.ref ?? 'main'
+function checkDelivery(state: RepositoryState, ref?: string) {
+  const checkedRef = ref ?? (state.key === 'workspace' ? 'main' : state.ref ?? 'main')
   const checkIssues: string[] = []
   let remoteCommit: string | null = null
   if (state.error) return { ...state, checkedRef, remoteCommit, checkIssues: [state.error] }
@@ -214,8 +214,8 @@ function printState(state: RepositoryState) {
   if (state.error) console.log(`  error: ${state.error}`)
 }
 
-function reportDelivery(result: RepositoryState[], json = false) {
-  const checked = result.map(checkDelivery)
+function reportDelivery(result: RepositoryState[], json = false, ref?: string) {
+  const checked = result.map(state => checkDelivery(state, ref))
   if (json) console.log(JSON.stringify(checked, null, 2))
   else for (const state of checked) {
     printState(state)
@@ -226,9 +226,9 @@ function reportDelivery(result: RepositoryState[], json = false) {
   if (checked.some(state => state.checkIssues.length)) process.exitCode = 1
 }
 
-function showStatus(root: string, json = false, check = false) {
+function showStatus(root: string, json = false, check = false, ref?: string) {
   const result = listRepositories(root)
-  if (check) return reportDelivery(result, json)
+  if (check) return reportDelivery(result, json, ref)
   if (json) console.log(JSON.stringify(result, null, 2))
   else result.forEach(printState)
   if (result.some(state => state.error)) process.exitCode = 1
@@ -241,14 +241,18 @@ function main() {
   })
   const command = positionals[0] ?? 'status'
   if (values.help || command === 'help') {
-    console.log('hep-lab-repos status|show [--root PATH] [--json] [--check]\nhep-lab-repos pull [--root PATH] [--ref BRANCH] [--json] [--dry-run]')
+    console.log('hep-lab-repos status|show [--root PATH] [--json] [--check [--ref BRANCH]]\nhep-lab-repos pull [--root PATH] [--ref BRANCH] [--json] [--dry-run]')
     return
   }
   if (positionals.length > 1 || !['status', 'show', 'pull'].includes(command)) throw Error('未知命令，使用 status、show 或 pull')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
   if (command !== 'pull') {
-    if (values.ref !== undefined) throw Error('--ref 适用于 pull')
-    return showStatus(root, values.json, values.check)
+    if (values.ref !== undefined) {
+      if (!values.check) throw Error('状态检查指定 --ref 时须同时使用 --check')
+      const branch = commandGit(root, ['check-ref-format', '--branch', values.ref])
+      if (branch !== values.ref) throw Error('请提供完整的分支名称')
+    }
+    return showStatus(root, values.json, values.check, values.ref)
   }
   if (values.check) throw Error('--check 适用于 status 和 show')
   const result = pullRepositories(root, values['dry-run'], message => console.error(`hep-lab pull ${message}`), values.ref)
