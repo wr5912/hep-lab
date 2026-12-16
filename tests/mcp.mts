@@ -313,7 +313,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     assert.ok(!lstatSync(installed, { throwIfNoEntry: false }), '本次验收的独立安装目录已存在')
     standalone = true
     await context.command('mcp-standalone-install', '/bin/bash', [installer, '--archive', archive, '--prefix', installed, '--port', String(standalonePort), '--host', '127.0.0.1'],
-      privateAccountEnvironment(directory, accountHome, context.environment))
+      privateAccountEnvironment(directory, accountHome, context.environment, true))
     const instance = read(join(installed, 'state/instance.json'))
     check('独立安装在私有账户的约定目录', instance.root === installed && instance.name === 'security-operations-expert')
     const configFile = join(installed, 'state/home/standalone/config.json'), stored = read(configFile)
