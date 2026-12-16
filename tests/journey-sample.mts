@@ -92,7 +92,7 @@ export const codeOnlyModel = { provider: 'harness-code-only', model: 'workflow-v
 
 export const variantCode = `import { defineWorkflow, registerCodeOnlyWorkflowAgent } from '@harness-platform/workflow-runtime'
 export const name = 'zz-test-asset'
-export const inject = ['agents', 'tools', 'llm', 'sessionProjections', 'sessionTitle']
+export const inject = ['agents', 'tools', 'llm', 'sessionProjections']
 export function apply(ctx: any) {
   registerCodeOnlyWorkflowAgent(ctx, {
     presetId: '${agent}',
@@ -136,6 +136,10 @@ async function prepareVariantDraft(platform: Platform, repository: string, data:
     matrix.runtime_capabilities.local_tools.push('zz_test_asset')
     matrix.runtime_capabilities.local_model_routes = [{ provider: codeOnlyModel.provider, model: codeOnlyModel.model }]
     writeFileSync(matrixPath, yaml.dump(matrix, { lineWidth: -1, noRefs: true }))
+    const guardPath = join(temp, plugins, 'security-operations-guard.mjs')
+    const guard = readFileSync(guardPath, 'utf8'), readonlyGroup = '  readonly: Object.freeze([\n'
+    assert.equal(guard.split(readonlyGroup).length, 2, '隔离样例须保留父版 Guard 的主会话只读工具集合')
+    writeFileSync(guardPath, guard.replace(readonlyGroup, readonlyGroup + "    'zz_test_asset',\n"))
     const profile = join(temp, bundlePatch)
     const text = readFileSync(profile, 'utf8')
     const insert = '\n- insert:\n'
