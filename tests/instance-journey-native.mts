@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
+import { mcpRuntimeCatalogPath } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/runtime-catalog.ts'
 import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/src/workflows/code-only-route.ts'
 import { measureModelUsage } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
 import { waitForSessionTools } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/evaluation-wait.mts'
@@ -99,7 +100,7 @@ function verifyMockConnectivity(configuration: McpConfiguration, mock: URL) {
 }
 
 export function verifyRuntimeProjection(data: string, configuration: McpConfiguration) {
-  const projection = JSON.parse(readFileSync(join(data, '.hep/state/mcp/runtime/manager.json'), 'utf8'))
+  const projection = JSON.parse(readFileSync(mcpRuntimeCatalogPath(data), 'utf8'))
   const expectedServers = configuration.value.servers.map(({ id, enabled, tools, specUrl, url }) => ({
     id, enabled, ...(tools === undefined ? {} : { tools }), ...(specUrl === undefined ? {} : { specUrl }), ...(url === undefined ? {} : { url }),
   }))
@@ -228,7 +229,7 @@ export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: a
   assert.ok(actions.length === 1 && action.node === toolName && action.status === 'completed'
     && isDeepStrictEqual(action.arguments, toolArguments) && observation, '低算力工作流未实际取得指定的只读 Mock 响应')
   const trace = rows.some(row => row.type === 'session') ? rows : [{ type: 'session', id: sessionId }, ...rows]
-  const usage = evaluationModelUsage().measureModelUsage([{ path: 'evidence/target/trace.jsonl', rows: trace.map(event => ({ session_log: sessionId, event })) }],
+  const usage = measureModelUsage([{ path: 'evidence/target/trace.jsonl', rows: trace.map(event => ({ session_log: sessionId, event })) }],
     { localModelRoutes: [{ provider: CODE_ONLY_PROVIDER, model: CODE_ONLY_MODEL }] })
   assert.ok(usage.model_calls_complete && usage.token_usage_complete && usage.actual_model_calls === 0
     && usage.token_usage?.total_tokens === 0, '低算力原生轨迹无法证明零模型调用和零 Token')

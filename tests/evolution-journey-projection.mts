@@ -203,7 +203,7 @@ export function readProjectionQualification({ evidence, liveDirectory, reference
     assert.equal(projection.moduleSha256, moduleSha256)
     assert.deepEqual(current.localOutput, result.localOutput)
     assert.deepEqual(current.usage, result.usage)
-    const meter = evaluationModelUsage().measureRunModelUsage(run, inputs, traces)
+    const meter = measureRunModelUsage(run, inputs, traces)
     const bothCalls = current.usage.targetRequests + (publicIdentity?.usage.targetRequests ?? 0)
     const bothTokens = current.usage.tokens + (publicIdentity?.usage.tokens ?? 0)
     assert.ok(meter.model_calls_complete && meter.token_usage_complete && meter.actual_model_calls === bothCalls

@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { McpConfigStore } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/configuration-store.ts'
+import { platformMcpConfigurationScope } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/mcp-configuration-scope.ts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { useFileMcpRegistries, writeMcpFixture } from '../harness-engineering-platform/tests/support/mcp.mts'
 import { confirmCodeOnlyAssetTurn, verifyRuntimeProjection, waitForMockAssetTool } from './instance-journey-native.mts'
@@ -23,8 +24,9 @@ test('MCP 切换和失败后的恢复经配置存储回读，续跑仍能应用�
       managementUrl: 'https://example.invalid:8443/console', authType: 'login', loginUrl: 'https://example.invalid:9443/login',
       loginUsername: 'fixture', loginPassword: 'fixture', loginTokenPath: 'token' },
   ], groups: [{ id: 'managed', members: [{ serverId: 'api', names: ['list'], resourceUris: ['https://[2001:db8::1]:8443/tables'] }] }] }
-  writeMcpFixture(join(data, 'mcp/manager.json'), original)
-  const store = new McpConfigStore(data, () => {}, program)
+  const storeScope = platformMcpConfigurationScope(data, program)
+  writeMcpFixture(storeScope.configFile(), original)
+  const store = new McpConfigStore(storeScope, () => {})
   const before = store.view()
   let writes = 0
   const platform = async (method, payload) => {

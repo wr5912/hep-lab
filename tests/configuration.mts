@@ -270,7 +270,7 @@ function mockReceipt(value: unknown, expected: { assetId: number; hostname: stri
 }
 
 async function probeAssistant({ platform, native }: Awaited<ReturnType<typeof openPrivatePlatform>>, selection: any,
-  group: Awaited<ReturnType<typeof configureMcp>>, save: (name: string, value: unknown) => void) {
+  group: Awaited<ReturnType<typeof verifyMcpTestGroup>>, save: (name: string, value: unknown) => void) {
   const prepared = await platform('assistant/prepare-session')
   const sessionId = prepared.session_id, requestId = randomUUID()
   assert.match(sessionId, /^session-[a-z0-9-]+$/i)

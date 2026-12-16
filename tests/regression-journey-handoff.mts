@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { verifyAssistantAttribution } from './assistant-behavior-contract.mts'
-import { publishedAssetTool } from './baseline-journey-run.mts'
+import { checkProgramOrigin, executionProgram, publishedAssetTool } from './baseline-journey-run.mts'
 import { regressionBudgetForCases, supplementaryBaselines, type ResourceCount,
   type SupplementaryBaseline } from './development-resource-budget.mts'
 import {
@@ -11,6 +11,7 @@ import {
   type CheckpointReceipt, type ResultState,
 } from './journey-checks.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
+import { withOriginRunFiles } from './regression-origin-runs.mts'
 
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
 const digest = /^[a-f0-9]{64}$/

@@ -460,6 +460,10 @@ test('整批报告与证据使用同一个续跑身份', async t => {
   assert.equal(result.evidence, `chain.logs/${progress.runId}`)
 })
 
+test('核心旅程可装载当前阶段驱动及评测用例操作', async () => {
+  await import('./journey-core.mts')
+})
+
 test('单独验收 02 复用 01 同批工作区，只运行配置驱动并严格核对回执', async t => {
   const root = workspace(t, 'process.exit(99)')
   const runId = 'b0e6c24d-86b1-4304-8185-96f92b2dd8b0', releaseId = 'fixture-release'

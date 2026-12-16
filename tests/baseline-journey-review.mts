@@ -357,7 +357,7 @@ export function reviewBaselineCase(item: CaseEvidence, selectedRoute: ModelRoute
     check('verdict-agreement', platform === independent && independent !== 'inconclusive',
       '平台复核和依据原生轨迹作出的业务判定不同或无法确定'),
   )
-  const measured = sources.trace && rows ? evaluationModelUsage().measureModelUsage([{ path: sources.trace.path, rows }]) : null
+  const measured = sources.trace && rows ? measureModelUsage([{ path: sources.trace.path, rows } as UsageTrace]) : null
   const targetUsage = resources(measured)
   return { caseId: item.caseId, state: outcome(checks), independentVerdict: independent, platformVerdict: platform, checks,
     evidence: sources, actual: actual ? { sessionId: answer!.session_id, route: actual.route, decision: actual.decision,

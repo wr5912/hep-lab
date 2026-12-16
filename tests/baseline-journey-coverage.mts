@@ -1,16 +1,18 @@
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isPlatformGroupReference } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/connections.ts'
-import { projectMcpFixture, readMcpFixtureServers, type McpFixture } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/mcp-fixture.mts'
+import { projectMcpFixture, readMcpFixtureServers } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/mcp-fixture.mts'
+import type { McpFixture } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/mcp-fixture.ts'
 import { nativePatchSchema } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/native-mcp-seed.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { journeyMockUrl } from './journey-mcp-addresses.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
+import { verifyRuntimeProjection } from './instance-journey-native.mts'
 
 const agentId = journeyAgentId
 const mockSourceId = 'ai-soc-master'
@@ -88,12 +90,15 @@ export function reviewCatalog(catalog: Entry[], { evaluation, coverage }: Pick<B
     assert.ok(fastCaseIds?.length, '固定候选缺少快评用例')
     assert.deepEqual(fastCaseIds, evaluation.fastCaseIds, '固定候选快评用例与 04 报告不一致')
   }
+  const authoredId = evaluation.selection === undefined ? evaluation.authoredCase.id : undefined
+  const followupId = authoredId ? mockAssetFollowup.id : undefined
   const cases = catalog.map(({ id, title, scene, tier, has_input }) => {
-    const caseReview: Review = id === handoff.evaluation.authoredCase.id
+    const caseReview: Review = id === authoredId
       ? ['applicable', ['asset-detail-read'], '固定资产 9106 的本机 Mock 单轮只读查询。']
-      : id === mockAssetFollowup.id
+      : id === followupId
       ? ['applicable', ['asset-detail-read'], '同会话只读查询一次，第二轮只复述原回执。']
       : Object.hasOwn(reviews, id) ? reviews[id]
+      : evaluation.selection === 'fast' && tier === 'fast' ? ['missing-dependency', [], '需补充可独立核验的只读数据和结果。']
       : ['outside-scope', [], '本轮私有环境只提供固定的只读资产查询。']
     const [disposition, capabilities, reason] = caseReview
     assert.ok(typeof title === 'string' && title && typeof scene === 'string' && (disposition !== 'applicable' || has_input),
@@ -183,7 +188,7 @@ export async function deriveFixture(candidatePath: string, data: string, inputUr
 export function verifyLiveMcp(config: any, data: string, bridge: string, revision: string, independent = false) {
   const sourceUrl = independent ? `http://${bridge}:18087/mcp/` : journeyMockUrl
   assert.equal(config.revision, revision, '当前 MCP 配置修订与 04 交接不一致')
-  const { servers, groups, sharedToken } = config.value
+  const { servers } = config.value
   const enabled = servers.filter((server: any) => server.enabled !== false)
   const master = enabled.find((server: any) => server.id === mockSourceId)
   assert.ok(master?.url === sourceUrl && !master.specUrl
@@ -193,14 +198,7 @@ export function verifyLiveMcp(config: any, data: string, bridge: string, revisio
     && !server.specUrl && !server.headers?.length && server.tools?.mode === 'selected'
     && isDeepStrictEqual([...server.tools.names].sort(), independent ? [mockTool] : [mockTool, 'get_soc_asset_biz_systems'].sort())
     && [sourceUrl, journeyMockUrl].includes(server.url)), '工作区存在未经本轮确认的已启用 MCP 来源')
-  const runtime = JSON.parse(readFileSync(join(data, '.hep/state/mcp/runtime/manager.json'), 'utf8'))
-  const expected = servers.map(({ id, enabled, tools, specUrl, url }: any) => ({
-    id, enabled, ...(tools === undefined ? {} : { tools }), ...(specUrl === undefined ? {} : { specUrl }), ...(url === undefined ? {} : { url }),
-  }))
-  assert.ok(runtime.schemaVersion === 'runtime' && /^[a-f0-9]{64}$/.test(runtime.revision)
-    && isDeepStrictEqual(runtime.servers, expected) && isDeepStrictEqual(runtime.groups, groups)
-    && runtime.publicationAuth?.bearerToken === sharedToken, '实际 MCP 运行投影与平台配置不一致')
-  return runtime.revision as string
+  return verifyRuntimeProjection(data, config)
 }
 
 export function verifyMcpAssetPublication(config: any, data: string, bridge: string, revision: string, independent = false) {

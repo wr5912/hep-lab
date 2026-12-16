@@ -310,7 +310,7 @@ export async function preparePrivateRegressionRun(input: PrivateRunInput, option
     })
     const traces = [...raw.files.keys()].filter(name => name.startsWith('evidence/') && ['trace.jsonl', 'judge-trace.jsonl'].includes(basename(name)))
       .map(name => ({ path: `${base}/${name}`, rows: raw.read(name).text.split('\n').filter(Boolean).map(line => readJson(line, '原始轨迹')) }))
-    const usage = evaluationModelUsage().measureRunModelUsage(runDirectory, locked, traces)
+    const usage = measureRunModelUsage(runDirectory, locked, traces)
     const traceFiles = cases.map(item => {
       const source = item.sources.trace!
       const checks = readJson(item.files.checks!, '原生会话检查')
