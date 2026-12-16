@@ -90,7 +90,9 @@ async function post(entry: string, path: string, body: object) {
 async function native(entry: string, method: string, request: object) {
   const rpcId = randomUUID()
   const response = await post(entry, 'api/' + method, { type: 'client-request', rpcId, method, payload: { args: { request } } })
-  assert.ok(response.rpcId === rpcId && response.result?.ok, `原生 ${method} 失败`)
+  assert.equal(response.rpcId, rpcId, `原生 ${method} 回执不匹配`)
+  const code = response.result?.error?.code
+  assert.ok(response.result?.ok, `原生 ${method} 失败${typeof code === 'string' && /^[a-z0-9_-]+$/i.test(code) ? '（' + code + '）' : ''}`)
   return response.result.value
 }
 
@@ -120,7 +122,7 @@ export async function feedback(platform: Platform, hosted: any) {
     return list.value.items.find((item: any) => item.messageId === messageId)
   }
   if (!await lookup()) {
-    const submitted = await native(entry, 'messageFeedback/put', { sessionId, messageId, rating: 'negative', category: 'other', note })
+    const submitted = await native(entry, 'messageFeedback/put', { sessionId, messageId, rating: 'negative', note, ifVersion: null })
     assert.ok(submitted.ok)
   }
   const item = await lookup()
