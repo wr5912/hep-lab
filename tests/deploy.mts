@@ -2,7 +2,8 @@ import { persistentOutput, testScratch } from '../tools/storage.mts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { createReadStream, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { createServer, type Server } from 'node:net'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -10,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { managedState, ownsPort } from '../harness-engineering-platform/platform/lifecycle.mts'
+import { writeWorkspaceFile } from '../harness-engineering-platform/platform/workspace-scratch.mts'
 import { listRepositories } from '../tools/hep-lab-repos.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { mcpInstallationHost, runMcpAcceptance } from './mcp.mts'
@@ -33,6 +35,32 @@ const contained = (base: string, target: string) => { const path = relative(base
 type RecoveryCheck = 'process-recovery' | 'database-recovery' | 'installation-handoff'
 type RecoveryReceipt = { id: RecoveryCheck; state: 'pass' | 'blocked' | 'fail'; evidence: string[]; reason?: string }
 type PrivatePostgres = { container: string; workspaceId: string; project: string; appUrlFile: string; image: string; volume: string }
+
+function journeyProfile(text: string) {
+  const requirePlatform = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
+  const { isMap, isSeq, parseDocument } = requirePlatform('yaml')
+  const profile = parseDocument(text)
+  if (profile.errors.length || !isSeq(profile.contents)) throw Error('私有验收 Profile 必须是有效的插件列表')
+  const matches = profile.contents.items.filter((item: unknown) => isMap(item) && (item as { get(key: string): unknown }).get('id') === 'hmr')
+  if (matches.length > 1) throw Error('私有验收 Profile 存在重复的 HMR 声明')
+  return { profile, hmr: matches[0] }
+}
+
+export function privateJourneyHmrDisabled(text: string) {
+  return Boolean(text && journeyProfile(text).hmr?.get('disabled') === true)
+}
+
+export function preparePrivateJourneyProfile(program: string, manager: string) {
+  const path = join(manager, 'profiles/harness-platform/cordis.patch.yml')
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || realpathSync(path) !== path) {
+    throw Error('私有验收 Profile 必须使用管理 HOME 内的实体文件')
+  }
+  const { profile, hmr } = journeyProfile(readFileSync(path, 'utf8'))
+  if (hmr?.get('disabled') === true) return
+  if (hmr) hmr.set('disabled', true)
+  else profile.add({ id: 'hmr', disabled: true })
+  writeWorkspaceFile(program, path, profile.toString(), 0o600)
+}
 
 function processEnvironment(pid: number) {
   return Object.fromEntries(readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').filter(line => line.includes('=')).map(line => {
@@ -772,12 +800,12 @@ export async function main(argv = process.argv.slice(2)) {
     check('安装器路径迁移无旧引用', report.install.oldReferences?.length === 0, report.install.oldReferences)
     if (gatewayHost) {
       businessOrigin = new URL(`http://${gatewayHost}:${gatewayPort}`)
-      const file = join(data, 'config/business-access.json'), configuration = read(file), temporary = `${file}.journey-01.tmp`
+      const file = join(data, 'config/business-access.json'), configuration = read(file)
       Object.assign(configuration.gateway, { host: gatewayHost, publicOrigin: businessOrigin.origin, publicOriginMode: 'explicit' })
-      writeFileSync(temporary, JSON.stringify(configuration, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-      renameSync(temporary, file)
+      writeWorkspaceFile(data, file, JSON.stringify(configuration, null, 2) + '\n', 0o600)
     }
     if (values['journey-install']) {
+      preparePrivateJourneyProfile(program, manager)
       privatePostgres = await findPrivatePostgres()
       if (!basic) check('随包浏览器工具镜像安装后身份一致', report.install.browserTools?.id === browserTools.id
         && report.install.browserTools?.tag === browserTools.tag, report.install.browserTools)

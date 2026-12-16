@@ -589,7 +589,8 @@ async function journeyEnvironment(root: string, target: JourneyTarget) {
   if (!processHome || realpathSync(processHome) !== manager) throw new Error('实际平台进程未加载该验收管理助手 HOME')
   const profile = join(manager, 'profiles/harness-platform/cordis.patch.yml')
   const profileText = existsSync(profile) ? readFileSync(profile, 'utf8') : ''
-  if (!/- id:\s*hmr\b[\s\S]*?disabled:\s*true/m.test(profileText)) {
+  const { privateJourneyHmrDisabled } = await import('./deploy.mts')
+  if (!privateJourneyHmrDisabled(profileText)) {
     throw new Error('验收 Profile 必须关闭 HMR，避免宿主文件监视器耗尽；请先在 cordis.patch.yml 禁用 hmr')
   }
   if (state.log && existsSync(state.log)) {
