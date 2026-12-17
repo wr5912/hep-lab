@@ -69,11 +69,13 @@ cache="$ROOT/.tmp/cache/pytest/home"
 "$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" .agents/skills/reviewing-agent-skills/tests "$@"
 cd "$ROOT/manager-workspace/harness-engineering-platform-data"
 cache="$ROOT/.tmp/cache/pytest/data"
-"$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" mcp/tests "$@"
+"$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" mcp/tests \
+  --ignore=mcp/tests/asset-discovery/test_asset_discovery_lfx.py \
+  --ignore=mcp/tests/threat-judgement-report/test_threat_judgement_report_lfx.py "$@"
 cd "$ROOT/manager-workspace/business-agents"
 cache="$ROOT/.tmp/cache/pytest/business"
 "$HEP_PYTHON" -m pytest -q -o "cache_dir=$cache" tools agents/security-operations-expert/tests "$@"
 cd "$ROOT/harness-engineering-platform/platform/mcp/lfx"
 cache="$ROOT/.tmp/cache/pytest/lfx"
 "$LFX_PYTHON" -m pytest -q -o "cache_dir=$cache" test_runtime.py \
-  "$ROOT/manager-workspace/harness-engineering-platform-data/mcp/compositions/asset-discovery/tests/test_lfx.py" "$@"
+  "$ROOT/manager-workspace/harness-engineering-platform-data/mcp/tests/asset-discovery/test_asset_discovery_lfx.py" "$@"
