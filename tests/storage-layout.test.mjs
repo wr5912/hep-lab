@@ -100,3 +100,20 @@ test('目录迁移取得锁后重新检查新占用并保留源文件', t => {
   assert.equal(existsSync(join(root, '.hep/evidence/pending')), false)
   assert.equal(result.receipt, undefined)
 })
+
+test('数据仓文档和变体回执迁入文件制品目录时保留原身份', t => {
+  const { root, put } = fixture(t)
+  const state = 'manager-workspace/harness-engineering-platform-data/.hep/state'
+  const paths = ['document-operations/old/operation.json', 'variant-generations/request.json']
+  const records = paths.map(path => put(`${state}/${path}`, path))
+  const before = records.map(path => statSync(path).ino)
+  const result = migrateLayout(root, true, () => [])
+  assert.equal(result.valid, true)
+  assert.deepEqual(result.moves.map(move => move.to), [`${state}/artifacts/document-operations`, `${state}/artifacts/variant-generations`])
+  for (const [index, path] of paths.entries()) {
+    assert.equal(existsSync(records[index]), false)
+    const moved = join(root, state, 'artifacts', path)
+    assert.equal(readFileSync(moved, 'utf8'), path)
+    assert.equal(statSync(moved).ino, before[index])
+  }
+})

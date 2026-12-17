@@ -75,6 +75,8 @@ function pickMoves(root: string, retained: Retained[], blockers: string[]) {
   add('hep-lab.yaml', '.hep/state/hep-lab.yaml', true)
   add('.hep-lab/workspace.lock.previous.yaml', '.hep/workspace.lock.previous.yaml')
   add('.local/toolchain', '.hep/toolchain')
+  const dataState = 'manager-workspace/harness-engineering-platform-data/.hep/state'
+  for (const name of ['document-operations', 'variant-generations']) add(`${dataState}/${name}`, `${dataState}/artifacts/${name}`)
   for (const [repo, name] of [
     ['', 'default'], ['harness-engineering-platform', 'platform'],
     ['harness-engineering-platform/packages/tooling/hep-deploy/platform-support/mcp/lfx', 'lfx'],
