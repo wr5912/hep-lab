@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { writeMigrationFile } from '../harness-engineering-platform/packages/host/hep-context/contracts/migration-file.ts'
 import { journeyMockUrl } from './journey-contract.mts'
 
 export { journeyMockUrl }
@@ -53,17 +54,9 @@ function saveSnapshot({ installation, workspaceId }: Scope, original: Configurat
   mkdirSync(parent, { recursive: true, mode: 0o700 })
   assert.equal(realpathSync(parent), parent, 'MCP 快照目录须位于私有安装内')
   const snapshot: Snapshot = { version: 1, workspaceId, original: { revision: original.revision, value: original.value }, mock }
-  const temporary = `${path}.${randomUUID()}.tmp`
-  const fd = openSync(temporary, 'wx', 0o600)
-  try {
-    try {
-      writeFileSync(fd, JSON.stringify(snapshot) + '\n')
-      fsyncSync(fd)
-    } finally { closeSync(fd) }
-    linkSync(temporary, path)
-    const directory = openSync(parent, 'r')
-    try { fsyncSync(directory) } finally { closeSync(directory) }
-  } finally { rmSync(temporary, { force: true }) }
+  writeMigrationFile(installation, path, JSON.stringify(snapshot) + '\n', 0o600, true)
+  const directory = openSync(parent, 'r')
+  try { fsyncSync(directory) } finally { closeSync(directory) }
   return snapshot
 }
 

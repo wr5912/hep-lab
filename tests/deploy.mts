@@ -323,7 +323,7 @@ export async function main(argv = process.argv.slice(2)) {
     HEP_OFFLINE: '1', PYTHONDONTWRITEBYTECODE: '1', GIT_TERMINAL_PROMPT: '0', NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1' }
   if (process.env.DOCKER_HOST) environment.DOCKER_HOST = process.env.DOCKER_HOST
   if (process.env.HEP_TEST_PROCESS_SCOPE) environment.HEP_TEST_PROCESS_SCOPE = process.env.HEP_TEST_PROCESS_SCOPE
-  const accountEnvironment = privateAccountEnvironment(evidence, home, environment)
+  let accountEnvironment: NodeJS.ProcessEnv | undefined
   report.paths = { evidence, home, installation, program, data, manager }
   let operation: ReturnType<typeof beginOperation> | undefined
   const prepareTemporary = (release?: string, archiveSha256?: string) => {
@@ -337,11 +337,11 @@ export async function main(argv = process.argv.slice(2)) {
     const temporary = operation.createScratch('install-tmp', values['scratch-root'])
     const temporaryEnvironment = { TMPDIR: temporary, TMP: temporary, TEMP: temporary }
     Object.assign(environment, temporaryEnvironment)
-    Object.assign(accountEnvironment, temporaryEnvironment)
+    accountEnvironment = privateAccountEnvironment(temporary, home, environment)
     report.paths.temporary = temporary
     report.operationId = operation.id
     persist()
-    return temporary
+    return { temporary, accountEnvironment }
   }
   function beginCommand(label: string, executable: string, args: string[], entrypoint?: string) {
     if (!cleaning) cancellation.signal.throwIfAborted()
@@ -505,6 +505,8 @@ export async function main(argv = process.argv.slice(2)) {
   }
   async function verifyComponent(component: 'business-agents' | 'harness-engineering-platform-data', archive: string) {
     const stage = `${component}独立更新`
+    const updateEnvironment = accountEnvironment
+    assert.ok(updateEnvironment, '组件更新缺少本次私有账户的暂存')
     const roots = [program, manager, data, join(dirname(data), 'business-agents')]
     const heads = () => Promise.all(roots.map(async (path, index) =>
       (await command(`component-${component}-git-${index}`, 'git', ['-C', path, 'rev-parse', 'HEAD'])).stdout.trim()))
@@ -518,7 +520,7 @@ export async function main(argv = process.argv.slice(2)) {
     const before = parse((await cli('status', ['--json'])).stdout)
     const boot = await sha256(join(program, '.hep/state/applied-platform.json'))
     const update = (args: string[], allowFailure = false) => command(`component-${component}`, join(program, 'packages/tooling/hep-deploy/platform-support/dsh-deploy'),
-      ['update', '--component', component, '--json', ...args], accountEnvironment, allowFailure)
+      ['update', '--component', component, '--json', ...args], updateEnvironment, allowFailure)
     const bad = join(evidence, `invalid-${component}.zip`)
     writeFileSync(bad, 'invalid update media\n', { flag: 'wx', mode: 0o600 })
     check(`${stage}拒绝损坏介质`, (await update(['--bundle', bad], true)).code !== 0)
@@ -844,7 +846,7 @@ export async function main(argv = process.argv.slice(2)) {
       entry.elapsed_ms = Date.now() - inspectionStarted
       persist()
     }
-    const temporary = prepareTemporary(release.archive, checksum)
+    const { temporary, accountEnvironment: privateEnvironment } = prepareTemporary(release.archive, checksum)
     try {
       report.capacity = assertOfflineInstallCapacity(report.zip, { scratch: temporary, installation: home })
     } catch (error) {
@@ -891,7 +893,7 @@ export async function main(argv = process.argv.slice(2)) {
     const sitesEntry = packageManifest.files.find((item: any) => item.path === 'manager-workspace/harness-engineering-platform-data/config/sites.json')
     check('包内包含实际平台站点配置', sitesEntry)
     const hostPython = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
-    const installEnvironment = hostPython && isAbsolute(hostPython) ? { ...accountEnvironment, HEP_PYTHON: hostPython } : accountEnvironment
+    const installEnvironment = hostPython && isAbsolute(hostPython) ? { ...privateEnvironment, HEP_PYTHON: hostPython } : privateEnvironment
     const installed = await command('offline-install', '/bin/bash', [release.installer, '--archive', release.archive,
       '--host', host, '--port', String(port), '--gateway-port', String(gatewayPort), '--start=false', '--json'],
     installEnvironment)

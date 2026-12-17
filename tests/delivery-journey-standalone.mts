@@ -248,7 +248,7 @@ function isolatedStandalone(scratch: string, progress: Progress, homeDirectory: 
   const owner = digest(target), project = `hep-agent-${agentId}-${owner.slice(0, 12)}`
   const cli = join(target, 'dsh-dev')
   const account = userInfo()
-  const environment = privateAccountEnvironment(scratch, home, { HOME: home, TMPDIR: temporary,
+  const environment = privateAccountEnvironment(temporary, home, { HOME: home, TMPDIR: temporary, TMP: temporary, TEMP: temporary,
     PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', USER: account.username, LOGNAME: account.username })
   const command = async (label: string, file: string, args: string[], timeout = 360_000) => {
     progress(label)
