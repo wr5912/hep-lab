@@ -103,7 +103,8 @@ function protects(root: string, path: string, sources: string[]) {
 type Offer = (parent: string, path: string, reason: string, notAfter: number) => void
 
 function generatedFiles(release: Release) {
-  if (release.status === 'completed') return release.artifacts
+  if (release.status === 'completed') return release.artifacts.filter(file =>
+    !isAbsolute(file) && artifactDirectories.some(directory => dirname(resolve(release.dir, file)) === join(release.dir, directory)))
   return artifactDirectories.flatMap(directory => realEntries(join(release.dir, directory))
     .filter(entry => entry.isFile()).map(entry => join(directory, entry.name)))
 }
@@ -118,10 +119,9 @@ function releaseCandidates(root: string, now: number, references: string[], offe
     if (release.pinned || protects(root, release.dir, references) || release.status === 'completed' && rank < 3 || release.ended > now - (release.status === 'failed' ? day : 0)) continue
     const files = generatedFiles(release)
     const reason = release.status === 'completed' ? '超出此环境的最近三份已完成发布' : '已失败超过一天的打包制品'
-    for (const file of files.filter(file => generatedArchive.test(file) && !isAbsolute(file))) {
+    for (const file of files.filter(file => generatedArchive.test(file))) {
       const path = resolve(release.dir, file)
       const parent = dirname(path)
-      if (!artifactDirectories.some(directory => parent === join(release.dir, directory))) continue
       offer(parent, path, reason, release.ended)
       if (!file.endsWith('.sha256')) offer(parent, path + '.sha256', reason, release.ended)
     }
