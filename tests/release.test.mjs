@@ -207,6 +207,7 @@ function bindSameBatch(f, alter = () => {}) {
   const mounts = (directory, home) => [
     { Type: 'bind', Source: join(directory, home), Destination: '/var/lib/dsh', RW: true },
     { Type: 'bind', Source: join(directory, 'project-workspace'), Destination: '/work/project', RW: true },
+    { Type: 'bind', Source: join(directory, 'project-workspace/.tmp', randomUUID()), Destination: '/tmp', RW: true },
   ]
   f.report.options.agent = 'security-operations-expert'
   const release = f.report.batch.release, image = release.image
@@ -407,6 +408,9 @@ for (const [title, change, reason] of [
   ['独立安装含未登记目录', r => { r['10'].directoryLayout.issues = [{ code: 'undeclared_directory', path: 'unknown' }] }, /存在违规路径/],
   ['托管 HOME 借用独立安装目录', r => { r['03'].directoryMounts[0].Source = r['10'].runtime.directoryMounts[0].Source }, /实际运行目录挂载不符/],
   ['独立任务目录挂载至旧路径', r => { r['10'].runtime.directoryMounts[1].Destination = '/work/harness/workspace' }, /实际运行目录挂载不符/],
+  ['缺少托管实例的暂存挂载', r => { r['03'].directoryMounts.pop() }, /缺少实际运行暂存挂载/],
+  ['独立实例暂存借用托管实例目录', r => { r['10'].runtime.directoryMounts[2].Source = r['03'].directoryMounts[2].Source }, /实际运行目录挂载不符 \/tmp/],
+  ['托管实例暂存挂载缺少任务标识', r => { r['03'].directoryMounts[2].Source = dirname(r['03'].directoryMounts[2].Source) }, /实际运行暂存路径缺少合法任务标识/],
   ['回归复用基线 Run', r => { r['08'].runId = r['05'].runId }, /同一用例/],
   ['低算力变体仍调用远程模型', r => { r['09'].turn.modelCalls = 1 }, /低算力变体/],
   ['独立包替换镜像原件', r => { r['10'].image.archiveSha256 = '0'.repeat(64) }, /标准镜像原件/],

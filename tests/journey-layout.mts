@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { contract } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 
 const contractPath = 'packages/host/hep-context/resources/directory-layout.json'
 const sourceProgram = fileURLToPath(new URL('../harness-engineering-platform/', import.meta.url))
+const taskIdPattern = new RegExp(`^${contract.segments.UUID}$`, 'u')
 type Layout = 'workspace' | 'standalone'
 type Inspection = ReturnType<typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts').inspectLayout>
 type Mount = { Type: string; Source: string; Destination: string; RW: boolean }
@@ -35,7 +37,16 @@ export function assertJourneyLayout(result: unknown, root: string, layout: Layou
 
 export function verifyJourneyMounts(mounts: Mount[], home: string, projectWorkspace: string) {
   assert.ok(Array.isArray(mounts), '缺少实际运行容器的目录挂载清单')
-  return [['/var/lib/dsh', home], ['/work/project', projectWorkspace]].map(([destination, source]) => {
+  const temporary = mounts.find(mount => mount.Destination === '/tmp')
+  assert.ok(typeof temporary?.Source === 'string', '缺少实际运行暂存挂载 /tmp')
+  const taskId = basename(temporary.Source)
+  assert.equal(taskIdPattern.exec(taskId)?.[0], taskId, '实际运行暂存路径缺少合法任务标识')
+  const required = [
+    ['/var/lib/dsh', home],
+    ['/work/project', projectWorkspace],
+    ['/tmp', join(projectWorkspace, '.tmp', taskId)],
+  ]
+  return required.map(([destination, source]) => {
     const matches = mounts.filter(mount => mount.Destination === destination)
     assert.ok(matches.length === 1 && matches[0].Type === 'bind' && matches[0].Source === source && matches[0].RW === true,
       `实际运行目录挂载不符 ${destination}`)
