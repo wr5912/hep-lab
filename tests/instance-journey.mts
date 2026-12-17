@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { publicOutput } from '../tools/package.mts'
 import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
@@ -15,6 +15,7 @@ import { journeyAgentId, journeyContract } from './journey-deep.mts'
 import { persist } from './journey-stage.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { hasJourneyHarness } from './mock-asset-followup.mts'
+import { assertJourneyLayout, inspectJourneyLayout } from './journey-layout.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const checks = journeyContract[2].checkpoints
@@ -48,12 +49,6 @@ export function isolateOptionalNotifications(data: string) {
     } finally { rmSync(staging, { recursive: true, force: true }) }
   }
   return { optionalNotifications: { endpoint, exercised: false } }
-}
-
-export async function inspectInstalledDirectory(program: string) {
-  const path = pathToFileURL(join(program, 'packages/host/hep-context/contracts/directory-layout.ts'))
-  const { inspectLayout } = await import(path.href)
-  return inspectLayout(dirname(program)) as ReturnType<typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts').inspectLayout>
 }
 
 async function main() {
@@ -122,9 +117,9 @@ async function main() {
       onProgress: progress,
     })
     const { instance, entry, sessionId, observations, preview } = lifecycle
-    const directoryLayout = await inspectInstalledDirectory(target.program)
+    const directoryLayout = await inspectJourneyLayout(target.program, dirname(target.program), 'workspace')
     save('installed-directory-layout.json', directoryLayout)
-    assert.ok(directoryLayout.ok, directoryLayout.issues.map(issue => `${issue.path} ${issue.message}`).join('\n'))
+    assertJourneyLayout(directoryLayout, dirname(target.program), 'workspace')
     record('instance-lifecycle', { instance, sessionId, observations, operations: lifecycle.lifecycle }, ['instance-operations.json', 'installed-directory-layout.json'])
 
     phase('native-business-session')

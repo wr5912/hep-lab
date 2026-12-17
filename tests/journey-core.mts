@@ -11,7 +11,8 @@ import { journeyAgentId as agent, journeyContract, journeyContractVersion as ver
 import { activateHandoff, openPrivatePlatform, prepareJourneyDatabase, probeFeedbackReadiness } from './configuration.mts'
 import { configureBusinessDefault, configureImageAndAssistant, deepSeekFlash1017 as model } from './configuration-settings.mts'
 import { prepareMockConnectivity, probeInstanceSession, verifyRuntimeProjection } from './instance-journey-native.mts'
-import { inspectInstalledDirectory, isolateOptionalNotifications } from './instance-journey.mts'
+import { isolateOptionalNotifications } from './instance-journey.mts'
+import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
 import { hashMcpConfiguration } from './journey-mcp-addresses.mts'
 import { authorJourneyEvaluation } from './harness-journey-cases.mts'
 import { inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
@@ -87,9 +88,15 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
       case '03': {
         const hosted = await operate(platform, { operation: 'create', name: name('host'), source, feedback: true }, imageId, path('create'), progress)
         const task = await turn(hosted)
-        const layout = await inspectInstalledDirectory(program)
-        assert.ok(layout.ok, layout.issues.map(issue => `${issue.path} ${issue.message}`).join('\n'))
-        return { ...hosted, turn: task, directoryLayout: { verified: true, layout: layout.layout } }
+        const directoryLayout = await inspectJourneyLayout(program, installation, 'workspace')
+        persist(path('installed-directory-layout'), directoryLayout)
+        assertJourneyLayout(directoryLayout, installation, 'workspace')
+        assert.match(hosted.containerId, /^[a-f0-9]{64}$/)
+        const mounts = JSON.parse(execFileSync('docker', ['container', 'inspect', '--format', '{{json .Mounts}}', hosted.containerId],
+          { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] }))
+        const instance = join(data, '.hep/state/instances', hosted.name)
+        const directoryMounts = verifyJourneyMounts(mounts, join(instance, 'dsh-home'), join(instance, 'project-workspace'))
+        return { ...hosted, turn: task, directoryLayout, directoryMounts }
       }
       case '04': {
         const request = { name: name('edit'), source: working }

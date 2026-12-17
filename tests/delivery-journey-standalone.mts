@@ -8,7 +8,7 @@ import { createServer, isIPv4 } from 'node:net'
 import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseEnv, promisify } from 'node:util'
 import { inspectImageArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/image.mts'
 import { collectEntries, sha256File } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
@@ -17,6 +17,7 @@ import { standaloneInstallRoot } from '../harness-engineering-platform/packages/
 import { harnessDigest } from '../harness-engineering-platform/packages/host/hep-assets/contracts/installed-harness-digest.ts'
 import { deployToolRoot } from './deploy-tool-path.mts'
 import { publicOutput } from '../tools/package.mts'
+import { beginOperation } from '../tools/operation-registry.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { deepSeekFlash1017 } from './configuration-settings.mts'
@@ -27,6 +28,7 @@ import { isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/t
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { resolveRegressionCredential } from './regression-private-workspace.mts'
 import { idleWatch, readStatus } from './journey-status.mts'
+import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
 
 const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 const run = promisify(execFile)
@@ -238,16 +240,15 @@ export function confirmStandaloneTurn(rows: any[], requestId: string, codeOnlySe
     requestSequence: start.seq, completionSequence: end.seq }
 }
 
-function isolatedStandalone(scratch: string, progress: Progress, homeDirectory: Medium['homeDirectory'], temporary?: string) {
-  const home = join(scratch, 'home'), temp = temporary ?? join(scratch, 'tmp')
+function isolatedStandalone(scratch: string, progress: Progress, homeDirectory: Medium['homeDirectory'], temporary: string) {
+  const home = join(scratch, 'home')
   mkdirSync(home, { mode: 0o700 })
-  if (!temporary) mkdirSync(temp, { mode: 0o700 })
   const target = standaloneInstallRoot(agentId, home)
   const runtimeHome = join(target, homeDirectory)
   const owner = digest(target), project = `hep-agent-${agentId}-${owner.slice(0, 12)}`
   const cli = join(target, 'dsh-dev')
   const account = userInfo()
-  const environment = privateAccountEnvironment(scratch, home, { HOME: home, TMPDIR: temp,
+  const environment = privateAccountEnvironment(scratch, home, { HOME: home, TMPDIR: temporary,
     PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', USER: account.username, LOGNAME: account.username })
   const command = async (label: string, file: string, args: string[], timeout = 360_000) => {
     progress(label)
@@ -282,7 +283,7 @@ function isolatedStandalone(scratch: string, progress: Progress, homeDirectory: 
     mkdirSync(dirname(runtimeHome), { recursive: true, mode: 0o700 })
     renameSync(reservedHome, runtimeHome)
   }
-  return { scratch, home, target, owner, project, cli, command, docker, containers, networks, cleanup, runtimeHome, homeDirectory }
+  return { scratch, temporary, home, target, owner, project, cli, command, docker, containers, networks, cleanup, runtimeHome, homeDirectory }
 }
 
 type StandaloneLaunch = ReturnType<typeof isolatedStandalone>
@@ -315,14 +316,16 @@ async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, med
   const page = await fetch(path, { redirect: 'error', signal: AbortSignal.timeout(15_000) })
   assert.ok(page.ok && page.headers.get('content-type')?.includes('text/html'), '独立原生 Web 未返回 HTML 页面')
   await page.body?.cancel()
+  const directoryMounts = launch.homeDirectory === 'harness/dsh-home'
+    ? verifyJourneyMounts(info.mounts, runtimeHome, join(target, 'project-workspace')) : undefined
   return { id: info.id as string, image: info.image as string, fingerprint: medium.image.fingerprint, entry: path.href,
     harnessSha256: medium.harnessSha256, exportSha256, sourceId, initializedAt: initialized.initializedAt,
-    mcpToken: configured.mcp.sharedToken as string }
+    mcpToken: configured.mcp.sharedToken as string, ...(directoryMounts ? { directoryMounts } : {}) }
 }
 
-async function configureStandaloneModel({ scratch, cli, command, runtimeHome, homeDirectory }: StandaloneLaunch, program: string, data?: string) {
+async function configureStandaloneModel({ temporary, cli, command, runtimeHome, homeDirectory }: StandaloneLaunch, program: string, data?: string) {
   const credential = await resolveRegressionCredential(program, join(dirname(program), 'platform-manager-dsh-home'), data)
-  const configuration = join(scratch, 'standalone-configuration.json')
+  const configuration = join(temporary, 'standalone-configuration.json')
   try {
     writeFileSync(configuration, JSON.stringify({ environment: credential, defaultModel: model, modelPatch }), { flag: 'wx', mode: 0o600 })
     await command('用统一配置写入本次验收的 DeepSeek 凭据引用', cli, ['configure', '--config-file', configuration])
@@ -396,7 +399,13 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
   const mock = await verifyBaselineMockService()
   const expected = await requireSafeMedium(medium, source, mock.upstream, exportSha256)
   const scratch = mkdtempSync(join(realpathSync(basic?.directory ?? '/var/tmp'), 'hep-journey-10-'))
-  const temporary = reuse?.temporaryRoot ? mkdtempSync(join(realpathSync(reuse.temporaryRoot), 'hep-standalone-unpack-')) : undefined
+  const explicit = reuse?.temporaryRoot && realpathSync(reuse.temporaryRoot)
+  if (explicit && (explicit !== reuse?.temporaryRoot || !`${explicit}/`.includes('/.tmp/work/'))) {
+    throw Error('独立介质的解包暂存须位于实体 .tmp/work/ 路径')
+  }
+  const operation = explicit ? undefined : beginOperation(fileURLToPath(new URL('..', import.meta.url)),
+    { kind: 'standalone-install', archiveSha256: medium.archiveSha256 })
+  const temporary = explicit ? mkdtempSync(join(explicit, 'operation-standalone-unpack-')) : operation!.createScratch('unpack')
   const launch = isolatedStandalone(scratch, progress, medium.homeDirectory, temporary)
   const { home, target, project, command, containers, networks } = launch
   let primaryFailure: unknown
@@ -422,10 +431,17 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
       target, project, source: source.sourceId, mode: 'offline', ...installed })
     if (source.computeRoute !== 'code-only') await configureStandaloneModel(launch, source.program, source.data)
     const { mcpToken, ...runtime } = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp)
+    const directoryLayout = basic || medium.homeDirectory === 'harness/dsh-home'
+      ? await inspectJourneyLayout(source.program, target, 'standalone') : undefined
+    if (directoryLayout) {
+      save('standalone-directory-layout.json', directoryLayout)
+      assertJourneyLayout(directoryLayout, target, 'standalone')
+    }
     save('standalone-runtime.json', { ...runtime, previousContainerId: installed.id, model: expected.defaultModel, mock })
     const business = await runStandaloneAssetTurn(entry, mcpToken, save, source.computeRoute === 'code-only', basic && { idle: basic.idle, progress })
     save('standalone-business.json', { runtime, business })
-    return { installation: { target, project, mode: 'offline' as const, archiveSha256: medium.archiveSha256, homeDirectory: medium.homeDirectory }, runtime, business }
+    return { installation: { target, project, mode: 'offline' as const, archiveSha256: medium.archiveSha256, homeDirectory: medium.homeDirectory },
+      runtime, business, ...(directoryLayout ? { directoryLayout } : {}) }
   } catch (error) { primaryFailure = error; throw error }
   finally {
     try {
@@ -437,7 +453,12 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
         catch (error) { if (!primaryFailure) throw error }
         finally { save('standalone-cleanup.json', { project, target, cleaned, ...(reuse ? { retainedHome: existsSync(launch.runtimeHome) } : {}) }) }
       }
-    } finally { if (temporary) rmSync(temporary, { recursive: true, force: true }) }
+    } finally {
+      if (operation) {
+        const cleanup = operation.close(primaryFailure ? 'failed' : 'succeeded')
+        if (cleanup.failed.length && !primaryFailure) throw Error('独立包解包暂存回收失败')
+      } else rmSync(temporary, { recursive: true, force: true })
+    }
   }
 }
 

@@ -7,6 +7,7 @@ import { acceptRelease, readReleaseCandidate } from '../tools/release.mts'
 import { candidateBuildChecks, frozenSourceDigest } from '../tools/package.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { journeyHandoffFields } from './journey-checks.mts'
+import { directoryContractSha256 } from './journey-layout.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
@@ -197,6 +198,16 @@ function bindSameBatch(f, alter = () => {}) {
   const archiveSha256 = f.report.batch.release.archiveSha256
   const workspaceId = f.report.online.workspace
   const releaseId = f.manifest.id
+  const installedRoot = join(root, 'private-installation')
+  const installedData = join(installedRoot, 'manager-workspace/harness-engineering-platform-data')
+  const instanceRoot = join(installedData, '.hep/state/instances/zz-test-host')
+  const standaloneRoot = join(root, 'private-standalone/security-operations-expert')
+  const contractSha256 = directoryContractSha256()
+  const layout = (name, root) => ({ ok: true, layout: name, root, contractSha256, issues: [], delegated: [] })
+  const mounts = (directory, home) => [
+    { Type: 'bind', Source: join(directory, home), Destination: '/var/lib/dsh', RW: true },
+    { Type: 'bind', Source: join(directory, 'project-workspace'), Destination: '/work/project', RW: true },
+  ]
   f.report.options.agent = 'security-operations-expert'
   const release = f.report.batch.release, image = release.image
   const parent = release.repositories.business_agents.commit, commit = 'b'.repeat(40)
@@ -217,14 +228,17 @@ function bindSameBatch(f, alter = () => {}) {
   const variant = instance(prefix + '/variants/VAR-1@' + 'c'.repeat(40), 'variant')
   Object.assign(variant.turn, { modelCalls: 0, workflowReceiptSha256: digest('workflow') })
   const results = {
-    '02': { image, selection }, '03': instance(source, 'original'),
+    '02': { image, selection }, '03': { ...instance(source, 'original'), directoryLayout: layout('workspace', installedRoot),
+      directoryMounts: mounts(instanceRoot, 'dsh-home') },
     '04': { edited: true, before: 'before', reloaded: { digest: 'after' }, evaluation: { authoredCase: { id: sample.caseId }, sha256: sample.evaluationSha256 } },
     '05': { ...sample, source, runId: 'baseline' }, '06': { feedbackId: 'feedback', preview: true, sessionId: 'session-a' },
     '07': { feedbackId: 'feedback', commit, parent, sourceId: next }, '08': { ...sample, source: next, runId: 'candidate', baselineRunId: 'baseline' },
     '09': { ...variant, variantId: 'VAR-1', parent: next },
-    '10': { source, hosted: 'original', arch: 'amd64', installation: { mode: 'offline', archiveSha256: standalone.sha256 },
+    '10': { source, hosted: 'original', arch: 'amd64', installation: { target: standaloneRoot, mode: 'offline', archiveSha256: standalone.sha256 },
+      directoryLayout: layout('standalone', standaloneRoot),
       installerSha256: standalone.installerSha256, image: { ...image, archiveSha256: standalone.runtimeSha256 },
-      runtime: { sourceId: source, image: image.id }, business: { replyVerified: true, result: mock } },
+      runtime: { sourceId: source, image: image.id, directoryMounts: mounts(standaloneRoot, 'harness/dsh-home') },
+      business: { replyVerified: true, result: mock } },
     '11': { ...instance(source, 'restarted'), session: { sessionId: 'session-a', requestId: 'request-1' } },
     '12': { ...instance(next, 'switched'), previous: source },
   }
@@ -241,7 +255,8 @@ function bindSameBatch(f, alter = () => {}) {
         '首次启动默认管理员凭据'].map(name => ({ name, ok: true })),
     ],
     journey01: ['installation-handoff'].map(id => ({ id, state: 'pass', evidence: ['result.json'] })),
-    journey01Details: { database: { workspaceId }, 'installation-handoff': { releaseId, archiveSha256, workspaceId } },
+    journey01Details: { database: { workspaceId },
+      'installation-handoff': { releaseId, archiveSha256, workspaceId, program: join(installedRoot, 'harness-engineering-platform'), data: installedData } },
   })
   f.report.journeyChain = f.report.journeys.map((phase, index) => {
     const childRunId = `b0000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`
@@ -386,6 +401,12 @@ test('正式发布流式核验平台 ZIP 字节与随包摘要', async t => {
 })
 
 for (const [title, change, reason] of [
+  ['缺少托管目录校验原件', r => { delete r['03'].directoryLayout }, /workspace 目录校验缺失/],
+  ['借用其他安装根的目录报告', r => { r['03'].directoryLayout.root += '-other' }, /安装根或合同摘要不符/],
+  ['使用其他版本的独立目录合同', r => { r['10'].directoryLayout.contractSha256 = '0'.repeat(64) }, /standalone 目录校验缺失/],
+  ['独立安装含未登记目录', r => { r['10'].directoryLayout.issues = [{ code: 'undeclared_directory', path: 'unknown' }] }, /存在违规路径/],
+  ['托管 HOME 借用独立安装目录', r => { r['03'].directoryMounts[0].Source = r['10'].runtime.directoryMounts[0].Source }, /实际运行目录挂载不符/],
+  ['独立任务目录挂载至旧路径', r => { r['10'].runtime.directoryMounts[1].Destination = '/work/harness/workspace' }, /实际运行目录挂载不符/],
   ['回归复用基线 Run', r => { r['08'].runId = r['05'].runId }, /同一用例/],
   ['低算力变体仍调用远程模型', r => { r['09'].turn.modelCalls = 1 }, /低算力变体/],
   ['独立包替换镜像原件', r => { r['10'].image.archiveSha256 = '0'.repeat(64) }, /标准镜像原件/],

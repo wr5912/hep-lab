@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
 import { checkpointEvidence } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-contract.mts'
 import { proofPath } from './journey-stage.mts'
+import { assertJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
 
 /** 执行结束和签发时都从阶段原件回读关键业务身份，清理安装副本后仍能复验。 */
 export function verifyCoreProof(directory: string, phases: any[], release: any, workspaceId: string) {
-  const [, config, hosted, edit, baseline, feedback, candidate, regression, variant, delivery, restart, switched] =
+  const [installed, config, hosted, edit, baseline, feedback, candidate, regression, variant, delivery, restart, switched] =
     journeyContract.map(({ id }, index) => {
       const entry = phases[index]
       assert.ok(entry?.id === id && /^[a-f0-9-]{36}$/.test(entry.runId), '旅程阶段身份无效')
@@ -17,6 +19,17 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
       return record
     })
   const media = release.standalone
+  const { program, data } = installed.journey01Details?.['installation-handoff'] ?? {}
+  const standaloneRoot = delivery.installation?.target
+  assert.ok(typeof program === 'string' && isAbsolute(program) && typeof standaloneRoot === 'string' && isAbsolute(standaloneRoot),
+    '目录校验须绑定同批五仓安装和独立安装的实体根')
+  assertJourneyLayout(hosted.directoryLayout, dirname(program), 'workspace')
+  assertJourneyLayout(delivery.directoryLayout, standaloneRoot, 'standalone')
+  assert.equal(data, join(dirname(program), 'manager-workspace/harness-engineering-platform-data'))
+  assert.match(hosted.name, /^zz-test-[a-z0-9-]+$/)
+  const instance = join(data, '.hep/state/instances', hosted.name)
+  verifyJourneyMounts(hosted.directoryMounts, join(instance, 'dsh-home'), join(instance, 'project-workspace'))
+  verifyJourneyMounts(delivery.runtime?.directoryMounts, join(standaloneRoot, 'harness/dsh-home'), join(standaloneRoot, 'project-workspace'))
   const original = release.repositories.business_agents.commit, prefix = 'business:' + journeyAgentId
   const source = prefix + '@' + original
   assert.ok(config.image?.id === release.image.id && config.image.fingerprint === release.image.fingerprint &&
