@@ -6,10 +6,11 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { businessAgentsRoot } from '../harness-engineering-platform/packages/host/hep-context/contracts/workspace.ts'
 import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
-import { instanceStateRoot } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
+import { instanceStateRoot, workspaceLocalPath } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
 import { parseArgs } from 'node:util'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
+import { managedRuntimeFileRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/instance-assets.ts'
 import { interruptImageSwitch, publicImageSwitchReceipt, selectedImageMatchesInspection } from './image-support.mts'
 
 const { values } = parseArgs({ options: { 'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
@@ -60,7 +61,8 @@ const cliArgs = (action: string, args: string[] = [], target = data) => [`runtim
 const cli = async (action: string, args: string[] = [], target = data): Promise<any> => JSON.parse(await command(deploy, cliArgs(action, args, target)))
 const docker = (...args: string[]) => command('docker', args)
 const inspect = async (id: string) => JSON.parse(await docker('image', 'inspect', id))[0]
-const registryFile = join(data, '.hep/state/runtime-images/registry.json')
+const runtimeRegistry = (root: string) => workspaceLocalPath(root, 'artifacts', 'runtime-images', 'registry.json')
+const registryFile = runtimeRegistry(data)
 let original: any, cookie = '', created = false, defaultChanged = false, native: ((method: string, request?: any) => Promise<any>) | undefined
 let source: ReturnType<typeof createEphemeralAgent> | undefined
 const peers: Array<{ name: string; home?: string; created: boolean }> = []
@@ -96,7 +98,7 @@ async function operation(input: any, name = runId) {
 const updateArgs = (image: any, name = runId) => ['--instance', name, '--image-id', image.id, '--fingerprint', image.fingerprint || original.fingerprint, '--arch', original.arch]
 const update = (image: any, name = runId) => cli('update-instance', updateArgs(image, name))
 const receipt = () => publicImageSwitchReceipt(read(join(instanceDirectory, 'runtime-image-switch.json')))
-const nonce = () => read(join(instanceDirectory, 'asset-load/expected.json')).nonce
+const nonce = () => read(join(managedRuntimeFileRoot(instanceDirectory, read(manifestPath).harness_schema_version), 'asset-load/expected.json')).nonce
 const inspectInstance = (name: string, record: Record<string, unknown>) => docker('container', 'inspect', instanceContainerName(record, name)).then(value => JSON.parse(value)[0])
 const running = () => inspectInstance(runId, read(manifestPath))
 async function preserveSession(stage: string) {
@@ -337,7 +339,7 @@ async function verifyTechnicalFixtures() {
   check('受控启动失败镜像具有独立技术来源证明', bad.image.standard && bad.image.source.scope.includes('启动失败'))
   const registryBeforeProofs = readFileSync(registryFile, 'utf8')
   report.concurrent_proofs = await Promise.all([b, c].map(image => cli('validate', ['--image', image.id, '--evidence', image.evidence])))
-  check('真实并发来源验证保留逐Image proof且不改共享registry', [b, c].every(image => read(join(data, '.hep/state/runtime-images/proofs', `${image.id.slice(7)}.json`)).id === image.id)
+  check('真实并发来源验证保留逐Image proof且不改共享registry', [b, c].every(image => read(workspaceLocalPath(data, 'artifacts', 'runtime-images', 'proofs', `${image.id.slice(7)}.json`)).id === image.id)
     && readFileSync(registryFile, 'utf8') === registryBeforeProofs)
   defaultChanged = true
   const selection = await cli('select', ['--image', b.id, '--evidence', b.evidence])
@@ -520,8 +522,8 @@ async function verifyStandardVersion(targetName: string) {
 
 const fixtureBase = `hep-runtime-cache:fixture-base-${runId}`
 let fixtureBaseCreated = false
-const other = join(directory, 'other-data-root'), otherRegistry = join(other, '.hep/state/runtime-images/registry.json')
-const metadataData = join(directory, 'metadata-data-root'), metadataRegistry = join(metadataData, '.hep/state/runtime-images/registry.json')
+const other = join(directory, 'other-data-root'), otherRegistry = runtimeRegistry(other)
+const metadataData = join(directory, 'metadata-data-root'), metadataRegistry = runtimeRegistry(metadataData)
 try {
   const auth = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(read(join(data, '.hep/state/credentials/admin.json'))), signal: AbortSignal.timeout(30_000) })

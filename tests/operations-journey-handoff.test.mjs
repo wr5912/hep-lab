@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { observeOperationsTrace, operationsEntry, operationsFeedbackInput, operationsJourneyCheckpoints, operationsPendingCheckpoints } from './operations-journey-handoff.mts'
+import { observeOperationsTrace, operationsEntry, operationsFeedbackInput, operationsJourneyCheckpoints, operationsPendingCheckpoints, readComponentSessionRetention } from './operations-journey-handoff.mts'
 import { journeyContract } from './journey-deep.mts'
 import { readNativeEvents } from './operations-journey.mts'
 import { readHostedLifecycleSource, recreatedHostedAsset, runHostedLifecycle } from './operations-journey-hosted.mts'
 import { readComponentAssetPlan } from './operations-journey-component-observer.mts'
+import { testScratch } from '../tools/storage.mts'
 
 const identity = { runId: '99999999-0000-4000-8000-000000000010', releaseId: 'test-batch', workspaceId: 'test-workspace', archiveSha256: 'a'.repeat(64) }
 const hostedBusiness = { agentId: 'zz-test-agent', sessionId: 'session-fixed-test', requestId: 'delivery-request',
@@ -22,7 +22,7 @@ const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const mock = { code: 200, simulated: true, sideEffect: false, data: { assetId: 9106, hostname: 'mock-app' } }
 
 test('组件更新封存与本次在线核验对应的原生会话文件，并核对原安装基线', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'hep-component-retention-'))
+  const directory = testScratch()
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const installation = join(directory, 'initial')
   mkdirSync(installation)
@@ -188,7 +188,7 @@ test('反馈解析保留本地验收 Skill 和只读发现，额外业务 MCP �
 })
 
 test('运维阶段虽受阻，报告中的业务通过验点仍须重验实际观测和原始 Trace', t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-operations-handoff-'))
+  const root = testScratch()
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'operations'))
   const digest = {}
@@ -258,7 +258,7 @@ test('运维交接明确报告全部缺项，反馈绑定交付后的确切回�
 })
 
 test('托管生命周期只接受上游同次固定业务回执及保留的创建身份', t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-operations-hosted-'))
+  const root = testScratch()
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const id = 'a'.repeat(40)
   const source = `business:security-operations-expert@${id}`
@@ -324,7 +324,7 @@ test('同名重建用新运行代次核验已评测的固定业务资产', () =>
 })
 
 test('组件标记计划必须绑定正式 01、两份介质和原始业务 Trace 字节', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'hep-component-plan-'))
+  const directory = testScratch()
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const hash = value => createHash('sha256').update(value).digest('hex')
   const handoff = { releaseId: 'synthetic-release', archiveSha256: 'a'.repeat(64), workspaceId: 'synthetic-workspace', sha256: 'b'.repeat(64) }

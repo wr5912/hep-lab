@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util'
 import { isDeepStrictEqual } from 'node:util'
 import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../tools/package.mts'
-import { deriveFixture, verifyBaselineCatalog, verifyLiveMcp, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
+import { baselineCandidateDirectory, deriveFixture, verifyBaselineCatalog, verifyLiveMcp, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { startBaselineMock, verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { reviewBaseline } from './baseline-journey-review.mts'
 import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
@@ -318,7 +318,7 @@ async function main() {
   assert.equal(fixed.source_id, authorized.sourceId)
   assert.equal(fixed.commit, authorized.commit)
   assert.equal(fixed.digest, authorized.platformDigest)
-  const candidatePath = join(data, '.hep/state/business-sources', authorized.commit, agentId, 'agents', agentId)
+  const candidatePath = baselineCandidateDirectory(data, authorized.commit)
   assert.equal(realpathSync(candidatePath), candidatePath, '固定 Harness 须为同批私有快照')
   assert.equal(realpathSync(fixed.path), candidatePath)
 

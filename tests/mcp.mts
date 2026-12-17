@@ -93,7 +93,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
   const timed = () => cleaning ? AbortSignal.timeout(45_000) : AbortSignal.any([context.signal, AbortSignal.timeout(45_000)])
   let base = new URL(context.base), cookie = context.cookie, current: any, original: any, managed = false, standalone = false
   const sessionEntries = new Map<string, URL>()
-  let originalSites: string | undefined, originalAccess: string | undefined
+  let originalSites: string | undefined, originalAccess: string | undefined, standaloneHome: string | undefined
   const name = `mcp-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`, groupId = name.slice(0, 32)
   const installed = standaloneInstallRoot('security-operations-expert', accountHome)
   const launcher = join(installed, 'dsh-dev'), children: { child: ChildProcess; fd: number; closed: Promise<void> }[] = [], fronts: Server[] = []
@@ -318,7 +318,8 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
       privateAccountEnvironment(directory, accountHome, context.environment, true))
     const instance = read(join(installed, 'state/instance.json'))
     check('独立安装在私有账户的约定目录', instance.root === installed && instance.name === 'security-operations-expert')
-    const configFile = join(standaloneHostHome(instance), 'standalone/config.json'), stored = read(configFile)
+    standaloneHome = standaloneHostHome(instance)
+    const configFile = join(standaloneHome, 'standalone/config.json'), stored = read(configFile)
     check('托管与独立包冻结同一业务来源', stored.agentId === 'security-operations-expert' && stored.experimentId?.split('@')[0] === managedDetail.source_id?.split('@')[0])
     const sourceRoot = join(context.installation, 'manager-workspace/business-agents/agents/security-operations-expert')
     const manifest = read(join(installed, 'manifest.json'))
@@ -497,7 +498,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     }
     for (const server of fronts) { server.closeAllConnections(); await new Promise<void>(done => server.close(() => done())) }
     for (const owned of children) { try { await stopUpstream(owned) } catch (error) { cleanupErrors.push((error as Error).message) } finally { closeSync(owned.fd) } }
-    report.cleanup = { errors: cleanupErrors, private_platform: context.installation, standalone_home_retained: existsSync(join(installed, 'state/home')) }
+    report.cleanup = { errors: cleanupErrors, private_platform: context.installation, standalone_home_retained: Boolean(standaloneHome && existsSync(standaloneHome)) }
     if (cleanupErrors.length) report.state = 'fail'
     report.finishedAt = new Date().toISOString(); persist()
     if (cleanupErrors.length) throw new Error(`MCP清理失败：${cleanupErrors.join('；')}`)

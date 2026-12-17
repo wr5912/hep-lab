@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { sha256File } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { workspaceLocalPath } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
@@ -22,6 +23,9 @@ const revision = /^[a-f0-9]{40}$/
 const mockAgent = journeyAgentId
 const marker = 'HEP-J11-OFFLINE-ACCEPTANCE'
 const extensionId = 'security-operations-compositions'
+export function componentExtensionPlugin(data: string, generation: string) {
+  return workspaceLocalPath(data, 'mcp', 'build-cache', 'component-updates', generation, extensionId, 'plugin.js')
+}
 const hash = (value: Buffer | string) => createHash('sha256').update(value).digest('hex')
 export const componentAssetStages = ['before', 'business-cold', 'business-rollback', 'data-before-activation', 'data-activated', 'data-rollback'] as const
 type Stage = (typeof componentAssetStages)[number]
@@ -179,7 +183,7 @@ export async function createComponentAssetObserver({ root, handoff, planPath, ou
     if (stage === 'before') baselineExtension = extension
     if (stage === 'data-activated') {
       assert.deepEqual(extension, { generation: dataMedium.generation,
-        plugin: join(data, '.hep/state/build-cache/component-updates', dataMedium.generation, extensionId, 'plugin.js'), markerSha256: dataMedium.markerSha256 },
+        plugin: componentExtensionPlugin(data, dataMedium.generation), markerSha256: dataMedium.markerSha256 },
       '数据标记未由当前运行平台的已激活扩展代次提供')
     } else {
       assert.deepEqual(extension, baselineExtension, '原扩展版本被提前启用、替换或未恢复')

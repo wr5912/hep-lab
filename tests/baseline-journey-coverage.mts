@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { workspaceLocalPath } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { isPlatformGroupReference } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/connections.ts'
 import { projectMcpFixture, readMcpFixtureServers } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/mcp-fixture.mts'
 import type { McpFixture } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/mcp-fixture.ts'
@@ -19,6 +19,10 @@ const mockSourceId = 'ai-soc-master'
 const mockTool = 'get_soc_asset_by_asset_id'
 const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
 const yaml = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))('js-yaml')
+
+export function baselineCandidateDirectory(data: string, commit: string) {
+  return workspaceLocalPath(data, 'artifacts', 'business-sources', commit, agentId, 'agents', agentId)
+}
 
 type Disposition = 'applicable' | 'missing-dependency' | 'missing-input' | 'different-executor' | 'outside-scope'
 type Review = readonly [Disposition, readonly string[], string]
@@ -272,7 +276,7 @@ export async function verifyBaselineCatalog({ platform, target, handoff }: Basel
   '04 固定模型当前没有可核验的业务运行路由')
   assert.equal(sha256(JSON.stringify(control.configuration)), environment.effectiveControlSha256, '有效业务授权配置与 04 不一致')
   const runtimeProjectionRevision = verifyLiveMcp(mcp, target.data, bridge, environment.mcpRevision)
-  const expectedCandidatePath = join(target.data, '.hep/state/business-sources', candidate.commit, agentId, 'agents', agentId)
+  const expectedCandidatePath = baselineCandidateDirectory(target.data, candidate.commit)
   assert.ok(realpathSync(expectedCandidatePath) === expectedCandidatePath && realpathSync(detail.path) === expectedCandidatePath,
     '平台固定资产路径与 04 私有快照不一致')
   const review = reviewCatalog(detail.evaluation.cases, handoff)

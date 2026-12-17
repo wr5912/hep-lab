@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
+import { managedRuntimeFileRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/instance-assets.ts'
 import { probeInstanceSession } from './instance-journey-native.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
@@ -29,6 +30,7 @@ type Target = { base: URL; gatewayOrigin: string; program: string; data: string;
 type SourceFile = { path: string; sha256: string }
 type Fixture = { toolName: string; probePath: string; marker: string; prompt: string; fixtureId?: string;
   skillPath?: string;
+  originalHarness?: { schema_version?: string };
   mounts: { source: string; target: string }[];
   files?: (SourceFile & { before: { sha256: string | null } })[];
   rebuiltOutputs?: (SourceFile & { before: { sha256: string | null } })[];
@@ -45,9 +47,10 @@ const fileHash = (value: string | Uint8Array) => createHash('sha256').update(val
 const byPath = (left: { path: string }, right: { path: string }) => left.path.localeCompare(right.path)
 
 // 观察器的完整装载闭包包含实例为当前来源生成的绑定，来源 CAS 和装载回执因此各有摘要。
-async function loadedClosure(handoff: Handoff, expectedDigest: string) {
+async function loadedClosure({ handoff, fixture }: Context, expectedDigest: string) {
   const directory = dirname(handoff.instance.home_directory)
-  const expected = JSON.parse(await readFile(join(directory, 'asset-load', 'expected.json'), 'utf8'))
+  const assets = managedRuntimeFileRoot(directory, fixture.originalHarness?.schema_version)
+  const expected = JSON.parse(await readFile(join(assets, 'asset-load', 'expected.json'), 'utf8'))
   assert.ok(expected.digest === expectedDigest && expected.source_id === mockSource && expected.preset_id === mockAgent
     && sha256.test(expected.configuration_digest) && Array.isArray(expected.source_files), '原生观察器没有绑定所需的源文件闭包')
   const files = expected.source_files as SourceFile[]
@@ -72,7 +75,7 @@ function expectedHarnessEdits(fixture: Fixture) {
   assert.ok(fixture.files?.length && fixture.emittedPath && fixture.pendingBuild?.receipt?.esm_sha256, '缺少本轮受控构建输入和制品摘要')
   return [...fixture.files, ...(fixture.rebuiltOutputs ?? []), { path: fixture.emittedPath, before: { sha256: null }, sha256: fixture.pendingBuild.receipt.esm_sha256 }]
     .flatMap(file => {
-      assert.match(file.path, /^dsh\/[.\w/-]+$/u)
+      assert.match(file.path, /^dsh(?:-home)?\/[.\w/-]+$/u)
       assert.ok(!file.path.split('/').includes('..') && /^[a-f0-9]{64}$/.test(file.sha256), '本轮改动未绑定受控文件')
       const path = mountedHarnessPath(file.path, fixture.mounts)
       // 独立于加载范围的知识输入由受控编译回执验证。
@@ -229,7 +232,7 @@ export async function captureHarnessRuntime(context: Context) {
   const [observed, preview, probe, idle, closure] = await Promise.all([
     observe(context, 'current', digest), previewReload(context), workflowProbe(entry, fixture),
     native(entry, 'session/wait', { sessionId: handoff.sessionId, timeoutMs: 3000, maxMessages: 1 }),
-    loadedClosure(handoff, digest),
+    loadedClosure(context, digest),
   ])
   assert.equal(idle.reason, 'idle', '交接实例的原生业务任务仍在执行')
   // 失败恢复后原来源可以在新的运行代次中生效。阶段 03 的来源/角色、HOME 和原请求仍须吻合。
@@ -291,7 +294,7 @@ export async function runHarnessReload(context: Context & { previous: Awaited<Re
   assert.ok(receipt?.name === name && receipt.launch_digest === fresh.launch_digest && receipt.asset_status?.status === 'current'
     && receipt.asset_status.current_digest === loadedDigest && sha256.test(loadedDigest), '重载回执没有绑定本次预览或实际装载')
   const [reloaded, liveProbe, closure, reloadedPreview] = await Promise.all([
-    observe(context, 'current', loadedDigest), workflowProbe(entry, fixture), loadedClosure(handoff, loadedDigest), previewReload(context),
+    observe(context, 'current', loadedDigest), workflowProbe(entry, fixture), loadedClosure(context, loadedDigest), previewReload(context),
   ])
   verifyCandidateClosure(fixture, previous.closure, closure)
   assert.equal(closure.businessSourceDigest, receipt.business_control?.source_digest, '业务来源投影与实际注册回执不一致')
@@ -312,7 +315,7 @@ export async function runHarnessReload(context: Context & { previous: Awaited<Re
     expected_model_policy_hash: restart.model_policy_hash })
   assert.ok(restartedReceipt.receipt.ok, `重启失败 · ${restartedReceipt.receipt.error?.message ?? restartedReceipt.receipt.status ?? ''}`)
   const [restarted, restartProbe, restartedClosure] = await Promise.all([
-    observe(context, 'current', loadedDigest), workflowProbe(entry, fixture), loadedClosure(handoff, loadedDigest),
+    observe(context, 'current', loadedDigest), workflowProbe(entry, fixture), loadedClosure(context, loadedDigest),
   ])
   assert.deepEqual(restartedClosure, closure, '重启后实际装载闭包已变化')
   assert.notDeepEqual(restarted.container, reloaded.container, '重启未产生新运行代次')
@@ -354,7 +357,7 @@ export async function rollbackHarnessRuntime(context: Context, baseline: Awaited
   assert.ok(fixture.read && fixture.files && fixture.emittedPath && fixture.manifest, '缺少本轮编辑前的资产快照')
   const restoredFiles = [...fixture.files, ...(fixture.rebuiltOutputs ?? [])].map(file => ({ path: file.path, sha256: file.before.sha256 })).concat([
     { path: fixture.emittedPath, sha256: null }, { path: 'harness.yaml', sha256: fixture.manifest.sha256 }])
-  const [pending, candidate, ...files] = await Promise.all([observe(context, 'pending_reload', loaded), loadedClosure(handoff, loaded),
+  const [pending, candidate, ...files] = await Promise.all([observe(context, 'pending_reload', loaded), loadedClosure(context, loaded),
     ...restoredFiles.map(file => fixture.read!(file.path))])
   verifyCandidateClosure(fixture, baseline.closure, candidate)
   for (const [index, file] of restoredFiles.entries()) assert.equal(files[index].sha256, file.sha256, `原资产字节未恢复 ${file.path}`)
@@ -371,7 +374,7 @@ export async function rollbackHarnessRuntime(context: Context, baseline: Awaited
   const receipt = await submitRuntimeOperation(context, intent, reloadRequest(preview))
   assert.ok(receipt.ok, `恢复重载失败 · ${receipt.error?.message ?? receipt.status ?? ''}`)
   assert.equal(receipt.value?.value?.launch_digest, preview.launch_digest, '恢复重载回执未对应本次预览')
-  const [observed, probe, closure] = await Promise.all([observe(context, 'current', original), workflowProbe(entry, fixture), loadedClosure(handoff, original)])
+  const [observed, probe, closure] = await Promise.all([observe(context, 'current', original), workflowProbe(entry, fixture), loadedClosure(context, original)])
   assert.deepEqual(closure, baseline.closure, '恢复后原 Harness 文件或运行投影与快照不符')
   assert.notDeepEqual(observed.container, pending.container, '原 Harness 恢复没有产生新的已验证运行代次')
   retained(before, observed)

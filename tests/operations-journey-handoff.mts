@@ -8,7 +8,7 @@ import { operationsContinuationProofs, readOperationsContinuation } from './oper
 import { deliveryJourneyCheckpoints, readDeliveryHandoff } from './delivery-journey-handoff.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, scopedDriverCheckpoints, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-deep.mts'
-import { componentAssetStages, readComponentAssetPlan } from './operations-journey-component-observer.mts'
+import { componentAssetStages, componentExtensionPlugin, readComponentAssetPlan } from './operations-journey-component-observer.mts'
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const mockServer = 'ai-soc-master'
@@ -322,7 +322,7 @@ export function readComponentUpdateEvidence(root: string, file: string, expected
       `${stage} 组件观测与本次原生会话、实际进程或仓库状态不一致`)
       if (stage === 'data-activated') {
         requireEvidence(proof.extension?.generation === plan.data.generation && proof.extension.markerSha256 === plan.data.markerSha256
-          && proof.extension.plugin === join(data, '.hep/state/build-cache/component-updates', plan.data.generation, 'security-operations-compositions/plugin.js'),
+          && proof.extension.plugin === componentExtensionPlugin(data, plan.data.generation),
         '数据扩展制品未绑定实际激活目录和标记字节')
       } else {
         requireEvidence(proof.extension?.markerSha256 === null && isDeepStrictEqual(proof.extension, initial.extension), '回滚或激活前的运行扩展与原安装不一致')

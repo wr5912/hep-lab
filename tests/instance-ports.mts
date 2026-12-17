@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
 import { businessAgentsRoot, workspaceIdentity } from '../harness-engineering-platform/packages/host/hep-context/contracts/workspace.ts'
 import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
-import { instanceStateRoot } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
+import { instanceStateRoot, workspaceLocalPath } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
 import { runHarnessCommand } from './harness-support.mts'
 
@@ -16,6 +16,7 @@ const { values } = parseArgs({ options: { output: { type: 'string' }, 'data-root
 if (values.help) { console.log('tools/with-env.sh node tests/instance-ports.mts [--output PATH] [--data-root PATH]\n真实平台专用bridge实例停止后，私有数据根CLI自动选另一端口，再恢复原实例。只删本次两实例，保留HOME/空Session；不调用模型或更改默认镜像。'); process.exit(0) }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), program = resolve(process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform'))
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
+const registryFile = workspaceLocalPath(data, 'artifacts', 'runtime-images', 'registry.json')
 const runId = 'ports-uat-' + Date.now().toString(36), a = runId, b = runId
 const directory = resolve(values.output || join(root, '.hep/evidence/instance-ports', runId)), privateData = join(directory, 'data'), business = join(directory, 'business-agents')
 assert.ok(!existsSync(directory), '验收目录已经存在，请选择新目录以保留原始证据')
@@ -80,7 +81,7 @@ async function configurePrivate() {
   }
 }
 try {
-  save(); report.original_default = read(join(data, '.hep/state/runtime-images/registry.json')).selected.id
+  save(); report.original_default = read(registryFile).selected.id
   const account = read(join(data, '.hep/state/credentials/admin.json')), login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin }, body: new URLSearchParams(account) })
   assert.equal(login.status, 303)
   cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; '); assert.ok(cookie)
@@ -114,7 +115,7 @@ try {
   check('原实例在另一工作区运行时仍按原端口恢复', after.port === before.port && runningDocker.every((item: any) => item.State.Running))
   const sessions = await rpc(gateway, 'api', 'session/list', { args: { _request: {} } })
   check('恢复保持HOME、镜像和原生空Session', after.home_directory === before.home_directory && after.image_id === before.image_id && sessions.items.some((item: any) => item.sessionId === session.sessionId))
-  check('当前数据根新实例默认镜像保持', read(join(data, '.hep/state/runtime-images/registry.json')).selected.id === report.original_default)
+  check('当前数据根新实例默认镜像保持', read(registryFile).selected.id === report.original_default)
   report.state = 'pass'
 } catch (error) { report.state = 'fail'; report.failure = redact((error as Error).stack || String(error)) }
 finally {
