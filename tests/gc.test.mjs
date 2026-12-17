@@ -4,10 +4,17 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { applyGc, executeGc, planGc } from '../tools/gc.mts'
 import { repositoryPaths } from '../tools/hep-lab-space.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
+import { contract } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
+import { createGitWorkspaceFixture, temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
+
+function gcLayout(t, prefix) {
+  const root = temporaryDirectory(t, prefix)
+  createGitWorkspaceFixture(root)
+  return root
+}
 
 test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品', async t => {
-  const root = temporaryDirectory(t, 'hep-gc-')
+  const root = gcLayout(t, 'hep-gc-')
   const ago = days => new Date(Date.now() - days * 86_400_000)
   function put(path, content, time = ago(5)) {
     const file = join(root, path)
@@ -18,9 +25,10 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
   }
   const releases = '.hep/releases'
   const zip = 'platform-bundle/platform.zip'
-  function release(name, days, { status = 'completed', environment = 'lab', arch = 'amd64', pinned = false } = {}) {
+  function release(name, days, { status = 'completed', environment = 'lab', arch = 'amd64', pinned = false, otherArtifacts = [] } = {}) {
     const base = join(releases, name)
-    put(join(base, 'release.manifest.yaml'), { id: name, finishedAt: ago(days).toISOString(), status, pinned, artifacts: [{ path: zip }] })
+    const artifacts = [zip, ...otherArtifacts].map(path => ({ path }))
+    put(join(base, 'release.manifest.yaml'), { id: name, finishedAt: ago(days).toISOString(), status, pinned, artifacts })
     put(join(base, 'config.snapshot.json'), { environment, arch })
     return put(join(base, zip), 'fixture archive', ago(days + 1))
   }
@@ -28,7 +36,9 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
   const outdated = release('outdated', 6)
   const pinned = release('kept', 7, { pinned: true })
   const another = release('another-env', 11, { arch: 'arm64', environment: 'lab-arm' })
-  const oldArm = release('old-arm', 12, { arch: 'arm64' })
+  const receiptArchive = 'evidence/acceptance.zip'
+  const oldArm = release('old-arm', 12, { arch: 'arm64', otherArtifacts: [receiptArchive] })
+  const archivedEvidence = put(join(releases, 'old-arm', receiptArchive), 'retain acceptance evidence', ago(14))
   const failed = release('failed', 8, { status: 'failed' })
   const building = release('building', 8, { status: 'building' })
   const local = put('operator-kept.zip', 'keep')
@@ -54,11 +64,13 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
   assert.equal(applied.removedBytes, 2 * Buffer.byteLength('fixture archive') + Buffer.byteLength('{"suite":"smoke","results":[]}'))
   assert.equal(existsSync(oldArm), false)
   assert.equal(readFileSync(join(root, applied.receipt), 'utf8').trim().split('\n').length, 4)
-  for (const rest of [building, pinned, another, young, keptEvidence, local, outdated, lockKept, linked, pinnedFile, digest]) assert.ok(existsSync(rest))
+  for (const rest of [building, pinned, another, young, keptEvidence, local, outdated, lockKept, linked, pinnedFile, digest, archivedEvidence]) {
+    assert.ok(existsSync(rest))
+  }
 })
 
 test('已预览的结果在删除时重新验证 Run 引用和 pin', async t => {
-  const root = temporaryDirectory(t, 'hep-gc-recheck-')
+  const root = gcLayout(t, 'hep-gc-recheck-')
   const old = join(root, '.hep/evidence/old.json')
   mkdirSync(dirname(old), { recursive: true })
   writeFileSync(old, '{"suite":"smoke","results":[]}')
@@ -86,7 +98,7 @@ function expiredEvidence(root, name) {
 }
 
 function gcWorkspace(t, layout) {
-  const root = temporaryDirectory(t, 'zz-test-control-gc-')
+  const root = gcLayout(t, 'zz-test-control-gc-')
   const program = join(root, repositoryPaths.platform)
   fixtureFile(root, join(repositoryPaths.data, 'workspace.json'), '{"schemaVersion":1,"id":"workspace-gc-fixture"}')
   const protectedEvidence = expiredEvidence(root, 'protected')
@@ -106,13 +118,27 @@ function gcWorkspace(t, layout) {
     else {
       fixtureFile(program, legacy + 'gc-references.mts', 'export const releaseLocks = () => []\n')
       const persistence = 'packages/host/hep-persistence-postgres/'
-      fixtureFile(program, persistence + 'package.json', JSON.stringify({ type: 'module',
+      fixtureFile(program, persistence + 'package.json', JSON.stringify({ name: '@harness-engineering-platform/hep-persistence-postgres', type: 'module',
         exports: { './evaluation-references': './contracts/evaluation-references.ts' } }))
       references = fixtureFile(program, persistence + 'contracts/evaluation-references.ts', read)
     }
   }
   return { root, protectedEvidence, expiring, references }
 }
+
+test('五仓缺失或包含未登记目录时，GC 停在查询和写回执之前', async t => {
+  const { root, expiring, references } = gcWorkspace(t, 'current')
+  const receipts = join(root, '.hep/state/gc-runs')
+  writeFileSync(references, 'export async function postgresRunReferences() { throw Error("不应读取数据库") }\n')
+  mkdirSync(join(root, 'unexpected'))
+  await assert.rejects(executeGc(root, false, () => {}), /unexpected.*目录未在合同登记/)
+  await assert.rejects(applyGc(root), /unexpected.*目录未在合同登记/)
+  rmSync(join(root, 'unexpected'), { recursive: true })
+  rmSync(join(root, contract.repositories.managerHome), { recursive: true })
+  await assert.rejects(executeGc(root, true, () => {}), /platform-manager-dsh-home.*缺少仓库根/)
+  assert.ok(existsSync(expiring))
+  assert.equal(existsSync(receipts), false)
+})
 
 for (const layout of ['current', 'transition', 'historical']) {
   test(`控制仓回收从 ${layout} 程序根读取 PostgreSQL Run 引用`, async t => {
@@ -141,7 +167,7 @@ test('当前回收入口缺少 Run 引用契约或读取失败时保留本地文
 })
 
 test('每次删除前重新读取 PostgreSQL Run 引用，失效时停止后续回收', async t => {
-  const root = temporaryDirectory(t, 'zz-test-control-gc-race-')
+  const root = gcLayout(t, 'zz-test-control-gc-race-')
   const before = expiredEvidence(root, 'a'), middle = expiredEvidence(root, 'b'), after = expiredEvidence(root, 'c')
   const candidates = planGc(root)
   let reads = 0

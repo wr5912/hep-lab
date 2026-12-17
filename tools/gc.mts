@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { repositoryPaths } from './hep-lab-space.mts'
 import { reconcileOperations } from './operation-registry.mts'
+import { directoryAt, ensureDirectory, requireLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 import { cleanTmp } from '../harness-engineering-platform/packages/tooling/hep-deploy/layout/temporary-gc.mts'
 
 const worktree = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const day = 86_400_000
 const releasesPath = '.hep/releases'
+const artifactDirectories = ['platform-bundle', 'agent-bundles']
 const evidencePath = '.hep/evidence'
 const generatedArchive = /\.(?:zip|tar\.gz|tar\.zst)(?:\.sha256)?$/
 type Candidate = {
@@ -102,7 +104,7 @@ type Offer = (parent: string, path: string, reason: string, notAfter: number) =>
 
 function generatedFiles(release: Release) {
   if (release.status === 'completed') return release.artifacts
-  return ['platform-bundle', 'agent-bundles'].flatMap(directory => realEntries(join(release.dir, directory))
+  return artifactDirectories.flatMap(directory => realEntries(join(release.dir, directory))
     .filter(entry => entry.isFile()).map(entry => join(directory, entry.name)))
 }
 
@@ -118,8 +120,10 @@ function releaseCandidates(root: string, now: number, references: string[], offe
     const reason = release.status === 'completed' ? '超出此环境的最近三份已完成发布' : '已失败超过一天的打包制品'
     for (const file of files.filter(file => generatedArchive.test(file) && !isAbsolute(file))) {
       const path = resolve(release.dir, file)
-      offer(release.dir, path, reason, release.ended)
-      if (!file.endsWith('.sha256')) offer(release.dir, path + '.sha256', reason, release.ended)
+      const parent = dirname(path)
+      if (!artifactDirectories.some(directory => parent === join(release.dir, directory))) continue
+      offer(parent, path, reason, release.ended)
+      if (!file.endsWith('.sha256')) offer(parent, path + '.sha256', reason, release.ended)
     }
   }
 }
@@ -152,14 +156,9 @@ export function planGc(root: string, now = Date.now(), externalReferences: strin
 }
 
 export async function applyGc(root: string, offered?: Candidate[], readReferences: ReadReferences = async () => [], progress?: Progress) {
-  root = realpathSync(root)
+  root = requireLayout(root)
   const selected = offered ?? planGc(root, Date.now(), await readReferences())
-  const receiptDir = join(root, '.hep/state/gc-runs')
-  for (const path of [join(root, '.hep'), dirname(receiptDir), receiptDir]) {
-    if (existsSync(path) && realpathSync(path) !== path) throw new Error('清理回执目录不能通过符号链接访问')
-  }
-  mkdirSync(receiptDir, { recursive: true, mode: 0o700 })
-  if (realpathSync(receiptDir) !== receiptDir) throw new Error('清理回执目录不能通过符号链接访问')
+  const receiptDir = ensureDirectory(root, '.hep/state/gc-runs')
   const receiptPath = join(receiptDir, randomUUID() + '.jsonl')
   writeFileSync(receiptPath, JSON.stringify({ schemaVersion: 1, at: new Date().toISOString(), selected }) + '\n', { flag: 'wx', mode: 0o600 })
   const deleted: string[] = [], failed: { path: string, error: string }[] = []
@@ -171,6 +170,7 @@ export async function applyGc(root: string, offered?: Candidate[], readReference
     const path = join(root, candidate.path)
     try {
       if (!planGc(root, Date.now(), externalReferences).some(current => current.path === candidate.path)) throw new Error('归属、保留期或引用已经变化')
+      if (!directoryAt(root, relative(root, dirname(path)))) throw new Error('制品目录已变化')
       const stats = lstatSync(path)
       if (!stats.isFile() || realpathSync(path) !== path || stats.dev !== candidate.dev || stats.ino !== candidate.ino
         || stats.size !== candidate.bytes || stats.mtimeMs !== candidate.modifiedAt || stats.nlink !== 1) throw new Error('制品已变化')
@@ -228,10 +228,9 @@ function gcContractFiles(programRoot: string) {
 }
 
 export async function executeGc(root: string, apply: boolean, progress: Progress) {
-  root = realpathSync(root)
+  root = requireLayout(root)
   progress('正在查找符合保留规则的制品和测试回执')
   const programRoot = join(root, repositoryPaths.platform), dataRoot = join(root, repositoryPaths.data)
-  if (!existsSync(programRoot) && !existsSync(dataRoot)) return apply ? applyGc(root, undefined, undefined, progress) : preview(planGc(root))
   const workspace = document(join(dataRoot, 'workspace.json'))
   if (!/^workspace-[a-zA-Z0-9-]+$/.test(workspace?.id ?? '') || realpathSync(dataRoot) !== dataRoot) throw Error('工作区归属无法核对')
   const { audit, references } = gcContractFiles(programRoot)
@@ -270,7 +269,7 @@ async function main() {
   if (values.journey !== undefined) {
     if (temporary || values.hep || values.operations || !values.journey) throw Error('--journey 须单独指定报告或运行目录')
     const { gcJourney } = await import('../tests/journey-cleanup.mts')
-    const result = await gcJourney(worktree, values.journey, values.apply === true, message => console.error(`hep-lab gc ${message}`))
+    const result = await gcJourney(requireLayout(worktree), values.journey, values.apply === true, message => console.error(`hep-lab gc ${message}`))
     console.log(JSON.stringify(result, null, 2))
     return
   }
@@ -286,7 +285,7 @@ async function main() {
     return
   }
   if (values.operations) {
-    const result = reconcileOperations(worktree, { apply })
+    const result = reconcileOperations(requireLayout(worktree), { apply })
     console.log(JSON.stringify({ mode, ...result }, null, 2))
     if (result.failed.length) process.exitCode = 1
     return
