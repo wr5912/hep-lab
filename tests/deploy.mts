@@ -2,7 +2,7 @@ import { persistentOutput } from '../tools/storage.mts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { constants, createReadStream, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync, writeSync } from 'node:fs'
+import { constants, createReadStream, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer, type Server } from 'node:net'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -21,6 +21,7 @@ import { assertOfflineInstallCapacity, OfflineInstallCapacityError } from './ope
 import { beginOperation, reconcileOperations } from '../tools/operation-registry.mts'
 import { postgresAuditEntry, postgresCoreEntry, postgresStoreEntry } from './deploy-tool-path.mts'
 import { managedModelCredential } from '../harness-engineering-platform/packages/host/hep-context/contracts/model-credential.ts'
+import { writeWorkspaceFile } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { bundlePaths, cliApplicationEntries, cliDataImport, deployToolDirectory, deployToolDirectoryForManifest, legacyDeployToolDirectory, platformLifecycleEntry } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -48,7 +49,33 @@ function processEnvironment(pid: number) {
   }))
 }
 
-/** 只选择完整发布中的本机平台 ZIP；默认选择不等于宣称其包含当前工作树。 */
+function journeyProfile(text: string) {
+  const requirePlatform = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
+  const { isMap, isSeq, parseDocument } = requirePlatform('yaml')
+  const profile = parseDocument(text)
+  if (profile.errors.length || !isSeq(profile.contents)) throw Error('私有验收 Profile 必须是有效的插件列表')
+  const matches = profile.contents.items.filter((item: unknown) => isMap(item) && (item as { get(key: string): unknown }).get('id') === 'hmr')
+  if (matches.length > 1) throw Error('私有验收 Profile 存在重复的 HMR 声明')
+  return { profile, hmr: matches[0] }
+}
+
+export function privateJourneyHmrDisabled(text: string) {
+  return Boolean(text && journeyProfile(text).hmr?.get('disabled') === true)
+}
+
+export function preparePrivateJourneyProfile(program: string, manager: string) {
+  const path = join(manager, 'profiles/harness-platform/cordis.patch.yml')
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || realpathSync(path) !== path) {
+    throw Error('私有验收 Profile 必须使用管理 HOME 内的实体文件')
+  }
+  const { profile, hmr } = journeyProfile(readFileSync(path, 'utf8'))
+  if (hmr?.get('disabled') === true) return
+  if (hmr) hmr.set('disabled', true)
+  else profile.add({ id: 'hmr', disabled: true })
+  writeWorkspaceFile(program, path, profile.toString(), 0o600)
+}
+
+/** 选择完整发布中的本机平台 ZIP，按发布记录核对源码来源。 */
 export function selectRelease(workspace: string, explicit?: string, hostArch = arch) {
   const releases = join(workspace, '.hep/releases')
   const locate = (path: string) => {
@@ -880,11 +907,10 @@ export async function main(argv = process.argv.slice(2)) {
     if (gatewayHost) {
       businessOrigin = new URL(`http://${gatewayHost}:${gatewayPort}`)
       const file = join(data, 'config/business-access.json'), configuration = read(file)
-      const nextConfiguration = join(temporary, 'business-access.json')
       Object.assign(configuration.gateway, { host: gatewayHost, publicOrigin: businessOrigin.origin, publicOriginMode: 'explicit' })
-      writeFileSync(nextConfiguration, JSON.stringify(configuration, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-      renameSync(nextConfiguration, file)
+      writeWorkspaceFile(data, file, JSON.stringify(configuration, null, 2) + '\n', 0o600)
     }
+    if (values['journey-install']) preparePrivateJourneyProfile(program, manager)
     if (values['journey-install'] || report.install.database?.location === 'local' && packageManifest.postgres?.id) {
       privatePostgres = await findPrivatePostgres()
       if (!basic) check('随包浏览器工具镜像安装后身份一致', report.install.browserTools?.id === browserTools.id

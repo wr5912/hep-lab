@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
-import { inspectZip, main, readComponentResume, selectRelease } from './deploy.mts'
+import { inspectZip, main, preparePrivateJourneyProfile, privateJourneyHmrDisabled, readComponentResume, selectRelease } from './deploy.mts'
 import { journeyContractVersion } from './journey-deep.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { zipCommand } from '../harness-engineering-platform/packages/tooling/hep-deploy/zip.mts'
@@ -20,6 +20,27 @@ function workspace(t) {
   }
   return { root, release }
 }
+
+test('私有验收启动前关闭 HMR 并回收程序仓写入暂存', t => {
+  const { root } = workspace(t)
+  const program = join(root, 'harness-engineering-platform'), manager = join(root, 'platform-manager-dsh-home')
+  const profile = join(manager, 'profiles/harness-platform/cordis.patch.yml')
+  mkdirSync(program)
+  mkdirSync(dirname(profile), { recursive: true })
+  for (const original of [
+    '- id: observer\n  disabled: true\n',
+    '- id: observer\n  disabled: true\n- { id: hmr, disabled: false }\n',
+  ]) {
+    writeFileSync(profile, original)
+    assert.equal(privateJourneyHmrDisabled(original), false)
+    preparePrivateJourneyProfile(program, manager)
+    const disabled = readFileSync(profile, 'utf8')
+    assert.equal(privateJourneyHmrDisabled(disabled), true)
+    preparePrivateJourneyProfile(program, manager)
+    assert.equal(readFileSync(profile, 'utf8'), disabled)
+    assert.deepEqual(readdirSync(join(program, '.tmp/work')), [])
+  }
+})
 
 test('缺少或尚未完成发布明确blocked，不选择半成品', t => {
   const f = workspace(t)
