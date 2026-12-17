@@ -5,13 +5,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "fix/PLATFORM-v44-batch-publication",
-      "commit": "977be530dee7e584d4d4aa17adf7f455e11ce111"
+      "commit": "cdecef59c5c0bceed180543fa7ad59f067657871"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "fix/PLATFORM-v44-publication-storage",
-      "commit": "01e92fe7583ff98c158b71f0148b4ca499fff0a3"
+      "commit": "dee4fada1226499275c35a993f213a6abb52b03a"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": null,
-      "commit": "328976941b4ebefbad31fcfa85880768e4e07fda"
+      "commit": "62036c291e23a233fbaf46291212d802a8d60c7b"
     }
   },
   "assetContract": {
