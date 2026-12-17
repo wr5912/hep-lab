@@ -77,7 +77,9 @@ tools/hep-lab workspace verify --fast
 tools/hep-lab workspace doctor
 ```
 
-迁移仅做同文件系统内的改名。遇到占用、目标冲突、注册工作树或归属不明的旧配置时先停止。按清单逐项核实，独立工作树用 `git worktree move`，嵌套或在用的工作区需另行备份并协调服务、挂载和登记路径的切换。原根 `.local/` 的剩余资料保存在 `.hep/operations/legacy/local/`。迁移日志为 `.hep/state/migrations/layout.jsonl`。中断后重新预演，回退时先停止相关写入，再按日志逆序核对并恢复路径。历史证据中的旧地址保持原文。
+迁移按预检清单在同一文件系统内改名。占用、目标冲突和注册工作树列在 `blockers` 中。独立工作树用 `git worktree move`，嵌套或在用的工作区需先备份并协调服务与挂载。冻结批次、已有新投影的旧文件和待核对归属的历史资料保留原路径，列在 `retained` 中。
+
+每次实际迁移的回执位于 `.hep/state/migrations/layout-<UUID>.jsonl`，记录预检、每项移动结果和文件身份。中断后重新预演。需要回退时先停止相关写入，再按回执逆序核对并恢复路径。
 
 ### 下载代理
 
