@@ -30,7 +30,7 @@ def node(script, *, env=None, args=()):
 
 @pytest.fixture(scope="module")
 def public_contracts():
-    path = (PROGRAM / "packages/tooling/hep-deploy/platform-support/plugin/src/assistant/tool-contracts.ts").as_uri()
+    path = (PROGRAM / "packages/host/hep-assistant-tools/src/tool-contracts.ts").as_uri()
     return node(
         f"const api=await import({json.dumps(path)});"
         "console.log(JSON.stringify(Object.fromEntries(api.assistantActions.agents.map(action=>"
@@ -40,7 +40,7 @@ def public_contracts():
 
 def test_current_method_action_examples_match_actual_public_contracts(public_contracts):
     methods = [MANAGER_HOME / "AGENTS.md", MANAGER_HOME / "README.md"]
-    for path in (MANAGER_HOME / ".agents/skills").rglob("*.md"):
+    for path in (MANAGER_HOME / "skills").rglob("*.md"):
         if ".upstream" not in path.parts and "runs" not in path.parts:
             methods.append(path)
     methods.extend((MANAGER_HOME / "docs/harness-research").glob("*.md"))
@@ -80,19 +80,28 @@ def test_fixed_business_source_is_expressible_by_public_schema(public_contracts,
 def test_native_business_files_register_buildable_source_and_public_edit(tmp_path):
     data, business = tmp_path / "data", tmp_path / "business"
     agent = business / "agents/method-fixture"
-    for folder in ["dsh/workspace", "dsh/presets/method-fixture", "dsh/managed"]:
-        (agent / folder).mkdir(parents=True, exist_ok=True)
+    home = agent / "dsh-home"
+    profile = home / "profiles/web"
+    bundle = profile / "harness-bundle"
+    preset = bundle / "presets/method-fixture"
+    preset.mkdir(parents=True)
     (agent / "harness.yaml").write_text(yaml.safe_dump({
-        "schema_version": "1.0", "agent": {"id": "method-fixture"},
-        "loadable_assets": {
-            "workspace": "dsh/workspace", "preset_root": "dsh/presets", "managed_root": "dsh/managed",
-            "preset_id": "method-fixture", "preset_file": "method-fixture/agent.cordis.yml",
-            "profile_patch": "dsh/managed/main.patch.yml",
-        }, "credential_environment_keys": [],
+        "schema_version": "3.0", "agent": {"id": "method-fixture"},
+        "loadable_assets": {"home": "dsh-home", "profile": "web", "preset_id": "method-fixture"},
+        "credential_environment_keys": [],
     }), encoding="utf-8")
-    (agent / "dsh/workspace/AGENTS.md").write_text("# 固定业务角色\n", encoding="utf-8")
-    (agent / "dsh/presets/method-fixture/agent.cordis.yml").write_text("[]\n", encoding="utf-8")
-    (agent / "dsh/managed/main.patch.yml").write_text("[]\n", encoding="utf-8")
+    (home / "AGENTS.md").write_text("# 固定业务角色\n", encoding="utf-8")
+    (preset / "agent.cordis.yml").write_text("[]\n", encoding="utf-8")
+    (profile / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+    (bundle / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+    bundle_name = "method-fixture-harness"
+    (profile / "package.json").write_text(json.dumps({
+        "name": "method-fixture-profile", "dependencies": {bundle_name: "link:./harness-bundle"},
+        "dsh": {"profile": {"bundles": [bundle_name]}},
+    }), encoding="utf-8")
+    (bundle / "package.json").write_text(json.dumps({
+        "name": bundle_name, "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
+    }), encoding="utf-8")
     (agent / "evaluation.md").write_text(
         "# 业务用例\n\n#### U-READ-001 固定资料查询\n\n**用户输入**\n\n> 读取固定示例\n\n**预期**\n\n依据实际资料回答。\n",
         encoding="utf-8",
@@ -103,6 +112,10 @@ def test_native_business_files_register_buildable_source_and_public_edit(tmp_pat
     release = {"schema_version": 1, "kind": "BusinessAgentReleaseManifest",
         "source_contract": "business:<agent-id>@<commit>", "active_agent_ids": ["method-fixture"]}
     (business / "release-manifest.yaml").write_text(yaml.safe_dump(release), encoding="utf-8")
+    (business / "contract").mkdir()
+    for version in (1, 3):
+        name = f"asset-contract.v{version}.schema.json"
+        (business / "contract" / name).write_bytes((BUSINESS / "contract" / name).read_bytes())
     spec = importlib.util.spec_from_file_location("method_business_check", BUSINESS / "tools/check_agents.py")
     validator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(validator)
@@ -132,25 +145,30 @@ def test_native_business_files_register_buildable_source_and_public_edit(tmp_pat
             env[key] = os.environ[key]
     Path(env["HOME"]).mkdir()
     Path(env["HARNESS_MANAGER_DSH_HOME"]).mkdir()
-    module = (PROGRAM / "packages/tooling/hep-deploy/platform-support/plugin/src/agents/index.ts").as_uri()
+    module = (PROGRAM / "packages/host/hep-assets/src/assets.ts").as_uri()
     result = node(f"""
       import assert from 'node:assert/strict';
       import {{readFileSync}} from 'node:fs';
-      const {{createAgentsHandler}}=await import({json.dumps(module)});
-      const handle=createAgentsHandler(process.argv[1]);
+      const {{createAssetOperations,createBusinessAssetRequest}}=await import({json.dumps(module)});
+      const data=process.argv[1];
+      const handle=createBusinessAssetRequest(data,{{
+        assets:(_peer,signal)=>createAssetOperations(()=>data,signal),
+        listVariants:()=>({{variants:[]}}),
+        loadEvaluation:async()=>({{cases:[]}}),
+      }});
       const call=async(action,input)=>{{const result=await handle(action,input,new AbortController().signal,undefined);
         assert.equal(result.ok,true,JSON.stringify(result));return result.value;}};
       const source='business:method-fixture';
       const detail=await call('business/detail',{{source}});assert.equal(detail.id,'method-fixture');
-      const path='dsh/workspace/AGENTS.md';
-      const old=await call('edit/read',{{experiment_id:source,path}});
-      const input={{experiment_id:source,edits:[{{path,content:'# 更新后的固定业务角色\\n',expected_sha256:old.sha256}}]}};
+      const path='dsh-home/AGENTS.md';
+      const old=await call('edit/read',{{source_id:source,path}});
+      const input={{source_id:source,edits:[{{path,content:'# 更新后的固定业务角色\\n',expected_sha256:old.sha256}}]}};
       await call('edit/preview',input);assert.equal(readFileSync(detail.path+'/'+path,'utf8'),old.content);
-      await call('edit/apply',input);const edited=await call('edit/read',{{experiment_id:source,path}});
+      await call('edit/apply',input);const edited=await call('edit/read',{{source_id:source,path}});
       assert.equal(edited.content,input.edits[0].content);
       const fixed=await call('business/read',{{source:source+'@method%2Fv1',path}});
       assert.equal(fixed.content,old.content);
-      const denied=await handle('edit/apply',{{...input,experiment_id:source+'@method%2Fv1'}},new AbortController().signal,undefined);
+      const denied=await handle('edit/apply',{{...input,source_id:source+'@method%2Fv1'}},new AbortController().signal,undefined);
       assert.equal(denied.ok,false);assert.equal(denied.error.code,'read_only');
       console.log(JSON.stringify({{created:true,preview_no_write:true,applied:true,fixed_source_preserved:true}}));
     """, env=env, args=(data,))
