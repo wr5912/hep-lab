@@ -8,6 +8,7 @@ import { standaloneInstallRoot } from '../harness-engineering-platform/packages/
 import { managedState } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { occupiedPaths, persistentOutput } from '../tools/storage.mts'
 import { repositoryPaths } from '../tools/hep-lab-space.mts'
+import { recoverOperationForReport } from '../tools/operation-registry.mts'
 import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
 import { readConfigurationHandoff } from './journey-checks.mts'
 import { hashMcpConfiguration, readJourneyMcpSnapshot, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
@@ -218,12 +219,21 @@ export async function cleanupJourneyRuntime(options: Options, runtime = host) {
     return [findInstall(evidence, sharedWorkspaceId)]
   })
   const standaloneReport = read(join(stages, '10.json'))
-  const standalone = onlyFailedInstall ? [] : children(join(stages, '10.logs'), uuid)
+  const standaloneStages = onlyFailedInstall ? [] : children(join(stages, '10.logs'), uuid)
     .filter(stage => !(onlyFailedStandalone && standaloneReport?.state === 'pass' && standaloneReport.runId === basename(stage)))
-    .flatMap(stage => children(stage, /^hep-journey-10-[a-zA-Z0-9]+$/))
+  const standalone = standaloneStages.flatMap(stage => children(stage, /^hep-journey-10-[a-zA-Z0-9]+$/))
+  const registered = standaloneStages.flatMap(stage => {
+    const report = join(stage, 'standalone-operation.json')
+    const record = read(report)
+    if (!record) return []
+    const { operationId } = record
+    const { scratch } = recoverOperationForReport(root, operationId, report, 'standalone-install')
+    return [{ operationId, report, scratch }]
+  })
+  const registeredInstallations = registered.flatMap(batch => batch.scratch.filter(row => row.name === 'installation').map(row => row.path))
   const owners: Owner[] = [
     ...installs.flatMap(item => item.workspaceId ? [{ key: workspaceLabel, value: item.workspaceId, root: item.installation, prefix: 'hep-' + item.workspaceId + '-' }] : []),
-    ...standalone.map(scratch => {
+    ...[...standalone, ...registeredInstallations].map(scratch => {
       const target = standaloneInstallRoot(journeyAgentId, join(scratch, 'home'))
       const owner = createHash('sha256').update(target).digest('hex')
       return { key: standaloneLabel, value: owner, root: scratch, prefix: `hep-agent-${journeyAgentId}-${owner.slice(0, 12)}` }
@@ -253,7 +263,8 @@ export async function cleanupJourneyRuntime(options: Options, runtime = host) {
   }
   const candidates = [...restore.map(({ action }) => action),
     ...docker.flatMap(group => group.resources.map(({ kind, id }) => ({ kind, id }))),
-    ...directories.map(path => ({ kind: 'directory', path }))]
+    ...directories.map(path => ({ kind: 'directory', path })),
+    ...registered.flatMap(batch => batch.scratch.flatMap(row => row.actual ? [{ kind: 'directory', path: row.actual }] : []))]
   const removed: typeof candidates = []
   const result = { mode: options.apply ? 'apply' : 'dry-run', candidates, removed }
   if (!options.apply) return result
@@ -286,6 +297,14 @@ export async function cleanupJourneyRuntime(options: Options, runtime = host) {
   for (const path of directories) {
     removeDirectory(path, runtime)
     removed.push({ kind: 'directory', path })
+  }
+  for (const batch of registered) {
+    const result = recoverOperationForReport(root, batch.operationId, batch.report, 'standalone-install', true)
+    const leftovers = [...result.retained, ...result.failed]
+    assert.ok(!leftovers.length, `独立验收暂存暂不能回收：${leftovers.map(row => row.reason).join('、')}`)
+    for (const entry of result.deleted) {
+      removed.push({ kind: 'directory', path: batch.scratch.find(row => row.path === entry.path)?.actual ?? entry.path })
+    }
   }
   if (!partial) persist(join(directory, journeyCleanupReceipt), { state: 'pass', at: new Date().toISOString(), ...result }, root)
   return result

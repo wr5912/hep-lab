@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { contract } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 
@@ -37,7 +37,7 @@ export function assertJourneyLayout(result: unknown, root: string, layout: Layou
 
 export function verifyJourneyMounts(mounts: Mount[], home: string, projectWorkspace: string,
   { workspaceWritable = true }: { workspaceWritable?: boolean } = {}) {
-  assert.ok(Array.isArray(mounts), '缺少实际运行容器的目录挂载清单')
+  assert.ok(Array.isArray(mounts) && mounts.every(item => typeof item?.Destination === 'string'), '缺少实际运行容器的目录挂载清单')
   const temporary = mounts.find(mount => mount.Destination === '/tmp')
   assert.ok(typeof temporary?.Source === 'string', '缺少实际运行暂存挂载 /tmp')
   const taskId = basename(temporary.Source)
@@ -49,11 +49,18 @@ export function verifyJourneyMounts(mounts: Mount[], home: string, projectWorksp
     ['/tmp', taskTemporary, true],
     ['/work/project/.tmp/' + taskId, taskTemporary, true],
   ] as const
-  return required.map(([destination, source, writable]) => {
+  const verified = required.map(([destination, source, writable]) => {
     const matches = mounts.filter(mount => mount.Destination === destination)
     assert.ok(matches.length === 1 && matches[0].Type === 'bind' && matches[0].Source === source && matches[0].RW === writable,
       `实际运行目录挂载不符 ${destination}`)
     const { Type, Source, Destination, RW } = matches[0]
     return { Type, Source, Destination, RW }
   })
+  for (const item of mounts) {
+    const destination = posix.normalize(item.Destination).replace(/\/$/, '')
+    const belowTask = destination === '/tmp' || destination.startsWith('/tmp/')
+      || destination === '/work/project' || destination.startsWith('/work/project/')
+    if (belowTask) assert.ok(required.some(([wanted]) => wanted === item.Destination), `任务工作区或暂存下有未登记挂载 ${item.Destination}`)
+  }
+  return verified
 }

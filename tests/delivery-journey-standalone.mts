@@ -2,7 +2,7 @@ import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer, isIPv4 } from 'node:net'
 import { userInfo } from 'node:os'
@@ -29,6 +29,7 @@ import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { resolveRegressionCredential } from './regression-private-workspace.mts'
 import { idleWatch, readStatus } from './journey-status.mts'
 import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
+import { inspectWebDirectoryRuntime } from './journey-web-directory.mts'
 
 const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 const run = promisify(execFile)
@@ -290,7 +291,7 @@ function isolatedStandalone(scratch: string, progress: Progress, homeDirectory: 
 type StandaloneLaunch = ReturnType<typeof isolatedStandalone>
 
 async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, medium: Medium, sourceId: string,
-  exportSha256: string, mcp: ReturnType<typeof standaloneMockMcp>) {
+  exportSha256: string, mcp: ReturnType<typeof standaloneMockMcp>, workspaceWritable = true) {
   const { target, owner, project, containers, docker, runtimeHome } = launch
   const installed = read(join(target, 'state/instance.json'))
   assert.ok(installed.root === target && installed.owner === owner && installed.project === project && installed.harness === join(target, 'harness')
@@ -318,10 +319,27 @@ async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, med
   assert.ok(page.ok && page.headers.get('content-type')?.includes('text/html'), '独立原生 Web 未返回 HTML 页面')
   await page.body?.cancel()
   const directoryMounts = launch.homeDirectory === 'harness/dsh-home'
-    ? verifyJourneyMounts(info.mounts, runtimeHome, join(target, 'project-workspace')) : undefined
+    ? verifyJourneyMounts(info.mounts, runtimeHome, join(target, 'project-workspace'), { workspaceWritable }) : undefined
   return { id: info.id as string, image: info.image as string, fingerprint: medium.image.fingerprint, entry: path.href,
     harnessSha256: medium.harnessSha256, exportSha256, sourceId, initializedAt: initialized.initializedAt,
     mcpToken: configured.mcp.sharedToken as string, ...(directoryMounts ? { directoryMounts } : {}) }
+}
+
+async function startReadonlyStandalone(launch: StandaloneLaunch) {
+  const configuration = join(launch.target, 'config/deployment.env')
+  const original = lstatSync(configuration)
+  assert.ok(original.isFile() && realpathSync(configuration) === configuration && statSync(launch.temporary).dev === original.dev,
+    '独立只读验证要求真实配置文件和同盘暂存')
+  const environment = readFileSync(configuration, 'utf8').split('\n').filter(line => !line.startsWith('AGENT_WORKSPACE_MODE=')).join('\n').trimEnd()
+  const staged = join(launch.temporary, 'standalone-readonly-deployment.env')
+  writeFileSync(staged, `${environment}\nAGENT_WORKSPACE_MODE='read-only'\n`, { flag: 'wx', mode: 0o600 })
+  try {
+    const info = lstatSync(staged)
+    assert.ok(info.uid === original.uid && info.gid === original.gid, '独立只读验证改变了配置所有者')
+    chmodSync(staged, original.mode & 0o777)
+    renameSync(staged, configuration)
+  } finally { rmSync(staged, { force: true }) }
+  await launch.command('用同一独立安装启动只读 Web', launch.cli, ['up', '--replace'])
 }
 
 async function configureStandaloneModel({ temporary, cli, command, runtimeHome, homeDirectory }: StandaloneLaunch, program: string, data?: string) {
@@ -405,14 +423,16 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
   const archiveStat = archiveIdentity()
   const mock = await verifyBaselineMockService()
   const expected = await requireSafeMedium(medium, source, mock.upstream, exportSha256)
-  const operation = beginOperation(controlRoot, { kind: 'standalone-install', archiveSha256: medium.archiveSha256 })
-  let scratch: string | undefined, temporary: string | undefined, launch: StandaloneLaunch | undefined
+  const report = basic && join(basic.directory, 'standalone-operation.json')
+  const operation = beginOperation(controlRoot, { kind: 'standalone-install', archiveSha256: medium.archiveSha256, report })
+  let temporary: string | undefined, launch: StandaloneLaunch | undefined
   let primaryFailure: unknown
   try {
-    scratch = basic ? mkdtempSync(join(realpathSync(basic.directory), 'hep-journey-10-')) : operation.createScratch('installation')
+    if (report) save('standalone-operation.json', { operationId: operation.id })
+    const scratch = operation.createScratch('installation')
     temporary = explicit ? mkdtempSync(join(explicit, 'operation-standalone-unpack-')) : operation.createScratch('unpack')
     launch = isolatedStandalone(scratch, progress, medium.homeDirectory, temporary)
-    const { home, target, project, command, containers, networks } = launch
+    const { home, target, project, command, containers, networks, runtimeHome } = launch
     assert.ok(!(await containers()).length && !(await networks()) && !lstatSync(target, { throwIfNoEntry: false }), '独立安装目标或 Docker 项目已存在')
     assert.equal(await command('核对本次隔离的系统账户主目录', process.execPath, ['-p', 'require("node:os").userInfo().homedir'], 10_000), home)
     const port = await httpPort(reuse?.port)
@@ -440,11 +460,39 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
       save('standalone-directory-layout.json', directoryLayout)
       assertJourneyLayout(directoryLayout, target, 'standalone')
     }
-    save('standalone-runtime.json', { ...runtime, previousContainerId: installed.id, model: expected.defaultModel, mock })
+    const directoryRuntime = runtime.directoryMounts && inspectWebDirectoryRuntime({ root: target, layout: 'standalone',
+      home: runtimeHome, projectWorkspace: join(target, 'project-workspace'), containerId: runtime.id,
+      mounts: runtime.directoryMounts, workspaceWritable: true })
+    const observed = { ...runtime, ...(directoryRuntime ? { directoryRuntime } : {}) }
+    save('standalone-runtime.json', { ...observed, previousContainerId: installed.id, model: expected.defaultModel, mock })
     const business = await runStandaloneAssetTurn(entry, mcpToken, save, source.computeRoute === 'code-only', basic && { idle: basic.idle, progress })
-    save('standalone-business.json', { runtime, business })
+    save('standalone-business.json', { runtime: observed, business })
+    let readonlyWeb
+    if (basic) {
+      assert.ok(directoryRuntime, '独立只读验收缺少普通工作区的原始回执')
+      const projectWorkspace = join(target, 'project-workspace')
+      const directoryIdentities = () => [runtimeHome, projectWorkspace].map(path => {
+        const info = lstatSync(path)
+        assert.ok(info.isDirectory() && realpathSync(path) === path, '独立 Web 的 HOME 或工作区已被替换')
+        return { device: info.dev, inode: info.ino }
+      })
+      const original = directoryIdentities()
+      await startReadonlyStandalone(launch)
+      const readonly = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp, false)
+      assert.notEqual(readonly.id, runtime.id, '独立只读 Web 未创建新容器')
+      assert.deepEqual(directoryIdentities(), original, '独立只读 Web 更换了原有 HOME 或工作区')
+      assert.ok(readonly.directoryMounts, '缺少独立只读 Web 的目录挂载')
+      const readonlyLayout = await inspectJourneyLayout(source.program, target, 'standalone')
+      assertJourneyLayout(readonlyLayout, target, 'standalone')
+      const readonlyRuntime = inspectWebDirectoryRuntime({ root: target, layout: 'standalone', home: runtimeHome,
+        projectWorkspace, containerId: readonly.id, mounts: readonly.directoryMounts, workspaceWritable: false })
+      assert.deepEqual(readonlyRuntime.registration, directoryRuntime.registration, '独立只读 Web 未复用原暂存登记')
+      readonlyWeb = { id: readonly.id, sourceId: readonly.sourceId, image: readonly.image, directoryLayout: readonlyLayout,
+        directoryMounts: readonly.directoryMounts, directoryRuntime: readonlyRuntime }
+      save('standalone-readonly-directory.json', readonlyWeb)
+    }
     return { installation: { target, project, mode: 'offline' as const, archiveSha256: medium.archiveSha256, homeDirectory: medium.homeDirectory },
-      runtime, business, ...(directoryLayout ? { directoryLayout } : {}) }
+      runtime: observed, business, ...(directoryLayout ? { directoryLayout } : {}), ...(readonlyWeb ? { readonlyWeb } : {}) }
   } catch (error) { primaryFailure = error; throw error }
   finally {
     try {
@@ -459,8 +507,6 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
           catch (error) { if (!primaryFailure) throw error }
           finally { save('standalone-cleanup.json', { project, target, cleaned, ...(reuse ? { retainedHome: existsSync(runtimeHome) } : {}) }) }
         }
-      } else if (basic && scratch) {
-        rmSync(scratch, { recursive: true, force: true })
       }
     } finally {
       if (explicit && temporary) rmSync(temporary, { recursive: true, force: true })

@@ -9,7 +9,8 @@ import { journeyAgentId } from './journey-contract.mts'
 
 type Platform = (method: string, args?: any) => Promise<any>
 type Progress = (message: string) => void
-type Request = { name: string; operation: 'create' | 'reload' | 'restart'; source: string; previous?: string; port?: number; feedback?: boolean; selection?: { provider: string; model: string; reasoningEffort?: string } }
+type Request = { name: string; operation: 'create' | 'reload' | 'restart'; source: string; previous?: string; port?: number; feedback?: boolean;
+  workspaceMode?: 'workspace-write' | 'read-only'; selection?: { provider: string; model: string; reasoningEffort?: string } }
 export const saved = (path: string) => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : undefined
 
 /** 先记下唯一操作号。断线和超时只回查，明确失败时解除该断点。 */
@@ -23,7 +24,7 @@ export async function operate(platform: Platform, request: Request, imageId: str
   } else {
     const args = operation === 'reload' ? { name } : { name, source, model_selection: request.selection ?? model,
       ...(operation === 'create' ? { identity_mode: 'development', access_mode: 'anonymous', business_control: true,
-        workspace_mode: 'workspace-write', feedback_mode: Boolean(feedback) } : { port, expected_source_id: previous }) }
+        workspace_mode: request.workspaceMode ?? 'workspace-write', feedback_mode: Boolean(feedback) } : { port, expected_source_id: previous }) }
     const preview = await platform('instances/preview', { ...args, operation })
     const plan = preview.plan
     assert.equal(plan.name, name)

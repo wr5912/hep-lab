@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { repositoryPaths } from '../tools/hep-lab-space.mts'
 import { checkpointEvidence } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-contract.mts'
 import { proofPath } from './journey-stage.mts'
-import { assertJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
+import { assertJourneyLayout } from './journey-layout.mts'
+import { verifyWebDirectoryEvidence, type WebScope } from './journey-web-directory.mts'
 
 function verifyFrozenCompositionDirectories(installed: any, directoryLayout: any) {
   const initial = installed.checks?.find((check: any) => check.name === '首次启动安装后正式verify取得真实在线身份')
@@ -20,6 +21,16 @@ function verifyFrozenCompositionDirectories(installed: any, directoryLayout: any
       && /^mcp\/compositions\/[a-z0-9-]+\/versions\/[0-9a-f]{64}$/.test(path)), '缺少冻结组合合同的实际安装目录检查结果')
   const observed = rows[0].paths.map((path: string) => prefix + path).sort()
   assert.deepEqual(observed, expected, '冻结组合合同的实际安装目录与托管目录扫描记录不一致')
+}
+
+function verifyWebDirectoryOwners(directoryLayout: any, value: unknown, scope: WebScope) {
+  const receipt = verifyWebDirectoryEvidence(value, scope)
+  for (const [path, owner] of [[relative(scope.root, scope.projectWorkspace), '实例持久任务文件'],
+    [receipt.registration.path, '单次业务任务暂存']]) {
+    const rows = directoryLayout.delegated.filter((row: any) => row?.path === path)
+    assert.ok(rows.length === 1 && rows[0].owner === owner, `Web 组件核验目录与安装扫描记录不符：${path}`)
+  }
+  return receipt
 }
 
 /** 执行结束和签发时都从阶段原件回读关键业务身份，清理安装副本后仍能复验。 */
@@ -41,12 +52,31 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
     '目录校验须绑定同批五仓安装和独立安装的实体根')
   assertJourneyLayout(hosted.directoryLayout, dirname(program), 'workspace')
   assertJourneyLayout(delivery.directoryLayout, standaloneRoot, 'standalone')
-  if (verifyFrozenOwners) verifyFrozenCompositionDirectories(installed, hosted.directoryLayout)
   assert.equal(data, join(dirname(program), 'manager-workspace/harness-engineering-platform-data'))
   assert.match(hosted.name, /^zz-test-[a-z0-9-]+$/)
   const instance = join(data, '.hep/state/instances', hosted.name)
-  verifyJourneyMounts(hosted.directoryMounts, join(instance, 'dsh-home'), join(instance, 'project-workspace'))
-  verifyJourneyMounts(delivery.runtime?.directoryMounts, join(standaloneRoot, 'harness/dsh-home'), join(standaloneRoot, 'project-workspace'))
+  if (verifyFrozenOwners) verifyFrozenCompositionDirectories(installed, hosted.directoryLayout)
+  verifyWebDirectoryOwners(hosted.directoryLayout, hosted.directoryRuntime, { root: dirname(program), layout: 'workspace',
+    home: join(instance, 'dsh-home'), projectWorkspace: join(instance, 'project-workspace'), containerId: hosted.containerId,
+    mounts: hosted.directoryMounts, workspaceWritable: true })
+  const readonlyHost = hosted.readonlyWeb
+  assert.ok(readonlyHost?.source === hosted.source && readonlyHost.imageId === release.image.id && /^zz-test-[a-z0-9-]+$/.test(readonlyHost.name)
+    && readonlyHost.name !== hosted.name && readonlyHost.containerId !== hosted.containerId, '缺少同批独立启动的托管只读 Web')
+  const readonlyInstance = join(data, '.hep/state/instances', readonlyHost.name)
+  verifyWebDirectoryOwners(hosted.directoryLayout, readonlyHost.directoryRuntime, { root: dirname(program), layout: 'workspace',
+    home: join(readonlyInstance, 'dsh-home'), projectWorkspace: join(readonlyInstance, 'project-workspace'), containerId: readonlyHost.containerId,
+    mounts: readonlyHost.directoryMounts, workspaceWritable: false })
+  const standalone = { root: standaloneRoot, layout: 'standalone' as const, home: join(standaloneRoot, 'harness/dsh-home'),
+    projectWorkspace: join(standaloneRoot, 'project-workspace') }
+  const writable = verifyWebDirectoryOwners(delivery.directoryLayout, delivery.runtime?.directoryRuntime, { ...standalone,
+    containerId: delivery.runtime?.id, mounts: delivery.runtime?.directoryMounts, workspaceWritable: true })
+  const readonlyDelivery = delivery.readonlyWeb
+  assert.ok(readonlyDelivery?.sourceId === delivery.runtime.sourceId && readonlyDelivery.image === release.image.id && readonlyDelivery.id !== delivery.runtime.id,
+    '缺少同一独立安装重新启动的只读 Web')
+  assertJourneyLayout(readonlyDelivery.directoryLayout, standaloneRoot, 'standalone')
+  const readonly = verifyWebDirectoryOwners(readonlyDelivery.directoryLayout, readonlyDelivery.directoryRuntime, { ...standalone,
+    containerId: readonlyDelivery.id, mounts: readonlyDelivery.directoryMounts, workspaceWritable: false })
+  assert.deepEqual(readonly.registration, writable.registration, '独立只读 Web 的暂存登记不是原登记')
   const original = release.repositories.business_agents.commit, prefix = 'business:' + journeyAgentId
   const source = prefix + '@' + original
   assert.ok(config.image?.id === release.image.id && config.image.fingerprint === release.image.fingerprint &&

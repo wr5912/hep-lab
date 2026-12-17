@@ -402,6 +402,33 @@ export function reconcileOperations(root: string, options: ReconcileOptions = {}
   return result
 }
 
+/** 旅程续跑按阶段回执找回本轮暂存。移除容器后仍用常规回收检查处理目录。 */
+export function recoverOperationForReport(root: string, id: string, report: string, kind: string, apply = false) {
+  root = resolve(root)
+  if (!batchName.test(id) || !isAbsolute(report) || !isUnder(root, report)) throw Error('验收批次或阶段回执标识无效')
+  const registry = operationsDirectory(root, false)
+  if (!registry) throw Error('缺少验收批次登记目录')
+  const directory = join(registry, id)
+  const recover = () => {
+    const manifest = readManifest(directory, id)
+    if (manifest.report !== report || manifest.kind !== kind) throw Error('暂存登记不属于本阶段回执')
+    const held = retainedReason(manifest, Date.now())
+    if (held) throw Error(held)
+    const result = emptyResult()
+    const scratch: { name: string; path: string; actual?: string }[] = []
+    for (const row of manifest.scratch) {
+      if (row.removedAt !== undefined) continue
+      if (row.base !== join(root, operationWork)) throw Error('验收续跑暂存位于未登记的父目录')
+      const path = scratchPath(root, directory, manifest, row)
+      const actual = inspectScratch(root, row, path, path + '.reclaim', true)
+      scratch.push({ name: row.name, path, actual })
+      if (apply) reconcileScratch(root, directory, manifest, row, { apply }, result)
+    }
+    return { scratch, ...result }
+  }
+  return apply ? withBatchLock(directory, recover) : recover()
+}
+
 export function beginOperation(root: string, options: { kind: string; archiveSha256?: string; release?: string; report?: string }) {
   root = resolve(root)
   if (!resourceName.test(options.kind) || options.archiveSha256 && !/^[0-9a-f]{64}$/.test(options.archiveSha256)) throw Error('验收批次类型或候选摘要无效')

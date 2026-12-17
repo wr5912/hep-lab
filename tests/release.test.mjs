@@ -10,6 +10,7 @@ import { candidateDirectoryRules, directoryRuleReport, workspaceDirectoryReport 
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { journeyHandoffFields } from './journey-checks.mts'
 import { directoryContractSha256 } from './journey-layout.mts'
+import { verifyCoreProof } from './journey-proof.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
@@ -269,15 +270,28 @@ function bindSameBatch(f, alter = () => {}) {
   const frozen = `mcp/compositions/fixture-flow/versions/${'a'.repeat(64)}`
   const hostedLayout = layout('workspace', installedRoot)
   hostedLayout.delegated.push({ path: join(repositoryPaths.data, frozen), owner: '冻结组合合同', status: 'not_checked' })
-  const mounts = (directory, home) => {
-    const taskId = randomUUID()
-    const temporary = join(directory, 'project-workspace/.tmp', taskId)
-    return [
+  const standaloneLayout = layout('standalone', standaloneRoot)
+  const webDirectories = (layoutResult, directory, home, containerId, workspaceWritable = true, taskId = randomUUID()) => {
+    const project = join(directory, 'project-workspace')
+    const temporary = join(project, '.tmp', taskId), guest = '/work/project/.tmp/' + taskId
+    const taskPath = relative(layoutResult.root, temporary)
+    layoutResult.delegated.push({ path: relative(layoutResult.root, project), owner: '实例持久任务文件', status: 'not_checked' },
+      { path: taskPath, owner: '单次业务任务暂存', status: 'not_checked' })
+    const directoryMounts = [
       { Type: 'bind', Source: join(directory, home), Destination: '/var/lib/dsh', RW: true },
-      { Type: 'bind', Source: join(directory, 'project-workspace'), Destination: '/work/project', RW: true },
+      { Type: 'bind', Source: project, Destination: '/work/project', RW: workspaceWritable },
       { Type: 'bind', Source: temporary, Destination: '/tmp', RW: true },
-      { Type: 'bind', Source: temporary, Destination: '/work/project/.tmp/' + taskId, RW: true },
+      { Type: 'bind', Source: temporary, Destination: guest, RW: true },
     ]
+    const directoryRuntime = { containerId, nativePid: 7, cwd: '/work/project',
+      environment: { HOME: '/var/lib/dsh', DSH_HOME: '/var/lib/dsh', DSH_WORKSPACE_PATH: '/work/project',
+        DSH_PERMISSION_MODE: workspaceWritable ? 'workspace-write' : 'read-only',
+        TMPDIR: guest, TMP: guest, TEMP: guest, XDG_CACHE_HOME: guest + '/xdg-cache' },
+      namespaceMounts: directoryMounts.map(({ Destination, RW }) => ({ destination: Destination, writable: RW }))
+        .sort((first, second) => first.destination.localeCompare(second.destination)),
+      alias: true, hostReadBack: true, marker: 'web-directory-' + randomUUID(), workspaceWrite: workspaceWritable ? 'writable' : 'EROFS',
+      registration: { path: taskPath, kind: 'agent', state: 'active', identity: { device: 2, inode: 4, createdAt: 7000 } } }
+    return { directoryMounts, directoryRuntime }
   }
   f.report.options.agent = 'security-operations-expert'
   const release = f.report.batch.release, image = release.image
@@ -293,23 +307,31 @@ function bindSameBatch(f, alter = () => {}) {
   writeFileSync(join(dirname(archive), 'install.sh'), 'installer')
   const mock = { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false }
   const selection = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
-  const instance = (source, containerId) => ({ name: 'zz-test-host', source, containerId, turn: { sourceId: source,
-    harnessContainerId: containerId, replyVerified: true, sessionId: 'session-a', requestId: 'request-1', tool: mock } })
+  const instance = (source, label) => ({ name: 'zz-test-host', source, containerId: digest(label), turn: { sourceId: source,
+    harnessContainerId: digest(label), replyVerified: true, sessionId: 'session-a', requestId: 'request-1', tool: mock } })
   const sample = { caseId: 'U-ASSET-001', casesSha256: digest('case'), evaluationSha256: digest('evaluation'), actual: { mock, route: selection }, verdict: 'passed' }
   const variant = instance(prefix + '/variants/VAR-1@' + 'c'.repeat(40), 'variant')
   Object.assign(variant.turn, { modelCalls: 0, workflowReceiptSha256: digest('workflow') })
+  const hostedWritable = webDirectories(hostedLayout, instanceRoot, 'dsh-home', digest('original'))
+  const readonlyName = 'zz-test-host-readonly', readonlyId = digest('hosted-readonly')
+  const hostedReadonly = webDirectories(hostedLayout, join(dirname(instanceRoot), readonlyName), 'dsh-home', readonlyId, false)
+  const standaloneTask = randomUUID(), standaloneReadonlyId = digest('standalone-readonly')
+  const standaloneWritable = webDirectories(standaloneLayout, standaloneRoot, 'harness/dsh-home', digest('standalone'), true, standaloneTask)
+  const standaloneReadonlyLayout = layout('standalone', standaloneRoot)
+  const standaloneReadonly = webDirectories(standaloneReadonlyLayout, standaloneRoot, 'harness/dsh-home', standaloneReadonlyId, false, standaloneTask)
   const results = {
     '01': { frozenSources: [{ id: 'frozen-lfx-sources', status: 'ok', paths: [frozen] }] },
-    '02': { image, selection }, '03': { ...instance(source, 'original'), directoryLayout: hostedLayout,
-      directoryMounts: mounts(instanceRoot, 'dsh-home') },
+    '02': { image, selection }, '03': { ...instance(source, 'original'), directoryLayout: hostedLayout, ...hostedWritable,
+      readonlyWeb: { name: readonlyName, source, imageId: image.id, containerId: readonlyId, ...hostedReadonly } },
     '04': { edited: true, before: 'before', reloaded: { digest: 'after' }, evaluation: { authoredCase: { id: sample.caseId }, sha256: sample.evaluationSha256 } },
     '05': { ...sample, source, runId: 'baseline' }, '06': { feedbackId: 'feedback', preview: true, sessionId: 'session-a' },
     '07': { feedbackId: 'feedback', commit, parent, sourceId: next }, '08': { ...sample, source: next, runId: 'candidate', baselineRunId: 'baseline' },
     '09': { ...variant, variantId: 'VAR-1', parent: next },
-    '10': { source, hosted: 'original', arch: 'amd64', installation: { target: standaloneRoot, mode: 'offline', archiveSha256: standalone.sha256 },
-      directoryLayout: layout('standalone', standaloneRoot),
+    '10': { source, hosted: digest('original'), arch: 'amd64', installation: { target: standaloneRoot, mode: 'offline', archiveSha256: standalone.sha256 },
+      directoryLayout: standaloneLayout,
       installerSha256: standalone.installerSha256, image: { ...image, archiveSha256: standalone.runtimeSha256 },
-      runtime: { sourceId: source, image: image.id, directoryMounts: mounts(standaloneRoot, 'harness/dsh-home') },
+      runtime: { id: digest('standalone'), sourceId: source, image: image.id, ...standaloneWritable },
+      readonlyWeb: { id: standaloneReadonlyId, sourceId: source, image: image.id, directoryLayout: standaloneReadonlyLayout, ...standaloneReadonly },
       business: { replyVerified: true, result: mock } },
     '11': { ...instance(source, 'restarted'), session: { sessionId: 'session-a', requestId: 'request-1' } },
     '12': { ...instance(next, 'switched'), previous: source },
@@ -374,6 +396,13 @@ test('正式发布拒绝缺少同批原件及恢复绑定的汇总报告', async
   const f = fixture(t)
   await assert.rejects(f.run(), /同批报告须保留 12 份单项原件/)
   assert.equal(existsSync(f.receiptPath), false)
+})
+
+test('旅程终验要求独立只读 Web 回执', t => {
+  const f = fixture(t)
+  bindSameBatch(f, results => { delete results['10'].readonlyWeb })
+  assert.throws(() => verifyCoreProof(f.evidence, f.report.journeyChain, f.report.batch.release, f.report.online.workspace),
+    /缺少同一独立安装重新启动的只读 Web/)
 })
 
 test('正式发布复核同批单项原件与检查摘要，拒绝替换任一单项报告', async t => {
@@ -488,6 +517,20 @@ for (const [title, change, reason] of [
   ['工作区暂存挂载与 \/tmp 来源不同', r => { r['10'].runtime.directoryMounts[3].Source += '-other' }, /实际运行目录挂载不符 \/work\/project\/\.tmp/],
   ['独立实例暂存借用托管实例目录', r => { r['10'].runtime.directoryMounts[2].Source = r['03'].directoryMounts[2].Source }, /实际运行目录挂载不符 \/tmp/],
   ['托管实例暂存挂载缺少任务标识', r => { r['03'].directoryMounts[2].Source = dirname(r['03'].directoryMounts[2].Source) }, /实际运行暂存路径缺少合法任务标识/],
+  ['托管任务工作区有额外挂载', r => { r['03'].directoryMounts.push({ Type: 'bind', Source: '/other', Destination: '/work/project/extra', RW: true }) },
+    /任务工作区或暂存下有未登记挂载/],
+  ['容器实际暂存下有额外挂载', r => { r['10'].runtime.directoryRuntime.namespaceMounts.push({ destination: '/tmp/cache', writable: true }) },
+    /原生 Web 进程的挂载或读写权限不符/],
+  ['独立 Web 缺少实际原生进程结果', r => { delete r['10'].runtime.directoryRuntime }, /缺少本次 Web 容器的原生进程目录核验/],
+  ['原生 Web 的 TMPDIR 偏离本次暂存', r => { r['03'].directoryRuntime.environment.TMPDIR = '/tmp' }, /原生 Web 进程的目录环境与实际挂载不符/],
+  ['独立 Web 暂存登记已经终止', r => { r['10'].runtime.directoryRuntime.registration.state = 'terminal' }, /当前 Web 暂存缺少同一目录的活动 GC 登记/],
+  ['托管工作区委托记录缺失', r => { r['03'].directoryLayout.delegated.pop() }, /Web 组件核验目录与安装扫描记录不符/],
+  ['独立 Web 缺少实际宿主暂存回读', r => { r['10'].runtime.directoryRuntime.hostReadBack = false }, /Web 工作区写入权限或暂存宿主回读缺少证据/],
+  ['托管只读 Web 缺失', r => { delete r['03'].readonlyWeb }, /缺少同批独立启动的托管只读 Web/],
+  ['托管只读 Web 工作区能写', r => { r['03'].readonlyWeb.directoryMounts.find(m => m.Destination === '/work/project').RW = true }, /实际运行目录挂载不符 \/work\/project/],
+  ['独立只读 Web 借用普通容器身份', r => { r['10'].readonlyWeb.id = r['10'].runtime.id }, /缺少同一独立安装重新启动的只读 Web/],
+  ['独立只读 Web 未验证项目写入拒绝', r => { r['10'].readonlyWeb.directoryRuntime.workspaceWrite = 'writable' }, /Web 工作区写入权限或暂存宿主回读缺少证据/],
+  ['独立只读 Web 未复用原暂存的目录身份', r => { r['10'].readonlyWeb.directoryRuntime.registration.identity.inode++ }, /独立只读 Web 的暂存登记不是原登记/],
   ['回归复用基线 Run', r => { r['08'].runId = r['05'].runId }, /同一用例/],
   ['低算力变体仍调用远程模型', r => { r['09'].turn.modelCalls = 1 }, /低算力变体/],
   ['独立包替换镜像原件', r => { r['10'].image.archiveSha256 = '0'.repeat(64) }, /标准镜像原件/],

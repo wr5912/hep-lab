@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { cleanupJourneyRuntime, gcJourney, journeyCleanupReceipt } from './journey-cleanup.mts'
 import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
@@ -150,6 +152,47 @@ test('阶段 10 续跑仅清理失败的独立安装，保留阶段 01 和操作
   const result = await cleanupJourneyRuntime({ root: f.root, directory: f.directory, apply: true, onlyFailedStandalone: true }, runtime)
   assert.deepEqual(result.removed, [{ kind: 'directory', path: standalone }])
   assert.ok(existsSync(f.home) && existsSync(operation))
+})
+
+test('阶段 10 按原回执回收已退出批次的独立容器和登记暂存', async t => {
+  const f = fixture(t)
+  const stage = join(f.directory, 'stages/10.logs', randomUUID())
+  const report = join(stage, 'standalone-operation.json')
+  const operationModule = new URL('../tools/operation-registry.mts', import.meta.url).href
+  const allocated = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { beginOperation } from ${JSON.stringify(operationModule)}
+    const [root, report] = process.argv.slice(1)
+    const operation = beginOperation(root, { kind: 'standalone-install', report })
+    console.log(JSON.stringify({ operationId: operation.id, install: operation.createScratch('installation'), unpack: operation.createScratch('unpack') }))
+  `, f.root, report], { encoding: 'utf8' }))
+  persist(report, { operationId: allocated.operationId }, f.root)
+  const target = standaloneInstallRoot(journeyAgentId, join(allocated.install, 'home'))
+  const owner = createHash('sha256').update(target).digest('hex'), id = 'a'.repeat(64)
+  const labels = { 'io.hep.standalone': owner, 'com.docker.compose.project': `hep-agent-${journeyAgentId}-${owner.slice(0, 12)}` }
+  let running = true, removed = false
+  const runtime = {
+    docker([kind, command, ...args]) {
+      if (command === 'ls') return kind === 'container' && !removed && args.includes(`label=io.hep.standalone=${owner}`) ? id : ''
+      assert.equal(args.at(-1), id)
+      if (command === 'inspect') return JSON.stringify({ id, labels, running, binds: [{ Type: 'bind', Source: target }] })
+      if (command === 'stop') { running = false; return id }
+      if (command === 'rm') { removed = true; return id }
+      assert.fail('未预期的 Docker 命令')
+    },
+    stop() { assert.fail('不应停止阶段 01 平台') },
+    occupied() { return [] },
+  }
+  const foreign = join(dirname(stage), randomUUID(), 'standalone-operation.json')
+  persist(foreign, { operationId: allocated.operationId }, f.root)
+  const options = { root: f.root, directory: f.directory, onlyFailedStandalone: true }
+  await assert.rejects(cleanupJourneyRuntime(options, runtime), /暂存登记不属于本阶段回执/)
+  unlinkSync(foreign)
+  const preview = await cleanupJourneyRuntime(options, runtime)
+  assert.deepEqual(preview.candidates, [{ kind: 'container', id }, { kind: 'directory', path: allocated.install }, { kind: 'directory', path: allocated.unpack }])
+  assert.ok(running && existsSync(allocated.install) && existsSync(allocated.unpack))
+  assert.deepEqual((await cleanupJourneyRuntime({ ...options, apply: true }, runtime)).removed, preview.candidates)
+  assert.ok(removed && !existsSync(allocated.install) && !existsSync(allocated.unpack) && existsSync(report) && existsSync(f.home))
+  assert.deepEqual((await cleanupJourneyRuntime(options, runtime)).candidates, [])
 })
 
 test('外部解包路径需要回执和对应的独立私有所有权标记', async t => {

@@ -13,6 +13,7 @@ import { configureBusinessDefault, configureImageAndAssistant, deepSeekFlash1017
 import { prepareMockConnectivity, probeInstanceSession, verifyRuntimeProjection } from './instance-journey-native.mts'
 import { isolateOptionalNotifications } from './instance-journey.mts'
 import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
+import { inspectWebDirectoryRuntime } from './journey-web-directory.mts'
 import { hashMcpConfiguration } from './journey-mcp-addresses.mts'
 import { authorJourneyEvaluation } from './harness-journey-cases.mts'
 import { inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
@@ -88,15 +89,23 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
       case '03': {
         const hosted = await operate(platform, { operation: 'create', name: name('host'), source, feedback: true }, imageId, path('create'), progress)
         const task = await turn(hosted)
+        const readonly = await operate(platform, { operation: 'create', name: name('host-readonly'), source,
+          workspaceMode: 'read-only' }, imageId, path('create-readonly'), progress)
         const directoryLayout = await inspectJourneyLayout(program, installation, 'workspace')
         persist(path('installed-directory-layout'), directoryLayout)
         assertJourneyLayout(directoryLayout, installation, 'workspace')
-        assert.match(hosted.containerId, /^[a-f0-9]{64}$/)
-        const mounts = JSON.parse(execFileSync('docker', ['container', 'inspect', '--format', '{{json .Mounts}}', hosted.containerId],
-          { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] }))
-        const instance = join(data, '.hep/state/instances', hosted.name)
-        const directoryMounts = verifyJourneyMounts(mounts, join(instance, 'dsh-home'), join(instance, 'project-workspace'))
-        return { ...hosted, turn: task, directoryLayout, directoryMounts }
+        const inspectWeb = (instance: typeof hosted, workspaceWritable: boolean) => {
+          assert.match(instance.containerId, /^[a-f0-9]{64}$/)
+          const mounts = JSON.parse(execFileSync('docker', ['container', 'inspect', '--format', '{{json .Mounts}}', instance.containerId],
+            { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] }))
+          const root = join(data, '.hep/state/instances', instance.name)
+          const home = join(root, 'dsh-home'), projectWorkspace = join(root, 'project-workspace')
+          const directoryMounts = verifyJourneyMounts(mounts, home, projectWorkspace, { workspaceWritable })
+          const directoryRuntime = inspectWebDirectoryRuntime({ root: installation, layout: 'workspace', containerId: instance.containerId,
+            home, projectWorkspace, mounts, workspaceWritable })
+          return { ...instance, directoryMounts, directoryRuntime }
+        }
+        return { ...inspectWeb(hosted, true), turn: task, directoryLayout, readonlyWeb: inspectWeb(readonly, false) }
       }
       case '04': {
         const request = { name: name('edit'), source: working }
