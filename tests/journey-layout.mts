@@ -35,20 +35,23 @@ export function assertJourneyLayout(result: unknown, root: string, layout: Layou
   `${layout} 目录校验缺失、安装根或合同摘要不符，或存在违规路径`)
 }
 
-export function verifyJourneyMounts(mounts: Mount[], home: string, projectWorkspace: string) {
+export function verifyJourneyMounts(mounts: Mount[], home: string, projectWorkspace: string,
+  { workspaceWritable = true }: { workspaceWritable?: boolean } = {}) {
   assert.ok(Array.isArray(mounts), '缺少实际运行容器的目录挂载清单')
   const temporary = mounts.find(mount => mount.Destination === '/tmp')
   assert.ok(typeof temporary?.Source === 'string', '缺少实际运行暂存挂载 /tmp')
   const taskId = basename(temporary.Source)
   assert.equal(taskIdPattern.exec(taskId)?.[0], taskId, '实际运行暂存路径缺少合法任务标识')
+  const taskTemporary = join(projectWorkspace, '.tmp', taskId)
   const required = [
-    ['/var/lib/dsh', home],
-    ['/work/project', projectWorkspace],
-    ['/tmp', join(projectWorkspace, '.tmp', taskId)],
-  ]
-  return required.map(([destination, source]) => {
+    ['/var/lib/dsh', home, true],
+    ['/work/project', projectWorkspace, workspaceWritable],
+    ['/tmp', taskTemporary, true],
+    ['/work/project/.tmp/' + taskId, taskTemporary, true],
+  ] as const
+  return required.map(([destination, source, writable]) => {
     const matches = mounts.filter(mount => mount.Destination === destination)
-    assert.ok(matches.length === 1 && matches[0].Type === 'bind' && matches[0].Source === source && matches[0].RW === true,
+    assert.ok(matches.length === 1 && matches[0].Type === 'bind' && matches[0].Source === source && matches[0].RW === writable,
       `实际运行目录挂载不符 ${destination}`)
     const { Type, Source, Destination, RW } = matches[0]
     return { Type, Source, Destination, RW }
