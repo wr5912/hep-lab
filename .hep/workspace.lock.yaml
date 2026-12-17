@@ -5,13 +5,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": null,
-      "commit": "7d535e631a957dd6ab8bbc5377f733b783eeefe3"
+      "commit": "93d02c1ce5fcaff898efbd45048825057e5b061a"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": null,
-      "commit": "59dccdaf2dafbc21f2a7694557540ae20d928996"
+      "commit": "9219ec88b56832f5f0772674632f9edcab1ebcc9"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
