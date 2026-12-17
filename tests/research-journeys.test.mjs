@@ -6,7 +6,7 @@ import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const program = resolve(import.meta.dirname, '..')
 const execute = promisify(execFile)

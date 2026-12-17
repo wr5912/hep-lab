@@ -68,7 +68,7 @@ export const journeyContract = [
     suites: ['evaluation-feedback', 'research-journeys'],
     checkpoints: [
       { id: 'native-feedback', description: '使用阶段 05 已评测的智能体，在启用反馈模式的开发实例中执行真实任务，提交原生点赞、点踩与选轮反馈，并核对版本、会话、回复和授权 Trace。' },
-      { id: 'confirm-and-persist', description: '从反馈提炼业务预期，经业务人员核实后转成正式用例，写入并回读 evaluation.md。' },
+      { id: 'confirm-and-persist', description: '依据冻结的 Mock 判据核实同批原生反馈和用例预览，通过后写入或关联正式用例并回读 evaluation.md。' },
       { id: 'coverage-and-split', description: '主动补齐复杂与长尾场景、决策分支、边界、异常恢复和安全权限缺口，划分互不重叠的开发集与独立留出集。' },
       { id: 'baseline-replay', description: '对每个新增或修改的开发用例补跑原版本基线，关联新用例、原版本和完成的 Run。' },
       { id: 'feedback-handoff', description: '将已确认的用例与业务标准、覆盖分析、真实轨迹及待解决问题交接给阶段 07 或 08。' },

@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from '
 import { userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
-import { harnessDigest } from '../harness-engineering-platform/platform/deploy/agent/layout.mts'
+import { harnessDigest } from '../harness-engineering-platform/packages/tooling/hep-deploy/agent/layout.mts'
 import { publicOutput } from '../tools/package.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { checkpointEvidence } from './journey-checks.mts'
@@ -66,7 +66,9 @@ async function main() {
   const owner = sha256(target)
   const project = `hep-agent-security-operations-expert-${owner.slice(0, 12)}`
   assert.equal(installation.project, project)
-  const home = dirname(dirname(target)), scratch = dirname(home), nativeHome = join(target, 'state/home')
+  const home = dirname(dirname(target)), scratch = dirname(home)
+  const installed = JSON.parse(readFileSync(join(target, 'manifest.json'), 'utf8'))
+  const nativeHome = join(target, installed.source?.paths?.home === 'harness/dsh-home' ? 'harness/dsh-home' : 'state/home')
   assert.equal(realpathSync(nativeHome), nativeHome)
   const identity = () => { const { dev, ino } = statSync(nativeHome, { bigint: true }); return `${dev}:${ino}` }
   const homeIdentity = identity()

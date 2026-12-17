@@ -4,14 +4,14 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { sha256File } from '../harness-engineering-platform/platform/deploy/manifest.mts'
-import { platformRuntimeArchive } from '../harness-engineering-platform/platform/deploy/runtime-image-archive.mts'
-import { managedState, ownsPort } from '../harness-engineering-platform/platform/lifecycle.mts'
-import { standaloneInstallRoot } from '../harness-engineering-platform/runtime/adapters/dsh-container/install-location.mts'
-import { businessIdentityPath } from '../harness-engineering-platform/platform/plugin/src/business-identity.ts'
+import { sha256File } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
+import { platformRuntimeArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/runtime-image-archive.mts'
+import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
+import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
+import { businessIdentityPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { publicOutput } from '../tools/package.mts'
 import { openPrivatePlatform } from './configuration.mts'
-import { inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
+import { buildStandaloneMedia, inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
 import { readDeliveryHandoff } from './delivery-journey-handoff.mts'
 import { fixedDeliverySource, runHostedDelivery } from './delivery-journey-hosted.mts'
 import { resumeDelivery } from './delivery-journey-recovery.mts'
@@ -72,7 +72,7 @@ async function main() {
   const implementation = selection.version.executionProgram?.implementation ?? {}
   const observedProgram = Object.fromEntries(Object.keys(implementation).map(path => {
     assert.ok(path.split('/').every(part => /^[a-zA-Z0-9_.-]+$/.test(part) && part !== '.' && part !== '..'), '冻结程序路径不安全')
-    return [path, sha256File(join(program, path.includes('/') ? path : join('runtime/adapters/dsh-container', path)))]
+    return [path, sha256File(join(program, path.includes('/') ? path : join('packages/runtime/hep-business-runtime/adapter', path)))]
   }))
   save('release-preflight.json', { sourceJourney: journey, sourceReportSha256: sha256, workspaceId, selection,
     installedCommit, observedProgram, evaluation: evaluated, sealed: true })
@@ -82,7 +82,7 @@ async function main() {
   }
   console.error('阶段：standalone-offline')
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
-  const preview = JSON.parse(execFileSync(join(program, 'platform/dsh-deploy'), [
+  const preview = JSON.parse(execFileSync(join(program, 'packages/tooling/hep-deploy/platform-support/dsh-deploy'), [
     'agent-preview', '--program-root', program, '--data-root', data, '--agent-id', detail.id,
     '--source', selection.version.sourceId, '--arch', arch, '--mode', 'offline',
   ], { cwd: program, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
@@ -102,17 +102,30 @@ async function main() {
   const binding = { state: 'candidate', sourceJourney: journey, sourceReportSha256: sha256, releaseId, archiveSha256, workspaceId,
     selection, installedProgramCommit: installedCommit, hosted: { image: selection.image, imageFingerprint: selection.imageFingerprint },
     evaluationRun: { id: selection.runId, sealed: true, traceSha256: selection.trace.sourceSha256 }, pending: next }
-  const archive = values['standalone-archive']
-  if (!archive) {
-    const command = ['agent-pack', '--program-root', program, '--data-root', data, '--agent-id', detail.id,
-      '--source', selection.version.sourceId, '--arch', arch, '--mode', 'offline',
-      '--expected-candidate-sha256', exportSource.exportSha256]
+  let archive = values['standalone-archive']
+  if (!archive && !ready) {
     save('delivery-candidate.json', { ...binding, standalone: { state: 'media-missing', destination: standaloneTarget, arch, previewImage: preview.image,
-      ready, issues, export: { executable: join(program, 'platform/dsh-deploy'), args: command }, acceptOption: '--standalone-archive' } })
+      ready, issues, acceptOption: '--standalone-archive' } })
     evidence.push('delivery-candidate.json')
-    stop(ready ? '请用 --standalone-archive 提供同版本独立离线 ZIP、随包 SHA-256 和安装器'
-      : `独立离线导出缺少同版本资源 · ${issues.map(({ message }) => message).join('；')}`, evidence, 'standalone-offline')
+    stop(`独立离线导出缺少同版本资源 · ${issues.map(({ message }) => message).join('；')}`, evidence, 'standalone-offline')
     return
+  }
+  let generated
+  if (!archive) {
+    try {
+      console.error('阶段：生成同一候选的独立离线介质')
+      const out = join(output, 'standalone-media')
+      mkdirSync(out, { mode: 0o700 })
+      generated = await buildStandaloneMedia({ programRoot: program, assetRoot: data, agentId: detail.id, arch, mode: 'offline', out,
+        experimentId: selection.version.sourceId, expectedCandidateSha256: exportSource.exportSha256, expectedImageId: preview.image.id })
+      archive = generated.archive
+      save('standalone-export.json', generated)
+      evidence.push('standalone-export.json')
+    } catch (error) {
+      const reason = publicOutput((error as Error).message).replace(/\s*\r?\n\s*/g, ' ').slice(0, 1600)
+      stop(`独立离线介质未能生成 · ${reason}`, evidence, 'standalone-offline', /空间不足/.test(reason) ? 'blocked' : 'fail')
+      return
+    }
   }
   let medium, programMatch
   try {

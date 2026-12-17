@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { names, repositoryPaths, gitCommandArgs } from '../tools/hep-lab-space.mts'
 import { listRepositories, pullRepositories } from '../tools/hep-lab-repos.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const commit = path => git(path, 'rev-parse', 'HEAD')

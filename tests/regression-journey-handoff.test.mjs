@@ -317,7 +317,7 @@ function proofFixture() {
   })
   return { source, proofs: {
     'reproduction-and-scope': { baselineRunId: baselineRun, reproductionRunId: baselineRun, authorizedScope: '固定用例',
-      rootCause: '诊断重复', objective: '减少诊断', caseIds: ['U-DEV-001'] },
+      rootCause: '诊断重复', objective: '减少诊断', caseIds: ['U-DEV-001'], diagnosis: { status: 'completed', requiredParts: 3, readParts: 3 } },
     'candidate-generation': { baseline: left, candidate: right, changeSha256: '8'.repeat(64) },
     'development-regression': { caseIds: ['U-DEV-001'], environment, budget: { max_model_calls: 3, max_tokens: 50 }, causalComparable: true,
       left: use(left, leftRun), right: use(right, rightRun) },
@@ -400,7 +400,7 @@ test('07 只改诊断策略时两侧冻结同一评测程序并保留不同执�
   const generation = proofs['candidate-generation']
   const regression = proofs['development-regression']
   const executionProgram = { root: '/private/program', commit: generation.baseline.programCommit,
-    implementation: { 'dsh-eval': '1'.repeat(64), 'runtime/research/evaluation_contract.py': '2'.repeat(64) } }
+    implementation: { 'dsh-eval': '1'.repeat(64), 'packages/host/hep-compute-variants/tools/evaluation_contract.py': '2'.repeat(64) } }
   proofs['reproduction-and-scope'].reproductionRunId = leftRun
   for (const [version, run, sourceDiagnosis] of [
     [generation.baseline, regression.left, 'always'], [generation.candidate, regression.right, 'on-failure'],
@@ -519,15 +519,49 @@ test('07 附加复核必须绑定原始报告、同次私有安装及实际管�
     { ...reference, sha256: createHash('sha256').update(changed).digest('hex') }, changed), /attribution-platform/)
 })
 
-test('06 确认无需优化时为 08 绑定同一固定 Harness，保留独立 Run 义务', () => {
+test('06 零问题直达 08 绑定同一已安装且经 05 原始输入锁验证的程序', () => {
   const { source } = proofFixture()
+  const program = { root: '/installation/harness-engineering-platform', commit: 'e'.repeat(40), implementation: { 'dsh-eval': '4'.repeat(64) } }
+  const installed = { path: program.root, declared: program.commit, actual: program.commit }
+  const configuration = { program: program.root }
+  const installation = { install: { repositories: [installed] }, release: { repositories: { platform: { commit: program.commit } } } }
+  source.source.source.source.source = { configuration, source: { installation } }
+  Object.assign(source.source.baseline.run, {
+    executionProgram: program, sourceDiagnosis: 'always',
+    inputsPath: `evolution/runs/${baselineRun}/inputs.lock.json`, inputsFileSha256: '9'.repeat(64),
+  })
   const result = noOptimizationVersions(source)
   assert.deepEqual(result.candidate, result.baseline)
+  assert.deepEqual(result.baseline.executionProgram, program)
+  assert.equal(result.baseline.executionSha256, regressionExecutionDigest('always', program))
   assert.equal(result.baseline.sourceId, source.source.baseline.run.source)
   assert.equal(result.baseline.candidateSha256, harness)
   assert.deepEqual(result.developmentRunIds, [])
+  for (const change of [
+    value => { delete value.source.baseline.run.executionProgram },
+    value => { delete value.source.baseline.run.inputsFileSha256 },
+    value => { value.source.baseline.run.inputsPath = 'evolution/runs/another/inputs.lock.json' },
+    value => { value.source.baseline.run.sourceDiagnosis = 'on-failure' },
+    value => { value.source.baseline.run.executionProgram.commit = 'a'.repeat(40) },
+    value => { value.source.baseline.run.executionProgram.root = '/somewhere-else' },
+    value => { value.source.source.source.source.source.installation.install.repositories[0].actual = 'a'.repeat(40) },
+  ]) {
+    const changed = structuredClone(source)
+    change(changed)
+    assert.throws(() => noOptimizationVersions(changed), /05 原始 Run 输入锁/)
+  }
   source.feedback.issues.push({ caseId: 'U-DEV-001', summary: '仍需复核' })
   assert.throws(() => noOptimizationVersions(source), /存在待优化问题/)
+})
+
+test('07 复现只接收已完整读取的正数源码分片', () => {
+  const { source, proofs } = proofFixture()
+  for (const diagnosis of [undefined, { status: 'incomplete', requiredParts: 2, readParts: 2 },
+    { status: 'completed', requiredParts: 0, readParts: 0 }, { status: 'completed', requiredParts: 2, readParts: 1 },
+    { status: 'completed', requiredParts: 0.5, readParts: 0.5 }]) {
+    proofs['reproduction-and-scope'].diagnosis = diagnosis
+    assert.throws(() => verifyOptimizationProofs(source, proofs), /已完成源码诊断/)
+  }
 })
 
 test('08 子回执证据不足可回查，局部探针无法声明通过', t => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { publicOutput } from '../tools/package.mts'
@@ -62,28 +62,40 @@ export function readEvolutionRegressionEvidence(directory: string, candidateFile
 
 async function main() {
   const { values } = parseArgs({ options: { handoff: { type: 'string' }, regression: { type: 'string' }, candidate: { type: 'string' },
-    output: { type: 'string' }, execute: { type: 'boolean' } } })
+    adoption: { type: 'string' }, output: { type: 'string' }, execute: { type: 'boolean' } } })
   assert.ok(values.handoff && values.regression && values.candidate && values.output, '需要正式11、全量回归目录、固定候选 JSON 和新证据目录')
   const { evolutionEvaluationPreflight, evolutionPlan, observeEvolutionCaseReadbacks, readEvolutionHandoff } = await import('./evolution-journey-handoff.mts')
   const source = readEvolutionHandoff(process.cwd(), values.handoff)
   const approved = readEvolutionRegressionEvidence(resolve(values.regression), resolve(values.candidate), source)
-  const raw11 = receipt(values.handoff).value
-  const raw10 = receipt(raw11.operationsHandoff.report).value
-  const handoff = readDeliveryHandoff(process.cwd(), raw10.deliveryHandoff.report)
   const base = new URL(source.platform.base)
   assert.ok(base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && base.port !== '18120' && base.pathname === '/hep/')
   const { platform } = await openPrivatePlatform(base, source.platform.data, source.workspaceId)
-  const preflight = evolutionEvaluationPreflight(evolutionPlan(source), await observeEvolutionCaseReadbacks(source, platform))
+  const readbacks = await observeEvolutionCaseReadbacks(source, platform)
+  const preflight = evolutionEvaluationPreflight(evolutionPlan(source), readbacks)
   assert.ok(preflight?.inputs.some(input => input.state === 'observed' && input.caseReview.caseId === 'U-ASSET-004'),
     '缺少同一条 11 原生反馈已采纳、正式用例保存并回读的回执')
-  const expected = source.inputs.find(input => input.category === 'coverage-or-feedback' && input.feedbackBinding)
+  const output = resolve(values.output)
+  const inputs = values.adoption ? { adoption: resolve(values.adoption), regression: resolve(values.regression),
+    candidate: resolve(values.candidate), redelivery: output } : undefined
+  const continuation = inputs ? await import('./evolution-journey-evidence.mts') : undefined
+  if (existsSync(output)) {
+    assert.ok(values.execute && inputs && continuation, '已有再交付目录仅接受原执行输入以复核或补写续跑索引')
+    const resumed = continuation.resumeEvolutionContinuation(inputs, source, readbacks)
+    console.error(`旅程 12 续跑索引已核对 ${resumed.index.path}`)
+    return
+  }
+  const raw11 = receipt(values.handoff).value
+  const raw10 = receipt(raw11.operationsHandoff.report).value
+  const handoff = readDeliveryHandoff(process.cwd(), raw10.deliveryHandoff.report)
+  const adoption = inputs && continuation
+    ? continuation.readEvolutionAdoptionEvidence(inputs.adoption, source, readbacks, approved.candidate) : undefined
+  const expected = adoption?.input ?? source.inputs.find(input => input.category === 'coverage-or-feedback' && input.feedbackBinding)
   assert.ok(expected && expected.runtimeId !== source.delivery.hosted.runtimeId, '只允许从 11 正式重建并有原生反馈的同一托管实例接续')
   const name = source.delivery.hosted.instanceId
   const { instance } = await platform('instances/detail', { name })
   assert.ok(instance.state === 'running' && instance.source_id === source.selection.version.sourceId
     && instance.asset_status?.loaded?.container_id === expected.runtimeId && instance.asset_status?.status === 'current')
   const { url } = await platform('instances/url', { name })
-  const output = resolve(values.output)
   mkdirSync(output, { mode: 0o700 })
   const save = (stage: string, file: string, payload: unknown) => {
     const directory = stage ? join(output, stage) : output
@@ -117,6 +129,10 @@ async function main() {
     newRunId: sealed.runId, source: approved.sourceId, previous: source.selection.version.sourceId, ...switched,
     handoff: { instanceId: name, runtimeId: final.containerId, sessionId: final.business.sessionId, requestId: final.business.requestId,
       receivedResultSha256: final.business.replySha256 } })
+  if (inputs && continuation) {
+    const index = continuation.resumeEvolutionContinuation(inputs, source, await observeEvolutionCaseReadbacks(source, platform))
+    console.error(`旅程 12 续跑索引已封存 ${index.index.path}`)
+  }
 }
 
 if (import.meta.main) main().catch(error => {

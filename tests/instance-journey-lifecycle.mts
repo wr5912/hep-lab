@@ -4,9 +4,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { instanceOperation } from '../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
-import { businessIdentity } from '../harness-engineering-platform/platform/plugin/src/business-identity.ts'
-import { instanceContainerName } from '../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
+import { businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
+import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 
 type PlatformCall = (method: string, payload?: unknown) => Promise<any>

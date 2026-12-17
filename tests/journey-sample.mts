@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, posix } from 'node:path'
+import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { journeyAgentId as agent } from './journey-contract.mts'
 import { persist } from './journey-stage.mts'
 import { saved } from './journey-operations.mts'
@@ -20,14 +21,16 @@ import type { openPrivatePlatform } from './configuration.mts'
 
 type Client = Awaited<ReturnType<typeof openPrivatePlatform>>
 type Platform = Client['platform']
-const yaml = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))('js-yaml')
+const yaml = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))('js-yaml')
 const working = 'business:' + agent
 const digest = (text: string | Buffer) => createHash('sha256').update(text).digest('hex')
 
 export async function editInstructions(platform: Platform, paragraph: string) {
-  const read = () => platform('agents/edit/read', { experiment_id: working, path: 'dsh/AGENTS.md' })
+  const { harness } = await platform('agents/business/detail', { source: working })
+  const { instructions } = webHarnessLayout(harness)
+  const read = () => platform('agents/edit/read', { experiment_id: working, path: instructions })
   const before = await read()
-  assert.ok(before.editable && before.sha256 === digest(before.content) && before.path === `agents/${agent}/dsh/AGENTS.md`)
+  assert.ok(before.editable && before.sha256 === digest(before.content) && before.path === `agents/${agent}/${instructions}`)
   const content = before.content.endsWith(paragraph + '\n') ? before.content : before.content.trimEnd() + '\n\n' + paragraph + '\n'
   if (before.content !== content) {
     const result = await platform('agents/edit/apply', { experiment_id: working,
@@ -44,7 +47,7 @@ export async function candidate(platform: Platform, repository: string, director
   const instructions = await editInstructions(platform, '在模拟环境查询资产时，在答复中标明数据来自模拟服务。')
   const { harness } = await platform('agents/business/detail', { source: working })
   const contract = digest(readFileSync(join(repository, webHarnessLayout(harness).contract)))
-  const frozen = await freezeCandidate(platform, repository, directory, basename(directory), evaluation, contract)
+  const frozen = await freezeCandidate(platform, repository, basename(directory), evaluation, contract)
   return { ...frozen, instructions, feedbackId: feedback.feedbackId }
 }
 
@@ -89,7 +92,7 @@ export const codeOnlyModel = { provider: 'harness-code-only', model: 'workflow-v
 
 export const variantCode = `import { defineWorkflow, registerCodeOnlyWorkflowAgent } from '@harness-platform/workflow-runtime'
 export const name = 'zz-test-asset'
-export const inject = ['agents', 'tools', 'llm', 'sessionProjections', 'sessionTitle']
+export const inject = ['agents', 'tools', 'llm', 'sessionProjections']
 export function apply(ctx: any) {
   registerCodeOnlyWorkflowAgent(ctx, {
     presetId: '${agent}',
@@ -106,8 +109,52 @@ export function apply(ctx: any) {
 }
 `
 
+async function prepareVariantDraft(platform: Platform, repository: string, data: string, directory: string, parent: any) {
+  const temp = mkdtempSync(join(workspaceScratchDirectory(data, 'work'), 'operation-journey-variant-'))
+  try {
+    const detail = await platform('agents/business/detail', { source: parent.sourceId })
+    assert.ok(detail.source_id === parent.sourceId && detail.commit === parent.commit && detail.dirty === false
+      && detail.digest === parent.platformDigest && Array.isArray(detail.files))
+    assert.ok(realpathSync(detail.path) === detail.path && detail.path.startsWith(dirname(repository) + '/'))
+    for (const file of detail.files) {
+      assert.ok(typeof file === 'string' && file.split('/').every(part => part && part !== '.' && part !== '..')
+        && !file.startsWith('variants/'), '父版文件超出允许的 Harness 路径')
+      const sourceFile = join(detail.path, file), output = join(temp, file)
+      const stat = lstatSync(sourceFile)
+      assert.ok(stat.isFile() && realpathSync(sourceFile) === sourceFile)
+      mkdirSync(dirname(output), { recursive: true })
+      copyFileSync(sourceFile, output)
+      chmodSync(output, stat.mode & 0o777)
+    }
+    const harness = yaml.load(readFileSync(join(temp, 'harness.yaml'), 'utf8'))
+    harness.model_bindings = { main: codeOnlyModel }
+    writeFileSync(join(temp, 'harness.yaml'), yaml.dump(harness, { lineWidth: -1, noRefs: true }))
+    const { plugins, bundlePatch, mounts } = webHarnessLayout(harness)
+    writeFileSync(join(temp, plugins, 'zz-test-asset.ts'), variantCode)
+    const matrixPath = join(temp, plugins, 'role-tool-matrix.yaml')
+    const matrix = yaml.load(readFileSync(matrixPath, 'utf8'))
+    matrix.runtime_capabilities.local_tools.push('zz_test_asset')
+    matrix.runtime_capabilities.local_model_routes = [{ provider: codeOnlyModel.provider, model: codeOnlyModel.model }]
+    writeFileSync(matrixPath, yaml.dump(matrix, { lineWidth: -1, noRefs: true }))
+    const guardPath = join(temp, plugins, 'security-operations-guard.mjs')
+    const guard = readFileSync(guardPath, 'utf8'), readonlyGroup = '  readonly: Object.freeze([\n'
+    assert.equal(guard.split(readonlyGroup).length, 2, '隔离样例须保留父版 Guard 的主会话只读工具集合')
+    writeFileSync(guardPath, guard.replace(readonlyGroup, readonlyGroup + "    'zz_test_asset',\n"))
+    const profile = join(temp, bundlePatch)
+    const text = readFileSync(profile, 'utf8')
+    const insert = '\n- insert:\n'
+    assert.equal(text.split(insert).length, 2)
+    const mount = mounts.find(({ source }) => `${plugins}/`.startsWith(source))
+    assert.ok(mount, '变体插件须位于 Harness 的声明挂载中')
+    const entry = posix.join(mount.target, posix.relative(mount.source, plugins), 'zz-test-asset.mjs')
+    writeFileSync(profile, text.replace(insert, insert + '    - id: zz-test-asset\n      name: ' + entry + '\n'))
+    mkdirSync(dirname(directory), { recursive: true })
+    renameSync(temp, directory)
+  } finally { rmSync(temp, { recursive: true, force: true }) }
+}
+
 /** 只在 01 独立安装的业务仓登记变体。阶段成功后切回包内原提交。 */
-export async function registerVariant(platform: Platform, repository: string, parent: any, runId: string, path: string) {
+export async function registerVariant(platform: Platform, repository: string, data: string, parent: any, runId: string, path: string) {
   assert.equal(realpathSync(repository), repository)
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repository, encoding: 'utf8', timeout: 60_000 }).trim()
   const branch = 'zz-test-' + runId
@@ -129,42 +176,9 @@ export async function registerVariant(platform: Platform, repository: string, pa
     git('reset', '--mixed', parent.commit)
   }
   if (git('rev-parse', 'HEAD') === parent.commit) {
-    if (!existsSync(directory)) {
-      const temp = join(dirname(path), 'variant-draft')
-      rmSync(temp, { recursive: true, force: true })
-      const detail = await platform('agents/business/detail', { source: parent.sourceId })
-      assert.ok(detail.source_id === parent.sourceId && detail.commit === parent.commit && detail.dirty === false
-        && detail.digest === parent.platformDigest && Array.isArray(detail.files))
-      assert.ok(realpathSync(detail.path) === detail.path && detail.path.startsWith(dirname(repository) + '/'))
-      for (const file of detail.files) {
-        assert.ok(typeof file === 'string' && file.split('/').every(part => part && part !== '.' && part !== '..')
-          && !file.startsWith('variants/'), '父版文件超出允许的 Harness 路径')
-        const sourceFile = join(detail.path, file), output = join(temp, file)
-        const stat = lstatSync(sourceFile)
-        assert.ok(stat.isFile() && realpathSync(sourceFile) === sourceFile)
-        mkdirSync(dirname(output), { recursive: true })
-        copyFileSync(sourceFile, output)
-        chmodSync(output, stat.mode & 0o777)
-      }
-      const harness = yaml.load(readFileSync(join(temp, 'harness.yaml'), 'utf8'))
-      harness.model_bindings = { main: codeOnlyModel }
-      writeFileSync(join(temp, 'harness.yaml'), yaml.dump(harness, { lineWidth: -1, noRefs: true }))
-      const { plugins, bundlePatch } = webHarnessLayout(harness)
-      writeFileSync(join(temp, plugins, 'zz-test-asset.ts'), variantCode)
-      const matrixPath = join(temp, plugins, 'role-tool-matrix.yaml')
-      const matrix = yaml.load(readFileSync(matrixPath, 'utf8'))
-      matrix.runtime_capabilities.local_tools.push('zz_test_asset')
-      matrix.runtime_capabilities.local_model_routes = [{ provider: codeOnlyModel.provider, model: codeOnlyModel.model }]
-      writeFileSync(matrixPath, yaml.dump(matrix, { lineWidth: -1, noRefs: true }))
-      const profile = join(temp, bundlePatch)
-      const text = readFileSync(profile, 'utf8')
-      const insert = '\n- insert:\n'
-      assert.equal(text.split(insert).length, 2)
-      writeFileSync(profile, text.replace(insert, insert + '    - id: zz-test-asset\n      name: /var/lib/dsh/' + plugins.slice(4) + '/zz-test-asset.mjs\n'))
-      mkdirSync(dirname(directory), { recursive: true })
-      renameSync(temp, directory)
-    }
-    const input = { experiment_id: target, entry_path: 'dsh/profiles/web/harness-bundle/plugins/zz-test-asset.ts' }
+    if (!existsSync(directory)) await prepareVariantDraft(platform, repository, data, directory, parent)
+    const { plugins } = webHarnessLayout(yaml.load(readFileSync(join(directory, 'harness.yaml'), 'utf8')))
+    const input = { experiment_id: target, entry_path: join(plugins, 'zz-test-asset.ts') }
     const preview = await platform('agents/assets/build-preview', input)
     await platform('agents/assets/build', { ...input, expected_candidate_sha256: preview.candidate_sha256, expected_preview_sha256: preview.preview_sha256 })
     git('add', '--', directory)

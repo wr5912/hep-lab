@@ -12,6 +12,17 @@ export const resultStates = ['pass', 'fail', 'blocked', 'inconclusive'] as const
 export type ResultState = typeof resultStates[number]
 export type CheckpointReceipt = { id: string, state: ResultState, evidence?: string[], reason?: string }
 
+export function verifyBaselineToolSource(role: string, preview: { fixtureSha256?: string }, coverage: any, mock: any) {
+  if (role === 'managed' && preview.fixtureSha256 === undefined && coverage.mcpProjection === undefined) return
+  const projection = coverage.mcpProjection
+  if (role !== 'standalone' || !sha256Pattern.test(preview.fixtureSha256 ?? '') || projection?.fixtureSha256 !== preview.fixtureSha256
+    || !sha256Pattern.test(projection.patchSha256) || !sha256Pattern.test(projection.specSha256) || projection.specSha256 !== mock?.specSha256
+    || publishedAssetTool !== `mcp__${projection.activeSource}__${projection.activeTool}` || mock.sourceId !== projection.activeSource
+    || mock.toolName !== projection.activeTool || !Array.isArray(projection.connections)
+    || !isDeepStrictEqual(projection.connections.filter((item: any) => item.enabled).map((item: any) => [item.serverId, item.field]),
+      [[projection.activeSource, 'specUrl']])) throw new Error('首轮工具缺少对应 Runtime 的同批只读发布或独立投影')
+}
+
 export function firstRequiredToolsProof(run: { runId: string; cases: {
   caseId: string; runtime: { load_observation?: { session_id?: string } }; files: { trace?: string };
   sources: { trace?: { sha256?: string; complete?: boolean } };
@@ -413,6 +424,13 @@ export function readBaselineHandoff(root: string, file: string) {
   const catalogIds = evaluation?.caseIds
   const classification = Array.isArray(coverage?.applicableCaseIds) && Array.isArray(coverage?.pendingAssessmentCaseIds)
     ? [...coverage.applicableCaseIds, ...coverage.pendingAssessmentCaseIds] : []
+  const fastCaseIds = evaluation?.fastCaseIds
+  const selectionMatches = Array.isArray(coverage?.applicableCaseIds) && (evaluation?.selection === 'fast'
+    ? Array.isArray(catalogIds) && Array.isArray(fastCaseIds) && fastCaseIds.length > 0
+      && new Set(fastCaseIds).size === fastCaseIds.length && fastCaseIds.every(id => catalogIds.includes(id))
+      && evaluation.referenceCase?.id === fastCaseIds[0] && evaluation.referenceCase.tier === 'fast'
+      && coverage.applicableCaseIds.every((id: string) => fastCaseIds.includes(id))
+    : evaluation?.selection === undefined && coverage.applicableCaseIds.includes(evaluation?.authoredCase?.id))
   if (handoff.runId !== source.runId || handoff.parentReportSha256 !== source.sha256 || handoff.releaseId !== releaseId
     || handoff.archiveSha256 !== archiveSha256 || handoff.workspaceId !== workspaceId
     || instance?.name !== previous.instance.name || instance.sourceId !== expectedSource || instance.entry !== previous.entry
@@ -430,7 +448,7 @@ export function readBaselineHandoff(root: string, file: string) {
     || evaluation.sourceId !== expectedSource || evaluation.path !== `agents/${previous.agentId}/evaluation.md`
     || !Array.isArray(catalogIds) || !catalogIds.length || catalogIds.some(id => typeof id !== 'string' || !id)
     || new Set(catalogIds).size !== catalogIds.length || !isDeepStrictEqual(classification.toSorted(), catalogIds.toSorted())
-    || !coverage.applicableCaseIds?.includes(evaluation.authoredCase?.id)) {
+    || !selectionMatches) {
     throw new Error('旅程 04 固定候选、用例目录或实际开发验证与交接证据不一致')
   }
   return { path, runId, releaseId, archiveSha256, workspaceId, sha256, environment, development: handoff, source }
@@ -513,6 +531,10 @@ export function readFeedbackHandoff(root: string, file: string) {
     || submission.fixtureSha256 !== preview.fixtureSha256) {
     throw new Error('旅程 05 的预览、重复提交与封存 Run 身份或适用用例范围不一致')
   }
+  if (sealed.executionProgram || preview.executionProgram) {
+    if (!isDeepStrictEqual(preview.executionProgram, sealed.executionProgram) || preview.sourceDiagnosis !== sealed.sourceDiagnosis
+      || !sha256Pattern.test(sealed.inputsFileSha256)) throw new Error('旅程 05 的执行程序、诊断策略或输入锁文件摘要与预览不一致')
+  }
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
   const resources = baseline.resources
   if (status.runId !== run || status.status !== 'completed' || status.processFinished !== true || status.cleanupComplete !== true
@@ -573,8 +595,17 @@ export function baselineBusinessIssues(outcomes: { caseId: string; independentVe
 
 export function hasSealedBusinessReview(outcome: any, caseId: string, run: {
   runId: string; verdict: string; cases?: { caseId: string; sources: Record<string, { path: string; sha256?: string; complete?: boolean }> }[]
-}) {
+  requiredMcpTools?: readonly string[]; requiredToolsFirstRequest?: ReturnType<typeof firstRequiredToolsProof>
+}, requiredMcpTools?: readonly string[]) {
   const sources = Array.isArray(run.cases) ? run.cases.find(row => row?.caseId === caseId)?.sources : undefined
+  if (!isDeepStrictEqual(run.requiredMcpTools, requiredMcpTools)) return false
+  const proof = run.requiredToolsFirstRequest
+  if (requiredMcpTools === undefined && proof !== undefined) return false
+  if (requiredMcpTools !== undefined && (!isDeepStrictEqual(requiredMcpTools, [publishedAssetTool])
+    || proof?.runId !== run.runId || !isDeepStrictEqual(proof.requiredMcpTools, requiredMcpTools)
+    || !Array.isArray(proof.cases) || proof.cases.length !== run.cases?.length || !outcome?.actual?.sessionId
+    || !proof.cases.some(row => row.caseId === caseId && row.sessionId === outcome.actual.sessionId
+      && row.traceSha256 === sources?.trace?.sha256))) return false
   return outcome?.caseId === caseId && outcome.state === 'pass'
     && ['passed', 'failed'].includes(outcome.independentVerdict)
     && outcome.independentVerdict === outcome.platformVerdict && outcome.platformVerdict === run.verdict
@@ -696,7 +727,7 @@ export function readOptimizationHandoff(root: string, file: string) {
       && Array.isArray(supplementaryOutcomes)
       && sameIds(supplementaryOutcomes.map(outcome => outcome?.caseId), changedDevelopmentCaseIds)
       && supplementaryOutcomes.every(outcome => runs.some(run => Array.isArray(run?.caseIds)
-        && run.caseIds.includes(outcome.caseId) && hasSealedBusinessReview(outcome, outcome.caseId, run)))
+        && run.caseIds.includes(outcome.caseId) && hasSealedBusinessReview(outcome, outcome.caseId, run, baseline.run.requiredMcpTools)))
   if (replay.evaluationSha256 !== document.sha256 || !Array.isArray(runs) || new Set(runs.map(run => run?.runId)).size !== runs.length
     || !runs.every(run => evaluationRunIdPattern.test(run?.runId) && run.runId !== baseline.runId && run.state === 'completed'
       && run.sealed === true && run.cleanupComplete === true && run.source === candidate.sourceId && run.sourceRef === baseline.run.sourceRef

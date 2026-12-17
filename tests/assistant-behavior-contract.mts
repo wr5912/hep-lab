@@ -19,7 +19,7 @@ export type AssistantIdentity = {
 }
 export const behaviorSkillNames = ['workspace-management', 'user-facing-output', 'harness-evolution', 'research-eval'] as const
 const assistantReferences = {
-  scenarioExamples: ['manager', '.agents/skills/user-facing-output/references/scenario-examples.md'],
+  scenarioExamples: ['manager', 'skills/user-facing-output/references/scenario-examples.md'],
   controlledImprovement: ['manager', 'docs/harness-research/controlled-improvement.md'],
   glossary: ['program', 'docs/项目术语表.md'],
 } as const

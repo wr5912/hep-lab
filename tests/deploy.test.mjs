@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { inspectZip, main, preparePrivateJourneyProfile, privateJourneyHmrDisabled, readComponentResume, selectRelease } from './deploy.mts'
 import { journeyContractVersion } from './journey-deep.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
+import { zipCommand } from '../harness-engineering-platform/packages/tooling/hep-deploy/zip.mts'
+import { deployToolRoot } from './deploy-tool-path.mts'
 
 function workspace(t) {
   const root = temporaryDirectory(t, 'hep-deploy-selection-')
@@ -20,7 +21,7 @@ function workspace(t) {
   return { root, release }
 }
 
-test('私有验收准备在启动前关闭 HMR，并回收程序仓中的写入暂存', t => {
+test('私有验收启动前关闭 HMR 并回收程序仓写入暂存', t => {
   const { root } = workspace(t)
   const program = join(root, 'harness-engineering-platform'), manager = join(root, 'platform-manager-dsh-home')
   const profile = join(manager, 'profiles/harness-platform/cordis.patch.yml')
@@ -55,6 +56,18 @@ test('默认选择最近已完成本机架构的平台包，忽略独立包和�
   f.release('other-arch', { arch: 'arm64', at: '2026-11-16' })
   f.release('agent-only', { at: '2026-11-17', paths: ['agent-bundles/agent.zip'] })
   assert.equal(selectRelease(f.root, undefined, 'amd64').directory, chosen)
+})
+
+test('默认发现仍可读取原路径上的历史发布', t => {
+  const f = workspace(t)
+  const previous = f.release('old-layout', { at: '2026-11-15' })
+  const legacy = join(f.root, '.hep-lab/releases', 'old-layout')
+  mkdirSync(dirname(legacy), { recursive: true })
+  renameSync(previous, legacy)
+  assert.equal(selectRelease(f.root, undefined, 'amd64').directory, legacy)
+  const current = f.release('new-layout', { at: '2026-11-16' })
+  assert.equal(selectRelease(f.root, undefined, 'amd64').directory, current)
+  assert.equal(selectRelease(f.root, legacy, 'amd64').directory, legacy)
 })
 
 test('显式ZIP必须精确属于已完成发布；明确选择可区分同发布多个包', t => {
@@ -156,49 +169,117 @@ test('组件资产计划只能用于接续原 01 私有安装', async () => {
   await assert.rejects(main(['--component-asset-plan', 'plan.json']), /仅用于同批 --resume-components/)
 })
 
-function inspectFixture(t, changes = {}) {
+async function inspectFixture(t, changes = {}) {
   const root = temporaryDirectory(t, 'hep-zip-layout-')
-  const paths = [
+  const launcher = 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/hep'
+  const paths = new Map([
     'install/install.sh', 'tools/hep-lab',
-    'harness-engineering-platform/platform/hep', 'harness-engineering-platform/platform/dsh-platform', 'harness-engineering-platform/platform/deploy/cli.mts',
+    launcher, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/dsh-platform', 'harness-engineering-platform/platform/deploy/cli.mts',
     'platform-manager-dsh-home/AGENTS.md', 'manager-workspace/.manager-workspace',
     'manager-workspace/harness-engineering-platform-data/workspace.json', 'manager-workspace/business-agents/AGENTS.md',
     ...['node/bin/node', 'python/bin/python3', 'dsh/bin/dsh', 'standard-node/node_modules/dep/package.json'].map(path => `install/offline/${path}`),
     'install/repositories/program.bundle', 'install/images/runtime.tar', 'install/host-resources/manifest.json',
-  ].filter(path => path !== changes.remove).concat(changes.add || [])
-  const archive = join(root, 'platform.zip'), target = join(root, 'checked-manifest.json')
-  assert.ok(process.env.HEP_PYTHON, 'ZIP 回归须通过统一环境入口提供 HEP_PYTHON')
-  const create = spawnSync(process.env.HEP_PYTHON, ['-c', `import json,sys,zipfile
-archive, paths, missing = sys.argv[1:]
-paths=json.loads(paths)
-with zipfile.ZipFile(archive,'w') as z:
- for path in paths: z.writestr(path,'fixture')
- manifest={'files':[{'path':path} for path in paths if path != missing], 'package':{'arch':'amd64'}}
- z.writestr('install/manifest.json',json.dumps(manifest))
-`, archive, JSON.stringify(paths), changes.unlisted || ''], { encoding: 'utf8' })
-  assert.equal(create.status, 0, create.stderr)
-  return spawnSync(process.env.HEP_PYTHON, ['-c', inspectZip, archive, target], { encoding: 'utf8' })
+  ].concat(changes.add ?? []).filter(path => path !== changes.remove).map(path => [path, 'fixture']))
+  if (changes.forward) paths.set(launcher, 'exec "$PROGRAM_ROOT/apps/cli/hep" "$@"')
+  for (const [path, content] of Object.entries(changes.contents ?? {})) paths.set(path, content)
+  const manifest = JSON.stringify({ schemaVersion: changes.schemaVersion ?? 1,
+    files: [...paths.keys()].filter(path => path !== changes.unlisted).map(path => ({ path })),
+    package: { arch: 'amd64', ...(changes.cli && { cliLayout: changes.cli }),
+      ...(changes.deployLayout !== undefined && { deployLayout: changes.deployLayout }) } }, null, 2) + '\n'
+  paths.set('install/manifest.json', manifest)
+  const source = join(root, 'source'), archive = join(root, 'platform.zip'), target = join(root, 'checked-manifest.json')
+  for (const [path, contents] of paths) {
+    const file = join(source, path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, contents)
+  }
+  await zipCommand(['create', source, archive])
+  const result = await inspectZip(archive, target)
+  assert.equal(readFileSync(target, 'utf8'), manifest)
+  assert.equal(statSync(target).mode & 0o777, 0o600)
+  return result
 }
 
-test('ZIP 检查接受解压根五仓相对布局及集中安装材料', t => {
-  const result = inspectFixture(t)
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(JSON.parse(result.stdout).package.arch, 'amd64')
+test('ZIP 检查接受解压根五仓相对布局及集中安装材料', async t => {
+  const result = await inspectFixture(t)
+  assert.equal(result.package.arch, 'amd64')
+  assert.equal(result.manifest_files, 16)
+  assert.equal(result.installed_bytes, 84)
+  assert.equal(result.image, null)
+  assert.equal(result.preconfigured_database, false)
 })
 
-for (const alias of ['program/platform/hep', 'data/config/sites.json', 'workspace/tools/hep-lab', 'offline/node/bin/node', 'manifest.json', 'install.sh']) {
-  test(`ZIP 检查明确拒绝根目录别名 ${alias}`, t => {
-    const result = inspectFixture(t, { add: [alias] })
-    assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /非当前布局的根目录别名/)
+test('ZIP 新 CLI 布局须含应用入口、清单标记和单一分派实现', async t => {
+  const prefix = 'harness-engineering-platform/'
+  const add = ['apps/cli/hep', 'apps/cli/hep.mts', 'apps/cli/package.json', 'apps/cli/retired-instance.mts'].map(path => prefix + path)
+  const manifest = prefix + 'apps/cli/package.json', dispatcher = prefix + 'apps/cli/hep.mts'
+  const current = { add, forward: true, cli: 'apps-cli-v1', contents: { [manifest]: '{}' } }
+  assert.equal((await inspectFixture(t, current)).package.cliLayout, 'apps-cli-v1')
+  await assert.rejects(inspectFixture(t, { ...current, add: add.slice(1) }), /缺少完整 apps\/cli/)
+  await assert.rejects(inspectFixture(t, { ...current, add: add.slice(0, -1) }), /缺少完整 apps\/cli/)
+  await assert.rejects(inspectFixture(t, { ...current, cli: '' }), /缺少完整 apps\/cli/)
+  await assert.rejects(inspectFixture(t, { ...current, add: [...add, prefix + 'platform/hep.mts'] }), /旧 CLI 分派/)
+  const v2 = { ...current, cli: 'apps-cli-v2', add: [...add, prefix + 'apps/cli/data-import.mts'],
+    contents: { [manifest]: '{"exports":{"./instance-io":"./instance-io.mts"}}', [dispatcher]: "import './data-import.mts'" } }
+  await assert.rejects(inspectFixture(t, v2), /实例登记 CLI 入口缺失/)
+  const complete = { ...v2, add: [...v2.add, prefix + 'apps/cli/instance-io.mts'] }
+  assert.equal((await inspectFixture(t, complete)).package.cliLayout, 'apps-cli-v2')
+  await assert.rejects(inspectFixture(t, { ...complete, contents: { ...complete.contents, [manifest]: '{"exports":{}}' } }),
+    /实例登记 CLI 入口未声明/)
+  await assert.rejects(inspectFixture(t, { ...v2, cli: 'apps-cli-v1' }), /布局与数据迁移入口不一致/)
+})
+
+test('ZIP 依据介质声明核对新部署工具，缺项、未知版本和新旧目录混合均拒绝', async t => {
+  const prefix = 'harness-engineering-platform/'
+  const previous = prefix + 'platform/deploy/cli.mts'
+  const add = ['packages/tooling/hep-deploy/cli.mts', 'packages/tooling/hep-deploy/package.json',
+    'packages/tooling/hep-deploy/install.sh', 'packages/tooling/hep-deploy/platform-support/dsh-deploy'].map(path => prefix + path)
+  const current = { add, remove: previous, deployLayout: 'tooling-deploy-v1' }
+  assert.equal((await inspectFixture(t, current)).package.deployLayout, 'tooling-deploy-v1')
+  for (const file of add) {
+    await assert.rejects(inspectFixture(t, { ...current, add: add.filter(item => item !== file) }),
+      /ZIP 缺少正式安装\/平台入口/)
+  }
+  await assert.rejects(inspectFixture(t, { ...current, remove: undefined }), /ZIP 含与声明不符的部署工具目录/)
+  await assert.rejects(inspectFixture(t, { ...current, deployLayout: undefined }), /ZIP 含与声明不符的部署工具目录/)
+  await assert.rejects(inspectFixture(t, { ...current, deployLayout: 'tooling-deploy-v2' }), /安装清单的部署工具布局无效/)
+  await assert.rejects(inspectFixture(t, { ...current, deployLayout: null }), /安装清单的部署工具布局无效/)
+  await assert.rejects(inspectFixture(t, { ...current, schemaVersion: 2 }), /无法识别部署工具的安装清单版本/)
+})
+
+test('历史安装按原始清单找到工具，当前安装缺件不切换到旧目录', t => {
+  const program = temporaryDirectory(t, 'hep-deploy-tool-layout-')
+  const local = join(program, '.hep/state')
+  const receipt = join(local, 'installation.json')
+  const current = join(program, 'packages/tooling/hep-deploy')
+  const previous = join(program, 'platform/deploy')
+  mkdirSync(previous, { recursive: true })
+  writeFileSync(join(previous, 'cli.mts'), 'export {}')
+  assert.equal(deployToolRoot(program), current)
+  mkdirSync(local, { recursive: true })
+  writeFileSync(receipt, JSON.stringify({ schemaVersion: 1, package: {} }))
+  assert.equal(deployToolRoot(program), previous)
+  writeFileSync(receipt, JSON.stringify({ schemaVersion: 1, package: { deployLayout: 'tooling-deploy-v1' } }))
+  assert.equal(deployToolRoot(program), current)
+  writeFileSync(receipt, JSON.stringify({ schemaVersion: 1, package: { deployLayout: 'tooling-deploy-v2' } }))
+  assert.throws(() => deployToolRoot(program), /安装清单的部署工具布局无效/)
+})
+
+for (const alias of ['program/packages/tooling/hep-deploy/platform-support/hep', 'data/config/sites.json', 'workspace/tools/hep-lab', 'offline/node/bin/node', 'manifest.json', 'install.sh']) {
+  test(`ZIP 检查明确拒绝根目录别名 ${alias}`, async t => {
+    await assert.rejects(inspectFixture(t, { add: [alias] }), /非当前布局的根目录别名/)
   })
 }
 
-test('ZIP 检查拒绝缺少 canonical 平台入口或未列入清单的文件', t => {
-  const missing = inspectFixture(t, { remove: 'harness-engineering-platform/platform/hep' })
-  assert.notEqual(missing.status, 0)
-  assert.match(missing.stderr, /缺少正式安装\/平台入口/)
-  const unlisted = inspectFixture(t, { unlisted: 'tools/hep-lab' })
-  assert.notEqual(unlisted.status, 0)
-  assert.match(unlisted.stderr, /ZIP 内容与文件清单不一致/)
+test('ZIP 检查拒绝缺少 canonical 平台入口或未列入清单的文件', async t => {
+  await assert.rejects(inspectFixture(t, { remove: 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/hep' }), /缺少正式安装\/平台入口/)
+  await assert.rejects(inspectFixture(t, { unlisted: 'tools/hep-lab' }), /ZIP 内容与文件清单不一致/)
+})
+
+test('ZIP 检查识别配置引用或随包 PostgreSQL 实例文件', async t => {
+  const environment = 'harness-engineering-platform/.hep/state/config/hep-platform.env'
+  const configured = await inspectFixture(t, { contents: { [environment]: '# fixture\r\nHEP_DATABASE_URL_FILE=/fixture\r\n' } })
+  assert.equal(configured.preconfigured_database, true)
+  const instance = await inspectFixture(t, { add: ['manager-workspace/harness-engineering-platform-data/.hep/state/postgres/compose.yaml'] })
+  assert.equal(instance.preconfigured_database, true)
 })

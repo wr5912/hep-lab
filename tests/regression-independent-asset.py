@@ -66,7 +66,7 @@ def write_private(path: Path, content: bytes) -> None:
 
 
 def stage(args):
-    sys.path.insert(0, str(args.program / "runtime/research"))
+    sys.path.insert(0, str(args.program / "packages/host/hep-compute-variants/tools"))
     from evaluation_contract import parse_evaluation
 
     private_directory(args.data)

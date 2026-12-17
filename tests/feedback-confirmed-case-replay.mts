@@ -6,14 +6,14 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { managedState, ownsPort } from '../harness-engineering-platform/platform/lifecycle.mts'
+import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../tools/package.mts'
 import { verifyBaselineCatalog, verifyBaselineCoverage, verifyLiveMcp, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { startBaselineMock, verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { baselineReviewEvidenceNames, reviewBaselineCase } from './baseline-journey-review.mts'
 import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
 import { openPrivatePlatform } from './configuration.mts'
-import { checkpointEvidence, readBaselineHandoff, readFeedbackHandoff } from './journey-checks.mts'
+import { checkpointEvidence, firstRequiredToolsProof, readBaselineHandoff, readFeedbackHandoff } from './journey-checks.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup, mockAssetFollowupConditions as conditions, mockAssetFollowupExpectation as expectation } from './mock-asset-followup.mts'
 
@@ -22,7 +22,6 @@ const agentId = journeyAgentId
 const { id: caseId, inputs, title, expected_behavior: expectedBehavior } = mockAssetFollowup
 const evaluationPath = `agents/${agentId}/evaluation.md`
 const asset = { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false }
-const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const frozenCase = { case_id: caseId, title, inputs, expected_behavior: expectedBehavior }
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
@@ -184,7 +183,7 @@ function verifyRuntime(run: Pick<Replay, 'cases' | 'view'>, model: Replay['previ
   assert.deepEqual(toolRows.map(row => row.event.type), ['tool/call', 'tool/result'])
   const [call, receipt] = toolRows.map(row => row.event)
   assert.ok(user[0].seq < call.seq && call.seq < receipt.seq && receipt.seq < replies[0]!.seq)
-  assert.equal(call.data?.name, tool)
+  assert.equal(call.data?.name, publishedAssetTool)
   assert.deepEqual(parseJson(call.data?.arguments), { assetId: asset.assetId })
   const result = receipt.data?.message
   assert.ok(typeof call.data?.callId === 'string' && (result?.toolCallId ?? result?.source?.callId) === call.data.callId)
@@ -213,6 +212,10 @@ async function verifyFrozenLock(runId: string, view: Replay['view'], sealed: Rep
   assert.equal(view.source.inputs_lock_path, path)
   const lockBytes = await download(runId, path)
   const lock = JSON.parse(lockBytes)
+  const inputsLockDownloadSha256 = sha256(lockBytes)
+  assert.equal(lock.run_id, runId)
+  if (sealed.inputsFileSha256) assert.equal(inputsLockDownloadSha256, sealed.inputsFileSha256)
+  assert.deepEqual(lock.required_mcp_tools, sealed.requiredMcpTools, '原始补跑输入锁的首轮必需工具与封存不同')
   assert.equal(lock.evaluation_path, file)
   assert.equal(lock.evaluation_source, 'current')
   assert.equal(lock.source_id, sealed.source)
@@ -221,7 +224,12 @@ async function verifyFrozenLock(runId: string, view: Replay['view'], sealed: Rep
   assert.equal(lock.evaluation_sha256, sealed.evaluationCasesSha256)
   assert.deepEqual(lock.evaluation_cases, [frozenCase])
   return { evaluationSource: 'current' as const, evaluationRef: evaluationPath, evaluationLockPath: lock.evaluation_path,
-    inputsLockDownloadSha256: sha256(lockBytes) }
+    inputsLockDownloadSha256 }
+}
+
+export function confirmedCaseToolReceipt(run: Pick<Replay, 'runId' | 'cases' | 'sealed'>, required: readonly string[] | undefined) {
+  assert.deepEqual(run.sealed.requiredMcpTools, required, '补跑封存的首轮必需工具与预览不同')
+  return required === undefined ? {} : { requiredToolsFirstRequest: firstRequiredToolsProof(run, required) }
 }
 
 type EvidenceKind = keyof typeof baselineReviewEvidenceNames
@@ -332,7 +340,8 @@ async function readSealedReplay(directory: string, handoff: Handoff, platform: P
   const selected = await readArchivedFixedCase(view, index, sealed, download)
   const lock = await verifyFrozenLock(id, view, sealed, join(current.path, 'evaluation.md'), download)
   const actual = verifyRuntime({ view, cases: [selected] }, environment.model)
-  return { state: 'pass', mode: 'sealed-case-readback', workspaceId: handoff.workspaceId, run: { ...sealed, ...lock }, actual,
+  const tools = confirmedCaseToolReceipt({ runId: id, cases: [selected], sealed }, preview.requiredMcpTools)
+  return { state: 'pass', mode: 'sealed-case-readback', workspaceId: handoff.workspaceId, run: { ...sealed, ...lock, ...tools }, actual,
     observation: { mockEvidence: 'native-tool-result', currentCaseStillMatches: selected.runtime.contract_changed === false } }
 }
 
@@ -381,6 +390,7 @@ async function main() {
     reportSha256: formal.sha256, reportState: 'pass' } : readParentRun(values.baseline!, handoff)
   progress('核对原基线、已采纳反馈和当前用例')
   const oldRunId = baseline.execution.runId
+  const requiredMcpTools = baseline.execution.requiredMcpTools as readonly string[] | undefined
   const [old, files, feedback] = await Promise.all([
     platform('agents/runs/show', { run_id: oldRunId }), platform('agents/runs/files', { run_id: oldRunId }),
     checkAcceptedFeedback(platform, resolve(root, values.trial), handoff),
@@ -456,6 +466,7 @@ async function main() {
     assert.equal(selected.caseId, caseId)
     assert.equal(selected.runtime.contract_changed, false)
     const lock = await verifyFrozenLock(run.runId, run.view, run.sealed, observed.document.absolutePath, downloadRunEvidence)
+    const tools = confirmedCaseToolReceipt(run, requiredMcpTools)
     const outcome = formal ? reviewBaselineCase(selected, environment.model) : undefined
     if (outcome) {
       assert.ok(outcome.state === 'pass' && outcome.actual && outcome.independentVerdict !== 'inconclusive',
@@ -468,7 +479,7 @@ async function main() {
       assert.deepEqual(observations.map(item => [item.outcome, item.status]), [['ok', 200]], '原生成功回执须对应一次实际只读 Mock 查询')
     }
     await verifyEnvironment()
-    const record = { state: 'pass', mode: 'confirmed-case-replay', ...identity, run: { ...run.sealed, ...lock },
+    const record = { state: 'pass', mode: 'confirmed-case-replay', ...identity, run: { ...run.sealed, ...lock, ...tools },
       exactCurrentDocumentReadback: 'before-and-after',
       ...(outcome ? { outcome } : { actual: verifyRuntime(run, environment.model) }), observations }
     save('result.json', record)

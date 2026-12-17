@@ -1,23 +1,26 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { publicOutput } from '../tools/package.mts'
+import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { activateHandoff, openPrivatePlatform, verifyConfigurationForInstance } from './configuration.mts'
 import { runInstanceLifecycle } from './instance-journey-lifecycle.mts'
 import { prepareMockConnectivity, probeInstanceSession } from './instance-journey-native.mts'
 import { readInstanceHandoff } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-deep.mts'
+import { persist } from './journey-stage.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { hasJourneyHarness } from './mock-asset-followup.mts'
+import { assertJourneyLayout, inspectJourneyLayout } from './journey-layout.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const checks = journeyContract[2].checkpoints
 const progress = (message: string) => console.error(`旅程 03 ${message}`)
-const yaml = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))('js-yaml')
+const yaml = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))('js-yaml')
 
 function businessGateway(data: string, expected: string | undefined) {
   const gateway = JSON.parse(readFileSync(join(data, 'config/business-access.json'), 'utf8')).gateway
@@ -38,9 +41,12 @@ export function isolateOptionalNotifications(data: string) {
   configuration.runtimeEnvironment ??= {}
   if (configuration.runtimeEnvironment[key] !== endpoint) {
     configuration.runtimeEnvironment[key] = endpoint
-    const temporary = `${path}.journey-03.tmp`
-    writeFileSync(temporary, yaml.dump(configuration, { lineWidth: -1, noRefs: true }), { flag: 'wx', mode: 0o600 })
-    renameSync(temporary, path)
+    const staging = mkdtempSync(join(workspaceScratchDirectory(data, 'work'), 'operation-journey-03-'))
+    try {
+      const temporary = join(staging, 'deployment.yaml')
+      writeFileSync(temporary, yaml.dump(configuration, { lineWidth: -1, noRefs: true }), { flag: 'wx', mode: 0o600 })
+      renameSync(temporary, path)
+    } finally { rmSync(staging, { recursive: true, force: true }) }
   }
   return { optionalNotifications: { endpoint, exercised: false } }
 }
@@ -57,13 +63,9 @@ async function main() {
   mkdirSync(output, { mode: 0o700 })
   type Checkpoint = { id: string; state: 'pass' | 'fail' | 'blocked'; evidence: string[]; reason?: string }
   const report: {
-    journey: '03'; state: 'running' | Checkpoint['state']; handoff: typeof handoff; checkpoints: Checkpoint[]; failure?: { message: string }
+    journey: '03'; state: 'running' | Checkpoint['state']; handoff: typeof handoff; checkpoints: Checkpoint[]; failure?: { message: string; detail?: string }
   } = { journey: '03', state: 'running', handoff, checkpoints: [] }
-  const save = (name: string, evidence: unknown) => {
-    const file = join(output, name), temporary = `${file}.tmp`
-    writeFileSync(temporary, JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
-    renameSync(temporary, file)
-  }
+  const save = (name: string, evidence: unknown) => persist(join(output, name), evidence)
   let current = checks[0].id
   const phase = (id: string) => { current = id; console.error(`阶段：${id}`) }
   const record = (id: string, evidence: unknown, extra: string[] = []) => {
@@ -115,7 +117,10 @@ async function main() {
       onProgress: progress,
     })
     const { instance, entry, sessionId, observations, preview } = lifecycle
-    record('instance-lifecycle', { instance, sessionId, observations, operations: lifecycle.lifecycle }, ['instance-operations.json'])
+    const directoryLayout = await inspectJourneyLayout(target.program, dirname(target.program), 'workspace')
+    save('installed-directory-layout.json', directoryLayout)
+    assertJourneyLayout(directoryLayout, dirname(target.program), 'workspace')
+    record('instance-lifecycle', { instance, sessionId, observations, operations: lifecycle.lifecycle }, ['instance-operations.json', 'installed-directory-layout.json'])
 
     phase('native-business-session')
     const task = await probeInstanceSession({ platform, target, instance, modelSelection: configuration.selection, progress, save })
@@ -145,7 +150,9 @@ async function main() {
     report.state = 'pass'
   } catch (error) {
     report.state = (error as { blocked?: boolean }).blocked ? 'blocked' : 'fail'
-    report.failure = { message: publicOutput((error as Error).message.split('\n', 1)[0]) }
+    const diagnostic = publicOutput((error as Error).message).trim()
+    const [summary, ...details] = diagnostic.split('\n')
+    report.failure = { message: summary, ...(details.length ? { detail: details.join('\n').slice(-4096) } : {}) }
     save('failure.json', report.failure)
     const nativeEvidence = current === 'native-business-session'
       ? ['native-source-discovery.json', 'native-readiness.json', 'native-request.json', 'native-turn.json', 'native-http-failure.json', 'native-cancel.json']

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, statfsSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { managedState, ownsPort } from '../harness-engineering-platform/platform/lifecycle.mts'
+import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../tools/package.mts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
@@ -71,7 +71,7 @@ async function main() {
   const holdout = privatePlan.holdout
   assert.ok(config.originId === origin && config.source === version.sourceId && config.program === candidateProgram
     && config.workspaceId === privateExecution.workspaceId && privateExecution.originWorkspaceId === origin && config.workspaceId !== origin
-    && base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && base.port === '40820'
+    && base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && Number(base.port) >= 1024 && base.port !== '18120'
     && base.pathname === '/hep/' && !base.username && !base.password && !base.hash && !base.search)
   const install = join(setup, 'home', 'hep-lab')
   assert.ok(data === join(install, 'manager-workspace', 'harness-engineering-platform-data') && candidateProgram === join(install, 'harness-engineering-platform'))
@@ -106,7 +106,8 @@ async function main() {
   const compared = pairBytes && JSON.parse(pairBytes.toString('utf8'))
   const paired = compared?.improvedInThisPair === true && compared.comparisons?.some((entry: any) => entry.arm === 'candidate'
     && entry.source === source && entry.review?.passed === true && entry.meteringComplete === true)
-  const handoffSha256 = qualification?.handoffSha256 ?? (paired && pairBytes ? sha256(pairBytes) : undefined)
+  const handoffSha256 = qualification?.handoffSha256
+  const pairObservationSha256 = paired && pairBytes ? sha256(pairBytes) : undefined
   const args = ['--data', data, '--program', program.root, '--holdout', holdout.directory, '--origin', origin, '--source', source,
     '--holdout-sha256', holdout.evaluationSha256, '--holdout-manifest-sha256', holdout.manifestSha256,
     '--handoff-sha256', handoffSha256 ?? '<待封存的单用例凭据 SHA>', '--development', sharedEvaluation,
@@ -118,13 +119,15 @@ async function main() {
   save('preflight.json', { state: 'preview-only', formal: false, dispatched: false, origin, workspaceId, source, scope, image: config.image,
     reusedPrevious08RunId: priorRunId, programCommit: program.commit, model, reviewer, holdout: { caseIds: scope.heldout,
       manifestSha256: holdout.manifestSha256, evaluationSha256: holdout.evaluationSha256 }, pairReady: Boolean(handoffSha256),
+    ...(pairObservationSha256 ? { pairObservationSha256 } : {}),
     ...(qualification ? { developmentQualification: qualification.proof, qualificationSha256: handoffSha256 } : {}) })
   if (!values.execute) return console.log(JSON.stringify({ state: 'preview-only', output, pairReady: Boolean(handoffSha256) }))
-  assert.ok(handoffSha256 && process.env.HEP_ENV_ACTIVE === '1' && process.env.HEP_PYTHON, '候选单用例须先核对真实改进并加载运行环境')
+  assert.ok(handoffSha256 && process.env.HEP_ENV_ACTIVE === '1' && process.env.HEP_PYTHON,
+    '执行前须提供 --projection-live 和 --reference 的真实开发计量回执并加载运行环境')
   const storage = statfsSync(data)
   assert.ok(storage.bsize * storage.bavail >= 1024 ** 3, '私有评测磁盘余量不足 1 GiB')
   const live = managedState(data, program.root)
-  assert.ok(live?.phase === 'running' && live.port === 40820 && live.host === base.hostname && ownsPort(live.pid, base.hostname, 40820),
+  assert.ok(live?.phase === 'running' && live.port === Number(base.port) && live.host === base.hostname && ownsPort(live.pid, base.hostname, live.port),
     '需先恢复 08 的独立复核协调器')
   const { platform } = await openPrivatePlatform(base, data, workspaceId)
   const verify = async () => {
@@ -141,14 +144,14 @@ async function main() {
   const before = await verify()
   const detail = await platform('agents/business/detail', { source })
   assert.ok(detail.source_id === source && detail.commit === candidate.candidateCommit && detail.repository === resolve(data, '../business-agents') && detail.dirty === false)
-  const credential = await resolveRegressionCredential(prior.source.instance.program, prior.source.source.configuration.manager)
+  const credential = await resolveRegressionCredential(prior.source.instance.program, prior.source.source.configuration.manager, prior.source.instance.data)
   const asset = JSON.parse(execFileSync(process.env.HEP_PYTHON, [join(root, 'tests/regression-independent-asset.py'), ...args],
     { cwd: setup, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
   assert.deepEqual(asset.case_ids.toSorted(), scope.all.toSorted())
   save('assessment-asset.json', asset)
   const progress = (message: string) => console.error('12 候选全量 ' + message)
   const frozen = await preparePrivateRegressionRun({ data, environment: { ...process.env, HARNESS_PLATFORM_SERVICE_ROOT: program.root, ...credential },
-    workspaceId, originWorkspaceId: origin, python: process.env.HEP_PYTHON, program, modelPolicyPath, reviewPolicySha256: policy.reviewPolicyDigest,
+    workspaceId, originWorkspaceId: origin, node, program, modelPolicyPath, reviewPolicySha256: policy.reviewPolicyDigest,
     source, sourceRef: `git:${candidate.candidateCommit}`, candidateSha256: String(detail.digest).replace(/^sha256:/, ''),
     asset: { manifestSha256: asset.manifest_sha256, evaluationSha256: asset.evaluation_sha256 }, caseIds: scope.all,
     model, reviewer, imageId: config.image, imageFingerprint: config.imageFingerprint, sourceDiagnosis: 'on-failure', requiredMcpTools: [publishedAssetTool] }, { onProgress: progress })

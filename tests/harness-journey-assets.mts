@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { assetContractPath, nativeHarnessContractPath } from '../harness-engineering-platform/platform/plugin/src/business-asset-contract.ts'
-import { nativeHarnessBundle } from '../harness-engineering-platform/platform/plugin/src/agents/version-source.ts'
+import { assetContractPath, currentHarnessContractPath, nativeHarnessContractPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
+import { nativeHarnessBundle, nativeHarnessHome } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
 
 type Platform = (method: string, payload?: any) => Promise<any>
 type Asset = { path: string, kind: string, content?: string, sha256: string | null, editable: boolean }
@@ -25,12 +25,14 @@ type HarnessLayoutInput = { schema_version?: string, loadable_assets?: { home?: 
 export function webHarnessLayout(harness: HarnessLayoutInput) {
   const assets = harness.loadable_assets
   assert.ok(assets?.profile === 'web', '旅程需要业务 Harness 的原生 Web Profile')
-  if (harness.schema_version === '2.0') {
-    assert.equal(assets?.home, 'dsh', '原生 HOME 须从候选的 dsh 目录加载')
-    const bundle = nativeHarnessBundle(assets.profile)
-    return { instructions: 'dsh/AGENTS.md', skills: 'dsh/skills', references: 'dsh/references',
-      plugins: `${bundle}/plugins`, bundlePatch: `${bundle}/cordis.patch.yml`, contract: nativeHarnessContractPath,
-      mounts: [{ source: 'dsh/', target: '/var/lib/dsh/' }] }
+  const home = nativeHarnessHome(harness.schema_version)
+  if (home) {
+    assert.equal(assets.home, home, '原生 HOME 须匹配当前 Harness 合同')
+    const bundle = nativeHarnessBundle(assets.profile, home)
+    return { instructions: `${home}/AGENTS.md`, skills: `${home}/skills`, references: `${home}/references`,
+      plugins: `${bundle}/plugins`, bundlePatch: `${bundle}/cordis.patch.yml`,
+      contract: home === 'dsh-home' ? currentHarnessContractPath : nativeHarnessContractPath,
+      mounts: [{ source: `${home}/`, target: '/var/lib/dsh/' }] }
   }
   const bundlePatch = assets?.profile_patch
   assert.ok(bundlePatch && /^dsh\/managed\/[\w.-]+\.yml$/u.test(bundlePatch), '旧版 Profile 装载入口不在候选 Managed 目录')

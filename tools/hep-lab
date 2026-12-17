@@ -18,6 +18,12 @@ case "${1:-help}" in help|-h|--help) usage; exit 0 ;; esac
 case "${1:-}" in
   workspace) shift; exec "$tools_dir/hep-lab-space" "$@" ;;
   package|release|image-cache) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
+  platform)
+    case "${2:-}:${3:-}" in
+      test:check|test:test-unit) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
+      test:*) . "$tools_dir/hep-env.sh" --inherit ;;
+      *) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
+    esac ;;
   *) . "$tools_dir/hep-env.sh" --inherit ;;
 esac
 case "${1:-help}" in
@@ -32,7 +38,7 @@ case "${1:-help}" in
   status|pull) exec "$tools_dir/hep-lab-repos" "$@" ;;
   platform)
     shift
-    platform_entry="$HEP_LAB_ROOT/harness-engineering-platform/platform/hep"
+    platform_entry="$HEP_LAB_ROOT/harness-engineering-platform/apps/cli/hep"
     [ -x "$platform_entry" ] || { echo "hep-lab: 缺少平台统一入口：$platform_entry" >&2; exit 2; }
     exec "$platform_entry" "$@"
     ;;

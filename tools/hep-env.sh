@@ -80,7 +80,7 @@ HEP_LAB_ROOT=${HEP_LAB_ROOT:-$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/
 HEP_LAB_ROOT=$(hep_env_absolute "$HEP_LAB_ROOT")
 export HEP_LAB_ROOT
 
-# 源码工作区的程序根和数据根随工具链一起生效；安装包由其 bin/hep-env.sh 提供固定定位。
+# 源码工作区的程序根和数据根随工具链一起生效。安装包通过程序仓 .hep/toolchain/installed/bin/hep-env.sh 定位。
 if [ -z "${HARNESS_PROGRAM_ROOT:-}" ]; then HARNESS_PROGRAM_ROOT="$HEP_LAB_ROOT/harness-engineering-platform"; fi
 if [ -z "${HARNESS_ASSET_ROOT:-}" ] && [ -d "$HEP_LAB_ROOT/manager-workspace/harness-engineering-platform-data" ]; then
   HARNESS_ASSET_ROOT="$HEP_LAB_ROOT/manager-workspace/harness-engineering-platform-data"
@@ -94,17 +94,17 @@ HARNESS_MANAGER_DSH_HOME=$(hep_env_absolute "${HARNESS_MANAGER_DSH_HOME:-}")
 export HARNESS_PROGRAM_ROOT HARNESS_ASSET_ROOT HARNESS_MANAGER_DSH_HOME HEP_PROGRAM_ROOT="$HARNESS_PROGRAM_ROOT" HEP_ASSET_ROOT="${HARNESS_ASSET_ROOT:-}"
 
 . "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/bootstrap-runtime.sh"
-if [ -f "$HARNESS_PROGRAM_ROOT/platform/tool-env.sh" ] && [ -f "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" ]; then
+if [ -f "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/tool-env.sh" ] && [ -f "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/runtime-env.sh" ]; then
   # 程序仓就绪后，共用与平台和业务相同的解释器、DSH 及下载源选择。
-  . "$HARNESS_PROGRAM_ROOT/platform/tool-env.sh" "${hep_env_tool_scope:-all}" || return 2
+  . "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/tool-env.sh" "${hep_env_tool_scope:-all}" || return 2
   unset hep_env_tool_scope
   hep_env_proxy "$@" || return 2
   return 0
 fi
 
 # 工作区首次初始化前仅准备控制仓所需的解释器。
-if [ -f "$HARNESS_PROGRAM_ROOT/platform/interpreters.sh" ]; then
-  . "$HARNESS_PROGRAM_ROOT/platform/interpreters.sh"
+if [ -f "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/interpreters.sh" ]; then
+  . "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/interpreters.sh"
 fi
 
 if [ -z "${HEP_NODE:-}" ] && [ -n "${HARNESS_NODE:-}" ]; then HEP_NODE=$HARNESS_NODE; fi
@@ -169,34 +169,35 @@ if [ -z "$hep_env_tool_scope" ]; then
   fi
 fi
 
-if [ -n "${HEP_PNPM:-}" ] && [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; then
+if [ -n "${HEP_PNPM:-}" ] && [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/bin/pnpm" ]; then
   unset HEP_PNPM
 fi
 if [ -n "${HEP_PNPM:-}" ]; then
   [ -f "$HEP_PNPM" ] && [ -x "$HEP_PNPM" ] || { echo "hep-lab: HEP_PNPM 指向的文件不可执行：$HEP_PNPM" >&2; return 2 2>/dev/null || exit 2; }
 else
-  HEP_PNPM="$HARNESS_PROGRAM_ROOT/runtime/pnpm/bin/pnpm"
-  if { [ ! -x "$HEP_PNPM" ] || [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; } && [ -f "$HARNESS_PROGRAM_ROOT/platform/build-env.mts" ]; then
+  HEP_PNPM="$HARNESS_PROGRAM_ROOT/.hep/toolchain/installed/pnpm/bin/pnpm"
+  if { [ ! -x "$HEP_PNPM" ] || [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/bin/pnpm" ]; } && [ -f "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/build/build-env.mts" ]; then
     HEP_PNPM=$(HEP_NODE="$HEP_NODE" PATH="$(dirname -- "$HEP_NODE"):$PATH" "$HEP_NODE" --input-type=module -e '
       const { pathToFileURL } = await import("node:url")
-      const { preparedPnpm } = await import(pathToFileURL(process.argv[1]))
-      process.stdout.write(typeof preparedPnpm === "function" ? preparedPnpm(process.argv[2]) ?? "" : "")
-    ' "$HARNESS_PROGRAM_ROOT/platform/build-env.mts" "$HARNESS_PROGRAM_ROOT")
+      const { preparedPnpm, preparedNativePnpm } = await import(pathToFileURL(process.argv[1]))
+      process.stdout.write(preparedPnpm?.(process.argv[2]) ?? preparedNativePnpm?.(process.argv[2]) ?? "")
+    ' "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/build/build-env.mts" "$HARNESS_PROGRAM_ROOT")
   fi
   if [ ! -x "$HEP_PNPM" ]; then HEP_PNPM=$(command -v pnpm || true); fi
-  if [ -n "$HEP_PNPM" ] && [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/platform/bin/pnpm" ]; then HEP_PNPM=; fi
+  if [ -n "$HEP_PNPM" ] && [ "$HEP_PNPM" -ef "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/bin/pnpm" ]; then HEP_PNPM=; fi
 fi
 HEP_PNPM=$(hep_env_absolute "${HEP_PNPM:-}")
 
 export HEP_NODE HARNESS_NODE="$HEP_NODE"
 if [ -z "$hep_env_tool_scope" ]; then export HEP_PYTHON HARNESS_PYTHON="$HEP_PYTHON"; fi
-unset hep_env_tool_scope
 if [ -n "${HEP_PNPM:-}" ] && [ -x "$HEP_PNPM" ]; then export HEP_PNPM; fi
 hash -r 2>/dev/null || true
 export HEP_ENV_ACTIVE=1 HEP_ENV_VERSION=1
-export PATH="$(dirname "$HEP_NODE")${HEP_PYTHON:+:$(dirname "$HEP_PYTHON")}${HEP_PNPM:+:$(dirname "$HEP_PNPM")}:$PATH"
-if [ -f "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" ]; then
-  . "$HARNESS_PROGRAM_ROOT/platform/runtime-env.sh" || return 2
+hep_env_python_path=
+if [ -z "$hep_env_tool_scope" ] && [ -n "${HEP_PYTHON:-}" ]; then hep_env_python_path=":$(dirname "$HEP_PYTHON")"; fi
+export PATH="$(dirname "$HEP_NODE")$hep_env_python_path${HEP_PNPM:+:$(dirname "$HEP_PNPM")}:$PATH"
+if [ -f "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/runtime-env.sh" ]; then
+  . "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/runtime-env.sh" "$hep_env_tool_scope" || return 2
   hep_env_proxy "$@" || return 2
 elif [ "${1:-}" != --inherit ]; then
   if [ -n "${HEP_DOWNLOAD_PROXY:-}" ]; then
@@ -205,3 +206,4 @@ elif [ "${1:-}" != --inherit ]; then
     echo '[hep-env] 下载代理：已关闭；平台与智能体运行直连' >&2
   fi
 fi
+unset hep_env_tool_scope hep_env_python_path

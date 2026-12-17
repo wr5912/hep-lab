@@ -1,4 +1,3 @@
 pytest==9.2.0
 -r ../manager-workspace/business-agents/tools/requirements-check.txt
 pydantic==2.13.5
--r ../platform-manager-dsh-home/.agents/skills/reviewing-agent-skills/scripts/requirements.txt

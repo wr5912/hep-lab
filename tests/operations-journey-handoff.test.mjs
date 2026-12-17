@@ -21,6 +21,38 @@ const entry = 'http://127.0.0.1:47949/agents/zz-test-agent/instances/zz-test-ins
 const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const mock = { code: 200, simulated: true, sideEffect: false, data: { assetId: 9106, hostname: 'mock-app' } }
 
+test('组件更新封存与本次在线核验对应的原生会话文件，并核对原安装基线', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'hep-component-retention-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const installation = join(directory, 'initial')
+  mkdirSync(installation)
+  const session = { id: 'session-11111111-1111-4111-8111-000000000011', title: '离线安装持久验收' }
+  const recorded = [{ seq: 1, type: 'session/title', data: { title: session.title } }]
+  const before = [...recorded, { seq: 2, type: 'session/event', data: { text: '原有事件' } }]
+  const later = [...before, { seq: 4, type: 'session/event', data: { text: '更新后事件' } }]
+  const write = (path, events) => {
+    const bytes = JSON.stringify(events)
+    writeFileSync(path, bytes)
+    return createHash('sha256').update(bytes).digest('hex')
+  }
+  const originalDigest = write(join(installation, 'session-events-before.json'), recorded)
+  const beforeDigest = write(join(directory, 'session-events-before.json'), before)
+  const stageFile = join(directory, 'session-events-3.json')
+  const stageDigest = write(stageFile, later)
+  const stage = { name: '业务组件冷启动', verification: 'deployment-verify-2', eventCount: 3 }
+  const check = (stages = [stage]) => readComponentSessionRetention(directory, installation, session, stages)
+  assert.deepEqual(check(), { sessionId: session.id, beforeSha256: beforeDigest, originalBaselineSha256: originalDigest,
+    stages: [{ name: stage.name, file: 'session-events-3.json', sha256: stageDigest, eventCount: 3 }] })
+  assert.throws(() => check([{ ...stage, eventCount: 2 }]), /原生会话事件/)
+  assert.throws(() => check([{ ...stage, verification: 'deployment-verify-9' }]), /session-events-10.json/)
+  assert.throws(() => check([stage, { ...stage, name: '另一阶段' }]), /重复/)
+  write(stageFile, [later[0], { ...later[1], data: { text: '不同的回执' } }, later[2]])
+  assert.throws(() => check(), /基线/)
+  write(stageFile, later)
+  write(join(installation, 'session-events-before.json'), [{ ...recorded[0], seq: 5 }])
+  assert.throws(() => check(), /原安装/)
+})
+
 function turn(seq, time, requestId) {
   const callId = `${requestId}-call`
   return [

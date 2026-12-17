@@ -16,7 +16,7 @@ const result = (directory: string) => JSON.parse(readFileSync(resultFile(directo
 const browserContract = fileURLToPath(new URL('./journey-contract.mts', import.meta.url))
 
 export async function lockedBrowser(program: string, arch: string): Promise<LockedBrowser> {
-  const { stdout } = await execute(process.execPath, [join(program, 'runtime/adapters/dsh-container/browser-tools.mts'),
+  const { stdout } = await execute(process.execPath, [join(program, 'packages/runtime/hep-business-runtime/adapter/browser-tools.mts'),
     'inspect-tools', '--arch', arch, '--json'], { timeout: 15_000 })
   const image = JSON.parse(stdout)
   assert.match(image.id ?? '', /^sha256:[a-f0-9]{64}$/, '当前批次缺少锁定浏览器工具镜像')

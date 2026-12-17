@@ -27,7 +27,7 @@ test('开发对照可读取 06 新增用例，要求同一原文摘要和精确�
   await assert.rejects(read(response => ({ ...response, case: { ...response.case, title: '本次未确认的用例' } })), /固定只读 Mock 合同/)
 })
 
-test('开发对照预览必须回显冻结策略，正式基线保持原请求', async () => {
+test('开发对照预览必须回显所选策略与必需工具', async () => {
   const commit = 'a'.repeat(40)
   const source = {
     source: `business:security-operations-expert@${commit}`, sourceRef: `git:${commit}`,
@@ -46,6 +46,7 @@ test('开发对照预览必须回显冻结策略，正式基线保持原请求',
         executor: 'api', requested_mode: 'full', review_mode: 'ai', source_diagnosis: strategy,
         selection_mode: 'explicit', case_ids: source.cases, case_schedule: { concurrency: 1, parallel_cases: [] },
         inputs_sha256: 'd'.repeat(64), image_build_fingerprint: `sha256:${'e'.repeat(64)}`, missing_env_names: [],
+        ...(request.mcp_fixture ? { mcp_fixture: { ...request.mcp_fixture, sha256: '7'.repeat(64) } } : {}),
         ...(requiredTools ? { required_mcp_tools: requiredTools } : {}) } }
   }
   const saved = []
@@ -76,19 +77,29 @@ test('开发对照预览必须回显冻结策略，正式基线保持原请求',
   assert.deepEqual(withRequiredTool.preview.requiredMcpTools, requiredTools)
   assert.notEqual(withRequiredTool.requestSha256, candidate.requestSha256)
   await assert.rejects(freezeBaselineRun(platform, { ...selected, requiredMcpTools: ['mcp__another__tool'] }, save), /固定资产查询工具/)
+  const endpoint = 'http://' + dockerBridgeAddress() + ':19111/openapi.json'
+  const standalone = { ...selected, mockEndpoint: endpoint, mcpFixture: { schema_version: 1, mode: 'mock',
+    connections: [{ server_id: 'ai-soc-master', original_url: endpoint, url: endpoint, enabled: true }] } }
+  const projected = await freezeBaselineRun(platform, standalone, save)
+  assert.deepEqual(projected.preview.requiredMcpTools, [publishedAssetTool])
+  assert.equal(projected.preview.fixtureSha256, '7'.repeat(64))
+  requiredTools = undefined
+  await assert.rejects(freezeBaselineRun(platform, standalone, save), /首轮必需工具/)
+  await assert.rejects(freezeBaselineRun(platform, { ...standalone, requiredMcpTools: ['unconfigured'] }, save), /固定资产查询工具/)
+
 })
 
 test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异版回执与启动前漂移', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hep-eval-program-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  const adapter = join(root, 'runtime/adapters/dsh-container')
-  const fileNames = ['dsh-eval', 'dsh-dev', 'dsh-eval-api.mjs', 'dsh-eval-common.mjs', 'evaluation-wait.mts', 'mcp-fixture.mts',
+  const adapter = join(root, 'packages/runtime/hep-business-runtime/adapter')
+  const fileNames = ['dsh-eval', 'dsh-eval-api.mjs', 'dsh-eval-common.mjs', 'evaluation-wait.mts', 'mcp-fixture.mts',
     'run_record.py', 'scenario_analysis.py', 'harness-runtime.mts', 'workspace_paths.py', 'business.ts',
     'dsh-dev.mts', 'instance-execution.mts', 'instance-compose.mts', 'instance.compose.json', 'instance-workspace.mts',
     'verification.compose.yaml', 'managed-compose.mts', 'standalone-instance.mts', 'standalone-compose.mts', 'sdk-input.mts',
     'install-location.mts', 'instance_startup.py']
-  const parser = 'runtime/research/evaluation_contract.py'
-  const rootFiles = [parser, 'platform/plugin/lib/dsh-eval-common.mjs', 'platform/plugin/lib/evaluation-wait.mjs']
+  const parser = 'packages/host/hep-compute-variants/tools/evaluation_contract.py'
+  const rootFiles = [parser, 'packages/tooling/hep-deploy/platform-support/plugin/lib/dsh-eval-common.mjs', 'packages/tooling/hep-deploy/platform-support/plugin/lib/evaluation-wait.mjs']
   const files = [...fileNames.map(name => [name, join(adapter, name)]), ...rootFiles.map(name => [name, join(root, name)])]
   const hash = value => createHash('sha256').update(value).digest('hex')
   for (const [name, file] of files) {
@@ -155,7 +166,14 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
     if (method === 'agents/runs/trace') return { run_id: runId }
     assert.fail(method)
   }
-  const options = { verifyEnvironment: async () => {} }
+  const locked = { run_id: runId, source_id: source.source, source_ref: source.sourceRef, evaluation_source: 'source',
+    candidate_sha256: receipt.candidate_sha256, evaluation_sha256: receipt.evaluation_sha256,
+    evaluation_cases: source.cases.map(case_id => ({ case_id })), program_origin: { ...origin }, evaluation_implementation: program.implementation }
+  const options = { verifyEnvironment: async () => {}, downloadEvidence: async (id, path) => {
+    assert.equal(id, runId)
+    assert.equal(path, `evolution/runs/${runId}/inputs.lock.json`)
+    return JSON.stringify(locked)
+  } }
   origin.root = join(root, 'old-program')
   await assert.rejects(executeBaselineRun(platform, selected, save, options), /实际执行程序根/)
   origin.root = root
@@ -166,14 +184,67 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
   receipt.evaluation_implementation = { ...program.implementation, [parser]: '4'.repeat(64) }
   await assert.rejects(executeBaselineRun(platform, selected, save, options), /实际评测执行文件摘要.*runtime\/research\/evaluation_contract\.py/)
   receipt.evaluation_implementation = program.implementation
+  locked.program_origin.commit = 'f'.repeat(40)
+  await assert.rejects(executeBaselineRun(platform, selected, save, options), /实际执行程序提交/)
+  locked.program_origin.commit = commit
   const completed = await executeBaselineRun(platform, selected, save, options)
   assert.deepEqual(completed.sealed.executionProgram, program)
+  assert.equal(completed.sealed.inputsFileSha256, hash(JSON.stringify(locked)))
 
   writeFileSync(join(root, parser), 'changed')
   await assert.rejects(executeBaselineRun(async () => assert.fail('用例解析器漂移时不得提交评测'), selected, save, options), /启动前本机执行程序已变化/)
   writeFileSync(join(root, parser), parser)
   writeFileSync(join(adapter, 'instance_startup.py'), 'changed')
   await assert.rejects(executeBaselineRun(async () => assert.fail('摘要漂移时不得提交评测'), selected, save, options), /启动前本机执行程序已变化/)
+
+  const h06 = 'packages/host/hep-evaluation'
+  const contract = `${h06}/lib/contract.js`
+  const parserSources = ['packages/host/hep-compute-variants/tools/evaluation_contract.mts', `${h06}/src/contract.ts`, contract]
+  mkdirSync(join(root, h06), { recursive: true })
+  writeFileSync(join(root, h06, 'package.json'), JSON.stringify({ exports: { './contract': './lib/contract.js' } }))
+  writeFileSync(join(adapter, 'evaluation_asset.py'), 'evaluation_asset.py')
+  for (const path of parserSources) {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), path)
+  }
+  const current = executionProgram(root, commit)
+  for (const path of parserSources) assert.equal(current.implementation[path], hash(path))
+  assert.equal(current.implementation['evaluation_asset.py'], hash('evaluation_asset.py'))
+  assert.throws(() => checkProgramOrigin(current, { program_origin: { root, commit },
+    evaluation_implementation: { ...current.implementation, [contract]: '0'.repeat(64) } }), /实际评测执行文件摘要.*hep-evaluation\/lib\/contract\.js/)
+  rmSync(join(root, contract))
+  assert.throws(() => executionProgram(root, commit), /hep-evaluation\/lib\/contract\.js/)
+})
+
+test('按目标程序同一清单冻结 TypeScript 评测、启动和重载，捕获来源漂移和缺件', t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hep-journey-implementation-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q', root])
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
+  git('-c', 'user.email=fixture@example.invalid', '-c', 'user.name=fixture', 'commit', '-q', '--allow-empty', '-m', 'fixture')
+  const commit = git('rev-parse', 'HEAD')
+  const adapter = join(root, 'packages/runtime/hep-business-runtime/adapter')
+  mkdirSync(adapter, { recursive: true })
+  const manifest = join(adapter, 'evaluation-implementation.mts')
+  const entries = ['dsh-eval.mts', 'managed-instance-up.mts', 'managed-instance-reload.mts', 'managed-launch-assembly.mts']
+  const putManifest = names => writeFileSync(manifest, `export function evaluationImplementationFiles() { return ${JSON.stringify(names.map(name => [name, join(adapter, name)]))} }`)
+  for (const name of entries) writeFileSync(join(adapter, name), name)
+  putManifest(entries)
+  const frozen = executionProgram(root, commit)
+  assert.deepEqual(frozen.implementation, Object.fromEntries(entries.map(name => [name, createHash('sha256').update(name).digest('hex')])))
+  const changed = 'managed-launch-assembly.mts'
+  writeFileSync(join(adapter, changed), 'replacement-source')
+  const replacement = executionProgram(root, commit)
+  assert.notEqual(replacement.implementation[changed], frozen.implementation[changed])
+  assert.throws(() => checkProgramOrigin(frozen, { program_origin: { root, commit }, evaluation_implementation: replacement.implementation }),
+    /实际评测执行文件摘要.*managed-launch-assembly/)
+  for (const required of entries.slice(0, 3)) {
+    putManifest(entries.filter(name => required !== name))
+    assert.throws(() => executionProgram(root, commit), error => error.message.includes('未登记实际入口：' + required))
+  }
+  putManifest(entries)
+  rmSync(join(adapter, 'managed-instance-reload.mts'))
+  assert.throws(() => executionProgram(root, commit), /managed-instance-reload\.mts/)
 })
 
 test('首轮必需工具回读同次原始输入锁，终止时优先保留已记载的主因', async () => {
@@ -240,6 +311,20 @@ test('首轮必需工具回读同次原始输入锁，终止时优先保留已�
   await assert.rejects(execute, /固定运行服务在启动时停止/)
   assert.equal(saved.get('baseline-status.json').failureReason, status.failure_reason)
   assert.deepEqual(calls, ['agents/eval/start', 'agents/eval/start', 'agents/eval/status'])
+
+  const controller = new AbortController()
+  const stop = new Error('验收调用方已退出')
+  const observed = []
+  const interrupted = async (method, payload, signal) => {
+    if (method !== 'agents/eval/status') return platform(method, payload)
+    observed.push(payload.run_id)
+    controller.abort(stop)
+    assert.equal(signal?.reason, stop, '原有 Run 的在途查询应随验收调用方一起停止')
+    signal.throwIfAborted()
+  }
+  await assert.rejects(executeBaselineRun(interrupted, frozen, () => {}, { ...options, signal: controller.signal, timeoutMs: 20 }),
+    error => error === stop)
+  assert.deepEqual(observed, [runId], '退出后不能重新查询或重新下发 Run')
 })
 
 test('首轮就绪证据覆盖每个实际会话并绑定封存的原始轨迹摘要', () => {
@@ -325,4 +410,21 @@ test('托管基线检查分组发布的工具，拒绝虚拟编排入口', t => 
   assert.throws(() => verifyMcpAssetPublication(config, data, '172.17.0.1', revision), /fixture-group/)
   saveGroup({ serverId: 'ai-soc-master', names: [tool] })
   assert.equal(verifyMcpAssetPublication(config, data, '172.17.0.1', revision), projectionRevision)
+})
+
+test('05 两种镜像都核验固定资产来源，独立实例必须对应唯一只读投影与实际规范', () => {
+  const fixtureSha256 = '5'.repeat(64), specSha256 = '6'.repeat(64)
+  const activeSource = 'ai-soc-master', activeTool = 'get_soc_asset_by_asset_id'
+  const projection = { fixtureSha256, patchSha256: '7'.repeat(64), specSha256, activeSource, activeTool,
+    connections: [{ serverId: activeSource, field: 'specUrl', enabled: true }] }
+  const mock = { sourceId: activeSource, toolName: activeTool, specSha256 }
+  const verify = value => verifyBaselineToolSource('standalone', { fixtureSha256 }, { mcpProjection: value }, mock)
+  verifyBaselineToolSource('managed', {}, {}, mock)
+  verify(projection)
+  for (const changed of [{ ...projection, activeTool: 'unknown' }, { ...projection, specSha256: 'a'.repeat(64) },
+    { ...projection, connections: [] }, { ...projection, connections: [...projection.connections, { serverId: 'other', enabled: true }] }]) {
+    assert.throws(() => verify(changed), /同批只读发布或独立投影/)
+  }
+  assert.throws(() => verifyBaselineToolSource('standalone', {}, {}, mock), /同批只读发布或独立投影/)
+  assert.throws(() => verifyBaselineToolSource('managed', { fixtureSha256 }, { mcpProjection: projection }, mock), /同批只读发布或独立投影/)
 })

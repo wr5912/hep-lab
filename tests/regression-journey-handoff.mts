@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { verifyAssistantAttribution } from './assistant-behavior-contract.mts'
-import { publishedAssetTool } from './baseline-journey-run.mts'
+import { checkProgramOrigin, executionProgram, publishedAssetTool } from './baseline-journey-run.mts'
 import { regressionBudgetForCases, supplementaryBaselines, type ResourceCount,
   type SupplementaryBaseline } from './development-resource-budget.mts'
 import {
@@ -11,6 +11,7 @@ import {
   type CheckpointReceipt, type ResultState,
 } from './journey-checks.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
+import { withOriginRunFiles } from './regression-origin-runs.mts'
 
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
 const digest = /^[a-f0-9]{64}$/
@@ -156,7 +157,7 @@ function versionIdentity(value: VersionIdentity | undefined, agentId: string): v
     && commit.test(value.programCommit) && digest.test(value.executionSha256)
     && (program === undefined || program && text(program.root) && isAbsolute(program.root) && resolve(program.root) === program.root
       && program.commit === value.programCommit && program.implementation && !Array.isArray(program.implementation)
-      && digest.test(program.implementation['dsh-eval'])
+      && digest.test(program.implementation['dsh-eval.mts'] ?? program.implementation['dsh-eval'])
       && Object.values(program.implementation).every(sha => typeof sha === 'string' && digest.test(sha))))
 }
 
@@ -180,6 +181,11 @@ export function verifyOptimizationProofs(source: OptimizationSource, proofs: Pro
     || !text(scope.rootCause) || !text(scope.objective) || !text(scope.authorizedScope)
     || !validCases(scope.caseIds) || !scope.caseIds.every((id: string) => feedback.developmentCaseIds.includes(id))) {
     throw new Error('旅程 07 缺少绑定原基线和开发用例的实际复现及授权范围')
+  }
+  const diagnosis = scope.diagnosis
+  if (diagnosis?.status !== 'completed' || !Number.isSafeInteger(diagnosis.requiredParts)
+    || diagnosis.requiredParts <= 0 || diagnosis.readParts !== diagnosis.requiredParts) {
+    throw new Error('旅程 07 复现缺少与必读范围一致的已完成源码诊断')
   }
   const agentId = source.source.source.source.instance.agentId
   const { baseline, candidate } = generation
@@ -252,12 +258,49 @@ export function verifyOptimizationProofs(source: OptimizationSource, proofs: Pro
   }
 }
 
+function historicalBaselineProgram(source: OptimizationSource, root: string, revision: string) {
+  const run = source.source.baseline, previous = run.run
+  return withOriginRunFiles(source.source.source.source, source.workspaceId, [run.runId], directory => {
+    const locked = JSON.parse(readFileSync(checkpointEvidence(directory, previous.inputsPath), 'utf8'))
+    if (locked.run_id !== run.runId || locked.asset_origin?.workspace_id !== source.workspaceId || locked.independent_evaluation
+      || locked.source_id !== previous.source || locked.source_ref !== previous.sourceRef || locked.candidate_sha256 !== previous.candidateSha256
+      || locked.evaluation_sha256 !== previous.evaluationCasesSha256 || !sameCases(locked.evaluation_cases?.map((item: { case_id: string }) => item.case_id), previous.caseIds)
+      || locked.review_mode !== 'ai' || locked.executor !== 'api' || (locked.source_diagnosis_mode ?? 'always') !== 'always') {
+      throw new Error('历史 05 原始 Run 输入锁不属于本次工作区、冻结评测或全量诊断策略')
+    }
+    const selected = executionProgram(root, revision)
+    checkProgramOrigin(selected, locked)
+    return selected
+  }, true)
+}
+
 /** 06 确认无需优化时，两个独立运行可使用同一个固定 Harness。 */
 export function noOptimizationVersions(source: OptimizationSource) {
   if (source.feedback.issues.length !== 0) throw new Error('旅程 06 存在待优化问题，旅程 08 需要同批正式通过的 07')
   const previous = source.source.baseline.run
+  const configured = source.source.source.source.source
+  const install = configured.source.installation
+  const root = configured.configuration.program
+  const revision = install.release?.repositories?.platform?.commit
+  const installed = install.install?.repositories?.filter((item: { path: string }) => item.path === root)
+  const run = source.source.baseline
+  if (!commit.test(revision) || installed?.length !== 1 || installed[0].declared !== revision || installed[0].actual !== revision
+    || previous.inputsPath !== `evolution/runs/${run.runId}/inputs.lock.json`) {
+    throw new Error('06 直接交接需要 05 原始 Run 输入锁和同批安装目录、提交')
+  }
+  let program: ExecutionProgram
+  if (previous.executionProgram !== undefined || previous.inputsFileSha256 !== undefined) {
+    program = previous.executionProgram
+    if (!program || program.root !== root || program.commit !== revision || previous.sourceDiagnosis !== 'always' || !digest.test(previous.inputsFileSha256)) {
+      throw new Error('06 直接交接需要 05 原始 Run 输入锁核验的程序目录、实际安装提交与源码诊断策略')
+    }
+  } else {
+    program = historicalBaselineProgram(source, root, revision)
+  }
   const baseline = { sourceId: previous.source as string, sourceRef: previous.sourceRef as string,
-    candidateSha256: previous.candidateSha256 as string }
+    candidateSha256: previous.candidateSha256 as string, programCommit: program.commit, executionProgram: program,
+    sourceDiagnosis: 'always' as const, executionSha256: regressionExecutionDigest('always', program) }
+  if (!versionIdentity(baseline, source.source.source.source.instance.agentId)) throw new Error('05 封存程序或业务来源的版本身份不完整')
   return {
     baseline, candidate: { ...baseline }, evaluationSha256: source.feedback.evaluationSha256 as string,
     developmentCaseIds: source.feedback.developmentCaseIds as string[], holdoutCaseIds: source.feedback.holdoutCaseIds as string[],

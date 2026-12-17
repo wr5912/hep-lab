@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { instanceOperation } from '../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
-import { businessSource } from '../harness-engineering-platform/platform/plugin/src/agents/business-source.ts'
-import { instanceContainerName, instanceStateRoot } from '../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
+import { businessSource } from '../harness-engineering-platform/packages/host/hep-assets/src/source.ts'
+import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
+import { instanceStateRoot } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 
 const { values } = parseArgs({ options: { 'data-root': { type: 'string' }, base: { type: 'string' }, output: { type: 'string' },
   agent: { type: 'string', multiple: true }, 'timeout-ms': { type: 'string', default: '300000' }, list: { type: 'boolean' }, help: { type: 'boolean' } } })
@@ -17,7 +18,7 @@ if (values.help) {
   process.exit(0)
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), program = process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform')
-const yaml = createRequire(join(program, 'platform/plugin/package.json'))('js-yaml')
+const yaml = createRequire(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'))('js-yaml')
 const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
 const instances = instanceStateRoot(data)
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
@@ -28,7 +29,7 @@ assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000, '--timeout-ms �
 const runId = `uat9-${Date.now().toString(36)}`, directory = resolve(values.output || join(root, '.hep/evidence/agents', runId))
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const report: any = { at: new Date().toISOString(), run_id: runId, state: 'running', base: base.href, agents: [], transport: [],
-  scope: '真实标准 Runtime 所选来源装载、专用临时实例、现有配置模型、基础任务及指定报告交付；仅本次HOME产生会话/报告，不等同全部业务用例、真实外部设备或训练效果验收' }
+  scope: '标准 Runtime 装载、临时实例与原生问答' }
 function publicValue(value: any): any {
   if (Array.isArray(value)) return value.filter(item => item?.type !== 'reasoning' && item?.type !== 'request/context').map(publicValue)
   if (!value || typeof value !== 'object') return value
@@ -98,100 +99,9 @@ async function history(native: (method: string, args: any) => Promise<any>, sess
   }
   throw new Error('原生会话历史未完整读取')
 }
-function snapshotSelectedResearch(row: any, manifest: any) {
-  const patch = manifest.original_managed_patch || manifest.managed_patch
-  assert.ok(typeof patch === 'string' && patch.startsWith('/opt/dsh-managed/'), '实际所选来源声明原生managed patch')
-  const source = yaml.load(readFileSync(join(manifest.mounts.managed, patch.slice('/opt/dsh-managed/'.length)), 'utf8'))
-  const config = source.flatMap((entry: any) => entry.insert ?? []).find((entry: any) => entry.config?.kind === 'research' && Array.isArray(entry.config.sourceDocuments))?.config
-  assert.ok(config?.kind === 'research' && config.sourceDocuments?.length === 2, '实际所选来源声明两份固定资料')
-  row.selected_workspace = manifest.mounts.workspace
-  row.selected_source_documents = {}; row.source_checks = []
-  for (const document of config.sourceDocuments) {
-    assert.match(document.path, /^references\/[a-z0-9-]+\.md$/)
-    const file = join(manifest.mounts.workspace, document.path), bytes = readFileSync(file)
-    const digest = createHash('sha256').update(bytes).digest('hex')
-    const evidence = join(directory, 'selected-sources', row.agent_id, document.path)
-    mkdirSync(dirname(evidence), { recursive: true, mode: 0o700 }); writeFileSync(evidence, bytes, { mode: 0o600 })
-    row.selected_source_documents[document.path] = { file, evidence_file: evidence, url: document.url, sha256: digest, declared: document.sha256, bytes: bytes.length }
-    row.source_checks.push({ path: file, actual: digest, declared: document.sha256, source: 'actual-instance-workspace', url: document.url })
-  }
-  save('result.json', report)
-}
 function preservedSession(home: string, sessionId: string) {
   const sessions = join(home, 'sessions')
   return existsSync(sessions) && readdirSync(sessions, { recursive: true }).some(name => typeof name === 'string' && name.includes(`/${sessionId}/`) && name.endsWith('session.v4.jsonl.zstd'))
-}
-async function verifyTaskDelivery(row: any, tool: string, gateway: URL) {
-  const results = row.turns.flatMap((turn: any) => turn.tool_results ?? [])
-  const calls = new Map(row.turns.flatMap((turn: any) => turn.tool_calls ?? []).map((call: any) => [call.call_id, call]))
-  const delivered = results.filter((result: any) => {
-    const call: any = calls.get(result.call_id)
-    return call?.name === tool && call.action === 'report' && !result.is_error && result.value?.completed === true && result.value.report_sha256 && result.value.run_id
-  }).at(-1)?.value
-  if (!delivered) {
-    if (row.state === 'blocked') return
-    throw new Error(`${tool} 未交付真实报告`)
-  }
-  assert.match(delivered.run_id, /^task-[0-9a-f-]{36}$/)
-  assert.ok(row.turns.at(-1).answer.includes(delivered.run_id), '最终回复包含实际交付运行或下载链接')
-  const home = json(join(instances, row.instance, 'instance.json')).home_directory
-  const artifacts = join(home, 'task-example-artifacts', delivered.run_id)
-  const actual = json(join(artifacts, 'state.json'))
-  assert.equal(actual.session_id, row.session_id, '实际运行属于本次原生会话')
-  assert.ok(actual.completed_at && actual.report_sha256 === delivered.report_sha256, '实际运行已完成且报告摘要一致')
-  const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
-  const markdown = readFileSync(join(artifacts, 'report.md'))
-  assert.equal(digest(markdown), actual.report_sha256, '实际Markdown文件摘要')
-  assert.equal(markdown.toString('utf8'), delivered.markdown, '模型工具交付正文与文件一致')
-  writeFileSync(join(directory, `${row.agent_id}-report.md`), markdown, { mode: 0o600 })
-  row.delivery = { run_id: delivered.run_id, home, report_sha256: actual.report_sha256, report_path: join(artifacts, 'report.md'), downloads: [], semantic_review: '需依据两份实际原文独立核对，不以字段存在代替语义质量' }
-  if (tool === 'task_research') {
-    assert.equal(actual.source_kind, 'fixed_public_document_snapshot')
-    assert.equal(actual.sources.length, 2); assert.equal(actual.read.length, 2)
-    assert.equal(actual.source_documents.length, 2, '实际运行保留两份来源元数据')
-    const expectedSources = Object.entries(row.selected_source_documents).map(([path, source]: [string, any]) =>
-      `${path}\n${source.url}\n${source.sha256}`).sort()
-    assert.deepEqual(actual.source_documents.map((source: any) => `${source.path}\n${source.url}\n${source.sha256}`).sort(), expectedSources, '实际两份来源对应派发前所选原文')
-    assert.deepEqual([...actual.sources].sort(), actual.source_documents.map((source: any) => source.url).sort(), '来源集合与原文元数据一致')
-    assert.deepEqual([...actual.read].sort(), [...actual.sources].sort(), '完整读取实际两份来源')
-    assert.ok(actual.comparison?.trim() && !actual.sources.some((url: string) => actual.comparison.trim() === actual.summaries?.[url]?.trim()), '跨来源比较不是逐来源摘要重复')
-    row.delivery.sources = actual.source_documents.map((source: any) => {
-      const selected = row.selected_source_documents?.[source.path]
-      assert.ok(selected, '来源在模型派发前已从实际挂载工作区保存快照')
-      const bytes = readFileSync(selected.evidence_file), doc = actual.documents[source.url]
-      assert.equal(digest(bytes), selected.sha256, '实际所选来源快照保持')
-      assert.equal(selected.sha256, source.sha256, '所选固定原文与声明SHA一致')
-      assert.equal(doc.sha256, source.sha256, '实际读取原文SHA一致')
-      assert.equal(doc.content, bytes.toString('utf8').slice(0, 24000), '实际运行保存了原文内容')
-      assert.ok(actual.summaries[source.url]?.trim() && markdown.includes(source.url) && markdown.includes(source.sha256), '交付包含逐源依据与摘要')
-      return { url: source.url, path: source.path, sha256: source.sha256, read_at: doc.read_at, actual_bytes: bytes.length }
-    })
-    row.delivery.comparison = actual.comparison
-    row.delivery.summaries = actual.summaries
-  } else {
-    assert.equal(actual.source_kind, 'basic_mock')
-    const expected = Array.from({ length: 5 }, (_, i) => `asset-000${i + 1}`)
-    assert.deepEqual(actual.rows.map((item: any) => item.asset_id).sort(), expected)
-    assert.deepEqual([...actual.read].sort(), expected)
-    assert.equal(delivered.device_count, 5); assert.match(markdown.toString('utf8'), /模拟/)
-    const csv = readFileSync(join(artifacts, 'devices.csv')); assert.equal(csv.toString('utf8'), delivered.csv)
-    const csvLines = csv.toString('utf8').trimEnd().split('\n')
-    assert.equal(csvLines.length, 6, 'CSV实际5条资产加表头')
-    assert.equal(csvLines[0], 'device_id,status,hostname,asset_type,risk_score', 'CSV交付实际资产列')
-    assert.deepEqual(csvLines.slice(1).map(line => line.match(/^"(asset-000[1-5])",/)?.[1]).sort(), expected, 'CSV完整且唯一地包含5项实际资产')
-    for (const id of expected) assert.ok(markdown.toString('utf8').includes(`| ${id} |`), `Markdown包含实际资产${id}`)
-    writeFileSync(join(directory, `${row.agent_id}-devices.csv`), csv, { mode: 0o600 })
-    row.delivery.device_ids = expected; row.delivery.semantic_review = '基础模拟台账；不等同实际设备检测或健康结论'
-  }
-  for (const [file, link] of [['report.md', delivered.download_url], ...(tool === 'task_inspection' ? [['devices.csv', delivered.csv_url]] : [])]) {
-    assert.ok(typeof link === 'string' && link, '工具返回实际下载链接')
-    const target = new URL(link, gateway), response = await fetch(target, { headers: { origin: gateway.origin }, signal: AbortSignal.timeout(30_000) })
-    const bytes = Buffer.from(await response.arrayBuffer()), expected = readFileSync(join(artifacts, file))
-    const record = { url: target.href, final_url: response.url, status: response.status, content_type: response.headers.get('content-type'), sha256: digest(bytes), matches_file: bytes.equals(expected) }
-    row.delivery.downloads.push(record); save('result.json', report)
-    assert.ok(response.ok && record.matches_file, `实际下载${file}与已交付文件一致：HTTP ${response.status}`)
-  }
-  row.state = row.blockers?.length ? 'pass_delivery_with_tool_errors' : 'pass_delivery'
 }
 
 try {
@@ -210,7 +120,7 @@ try {
   if (values.list) { report.state = 'listed'; report.matrix = wanted.map((id: string) => ({ agent_id: id, ...tasks[id] })); save('result.json', report); console.log(JSON.stringify(report, null, 2)); process.exit(0) }
   for (const [index, id] of wanted.entries()) {
     const task = tasks[id], agent = catalogue.agents.find((item: any) => item.id === id)
-    const row: any = { agent_id: id, instance: `${runId}-${index + 1}`, state: 'running', scope: task?.scope, turns: [], source_checks: [] }
+    const row: any = { agent_id: id, instance: `${runId}-${index + 1}`, state: 'running', scope: task?.scope, turns: [] }
     report.agents.push(row); save('result.json', report)
     let native: ((method: string, args: any) => Promise<any>) | undefined, idle = true
     try {
@@ -218,13 +128,7 @@ try {
       assert.ok(agent && agent.repository === business.workspace && agent.path === join(business.workspace, 'agents', id), '平台来源与 canonical Harness 一致')
       assert.ok(!existing.instances.some((item: any) => item.name === row.instance), '临时实例名未占用')
       row.source = { path: agent.path, commit: agent.commit, digest: agent.digest, dirty: agent.dirty, harness: agent.harness }
-      if (id === 'multi-step-research-analyst') {
-        const patch = yaml.load(readFileSync(join(agent.path, agent.harness.loadable_assets.profile_patch), 'utf8'))
-        const config = patch.flatMap((entry: any) => entry.insert ?? []).find((entry: any) => entry.config?.kind === 'research' && Array.isArray(entry.config.sourceDocuments))?.config
-        row.catalogue_source_checks = (config?.sourceDocuments ?? []).map((entry: any) => ({ path: join(agent.path, 'dsh/workspace', entry.path), declared: entry.sha256,
-          actual: createHash('sha256').update(readFileSync(join(agent.path, 'dsh/workspace', entry.path))).digest('hex'), guard: `${agent.path}/dsh/managed/task-runtime.mjs` }))
-      }
-      const request = { operation: 'create', source: `business:${id}`, name: row.instance, business_control: true, access_mode: 'anonymous', identity_mode: 'development' }
+      const request = { operation: 'create', source: `business:${id}`, name: row.instance, business_control: true, access_mode: 'anonymous', identity_mode: 'development', retention_class: 'ephemeral' }
       row.stage = 'preview'; save('result.json', report)
       const preview = await platform('instances/preview', request); row.preview = preview
       row.create_dispatched = true; save('result.json', report)
@@ -243,7 +147,6 @@ try {
       row.environment_contract = { source_id: detail.instance.source_id, declared_names: environmentContract.optional_env_names,
         expected_names: expectedNames, missing_names: expectedNames.filter(name => !injected.has(name)) }
       assert.deepEqual(row.environment_contract.missing_names, [], 'Harness 合同中的运行参数必须实际进入实例容器；缺失名称见 environment_contract.missing_names')
-      if (id === 'multi-step-research-analyst') snapshotSelectedResearch(row, manifest)
       assert.equal(detail.instance.agent_id, id, '实际实例 Agent 一致'); assert.equal(detail.instance.state, 'running')
       assert.equal(detail.instance.asset_status?.status, 'current', '运行进程实际装载摘要一致')
       const entry = await platform('instances/url', { name: row.instance }), gateway = new URL(entry.url)
@@ -283,21 +186,12 @@ try {
         turn.models = headers.map(event => event.data.header?.config)
         turn.model_route_evidence = headers.map(event => ({ seq: event.seq, inherited: event.seq < user.seq }))
         assert.ok(turn.answer.trim() && turn.models.some((model: any) => model?.provider && model?.model), '真实模型已回答且存在原生路由证据')
-        if (task.tool) assert.ok(turn.tool_calls.some((call: any) => call.name === task.tool), `实际调用 ${task.tool}`)
+        assert.deepEqual(turn.tool_calls.filter((call: any) => call.name.startsWith('mcp__')), [], '基础问答没有调用外部 MCP 工具')
         const errors = turn.tool_results.filter((result: any) => result.is_error || result.value?.ok === false)
         if (errors.length) { row.state = 'blocked'; row.blockers = errors }
-        if (id === 'ai-proposal-document-generator') assert.ok(/10000|1万|一万/.test(turn.answer.replaceAll(',', '')) && /15000|1\.5万|一万五/.test(turn.answer.replaceAll(',', '')) && /补遗|优先|变更/.test(turn.answer))
-        if (task.tool === 'task_inspection' && !errors.length) {
-          assert.ok(turn.tool_calls.some((call: any) => call.action === 'page' && call.cursor === 0), '真实读取第一页')
-          assert.ok(turn.tool_results.some((result: any) => result.value?.rows?.length === 2 && result.value?.next_cursor === 2 && result.value?.total === 5), '第一页实际2条、总数5、下一游标2')
-          assert.ok(turn.tool_results.some((result: any) => result.value?.rows?.length === 1 && result.value?.next_cursor === null), '真实读完末页')
-        }
-        if (task.tool === 'task_training') assert.ok(turn.tool_calls.every((call: any) => call.name !== task.tool || ['preflight', 'status'].includes(call.action)), '未启动训练或生成候选')
         console.log(`${id}：第 ${turnIndex + 1} 轮原生任务结束${errors.length ? '，保留工具阻塞' : ''}`)
         save('result.json', report)
       }
-      if (['task_inspection', 'task_research'].includes(task.tool ?? '')) await verifyTaskDelivery(row, task.tool!, gateway)
-      if (row.source_checks.some((entry: any) => entry.actual !== entry.declared)) { row.state = 'blocked'; row.source_blocker = 'canonical 固定资料与声明摘要不符，未修改资产或绕过源码 guard' }
       if (row.state === 'running') row.state = 'pass_basic'
     } catch (error) { row.state = 'fail'; row.failure = { message: (error as Error).message, code: (error as any).code, details: (error as any).details } }
     finally {

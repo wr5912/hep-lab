@@ -8,10 +8,11 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
-import { businessIdentity } from '../harness-engineering-platform/platform/plugin/src/business-identity.ts'
-import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelRoute } from '../harness-engineering-platform/platform/plugin/src/workflows/code-only-route.ts'
-import { measureModelUsage } from '../harness-engineering-platform/platform/plugin/src/evaluation/model-usage.ts'
-import { waitForSessionTools } from '../harness-engineering-platform/runtime/adapters/dsh-container/evaluation-wait.mts'
+import { businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
+import { mcpRuntimeCatalogPath } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/runtime-catalog.ts'
+import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/src/workflows/code-only-route.ts'
+import { measureModelUsage } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
+import { waitForSessionTools } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/evaluation-wait.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { journeyMockUrl, localizeMcpAddresses, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
@@ -28,7 +29,7 @@ const sessionToolBudgetMs = 15_000
 const connectionFields = new Set(['specUrl', 'url', 'managementUrl', 'insecureSkipVerify', 'headers',
   'authType', 'authHeader', 'apiKey', 'loginUrl', 'loginUsername', 'loginPassword', 'loginTokenPath'])
 const sourceId = 'ai-soc-master'
-const require = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))
+const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 
 type Platform = (method: string, payload?: unknown) => Promise<any>
 type PrivateTarget = { base: URL; data: string; workspaceId: string }
@@ -99,7 +100,7 @@ function verifyMockConnectivity(configuration: McpConfiguration, mock: URL) {
 }
 
 export function verifyRuntimeProjection(data: string, configuration: McpConfiguration) {
-  const projection = JSON.parse(readFileSync(join(data, '.hep/state/mcp/runtime/manager.json'), 'utf8'))
+  const projection = JSON.parse(readFileSync(mcpRuntimeCatalogPath(data), 'utf8'))
   const expectedServers = configuration.value.servers.map(({ id, enabled, tools, specUrl, url }) => ({
     id, enabled, ...(tools === undefined ? {} : { tools }), ...(specUrl === undefined ? {} : { specUrl }), ...(url === undefined ? {} : { url }),
   }))

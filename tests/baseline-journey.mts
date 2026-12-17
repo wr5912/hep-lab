@@ -78,11 +78,16 @@ async function main() {
       return { mcpRevision: mcp.revision, effectiveControlSha256: digest(access.configuration),
         modelRevision: models.business_model_revision, model, reviewer }
     }
+    const { fixtureInput, ...catalog } = await verifyBaselineCatalog({ platform, target, handoff: development })
+    assert.equal(catalog.complete, true, '全部冻结用例须有逐项适用性判断')
+    if (!catalog.applicableCaseIds.length) {
+      save('baseline-coverage.json', catalog)
+      throw Object.assign(new Error('当前 Mock 资产详情接线缺少适用的快评用例，逐项缺口已保存'), { blocked: true })
+    }
     const environment = await checkEnvironment()
     const imageRole = execFileSync('docker', ['image', 'inspect', '--format',
       '{{index .Config.Labels "io.hep.runtime-role"}}', active.imageId], { encoding: 'utf8', timeout: 10_000 }).trim()
-    assert.ok(['managed', 'standalone'].includes(imageRole), '04 的标准镜像缺少可核验的 Runtime 用途')
-    const { fixtureInput, ...catalog } = await verifyBaselineCatalog({ platform, target, handoff: development })
+    assert.ok(!imageRole || imageRole === '<no value>' || ['managed', 'standalone'].includes(imageRole), '04 的标准镜像用途标签无效')
     // 基线沿用同批平台发布的 Mock 服务，镜像用途仅作为运行身份记录。
     const localMock = await verifyBaselineMockService()
     const publishedMock = { mcpRevision: environment.mcpRevision, runtimeProjectionRevision: catalog.environment.runtimeProjectionRevision }

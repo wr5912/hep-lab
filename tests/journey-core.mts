@@ -5,13 +5,14 @@ import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { publicOutput } from '../tools/package.mts'
-import { platformRuntimeArchive } from '../harness-engineering-platform/platform/deploy/runtime-image-archive.mts'
+import { platformRuntimeArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/runtime-image-archive.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport } from './journey-checks.mts'
 import { journeyAgentId as agent, journeyContract, journeyContractVersion as version, type JourneyId } from './journey-contract.mts'
 import { activateHandoff, openPrivatePlatform, prepareJourneyDatabase, probeFeedbackReadiness } from './configuration.mts'
 import { configureBusinessDefault, configureImageAndAssistant, deepSeekFlash1017 as model } from './configuration-settings.mts'
 import { prepareMockConnectivity, probeInstanceSession, verifyRuntimeProjection } from './instance-journey-native.mts'
 import { isolateOptionalNotifications } from './instance-journey.mts'
+import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
 import { hashMcpConfiguration } from './journey-mcp-addresses.mts'
 import { authorJourneyEvaluation } from './harness-journey-cases.mts'
 import { inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
@@ -86,7 +87,16 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
       }
       case '03': {
         const hosted = await operate(platform, { operation: 'create', name: name('host'), source, feedback: true }, imageId, path('create'), progress)
-        return { ...hosted, turn: await turn(hosted) }
+        const task = await turn(hosted)
+        const directoryLayout = await inspectJourneyLayout(program, installation, 'workspace')
+        persist(path('installed-directory-layout'), directoryLayout)
+        assertJourneyLayout(directoryLayout, installation, 'workspace')
+        assert.match(hosted.containerId, /^[a-f0-9]{64}$/)
+        const mounts = JSON.parse(execFileSync('docker', ['container', 'inspect', '--format', '{{json .Mounts}}', hosted.containerId],
+          { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] }))
+        const instance = join(data, '.hep/state/instances', hosted.name)
+        const directoryMounts = verifyJourneyMounts(mounts, join(instance, 'dsh-home'), join(instance, 'project-workspace'))
+        return { ...hosted, turn: task, directoryLayout, directoryMounts }
       }
       case '04': {
         const request = { name: name('edit'), source: working }
@@ -120,7 +130,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
       }
       case '09': {
         progress('在隔离业务仓登记低算力变体')
-        const variant = await registerVariant(platform, repository, proof('07'), runId, path('variant'))
+        const variant = await registerVariant(platform, repository, data, proof('07'), runId, path('variant'))
         const hosted = await operate(platform, { operation: 'create', name: name('low'), source: variant.source, selection: codeOnlyModel }, imageId, path('create'), progress)
         const result = await turn(hosted, true)
         variant.restore()
@@ -134,7 +144,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
         progress('核对已备独立包、标准镜像原件与托管版本')
         const shared = platformRuntimeArchive(data, { id: imageId, fingerprint: release.image.fingerprint, arch })
         assert.equal(shared.sha256, release.standalone.runtimeSha256)
-        const preview = JSON.parse(execFileSync(join(program, 'platform/dsh-deploy'), ['agent-preview', '--program-root', program,
+        const preview = JSON.parse(execFileSync(join(program, 'packages/tooling/hep-deploy/platform-support/dsh-deploy'), ['agent-preview', '--program-root', program,
           '--data-root', data, '--agent-id', agent, '--source', source, '--arch', arch, '--mode', 'offline'],
         { cwd: program, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
         const sourceCommit = release.repositories.business_agents.commit

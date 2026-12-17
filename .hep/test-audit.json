@@ -1179,7 +1179,7 @@
           ]
         },
         {
-          "path": "platform/mcp/lfx/test_runtime.py",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/lfx/test_runtime.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -1192,7 +1192,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/src/controlled-diagnostic-proposal.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/src/controlled-diagnostic-proposal.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1203,7 +1203,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/src/diagnostic-atoms.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/src/diagnostic-atoms.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1214,7 +1214,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/src/diagnostic-context.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/src/diagnostic-context.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1225,7 +1225,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/src/reports/conclusion.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/src/reports/conclusion.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1236,7 +1236,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/src/reports/real-run-render.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/src/reports/real-run-render.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1247,7 +1247,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/test-bootstrap.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/test-bootstrap.mjs",
           "runner": "script",
           "suites": [],
           "durationMs": null,
@@ -1258,7 +1258,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/test.mjs",
           "runner": "script",
           "suites": [],
           "durationMs": null,
@@ -1269,7 +1269,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/asset-alerts.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/asset-alerts.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1280,7 +1280,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/composition-nested.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/composition-nested.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1294,7 +1294,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/evaluation-source.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/evaluation-source.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1305,7 +1305,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-chat-artifact.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-chat-artifact.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1316,7 +1316,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-completion.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-completion.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1329,7 +1329,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-execution-status.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-execution-status.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1340,7 +1340,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-frozen-bundle.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-frozen-bundle.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1351,7 +1351,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-no-match-report.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-no-match-report.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1362,7 +1362,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-operations.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-operations.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1377,7 +1377,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-provenance.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-provenance.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1388,7 +1388,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-report-browser.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-report-browser.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1401,7 +1401,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-rule-matching.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-rule-matching.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1415,7 +1415,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-scope-rules-baseline.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-scope-rules-baseline.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1434,7 +1434,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/inspection-soc-contract.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/inspection-soc-contract.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1452,7 +1452,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/native-lifecycle.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/native-lifecycle.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1464,7 +1464,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/native-soc-body.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/native-soc-body.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1475,7 +1475,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/policy-response.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/policy-response.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1486,7 +1486,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/security-report-intent.offline.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/security-report-intent.offline.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1497,7 +1497,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/soc-discovery-errors.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/soc-discovery-errors.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1511,7 +1511,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1524,7 +1524,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/threat-bridge.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/threat-bridge.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1535,7 +1535,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/threat-equivalence.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/threat-equivalence.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1546,7 +1546,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/threat-runtime.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/threat-runtime.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1557,7 +1557,7 @@
           ]
         },
         {
-          "path": "platform/mcp/security-operations/tests/threat-services.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/mcp/security-operations/tests/threat-services.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -1574,7 +1574,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/agent-access.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/agent-access.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1585,7 +1585,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/agent-assets-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/agent-assets-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1598,7 +1598,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/agent-assets.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/agent-assets.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1621,7 +1621,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/agent-case-trend.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/agent-case-trend.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1632,7 +1632,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/agent-description-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/agent-description-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1643,7 +1643,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/agents-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/agents-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1661,7 +1661,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/agents.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/agents.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1720,7 +1720,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/asset-build-dependencies.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/asset-build-dependencies.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1755,7 +1755,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/assistant-action-catalog.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/assistant-action-catalog.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1766,7 +1766,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/assistant-browser.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/assistant-browser.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1781,7 +1781,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/assistant-business-assets.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/assistant-business-assets.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1797,7 +1797,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/assistant-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/assistant-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1818,7 +1818,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/assistant-documents.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/assistant-documents.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1829,7 +1829,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/assistant-projection-cache.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/assistant-projection-cache.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1843,7 +1843,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/assistant-repositories.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/assistant-repositories.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1860,7 +1860,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/assistant-scope-switch.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/assistant-scope-switch.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1883,7 +1883,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/assistant.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/assistant.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1924,7 +1924,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/branding.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/branding.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1937,7 +1937,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/build-output.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/build-output.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1951,7 +1951,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/bundle.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/bundle.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1967,7 +1967,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-access-provider.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-access-provider.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1980,7 +1980,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/business-condition-provider.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-condition-provider.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -1991,7 +1991,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/business-control-access-state.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-control-access-state.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2004,7 +2004,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-control-core.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-control-core.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2021,7 +2021,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-control-management.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-control-management.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2039,7 +2039,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-control-risk-mode.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-control-risk-mode.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2050,7 +2050,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/business-entry.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-entry.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2066,7 +2066,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-gateway.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-gateway.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2095,7 +2095,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-group-v2.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-group-v2.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2116,7 +2116,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-mcp-enforcement.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-mcp-enforcement.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2130,7 +2130,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-mcp-overlay.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-mcp-overlay.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2147,7 +2147,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-mcp-source-proxy.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-mcp-source-proxy.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2165,7 +2165,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-registration.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-registration.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2178,7 +2178,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-secret.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-secret.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2192,7 +2192,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-source.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-source.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2211,7 +2211,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/business-tool-conditions.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-tool-conditions.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2227,7 +2227,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/business-ui-patch.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/business-ui-patch.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2242,7 +2242,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/candidate-assets.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/candidate-assets.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2255,7 +2255,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/case-ids.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/case-ids.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2268,7 +2268,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/catalog.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/catalog.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2279,7 +2279,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/compute-assets.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/compute-assets.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2298,7 +2298,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/compute-build-freeze.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/compute-build-freeze.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2314,7 +2314,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/compute-planning-resources.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/compute-planning-resources.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2325,7 +2325,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/compute-trace-labels.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/compute-trace-labels.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2339,7 +2339,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/compute-training.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/compute-training.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2354,7 +2354,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/compute-variants-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/compute-variants-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2373,7 +2373,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/compute-variants.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/compute-variants.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2390,7 +2390,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/conversation.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/conversation.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2409,7 +2409,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/create-sdk-agent.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/create-sdk-agent.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2420,7 +2420,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/cross-framework-endpoints.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/cross-framework-endpoints.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2435,7 +2435,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/dataset-source-pagination.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/dataset-source-pagination.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2451,7 +2451,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/dataset-view.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/dataset-view.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2467,7 +2467,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/datasets.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/datasets.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2483,7 +2483,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/decision-review-contract.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/decision-review-contract.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2494,7 +2494,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/decision-review-input.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/decision-review-input.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2505,7 +2505,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/deployment-dialog.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/deployment-dialog.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2516,7 +2516,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/deployment-notifications.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/deployment-notifications.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2527,7 +2527,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/deployment-seed.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/deployment-seed.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2541,7 +2541,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/deployment-worker.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/deployment-worker.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2552,7 +2552,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/deployment.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/deployment.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2572,7 +2572,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/document-operations.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/document-operations.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2583,7 +2583,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/document-parser.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/document-parser.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2597,7 +2597,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/eval-api-recovery.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/eval-api-recovery.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2624,7 +2624,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/evaluation-cases-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/evaluation-cases-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2638,7 +2638,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/evaluation-cases.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/evaluation-cases.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2652,7 +2652,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/evaluation-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/evaluation-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2673,7 +2673,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/evaluation-jobs.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/evaluation-jobs.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2699,7 +2699,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/evaluation-object-identity.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/evaluation-object-identity.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2712,7 +2712,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/external-conversation.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/external-conversation.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2725,7 +2725,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/external-instances-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/external-instances-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2736,7 +2736,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/external-instances-events.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/external-instances-events.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2747,7 +2747,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/external-instances.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/external-instances.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2758,7 +2758,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/external-registration-discovery.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/external-registration-discovery.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2772,7 +2772,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/extraction-scope.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/extraction-scope.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2790,7 +2790,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/fixed-composition-v2.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/fixed-composition-v2.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2804,7 +2804,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/fusion-operations.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/fusion-operations.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2820,7 +2820,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/gateway-overview-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/gateway-overview-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2833,7 +2833,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/generated-code-browser.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/generated-code-browser.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2846,7 +2846,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/generated-code-files.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/generated-code-files.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2859,7 +2859,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/harness-runtime.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/harness-runtime.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2870,7 +2870,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/home-entry.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/home-entry.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2886,7 +2886,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/independent-workspace.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/independent-workspace.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2899,7 +2899,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/instance-load-observer.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/instance-load-observer.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2910,7 +2910,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/instance-operation-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/instance-operation-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2925,7 +2925,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/instance-operations.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/instance-operations.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2936,7 +2936,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/instances-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/instances-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2959,7 +2959,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/instances-url.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/instances-url.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -2970,7 +2970,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/instances.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/instances.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3033,7 +3033,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/inventory.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/inventory.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3046,7 +3046,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/login-page.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/login-page.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3065,7 +3065,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/manager-home.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/manager-home.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3076,7 +3076,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/mcp-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3099,7 +3099,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-clipboard.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-clipboard.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3112,7 +3112,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-composition-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-composition-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3128,7 +3128,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-debug-parameters.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-debug-parameters.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3139,7 +3139,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/mcp-diagnostic-resume.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-diagnostic-resume.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3152,7 +3152,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-discovery-limits.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-discovery-limits.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3166,7 +3166,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-draft-bindings.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-draft-bindings.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3179,7 +3179,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-failure-isolation.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-failure-isolation.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3198,7 +3198,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-graph-canvas.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-graph-canvas.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3212,7 +3212,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-group-v2.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-group-v2.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3237,7 +3237,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-late-progress.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-late-progress.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3250,7 +3250,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-lfx-assets.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-lfx-assets.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3265,7 +3265,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-lfx-http.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-lfx-http.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3283,7 +3283,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-lfx-runtime.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-lfx-runtime.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3300,7 +3300,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/mcp-lfx-troubleshooting.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-lfx-troubleshooting.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3314,7 +3314,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-management-isolation.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-management-isolation.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3329,7 +3329,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-openapi-annotations.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-openapi-annotations.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3340,7 +3340,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/mcp-openapi-https.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-openapi-https.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3361,7 +3361,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-packages.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-packages.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3375,7 +3375,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-runtime-anchor.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-runtime-anchor.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3389,7 +3389,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-store.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-store.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3406,7 +3406,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-workflow-graph.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-workflow-graph.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3419,7 +3419,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp-workflow-runs.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp-workflow-runs.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3432,7 +3432,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/mcp.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/mcp.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3462,7 +3462,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/migrations.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/migrations.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3484,7 +3484,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/model-runtime-guard.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/model-runtime-guard.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3499,7 +3499,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/model-settings-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/model-settings-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3512,7 +3512,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/model-usage.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/model-usage.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3526,7 +3526,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/models-projection.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/models-projection.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3543,7 +3543,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/models.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/models.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3556,7 +3556,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/module-isolation.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/module-isolation.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3567,7 +3567,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/native-auth.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/native-auth.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3584,7 +3584,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/native-composition-cancel.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/native-composition-cancel.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3601,7 +3601,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/navigation.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/navigation.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3623,7 +3623,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/overview-charts.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/overview-charts.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3636,7 +3636,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/platform-entry.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/platform-entry.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3653,7 +3653,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/platform.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/platform.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3664,7 +3664,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/provider-protocol-documents.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/provider-protocol-documents.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3675,7 +3675,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/realtime.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/realtime.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3691,7 +3691,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/resilience-native.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/resilience-native.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3704,7 +3704,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/rpc-registration.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/rpc-registration.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3722,7 +3722,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/run-files.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/run-files.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3736,7 +3736,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/run-trace-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/run-trace-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3747,7 +3747,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/run-trace.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/run-trace.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3766,7 +3766,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/runtime-image-maintenance-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/runtime-image-maintenance-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3777,7 +3777,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/runtime-image-rpc.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/runtime-image-rpc.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3788,7 +3788,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/sdk-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/sdk-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3799,7 +3799,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/sdk-operations.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/sdk-operations.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3817,7 +3817,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/search-select.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/search-select.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3830,7 +3830,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/standalone-connection.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/standalone-connection.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3843,7 +3843,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/standalone-connections.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/standalone-connections.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3854,7 +3854,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/standalone-fixed-bindings.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/standalone-fixed-bindings.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3867,7 +3867,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/standalone-knowledge-native.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/standalone-knowledge-native.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3881,7 +3881,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/standalone-mcp.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/standalone-mcp.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3897,7 +3897,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/standalone-runtime.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/standalone-runtime.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3914,7 +3914,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/standard-runtime-dependencies.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/standard-runtime-dependencies.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3934,7 +3934,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/task-capability-delivery.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/task-capability-delivery.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3951,7 +3951,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/threat-composition-client.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/threat-composition-client.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3965,7 +3965,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/training-servers.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/training-servers.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3980,7 +3980,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/variant-identity.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/variant-identity.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -3995,7 +3995,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/variant-source.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/variant-source.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -4006,7 +4006,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/version-migration.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/version-migration.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -4026,7 +4026,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/version-source.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/version-source.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -4047,7 +4047,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/wiki-integration.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/wiki-integration.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -4062,7 +4062,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/workflow-run-details.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/workflow-run-details.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -4073,7 +4073,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/workflow-runtime.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/workflow-runtime.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -4109,7 +4109,7 @@
           ]
         },
         {
-          "path": "platform/plugin/test/workspace-file-search.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/workspace-file-search.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -4120,7 +4120,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/plugin/test/workspace-paths.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/plugin/test/workspace-paths.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-plugin"
@@ -4133,7 +4133,7 @@
           ]
         },
         {
-          "path": "platform/store/test/core.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/store/test/core.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -4142,7 +4142,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/store/test/migration-rule.test.mts",
+          "path": "packages/tooling/hep-deploy/platform-support/store/test/migration-rule.test.mts",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -4151,7 +4151,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/store/test/store.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/store/test/store.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -4162,7 +4162,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/agents-instructions.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/agents-instructions.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4173,7 +4173,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/compose-rules.test.mts",
+          "path": "packages/tooling/hep-deploy/platform-support/test/compose-rules.test.mts",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4185,7 +4185,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/document-governance.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/document-governance.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4196,7 +4196,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/dsh-contract.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/dsh-contract.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4216,7 +4216,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/env-config.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/env-config.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4237,7 +4237,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/governance-check.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/governance-check.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4254,7 +4254,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/hep-cli.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/hep-cli.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4282,7 +4282,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/legacy-mechanisms.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/legacy-mechanisms.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4293,7 +4293,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/path-rules.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/path-rules.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4306,7 +4306,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/paths.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/paths.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4321,7 +4321,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/repository-remotes.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/repository-remotes.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4334,7 +4334,7 @@
           ]
         },
         {
-          "path": "platform/test/resilience-plugins.test.mts",
+          "path": "packages/tooling/hep-deploy/platform-support/test/resilience-plugins.test.mts",
           "runner": "node:test",
           "suites": [
             "resilience"
@@ -4349,7 +4349,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/resilience-supervisor.test.mts",
+          "path": "packages/tooling/hep-deploy/platform-support/test/resilience-supervisor.test.mts",
           "runner": "node:test",
           "suites": [
             "resilience"
@@ -4362,7 +4362,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "platform/test/testkit.test.mjs",
+          "path": "packages/tooling/hep-deploy/platform-support/test/testkit.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4565,7 +4565,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_build_diagnostics.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_build_diagnostics.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4581,7 +4581,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_build_network.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_build_network.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4597,7 +4597,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_business.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_business.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4627,7 +4627,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_business_startup.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_business_startup.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4652,7 +4652,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_cancellable_process.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_cancellable_process.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4669,7 +4669,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_deployment_environment.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_deployment_environment.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4680,7 +4680,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_download_sources.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_download_sources.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4700,7 +4700,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_dsh_dev.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_dsh_dev.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4783,7 +4783,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_dsh_eval_access.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_dsh_eval_access.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4802,7 +4802,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_dsh_eval_access.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_dsh_eval_access.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4825,7 +4825,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_dsh_eval_cancel.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_dsh_eval_cancel.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4844,7 +4844,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_dsh_eval_cancel_windows.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_dsh_eval_cancel_windows.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4861,7 +4861,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_dsh_eval_common.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_dsh_eval_common.mjs",
           "runner": "script",
           "suites": [
             "test-runtime"
@@ -4884,7 +4884,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_dsh_eval_review_trace.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_dsh_eval_review_trace.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4905,7 +4905,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_dsh_sdk.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_dsh_sdk.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4916,7 +4916,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_evaluation_case_scheduler.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_evaluation_case_scheduler.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4927,7 +4927,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_evaluation_wait.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_evaluation_wait.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -4947,7 +4947,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_harness_runtime.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_harness_runtime.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4973,7 +4973,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_home_submounts.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_home_submounts.mjs",
           "runner": "script",
           "suites": [
             "test-runtime"
@@ -4987,7 +4987,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_image_inputs.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_image_inputs.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -4998,7 +4998,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_image_switch.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_image_switch.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5009,7 +5009,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_instance_assets.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_instance_assets.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5027,7 +5027,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_instance_observation.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_instance_observation.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5042,7 +5042,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_instance_ports.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_instance_ports.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5053,7 +5053,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_instance_reload.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_instance_reload.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5068,7 +5068,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_mcp_fixture.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_mcp_fixture.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5079,7 +5079,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_module_boundary.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_module_boundary.mjs",
           "runner": "script",
           "suites": [
             "test-runtime"
@@ -5090,7 +5090,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_mutation_receipt.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_mutation_receipt.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5101,7 +5101,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_native_compose.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_native_compose.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5114,7 +5114,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_profile_compat.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_profile_compat.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5125,7 +5125,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_run_comparison.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_run_comparison.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5141,7 +5141,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_run_record.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_run_record.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5157,7 +5157,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_runtime_configuration.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_runtime_configuration.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5172,7 +5172,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_runtime_fonts.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_runtime_fonts.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5189,7 +5189,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_runtime_packages.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_runtime_packages.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5202,7 +5202,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_sdk_runtime.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_sdk_runtime.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5216,7 +5216,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_source_contract.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_source_contract.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5240,7 +5240,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_source_contract_strict.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_source_contract_strict.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5251,7 +5251,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_source_fetch.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_source_fetch.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5282,7 +5282,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-container/test_startup_vector.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_startup_vector.mjs",
           "runner": "script",
           "suites": [
             "test-runtime"
@@ -5299,7 +5299,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_tree_identity.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_tree_identity.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5312,7 +5312,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_web_skip_testing_notice.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_web_skip_testing_notice.mjs",
           "runner": "script",
           "suites": [
             "test-runtime"
@@ -5325,7 +5325,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_web_unsafe_no_auth.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_web_unsafe_no_auth.mjs",
           "runner": "script",
           "suites": [
             "test-runtime"
@@ -5339,7 +5339,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_workspace_bootstrap.mjs",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_workspace_bootstrap.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5362,7 +5362,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-container/test_workspace_paths.py",
+          "path": "packages/runtime/hep-business-runtime/adapter/test_workspace_paths.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5377,7 +5377,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-web/test/build-outputs.test.mjs",
+          "path": "apps/web/dsh-adapter/test/build-outputs.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5388,7 +5388,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/adapters/dsh-web/test/client-urls.test.mjs",
+          "path": "apps/web/dsh-adapter/test/client-urls.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5408,7 +5408,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-web/test/mount.test.mjs",
+          "path": "apps/web/dsh-adapter/test/mount.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5424,7 +5424,7 @@
           ]
         },
         {
-          "path": "runtime/adapters/dsh-web/test/resolve-runtime.test.mjs",
+          "path": "apps/web/dsh-adapter/test/resolve-runtime.test.mjs",
           "runner": "node:test",
           "suites": [
             "test-runtime"
@@ -5435,7 +5435,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/kev-data/tests/test_cli_gates.py",
+          "path": "packages/host/hep-compute-variants/tools/kev-data/tests/test_cli_gates.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5464,7 +5464,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/kev-data/tests/test_dataset.py",
+          "path": "packages/host/hep-compute-variants/tools/kev-data/tests/test_dataset.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5475,7 +5475,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/kev-data/tests/test_legacy_native.py",
+          "path": "packages/host/hep-compute-variants/tools/kev-data/tests/test_legacy_native.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5491,7 +5491,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/kev-data/tests/test_native_input.py",
+          "path": "packages/host/hep-compute-variants/tools/kev-data/tests/test_native_input.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5502,7 +5502,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/kev-data/tests/test_platform_export.py",
+          "path": "packages/host/hep-compute-variants/tools/kev-data/tests/test_platform_export.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5532,7 +5532,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/kev-data/tests/test_security_routing.py",
+          "path": "packages/host/hep-compute-variants/tools/kev-data/tests/test_security_routing.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5543,7 +5543,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/kev-data/tests/test_trace_adapter.py",
+          "path": "packages/host/hep-compute-variants/tools/kev-data/tests/test_trace_adapter.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5556,7 +5556,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/test_evaluation_contract.py",
+          "path": "packages/host/hep-compute-variants/tools/test_evaluation_contract.py",
           "runner": "pytest",
           "suites": [
             "test-python"
@@ -5567,7 +5567,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/test_ir_review.mjs",
+          "path": "packages/host/hep-compute-variants/tools/test_ir_review.mjs",
           "runner": "node:test",
           "suites": [
             "test-research"
@@ -5583,7 +5583,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/test_ir_review_evidence.mjs",
+          "path": "packages/host/hep-compute-variants/tools/test_ir_review_evidence.mjs",
           "runner": "node:test",
           "suites": [
             "test-research"
@@ -5594,7 +5594,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/test_kev_serving.mjs",
+          "path": "packages/host/hep-compute-variants/tools/test_kev_serving.mjs",
           "runner": "node:test",
           "suites": [
             "test-research"
@@ -5612,7 +5612,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/test_platform_replay_input.mjs",
+          "path": "packages/host/hep-compute-variants/tools/test_platform_replay_input.mjs",
           "runner": "node:test",
           "suites": [
             "test-research"
@@ -5623,7 +5623,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "runtime/research/test_training_ssh.mjs",
+          "path": "packages/host/hep-compute-variants/tools/test_training_ssh.mjs",
           "runner": "node:test",
           "suites": [
             "test-research"
@@ -5841,7 +5841,7 @@
       "head": "82700abf978d00f5a62f9f9e790d2c44c3e2a438",
       "files": [
         {
-          "path": "mcp/compositions/troubleshooting-business-access/tests/availability-reuse.test.mjs",
+          "path": "mcp/tests/troubleshooting-business-access/availability-reuse.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -5850,7 +5850,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "mcp/compositions/troubleshooting-business-access/tests/contract.test.mjs",
+          "path": "mcp/tests/troubleshooting-business-access/contract.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -5861,7 +5861,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "mcp/compositions/troubleshooting-business-access/tests/evidence-loop.test.mjs",
+          "path": "mcp/tests/troubleshooting-business-access/evidence-loop.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -5870,7 +5870,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "mcp/compositions/troubleshooting-business-access/tests/evidence-summary.test.mjs",
+          "path": "mcp/tests/troubleshooting-business-access/evidence-summary.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -5879,7 +5879,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "mcp/compositions/troubleshooting-business-access/tests/offline-design.test.mjs",
+          "path": "mcp/tests/troubleshooting-business-access/offline-design.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -5888,7 +5888,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "mcp/compositions/troubleshooting-business-access/tests/proposal-abort.test.mjs",
+          "path": "mcp/tests/troubleshooting-business-access/proposal-abort.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -5899,7 +5899,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "mcp/compositions/troubleshooting-business-access/tests/source-gap.test.mjs",
+          "path": "mcp/tests/troubleshooting-business-access/source-gap.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -5908,7 +5908,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "mcp/compositions/troubleshooting-device-offline/tests/contract.test.mjs",
+          "path": "mcp/tests/troubleshooting-device-offline/contract.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -5928,7 +5928,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "mcp/compositions/troubleshooting-device-offline/tests/design.test.mjs",
+          "path": "mcp/tests/troubleshooting-device-offline/design.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,
@@ -5937,7 +5937,7 @@
           "fixCommitCandidates": []
         },
         {
-          "path": "mcp/compositions/troubleshooting-device-offline/tests/evidence-loop.test.mjs",
+          "path": "mcp/tests/troubleshooting-device-offline/evidence-loop.test.mjs",
           "runner": "node:test",
           "suites": [],
           "durationMs": null,

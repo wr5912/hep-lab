@@ -183,7 +183,7 @@ async function collect(handoffFile: string, mode: Mode, output: string, timeout:
       referenceSha256: assistantReferenceDigests(active.manager, active.program),
       permissionSha256: assistantPermissionDigest(active.data, mcp.revision, control.configuration),
       skillSha256: Object.fromEntries(behaviorSkillNames.map(name =>
-        [name, assetHash(name, join(active.manager, '.agents/skills', name, 'SKILL.md'))])) }
+        [name, assetHash(name, join(active.manager, 'skills', name, 'SKILL.md'))])) }
   }
   const identity = await currentIdentity()
   const fixture = { missingInstance: mode === 'candidate'

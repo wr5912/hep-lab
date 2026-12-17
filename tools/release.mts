@@ -9,7 +9,7 @@ import { proofPath } from '../tests/journey-stage.mts'
 import { selectRelease } from '../tests/deploy.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from '../tests/journey-checks.mts'
 import { journeyAgentId, journeyContract, journeyContractVersion } from '../tests/journey-contract.mts'
-import { assertCandidateIdentity, frozenSourceDigest } from './package.mts'
+import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, verifyBuildCheck } from './package.mts'
 import { writePersistentOutput } from './storage.mts'
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -99,7 +99,8 @@ export function readReleaseCandidate(root: string, directory: string) {
   assert.ok(manifest.sourceMode === 'committed' && snapshot.sourceMode === 'committed',
     '正式发布需要 package --release-candidate 生成的提交快照')
   assert.deepEqual(manifest.image, snapshot.image, '候选清单和配置快照的 Runtime 镜像不一致')
-  assertCandidateIdentity(snapshot)
+  assertCandidateIdentity(snapshot, manifest.kind === 'all')
+  if (manifest.kind === 'all') assert.deepEqual(manifest.agentImage, snapshot.agentImage, '候选清单和配置快照的独立包 Runtime 镜像不一致')
   assert.equal(dirname(release.archive), join(directory, 'platform-bundle'), '平台 ZIP 须位于候选的 platform-bundle 目录')
   assert.equal(release.artifact.path, relative(directory, release.archive), '候选清单的平台 ZIP 路径无效')
   assert.deepEqual(Object.keys(manifest.repositories ?? {}).sort(), repositories, '候选清单须固定五仓提交')
@@ -109,6 +110,34 @@ export function readReleaseCandidate(root: string, directory: string) {
   assert.equal(manifest.resilience.commit, commits.platform, '候选 resilience 回执与程序提交不符')
   assert.equal(manifest.sourceSha256, frozenSourceDigest(manifest.repositories, manifest.configSnapshotSha256), '候选五仓来源及打包输入摘要不一致')
   return { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits }
+}
+
+function verifyCandidateBuildChecks(directory: string, { manifest, commits }: ReturnType<typeof readReleaseCandidate>) {
+  const binding = manifest.buildCheckEvidence
+  assert.ok(binding?.schemaVersion === 1 && binding.sourceSha256 === manifest.sourceSha256, '候选缺少绑定本批次的构建前检查原件')
+  assert.ok(typeof binding.checkerVersion === 'string' && binding.checkerVersion, '候选缺少构建前检查器版本')
+  assert.deepEqual(Object.keys(binding.reports ?? {}).sort(), [...candidateBuildChecks], '候选构建前检查原件集合不全')
+  const lockPath = join(directory, 'workspace.lock.yaml')
+  const lockIdentity = fileIdentity(regularFile(lockPath))
+  const lock = readReport(lockPath)
+  assert.equal(digest(lock), binding.workspaceLockSha256, '候选工作区锁与构建前检查绑定的摘要不一致')
+  const locked = JSON.parse(lock.toString('utf8'))
+  assert.equal(locked.controlCommit, 'exact', '候选工作区锁未固定精确控制仓提交')
+  assert.deepEqual(locked.repositories, manifest.repositories, '候选工作区锁与构建清单的五仓来源不一致')
+  if (manifest.kind === 'all') assert.deepEqual(locked.agentImage, manifest.agentImage, '候选工作区锁与清单的独立包 Runtime 镜像不一致')
+
+  const identities: Array<[string, number[]]> = [[lockPath, lockIdentity]]
+  let checker: unknown
+  for (const id of candidateBuildChecks) {
+    const path = join(directory, 'evidence', `${id}.json`)
+    identities.push([path, fileIdentity(regularFile(path))])
+    const report = readReport(path)
+    assert.equal(digest(report), binding.reports[id], `候选构建前检查 ${id} 原件摘要不一致`)
+    const current = verifyBuildCheck(report, id, commits.platform, binding.checkerVersion, manifest.createdAt, Date.parse(manifest.finishedAt))
+    if (checker) assert.deepEqual(current, checker, `候选构建前检查 ${id} 的检查器版本或环境不一致`)
+    else checker = current
+  }
+  return { binding, identities }
 }
 
 function readJourneyReport(reportPath: string, candidate: ReturnType<typeof readReleaseCandidate>) {
@@ -240,6 +269,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   const directory = resolve(root, options.release)
   const candidate = readReleaseCandidate(root, directory)
   const { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits } = candidate
+  const buildChecks = verifyCandidateBuildChecks(directory, candidate)
   const reportPath = resolve(root, options.report)
   const journey = readJourneyReport(reportPath, candidate)
   const { report, reportBytes, finished, manifestSha256, archiveSha256 } = journey
@@ -255,7 +285,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   bindJourneyEvidence(root, evidenceDirectory, expectedEvidence, journey, manifest)
   options.progress?.(`正在校验 ${expectedEvidence.size} 份同批验收证据的 SHA-256 摘要`)
   const evidence: Array<[string, string]> = []
-  const fileIdentities: Array<[string, number[]]> = []
+  const fileIdentities: Array<[string, number[]]> = [...buildChecks.identities]
   for (const [file, expected] of expectedEvidence) {
     const path = resolve(evidenceDirectory, file)
     assert.ok(isWithin(evidenceDirectory, path) && relative(evidenceDirectory, path) === file && file !== 'report.json',
@@ -291,7 +321,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   const binding = { schemaVersion: 1, journeyContractVersion, releaseId: manifest.id, runId: report.runId,
     inputSha256: report.inputSha256, reportSha256: digest(reportBytes), manifestSha256, archiveSha256, sourceSha256: manifest.sourceSha256,
     standaloneSha256: standalone.sha256, runtimeArchiveSha256: standalone.runtimeSha256, archive: release.artifact.path, environment: snapshot.environment, arch: snapshot.arch, runtimeImage: manifest.image.id,
-    workspace: report.online.workspace, repositories: commits, evidence: Object.fromEntries(evidence) }
+    workspace: report.online.workspace, repositories: commits, buildCheckEvidence: buildChecks.binding, evidence: Object.fromEntries(evidence) }
   return issueReceipt(root, directory, binding, finished, options.dryRun)
 }
 

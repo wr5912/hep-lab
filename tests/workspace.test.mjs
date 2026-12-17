@@ -7,11 +7,114 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
-import { doctor, initialize, sync, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls, configureCommitIdentity } from '../tools/hep-lab-space.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { doctor, initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls, configureCommitIdentity } from '../tools/hep-lab-space.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const save = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n')
+test('控制仓两个工作区入口在无 Python 时保留 unit 参数顺序与帮助', t => {
+  const root = temporaryDirectory(t, 'hep-workspace-node-only-')
+  const platform = join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support')
+  const support = join(root, 'harness-engineering-platform/tests/support')
+  const data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  const home = join(root, 'home'), noPython = join(root, 'no-python/bin/python')
+  const python = join(root, 'fixture-python')
+  mkdirSync(platform, { recursive: true })
+  mkdirSync(support, { recursive: true })
+  mkdirSync(join(data, '.hep'), { recursive: true })
+  mkdirSync(home)
+  writeFileSync(join(platform, 'test.sh'), '#!/bin/sh\ncase "$1" in test-unit|test-composition-contract) exit 0 ;; *) exit 3 ;; esac\n', { mode: 0o755 })
+  writeFileSync(join(support, 'composition-fixtures.mjs'), 'export {}\n')
+  save(join(data, '.hep/checks.json'), { test_suites: { unit: ['fixture.test.mjs'] } })
+  writeFileSync(join(data, 'fixture.test.mjs'), 'export {}\n')
+  writeFileSync(python, '#!/bin/sh\n[ "$1" = -c ]\n', { mode: 0o755 })
+  const env = { PATH: process.env.PATH, HOME: home, HEP_NODE: process.execPath,
+    HARNESS_PROGRAM_ROOT: join(root, 'uninitialized-program'), HEP_PYTHON: noPython, HEP_LFX_PYTHON: noPython }
+  for (const [entry, prefix] of [['hep-lab', ['workspace']], ['hep-lab-space', []]]) {
+    const run = (args, overrides) => spawnSync(resolve('tools', entry), [...prefix, ...args],
+      { cwd: root, env: { ...env, ...overrides }, encoding: 'utf8', timeout: 15000 })
+    const help = run(['test', 'unit', '--help'])
+    assert.equal(help.status, 0, help.stderr)
+    assert.match(help.stdout, /hep-lab-space/)
+    const unit = run(['test', 'unit', '--report', 'unit', '--root', root])
+    const reordered = run(['--report', 'unit', 'test', '--root', root, 'unit'], { HEP_PYTHON: python })
+    for (const result of [unit, reordered]) {
+      assert.equal(result.status, 0, result.stderr)
+      assert.deepEqual(JSON.parse(result.stdout).results.map(({ suite, state }) => [suite, state]), [['unit', 'pass']])
+    }
+    const rejected = run(['test', 'python', '--root', root])
+    assert.equal(rejected.status, 2, rejected.stderr)
+    assert.match(rejected.stderr, /HEP_PYTHON 指向的文件不可执行/)
+  }
+})
+
+test('控制仓平台入口向纯 Node 检查和配置命令转发原参数，无需解析 Python', t => {
+  const root = temporaryDirectory(t, 'hep-platform-node-only-')
+  const platform = join(root, 'harness-engineering-platform/apps/cli')
+  mkdirSync(platform, { recursive: true })
+  writeFileSync(join(platform, 'hep'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 })
+  const env = { PATH: process.env.PATH, HOME: root, HEP_LAB_ROOT: root, HEP_NODE: process.execPath,
+    HEP_PYTHON: join(root, 'missing-python'), HEP_LFX_PYTHON: join(root, 'missing-lfx') }
+  const commands = [['test', 'check'], ['test', 'test-unit'], ['config', 'defaults', '--json']]
+  for (const command of commands) {
+    const result = spawnSync(resolve('tools/hep-lab'), ['platform', ...command], { cwd: root, env, encoding: 'utf8', timeout: 15000 })
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(result.stdout.trim().split('\n'), command)
+  }
+})
+
+test('控制仓编排合同入口解析独立 LFX Python 并导出给平台', t => {
+  const root = temporaryDirectory(t, 'hep-platform-composition-environment-')
+  const program = join(root, 'harness-engineering-platform'), platform = join(program, 'packages/tooling/hep-deploy/platform-support')
+  const cli = join(program, 'apps/cli')
+  const local = join(program, '.hep/state'), python = join(root, 'fixture-python')
+  const lfx = join(local, 'lfx-runtime', process.arch === 'arm64' ? 'arm64' : 'amd64', 'python/bin/python3')
+  mkdirSync(platform, { recursive: true })
+  mkdirSync(cli, { recursive: true })
+  mkdirSync(dirname(lfx), { recursive: true })
+  cpSync(resolve('harness-engineering-platform/packages/tooling/hep-deploy/platform-support/runtime-env.sh'), join(platform, 'runtime-env.sh'))
+  save(join(cli, 'package.json'), { exports: { './paths': './paths.mts' } })
+  writeFileSync(join(cli, 'paths.mts'), `console.log(${JSON.stringify(local)})\n`)
+  writeFileSync(join(cli, 'hep'), '#!/bin/sh\nprintf "%s\\n" "$@" "$HEP_LFX_PYTHON"\n', { mode: 0o755 })
+  for (const path of [python, lfx]) writeFileSync(path, '#!/bin/sh\n[ "$1" = -c ]\n', { mode: 0o755 })
+  const env = { PATH: process.env.PATH, HOME: root, HEP_LAB_ROOT: root, HEP_NODE: process.execPath, HEP_PYTHON: python }
+  const command = ['platform', 'test', 'test-composition-contract']
+  const run = overrides => spawnSync(resolve('tools/hep-lab'), command, { cwd: root, env: { ...env, ...overrides }, encoding: 'utf8', timeout: 15000 })
+  const discovered = run({})
+  assert.equal(discovered.status, 0, discovered.stderr)
+  assert.deepEqual(discovered.stdout.trim().split('\n'), [...command.slice(1), lfx])
+  const missing = run({ HEP_LFX_PYTHON: join(root, 'missing-lfx') })
+  assert.equal(missing.status, 2, missing.stderr)
+  assert.match(missing.stderr, /HEP_LFX_PYTHON 指向的文件不可执行/)
+})
+
+test('控制仓 Node 环境沿用原生作用域，跳过 LFX 校验并保留原解释器声明', t => {
+  const root = temporaryDirectory(t, 'hep-node-only-scope-')
+  const platform = join(root, 'packages/tooling/hep-deploy/platform-support'), noPython = join(root, 'no-python/bin/python')
+  const pythonFixture = join(root, 'fixture-python')
+  mkdirSync(platform, { recursive: true })
+  cpSync(resolve('harness-engineering-platform/packages/tooling/hep-deploy/platform-support/runtime-env.sh'), join(platform, 'runtime-env.sh'))
+  const cli = join(root, 'apps/cli')
+  mkdirSync(cli, { recursive: true })
+  save(join(cli, 'package.json'), { exports: { './paths': './paths.mts' } })
+  writeFileSync(join(cli, 'paths.mts'), `console.log(${JSON.stringify(join(root, '.hep/state'))})\n`)
+  writeFileSync(pythonFixture, '#!/bin/sh\n[ "$1" = -c ]\n', { mode: 0o755 })
+  const run = (scope, python) => {
+    const command = `set -e; source "$1" ${scope} --inherit; "$HEP_NODE" -e 'console.log(JSON.stringify([process.env.HEP_PYTHON, process.env.HEP_LFX_PYTHON, process.env.PATH]))'`
+    return spawnSync('/bin/bash', ['-c', command, 'fixture', resolve('tools/hep-env.sh')], { cwd: root, encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: root, HEP_NODE: process.execPath, HARNESS_PROGRAM_ROOT: root,
+        HEP_PYTHON: python, HEP_LFX_PYTHON: noPython }, timeout: 15000 })
+  }
+  const result = run('--node-only', noPython)
+  assert.equal(result.status, 0, result.stderr)
+  const [python, lfx, path] = JSON.parse(result.stdout)
+  assert.deepEqual([python, lfx], [noPython, noPython])
+  assert.ok(!path.split(':').includes(join(root, 'no-python/bin')))
+  const full = run('', pythonFixture)
+  assert.equal(full.status, 2, full.stderr)
+  assert.match(full.stderr, /HEP_LFX_PYTHON 指向的文件不可执行/)
+})
+
 test('克隆优先 SSH，原 HTTP 来源仍可回退，本地来源保持原样', () => {
   const repo = { url: 'https://github.com/example/private.git' }
   assert.deepEqual(cloneUrls(repo), ['git@github.com:example/private.git', repo.url])
@@ -340,16 +443,6 @@ test('失败的固定提交检出不留下伪仓库，可修正配置后再次�
   f.config.repositories.platform.commit = git(f.config.repositories.platform.url, 'rev-parse', 'HEAD'); save(f.configPath, f.config)
   assert.equal((await initialize(f.root)).changed, true)
 })
-test('程序仓 Skill 来源提交可追踪，缺少研发上下文时拒绝同步', async t => {
-  const f = fixture(t); (await initialize(f.root))
-  const source = join(f.root, repositoryPaths.platform, '.agents/skills/demo'); cpSync(f.pack, source, { recursive: true })
-  f.config.skills[0] = { ...f.config.skills[0], repository: 'platform', path: '.agents/skills/demo' }; save(f.configPath, f.config)
-  sync(f.root)
-  const skill = JSON.parse(readFileSync(join(f.root, '.hep/state/manifest.json'))).skills[0]
-  assert.equal(skill.source_commit, f.config.repositories.platform.commit); assert.equal(skill.source_dirty, true)
-  rmSync(join(f.root, repositoryPaths.data, 'AGENTS.md'))
-  assert.equal(verify(f.root).valid, false); assert.throws(() => sync(f.root), /缺少研发上下文/)
-})
 test('CLI 从任意 cwd 使用指定根；缺少固定提交只提醒并按浮动来源继续', async t => {
   const f = fixture(t); delete f.config.repositories.platform.commit; save(f.configPath, f.config)
   await assert.doesNotReject(() => initialize(f.root))
@@ -439,7 +532,7 @@ test('doctor 盘点管理工作区根与 Git 元数据，保留任务目录并�
   git(f.root, 'init', '-b', 'main')
   git(f.root, 'config', 'user.name', 'Context Test')
   git(f.root, 'config', 'user.email', 'test@example.invalid')
-  writeFileSync(join(f.root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/manager-workspace/.local/\n/manager-workspace/*.csv\n')
+  writeFileSync(join(f.root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/manager-workspace/.hep/state/\n/manager-workspace/*.csv\n')
   git(f.root, 'add', '.')
   git(f.root, 'commit', '-qm', 'workspace baseline')
   await initialize(f.root)
@@ -461,7 +554,7 @@ test('doctor 盘点管理工作区根与 Git 元数据，保留任务目录并�
 
   writeFileSync(join(manager, 'ignored.csv'), 'local export')
   assert.equal(git(f.root, 'check-ignore', 'manager-workspace/ignored.csv'), 'manager-workspace/ignored.csv')
-  mkdirSync(join(manager, '.local/unowned'))
+  mkdirSync(join(manager, '.local/unowned'), { recursive: true })
   const result = await doctor(f.root)
   assert.equal(result.valid, false)
   assert.deepEqual(result.manager_workspace.unexpected.map(item => item.path).sort(), ['.local/unowned', 'ignored.csv'])
@@ -498,7 +591,7 @@ test('平台 Bootstrap 从控制仓入口装载来源锁并接受已有控制工
   writeFileSync(entry, '#!/bin/sh\nprintf "%s\\n" "$HEP_LAB_ROOT" "$1 $2" "${HARNESS_ASSET_ROOT:-unset}"\n', { mode: 0o755 })
   git(source, 'add', '.')
   git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture')
-  const script = new URL('../harness-engineering-platform/platform/hep-lab-bootstrap.sh', import.meta.url)
+  const script = new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/hep-lab-bootstrap.sh', import.meta.url)
   const invoke = (...args) => spawnSync('sh', [script.pathname, '--destination', destination, ...args], {
     env: { ...process.env, HEP_LAB_CONTROL_REPOSITORY: source, HEP_LAB_CONTROL_REF: 'verification', HARNESS_ASSET_ROOT: '/unrelated' },
     encoding: 'utf8',
@@ -509,23 +602,58 @@ test('平台 Bootstrap 从控制仓入口装载来源锁并接受已有控制工
   assert.equal(invoke().status, 2)
   assert.equal(invoke('--reuse').status, 0)
 })
-test('原生 Skill 来源内容变化时提示同步来源记录', async t => {
-  const f = fixture(t); (await initialize(f.root))
-  writeFileSync(join(f.pack, 'references/detail.md'), '当前已保存的内容\n')
-  const result = verify(f.root)
-  assert.equal(result.valid, true)
-  assert.deepEqual(result.issues, [])
-  assert.ok(result.warnings.some(item => item.includes('来源记录需要同步')))
-  assert.equal(readFileSync(join(f.pack, 'references/detail.md'), 'utf8'), '当前已保存的内容\n')
+test('Git hook 优先使用工作区新检查入口并保留显式旧程序根', t => {
+  const root = temporaryDirectory(t, 'hep-check-hook-')
+  const program = join(root, repositoryPaths.platform), legacy = join(root, 'legacy program')
+  const repository = join(root, 'manager-workspace/repository'), hooks = join(repository, '.hep/hooks')
+  mkdirSync(join(root, '.hep'))
+  save(join(root, '.hep/sources.json'), {})
+  mkdirSync(repository, { recursive: true })
+  git(repository, 'init', '-q')
+  cpSync(resolve('.hep/hooks'), hooks, { recursive: true, verbatimSymlinks: true })
+  for (const directory of [program, legacy]) {
+    mkdirSync(join(directory, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
+    cpSync(resolve('harness-engineering-platform/packages/tooling/hep-deploy/platform-support/interpreters.sh'), join(directory, 'packages/tooling/hep-deploy/platform-support/interpreters.sh'))
+  }
+  function runner(directory, path, layout) {
+    const file = join(directory, path, 'runner.mts')
+    mkdirSync(join(file, '..'), { recursive: true })
+    writeFileSync(file, `console.log(JSON.stringify({ layout: ${JSON.stringify(layout)}, args: process.argv.slice(2) }))\n`)
+  }
+  runner(program, 'scripts/check', 'current')
+  runner(program, 'platform/check', 'old sibling')
+  runner(legacy, 'platform/check', 'explicit legacy')
+  const env = { ...process.env, HEP_NODE: process.execPath }
+  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'HEP_CHECK_PROGRAM_ROOT']) delete env[key]
+  const run = (hook, args = [], checkProgram) => spawnSync(join(hooks, hook), args, {
+    cwd: repository, env: { ...env, ...(checkProgram ? { HEP_CHECK_PROGRAM_ROOT: checkProgram } : {}) }, encoding: 'utf8',
+  })
+  const message = join(root, 'commit message')
+  for (const [hook, args, expected] of [
+    ['pre-commit', [], ['--point', 'H']],
+    ['commit-msg', [message], ['--point', 'H', '--commit-msg', message]],
+    ['pre-push', ['origin', 'unused'], ['--point', 'L']],
+  ]) {
+    const result = run(hook, args)
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(JSON.parse(result.stdout), { layout: 'current', args: ['--root', repository, ...expected] })
+  }
+  assert.equal(JSON.parse(run('pre-commit', [], program).stdout).layout, 'current')
+  const old = run('pre-commit', [], legacy)
+  assert.equal(old.status, 0, old.stderr)
+  assert.deepEqual(JSON.parse(old.stdout), { layout: 'explicit legacy', args: ['--root', repository, '--point', 'H'] })
+  const missing = run('pre-commit', [], root)
+  assert.equal(missing.status, 2, missing.stderr)
+  assert.match(missing.stderr, /指定的 HEP_CHECK_PROGRAM_ROOT 缺少检查入口/)
 })
 
 test('workspace sync 物化并复用已登记来源的业务检查版本包', async t => {
   const f = fixture(t)
   await initialize(f.root)
   const program = join(f.root, repositoryPaths.platform)
-  const checks = join(program, 'platform/check')
+  const checks = join(program, 'scripts/check')
   mkdirSync(join(checks, 'node_modules'), { recursive: true })
-  mkdirSync(join(program, 'platform/plugin/node_modules/esbuild'), { recursive: true })
+  mkdirSync(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/node_modules/esbuild'), { recursive: true })
   const sourceCommit = git(program, 'rev-parse', 'HEAD')
   writeFileSync(join(checks, 'distribute.mts'), `
     import {mkdirSync,writeFileSync} from 'node:fs';

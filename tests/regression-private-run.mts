@@ -4,20 +4,20 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { measureRunModelUsage } from '../harness-engineering-platform/platform/plugin/src/evaluation/model-usage.ts'
+import { measureRunModelUsage } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
 import { publicOutput } from '../tools/package.mts'
 import { baselineReviewEvidenceNames, type reviewBaseline } from './baseline-journey-review.mts'
 import { publishedAssetTool } from './baseline-journey-run.mts'
 import { regressionExecutionDigest } from './regression-journey-handoff.mts'
 
-const adapter = 'runtime/adapters/dsh-container'
+const adapter = 'packages/runtime/hep-business-runtime/adapter'
 const hex = /^[a-f0-9]{64}$/
 const imageDigest = /^sha256:[a-f0-9]{64}$/
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
 type ReviewInput = Parameters<typeof reviewBaseline>[0]
 type Program = { root: string; commit: string; implementation: Record<string, string> }
 type PrivateRunInput = {
-  data: string; workspaceId: string; originWorkspaceId: string; python: string; environment: NodeJS.ProcessEnv; modelPolicyPath: string
+  data: string; workspaceId: string; originWorkspaceId: string; node: string; environment: NodeJS.ProcessEnv; modelPolicyPath: string
   program: Program; source: string; sourceRef: string; candidateSha256: string; asset: { manifestSha256: string; evaluationSha256: string }
   caseIds: readonly string[]; model: ReviewInput['frozen']['model']; reviewer: NonNullable<ReviewInput['frozen']['reviewer']>
   reviewPolicySha256?: string
@@ -77,12 +77,12 @@ function verifyProgram(program: Program) {
     encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'],
   }).trim()
   assert.ok(git('--show-toplevel') === root && git('HEAD') === commit, '留出评测程序提交与 07 冻结身份不同')
-  assert.ok(['dsh-eval', 'dsh-eval-api.mjs', 'run_record.py'].every(name => hex.test(implementation[name] ?? '')),
+  assert.ok(['dsh-eval.mts', 'dsh-eval-api.mjs', 'run-record.mts'].every(name => hex.test(implementation[name] ?? '')),
     '留出评测缺少 07 冻结执行文件摘要')
   for (const [name, sha] of Object.entries(implementation)) {
     assert.ok(/^(?:[\w.-]+\/)*[\w.-]+$/.test(name) && name.split('/').every(part => part !== '.' && part !== '..') && hex.test(sha),
       '留出评测的执行文件摘要声明无效')
-    const file = join(root, /^(platform|runtime)\//.test(name) ? name : `${adapter}/${name}`)
+    const file = join(root, /^(packages|platform|runtime)\//.test(name) ? name : `${adapter}/${name}`)
     assert.ok(lstatSync(file).isFile() && realpathSync(file) === file && hash(readFileSync(file)) === sha,
       '留出评测执行文件与 07 冻结摘要不同')
   }
@@ -129,7 +129,7 @@ function matchedCases(actual: string[], expected: readonly string[]) {
 
 /** 只保留冻结预览，原文与执行环境由私有工作区和子进程持有。 */
 export async function preparePrivateRegressionRun(input: PrivateRunInput, options: Pick<ExecuteOptions, 'signal' | 'onProgress'> = {}) {
-  const { data, workspaceId, originWorkspaceId, python, modelPolicyPath, source, sourceRef, candidateSha256, imageId, imageFingerprint,
+  const { data, workspaceId, originWorkspaceId, node, modelPolicyPath, source, sourceRef, candidateSha256, imageId, imageFingerprint,
     sourceDiagnosis, reviewPolicySha256 } = input
   const { program, caseIds, asset, model, reviewer, requiredMcpTools } = structuredClone({ program: input.program, caseIds: input.caseIds,
     asset: input.asset, model: input.model, reviewer: input.reviewer, requiredMcpTools: input.requiredMcpTools })
@@ -149,7 +149,7 @@ export async function preparePrivateRegressionRun(input: PrivateRunInput, option
   assert.ok(model.provider === 'deepseek-official' && typeof model.model === 'string' && model.model.length > 0
     && typeof reviewer.provider === 'string' && typeof reviewer.model === 'string', '留出评测缺少已固定的实际模型身份')
   if (requiredMcpTools) assert.deepEqual(requiredMcpTools, [publishedAssetTool])
-  assert.ok(input.environment.HEP_ENV_ACTIVE === '1' && isAbsolute(python), '留出评测须使用工作区环境入口和明确 Python 程序')
+  assert.ok(input.environment.HEP_ENV_ACTIVE === '1' && isAbsolute(node), '留出评测须使用工作区环境入口和明确 Node.js 程序')
   const policyHash = () => {
     const file = lstatSync(modelPolicyPath)
     assert.ok(isAbsolute(modelPolicyPath) && realpathSync(modelPolicyPath) === modelPolicyPath && file.isFile() && file.nlink === 1,
@@ -165,13 +165,13 @@ export async function preparePrivateRegressionRun(input: PrivateRunInput, option
   const runId = `run-${randomUUID()}`
   const base = `evolution/runs/${runId}`
   const runDirectory = join(data, base)
-  const args = [join(program.root, adapter, 'dsh-eval'), '--repo', data, '--source', source, '--source-ref', sourceRef, '--run-id', runId,
+  const args = [join(program.root, adapter, 'dsh-eval.mts'), '--repo', data, '--source', source, '--source-ref', sourceRef, '--run-id', runId,
     '--independent-evaluation', asset.manifestSha256, '--executor', 'api', '--mode', 'full', '--review', 'ai',
     '--model', model.model, '--model-policy', modelPolicyPath, '--source-diagnosis', sourceDiagnosis,
     ...caseIds.flatMap(id => ['--case', id]), ...(requiredMcpTools ?? []).flatMap(name => ['--required-mcp-tool', name])]
   const checkUnstarted = () => assert.ok(!existsSync(runDirectory), '留出 Run 已存在，须回查原 Run')
   checkUnstarted()
-  const dry = await runPrivateCli(python, [...args, '--dry-run'], data, environment,
+  const dry = await runPrivateCli(node, [...args, '--dry-run'], data, environment,
     { label: '私有评测预览', timeoutMs: 240_000, ...options })
   assert.ok(dry.code === 0 && !dry.signal && !dry.stopped,
     `私有评测预览失败（退出码 ${dry.code ?? '无'}，诊断摘要 ${dry.stderrSha256}）`)
@@ -211,7 +211,7 @@ export async function preparePrivateRegressionRun(input: PrivateRunInput, option
     const deadlineAt = new Date(Date.now() + timeoutMs).toISOString()
     dispatched = true
     execution.onProgress?.(`执行私有 Run ${runId}`)
-    const actual = await runPrivateCli(python, [...args, '--expected-inputs-sha256', inputsSha256], data, {
+    const actual = await runPrivateCli(node, [...args, '--expected-inputs-sha256', inputsSha256], data, {
       ...environment, HARNESS_EVAL_REQUEST_SHA256: requestSha256, HARNESS_EVAL_DEADLINE_AT: deadlineAt,
     }, { ...execution, label: `私有 Run ${runId} `, timeoutMs: timeoutMs + 120_000 })
     const processReceipt = { exitCode: actual.code, signal: actual.signal, stopped: actual.stopped ?? null,
@@ -246,7 +246,7 @@ export async function preparePrivateRegressionRun(input: PrivateRunInput, option
       && cli.summary === `${base}/summary.json` && cli.report === `${base}/report.md`, '私有评测退出回执未对应本次已清理 Run')
     verifyProgram(program)
     assert.equal(policyHash(), modelPolicySha256, '私有评测模型策略在执行时发生变化')
-    const shown = await runPrivateCli(python, [join(program.root, adapter, 'run_record.py'), '--repo', data, 'show', '--run', runId],
+    const shown = await runPrivateCli(node, [join(program.root, adapter, 'run-record.mts'), '--repo', data, 'show', '--run', runId],
       data, environment, { label: '私有 Run 回读', timeoutMs: 120_000 })
     assert.ok(shown.code === 0 && !shown.signal && !shown.stopped, '私有评测无法回读本地封存 Run')
     const view = readJson(shown.stdout, '私有 Run 回读')

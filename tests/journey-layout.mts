@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync, realpathSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const contractPath = 'packages/host/hep-context/resources/directory-layout.json'
+const sourceProgram = fileURLToPath(new URL('../harness-engineering-platform/', import.meta.url))
+type Layout = 'workspace' | 'standalone'
+type Inspection = ReturnType<typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts').inspectLayout>
+type Mount = { Type: string; Source: string; Destination: string; RW: boolean }
+
+export function directoryContractSha256(program = sourceProgram) {
+  const path = resolve(program, contractPath)
+  assert.equal(realpathSync(path), path, '目录合同必须位于安装的实体文件路径')
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+export async function inspectJourneyLayout(program: string, root: string, layout: Layout) {
+  const contractSha256 = directoryContractSha256(program)
+  assert.equal(contractSha256, directoryContractSha256(), '实际安装的目录合同与验收版本不一致')
+  const { inspectLayout } = await import(pathToFileURL(join(program, 'packages/host/hep-context/contracts/directory-layout.ts')).href)
+  const result: Inspection = inspectLayout(root, layout)
+  assert.equal(directoryContractSha256(program), contractSha256, '目录检查期间安装合同发生变化')
+  return { ...result, contractSha256 }
+}
+
+export function assertJourneyLayout(result: unknown, root: string, layout: Layout) {
+  const report = result as (Inspection & { contractSha256: string }) | undefined
+  assert.ok(report?.ok === true && report.layout === layout && report.root === resolve(root)
+    && report.contractSha256 === directoryContractSha256() && Array.isArray(report.issues) && report.issues.length === 0
+    && Array.isArray(report.delegated),
+  `${layout} 目录校验缺失、安装根或合同摘要不符，或存在违规路径`)
+}
+
+export function verifyJourneyMounts(mounts: Mount[], home: string, projectWorkspace: string) {
+  assert.ok(Array.isArray(mounts), '缺少实际运行容器的目录挂载清单')
+  return [['/var/lib/dsh', home], ['/work/project', projectWorkspace]].map(([destination, source]) => {
+    const matches = mounts.filter(mount => mount.Destination === destination)
+    assert.ok(matches.length === 1 && matches[0].Type === 'bind' && matches[0].Source === source && matches[0].RW === true,
+      `实际运行目录挂载不符 ${destination}`)
+    const { Type, Source, Destination, RW } = matches[0]
+    return { Type, Source, Destination, RW }
+  })
+}

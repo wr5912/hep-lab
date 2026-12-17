@@ -3,20 +3,19 @@
   "repositories": {
     "platform": {
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     },
     "data": {
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     },
     "platform_manager_dsh_home": {
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     },
     "business_agents": {
       "url": "https://github.com/wr5912/business-agents.git",
-      "internal_url": "http://172.16.138.233/ai-soc/business-agents.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     }
   },
   "skills": [
@@ -30,13 +29,13 @@
       "name": "hep-lab-space",
       "repository": "workspace",
       "path": ".agents/skills/hep-lab-space",
-      "scope": "工作区准备、来源诊断与同步"
+      "scope": "工作区准备、来源诊断与核验"
     },
     {
       "name": "hep-skill-governance",
       "repository": "workspace",
       "path": ".agents/skills/hep-skill-governance",
-      "scope": "研发技能归属、触发与来源登记"
+      "scope": "共享开发技能归属、触发与维护"
     },
     {
       "name": "hep-code-review",

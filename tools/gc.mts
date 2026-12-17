@@ -1,14 +1,17 @@
-import { cleanTmp } from './storage.mts'
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { repositoryPaths } from './hep-lab-space.mts'
+import { reconcileOperations } from './operation-registry.mts'
+import { directoryAt, ensureDirectory, requireLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
+import { cleanTmp } from '../harness-engineering-platform/packages/tooling/hep-deploy/layout/temporary-gc.mts'
 
 const worktree = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const day = 86_400_000
 const releasesPath = '.hep/releases'
+const artifactDirectories = ['platform-bundle', 'agent-bundles']
 const evidencePath = '.hep/evidence'
 const generatedArchive = /\.(?:zip|tar\.gz|tar\.zst)(?:\.sha256)?$/
 type Candidate = {
@@ -28,6 +31,7 @@ type Release = {
   artifacts: string[]
 }
 type Progress = (message: string) => void
+type ReadReferences = () => Promise<string[]>
 
 function document(path: string) {
   try {
@@ -100,7 +104,7 @@ type Offer = (parent: string, path: string, reason: string, notAfter: number) =>
 
 function generatedFiles(release: Release) {
   if (release.status === 'completed') return release.artifacts
-  return ['platform-bundle', 'agent-bundles'].flatMap(directory => realEntries(join(release.dir, directory))
+  return artifactDirectories.flatMap(directory => realEntries(join(release.dir, directory))
     .filter(entry => entry.isFile()).map(entry => join(directory, entry.name)))
 }
 
@@ -116,8 +120,10 @@ function releaseCandidates(root: string, now: number, references: string[], offe
     const reason = release.status === 'completed' ? '超出此环境的最近三份已完成发布' : '已失败超过一天的打包制品'
     for (const file of files.filter(file => generatedArchive.test(file) && !isAbsolute(file))) {
       const path = resolve(release.dir, file)
-      offer(release.dir, path, reason, release.ended)
-      if (!file.endsWith('.sha256')) offer(release.dir, path + '.sha256', reason, release.ended)
+      const parent = dirname(path)
+      if (!artifactDirectories.some(directory => parent === join(release.dir, directory))) continue
+      offer(parent, path, reason, release.ended)
+      if (!file.endsWith('.sha256')) offer(parent, path + '.sha256', reason, release.ended)
     }
   }
 }
@@ -149,15 +155,10 @@ export function planGc(root: string, now = Date.now(), externalReferences: strin
   return [...selected.values()].sort((a, b) => a.path.localeCompare(b.path))
 }
 
-export function applyGc(root: string, offered?: Candidate[], externalReferences: string[] = [], progress?: Progress) {
-  root = realpathSync(root)
-  const selected = offered ?? planGc(root, Date.now(), externalReferences)
-  const receiptDir = join(root, '.hep/state/gc-runs')
-  for (const path of [join(root, '.hep'), dirname(receiptDir), receiptDir]) {
-    if (existsSync(path) && realpathSync(path) !== path) throw new Error('清理回执目录不能通过符号链接访问')
-  }
-  mkdirSync(receiptDir, { recursive: true, mode: 0o700 })
-  if (realpathSync(receiptDir) !== receiptDir) throw new Error('清理回执目录不能通过符号链接访问')
+export async function applyGc(root: string, offered?: Candidate[], readReferences: ReadReferences = async () => [], progress?: Progress) {
+  root = requireLayout(root)
+  const selected = offered ?? planGc(root, Date.now(), await readReferences())
+  const receiptDir = ensureDirectory(root, '.hep/state/gc-runs')
   const receiptPath = join(receiptDir, randomUUID() + '.jsonl')
   writeFileSync(receiptPath, JSON.stringify({ schemaVersion: 1, at: new Date().toISOString(), selected }) + '\n', { flag: 'wx', mode: 0o600 })
   const deleted: string[] = [], failed: { path: string, error: string }[] = []
@@ -165,9 +166,11 @@ export function applyGc(root: string, offered?: Candidate[], externalReferences:
   let lastProgress = performance.now()
   progress?.(`已核对 ${selected.length} 个清理候选，开始逐一复核`)
   for (const candidate of selected) {
+    const externalReferences = await readReferences()
     const path = join(root, candidate.path)
     try {
       if (!planGc(root, Date.now(), externalReferences).some(current => current.path === candidate.path)) throw new Error('归属、保留期或引用已经变化')
+      if (!directoryAt(root, relative(root, dirname(path)))) throw new Error('制品目录已变化')
       const stats = lstatSync(path)
       if (!stats.isFile() || realpathSync(path) !== path || stats.dev !== candidate.dev || stats.ino !== candidate.ino
         || stats.size !== candidate.bytes || stats.mtimeMs !== candidate.modifiedAt || stats.nlink !== 1) throw new Error('制品已变化')
@@ -193,45 +196,101 @@ function preview(candidates: Candidate[]) {
   }
 }
 
-async function executeGc(root: string, apply: boolean, progress: Progress) {
+function programFile(path: string) {
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) return undefined
+  if (!info.isFile() || realpathSync(path) !== path) throw new Error(`程序合同必须是所选程序根中的实体文件：${path}`)
+  return path
+}
+
+function packageExports(root: string): Record<string, unknown> {
+  const path = programFile(join(root, 'package.json'))
+  return path ? JSON.parse(readFileSync(path, 'utf8')).exports ?? {} : {}
+}
+
+function gcContractFiles(programRoot: string) {
+  const tooling = join(programRoot, 'packages/tooling/hep-deploy')
+  const exports = packageExports(tooling)
+  const audit = programFile(join(tooling, 'gc-audit.mts'))
+  const references = programFile(join(tooling, 'gc-references.mts'))
+  if (audit || references || exports['./gc-audit'] !== undefined || exports['./gc-references'] !== undefined) {
+    if (!audit || !references || exports['./gc-audit'] !== './gc-audit.mts' || exports['./gc-references'] !== './gc-references.mts') {
+      throw new Error('当前程序的回收审计或 Run 引用公开合同缺失')
+    }
+    return { audit, references }
+  }
+  const legacy = join(programRoot, 'packages/tooling/hep-deploy/platform-support/store')
+  const persistence = join(programRoot, 'packages/host/hep-persistence-postgres')
+  const persisted = packageExports(persistence)['./evaluation-references']
+  if (persisted !== undefined && persisted !== './contracts/evaluation-references.ts') throw new Error('历史程序的 Run 引用公开合同无效')
+  return { audit: programFile(join(legacy, 'gc-audit.mts')),
+    references: programFile(persisted ? join(persistence, persisted) : join(legacy, 'gc-references.mts')) }
+}
+
+export async function executeGc(root: string, apply: boolean, progress: Progress) {
+  root = requireLayout(root)
   progress('正在查找符合保留规则的制品和测试回执')
   const programRoot = join(root, repositoryPaths.platform), dataRoot = join(root, repositoryPaths.data)
-  const module = join(programRoot, 'platform/store/gc-audit.mts')
-  if (!existsSync(module) || !existsSync(join(dataRoot, 'workspace.json'))) return apply ? applyGc(root, undefined, [], progress) : preview(planGc(root))
-  const { withGcAudit } = await import(pathToFileURL(module).href) as typeof import('../harness-engineering-platform/platform/store/gc-audit.mts')
   const workspace = document(join(dataRoot, 'workspace.json'))
   if (!/^workspace-[a-zA-Z0-9-]+$/.test(workspace?.id ?? '') || realpathSync(dataRoot) !== dataRoot) throw Error('工作区归属无法核对')
-  const source = join(programRoot, 'platform/store/gc-references.mts')
-  const references = existsSync(source) ? (await import(pathToFileURL(source).href)).postgresRunReferences : undefined
-  const read = async (): Promise<string[]> => references ? references(programRoot, dataRoot) : []
+  const { audit, references } = gcContractFiles(programRoot)
+  if (!audit || !references) throw Error('无法读取程序的回收审计与 Run 引用合同')
+  const { withGcAudit } = await import(pathToFileURL(audit).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/gc-audit.mts')
+  const { postgresRunReferences } = await import(pathToFileURL(references).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/gc-references.mts')
+  if (typeof withGcAudit !== 'function' || typeof postgresRunReferences !== 'function') throw Error('程序没有完整的回收审计和 PostgreSQL Run 引用入口')
+  const read: ReadReferences = async () => {
+    const documents = await postgresRunReferences(programRoot, dataRoot)
+    if (!Array.isArray(documents) || documents.some(text => typeof text !== 'string')) throw Error('PostgreSQL Run 引用的返回值无效')
+    return documents
+  }
   progress('正在核对工作区和数据库中的制品引用')
   const candidates = planGc(root, Date.now(), await read())
   return withGcAudit({ programRoot, dataRoot, scope: `${workspace.id}:control-files`, apply, candidates },
-    async () => apply ? applyGc(root, candidates, await read(), progress) : preview(candidates))
+    async () => apply ? applyGc(root, candidates, read, progress) : preview(candidates))
 }
 
+const repositoryScopes = { control: 'control', platform: 'program', data: 'data',
+  manager: 'managerHome', business: 'business' } as const
+
 async function main() {
-  const { values } = parseArgs({ options: { tmp: { type: 'boolean' }, journey: { type: 'string' }, apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } } })
+  const { values } = parseArgs({ options: { tmp: { type: 'boolean' }, hep: { type: 'boolean' },
+    automatic: { type: 'boolean' }, operations: { type: 'boolean' }, repo: { type: 'string' },
+    journey: { type: 'string' }, apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('用法：tools/hep-lab gc [--tmp | --journey <报告.json 或运行目录>] [--dry-run | --apply]\n--journey 清理指定旅程的私有安装和运行资源，保留签发证据。默认预览。')
+    console.log('用法：tools/hep-lab gc [--tmp | --hep | --operations | --journey <报告.json 或运行目录>] [--repo 仓库] [--dry-run | --apply [--automatic]]\n--journey 清理指定旅程的私有安装和运行资源，保留签发证据。默认预览。')
     return
   }
   if (values.apply && values['dry-run']) throw new Error('--apply 和 --dry-run 不能同时使用')
+  if (values.automatic && !values.apply) throw Error('定期应用须使用 --apply')
+  if (values.repo && !values.tmp) throw Error('--repo 适用于 --tmp')
+  if (values.repo && !Object.hasOwn(repositoryScopes, values.repo)) throw Error(`未知仓库：${values.repo}`)
+  const repository = values.repo ? repositoryScopes[values.repo as keyof typeof repositoryScopes] : undefined
+  const temporary = Boolean(values.tmp || values.automatic)
   if (values.journey !== undefined) {
-    if (values.tmp || !values.journey) throw new Error('--journey 须提供路径且不能与 --tmp 同用')
+    if (temporary || values.hep || values.operations || !values.journey) throw Error('--journey 须单独指定报告或运行目录')
     const { gcJourney } = await import('../tests/journey-cleanup.mts')
-    const result = await gcJourney(worktree, values.journey, values.apply === true, message => console.error(`hep-lab gc ${message}`))
+    const result = await gcJourney(requireLayout(worktree), values.journey, values.apply === true, message => console.error(`hep-lab gc ${message}`))
     console.log(JSON.stringify(result, null, 2))
-    return
-  }
-  if (values.tmp) {
-    const result = cleanTmp(worktree, values.apply)
-    console.log(JSON.stringify(result, null, 2))
-    if (result?.failed.length) process.exitCode = 1
     return
   }
   const progress = (message: string) => console.error(`hep-lab gc ${message}`)
-  const result = await executeGc(worktree, values.apply === true, progress)
+  const apply = values.apply === true, mode = apply ? 'apply' : 'dry-run'
+  if (temporary) {
+    if (values.operations) throw Error('--operations 须单独执行')
+    const result = cleanTmp(worktree, { automatic: values.automatic, apply, repository })
+    const operations = values.automatic ? reconcileOperations(worktree, { apply }) : undefined
+    const artifacts = values.hep ? await executeGc(worktree, apply, progress) : undefined
+    console.log(JSON.stringify({ ...result, operations, artifacts }, null, 2))
+    if (('failed' in result && result.failed.length) || operations?.failed.length || artifacts?.failed.length) process.exitCode = 1
+    return
+  }
+  if (values.operations) {
+    const result = reconcileOperations(requireLayout(worktree), { apply })
+    console.log(JSON.stringify({ mode, ...result }, null, 2))
+    if (result.failed.length) process.exitCode = 1
+    return
+  }
+  const result = await executeGc(worktree, apply, progress)
   progress('candidates' in result
     ? `预览完成，共 ${result.candidates.length} 个候选`
     : `清理完成，共 ${result.failed.length} 个失败项`)

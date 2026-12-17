@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join } from 'node:path'
-import { createInstanceOperationStore } from '../harness-engineering-platform/platform/plugin/src/instances/operations.ts'
+import { createInstanceOperationStore } from '../harness-engineering-platform/packages/host/hep-instances/src/operations.ts'
 import { catalogIdentity, mcpInstallationHost, mcpInstanceOperation, privateGroupConnections, resourceIdentity } from './mcp.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 test('目录比较保留真实Schema差异，顺序和部署地址不造成差异', () => {
   const catalog = { tools: [{ name: 'b', inputSchema: { type: 'object', properties: { id: { type: 'integer' } } } }, { name: 'a', inputSchema: { type: 'object' } }],

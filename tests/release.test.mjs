@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
-import { acceptRelease } from '../tools/release.mts'
-import { frozenSourceDigest } from '../tools/package.mts'
+import { acceptRelease, readReleaseCandidate } from '../tools/release.mts'
+import { candidateBuildChecks, frozenSourceDigest } from '../tools/package.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { journeyHandoffFields } from './journey-checks.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/platform/testkit/index.mts'
+import { directoryContractSha256 } from './journey-layout.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const bytes = value => JSON.stringify(value, null, 2) + '\n'
@@ -47,10 +48,20 @@ function fixture(t) {
     runtime: { sha256: '3'.repeat(64) }, config: { sha256: '4'.repeat(64), references: [] },
     assetContract: { range: '^1.0.0', schemaId: 'https://example.invalid/business-contract', path: 'contract/asset-contract.v1.schema.json', sha256: '5'.repeat(64) } }
   const configSnapshotSha256 = digest(bytes(snapshot))
-  const manifest = { id: 'candidate', status: 'completed', sourceMode: 'committed', finishedAt: at(3000),
+  const manifest = { id: 'candidate', status: 'completed', sourceMode: 'committed', createdAt: at(5000), finishedAt: at(3000),
     configSnapshotSha256, sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256), repositories, image,
     resilience: { status: 'verified', commit: revisions.platform },
     artifacts: [{ path: 'platform-bundle/platform.zip', size: media.length, sha256: digest(media) }] }
+  const lock = bytes({ schemaVersion: 1, controlCommit: 'exact', repositories, ...snapshot })
+  write(join(release, 'workspace.lock.yaml'), lock)
+  const reports = Object.fromEntries(candidateBuildChecks.map(id => {
+    const original = bytes({ schema_version: 1, ok: true, checker: { version: '1.0.3', nodeVersion: '24.13.0', platform: 'linux', arch: 'x64' },
+      repositories: [{ point: 'B', ok: true, startedAt: at(4400), finishedAt: at(4000), source: { commit: revisions.platform, dirty: false, changedOnly: false },
+        checks: [{ id, mode: 'block', status: 'pass', findings: [] }] }] })
+    write(join(release, 'evidence', `${id}.json`), original)
+    return [id, digest(original)]
+  }))
+  manifest.buildCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256, workspaceLockSha256: digest(lock), checkerVersion: '1.0.3', reports }
   write(manifestPath, bytes(manifest))
   write(join(release, 'config.snapshot.json'), bytes(snapshot))
   write(zipPath, media)
@@ -72,10 +83,80 @@ function fixture(t) {
       }),
     })) }
   const save = () => { write(reportPath, bytes(report)); write(archive, bytes(report)) }
-  save()
-  return { release, manifestPath, manifest, media, zipPath, reportPath, archive, evidence, receiptPath, report, save,
+  const fixture = { release, manifestPath, manifest, media, zipPath, reportPath, archive, evidence, receiptPath, report, save,
     run: (dryRun = false) => acceptRelease({ root, release, report: reportPath, dryRun }) }
+  save()
+  return fixture
 }
+
+test('正式合并候选固定独立包镜像并核对配置快照与清单', t => {
+  const f = fixture(t)
+  const snapshotPath = join(f.release, 'config.snapshot.json')
+  const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8'))
+  const readCandidate = () => readReleaseCandidate(dirname(f.reportPath), f.release)
+  const saveCandidate = () => {
+    f.manifest.configSnapshotSha256 = digest(bytes(snapshot))
+    f.manifest.sourceSha256 = frozenSourceDigest(f.manifest.repositories, f.manifest.configSnapshotSha256)
+    writeFileSync(snapshotPath, bytes(snapshot))
+    writeFileSync(f.manifestPath, bytes(f.manifest))
+  }
+  f.manifest.kind = 'all'
+  saveCandidate()
+  assert.throws(readCandidate, /须共用同一架构、Image ID 和构建指纹/)
+  snapshot.agentImage = { ...snapshot.image }
+  f.manifest.agentImage = { ...snapshot.agentImage, id: 'sha256:' + '8'.repeat(64) }
+  saveCandidate()
+  assert.throws(readCandidate, /独立包 Runtime 镜像不一致/)
+  f.manifest.agentImage = snapshot.agentImage
+  saveCandidate()
+  assert.deepEqual(readCandidate().manifest.agentImage, snapshot.agentImage)
+})
+
+test('正式发布拒绝缺少同批原件索引的全绿汇总', async t => {
+  const f = fixture(t)
+  delete f.report.journeyChain
+  f.save()
+  await assert.rejects(f.run(true), /同批报告须保留 12 份单项原件/)
+  await assert.rejects(f.run(), /同批报告须保留 12 份单项原件/)
+  assert.equal(existsSync(f.receiptPath), false)
+})
+
+test('正式发布要求构建检查原件与同一程序提交、锁和检查器版本一致', async t => {
+  const f = fixture(t)
+  const reportPath = join(f.release, 'evidence/C-CFG-03.json')
+  const original = readFileSync(reportPath)
+  rmSync(reportPath)
+  await assert.rejects(f.run(true), /需要现有普通文件.*C-CFG-03/)
+  writeFileSync(reportPath, original, { mode: 0o600 })
+  const lockPath = join(f.release, 'workspace.lock.yaml')
+  const lock = readFileSync(lockPath)
+  writeFileSync(lockPath, Buffer.concat([lock, Buffer.from('\n')]))
+  await assert.rejects(f.run(true), /候选工作区锁与构建前检查绑定的摘要不一致/)
+  writeFileSync(lockPath, lock)
+  const report = JSON.parse(original)
+  report.repositories[0].source.commit = 'f'.repeat(40)
+  const replace = () => {
+    const contents = bytes(report)
+    writeFileSync(reportPath, contents)
+    f.manifest.buildCheckEvidence.reports['C-CFG-03'] = digest(contents)
+    writeFileSync(f.manifestPath, bytes(f.manifest))
+  }
+  replace()
+  await assert.rejects(f.run(true), /C-CFG-03 的程序提交与候选不一致/)
+  report.repositories[0].source.commit = f.manifest.repositories.platform.commit
+  report.checker.version = '1.0.2'
+  replace()
+  await assert.rejects(f.run(true), /C-CFG-03 的检查器版本与候选不一致/)
+  report.checker.version = f.manifest.buildCheckEvidence.checkerVersion
+  report.repositories[0].source.changedOnly = true
+  replace()
+  await assert.rejects(f.run(true), /C-CFG-03 须在干净程序仓执行 B 点全量检查/)
+  report.repositories[0].source.changedOnly = false
+  report.repositories[0].checks[0].status = 'warn'
+  replace()
+  await assert.rejects(f.run(true), /C-CFG-03 缺少通过原件/)
+  assert.equal(existsSync(f.receiptPath), false)
+})
 
 test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候选清单', async t => {
   const f = fixture(t)
@@ -91,11 +172,12 @@ test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候�
   assert.equal(first.accepted.archiveSha256, digest(f.media))
   assert.equal(first.accepted.manifestSha256, digest(original))
   assert.equal(first.accepted.sourceSha256, f.manifest.sourceSha256)
+  assert.deepEqual(first.accepted.buildCheckEvidence, f.manifest.buildCheckEvidence)
   assert.equal(first.accepted.reportSha256, digest(readFileSync(f.reportPath)))
   assert.equal(Object.keys(first.accepted.evidence).length, Object.keys(f.report.evidenceSha256).length + 2 * journeyContract.length + 1)
   assert.deepEqual(JSON.parse(readFileSync(f.receiptPath, 'utf8')), first.accepted)
   assert.deepEqual(readFileSync(f.manifestPath), original)
-  assert.deepEqual(readdirSync(dirname(f.receiptPath)), ['journey-acceptance.json'])
+  assert.deepEqual(readdirSync(dirname(f.receiptPath)).sort(), [...candidateBuildChecks.map(id => `${id}.json`), 'journey-acceptance.json'])
   const evidence = f.report.journeys.at(-1).checkpoints.at(-1).evidence[0]
   writeFileSync(join(f.evidence, evidence), 'changed after acceptance')
   await assert.rejects(f.run(), /必验检查项证据与报告摘要不一致/)
@@ -116,6 +198,16 @@ function bindSameBatch(f, alter = () => {}) {
   const archiveSha256 = f.report.batch.release.archiveSha256
   const workspaceId = f.report.online.workspace
   const releaseId = f.manifest.id
+  const installedRoot = join(root, 'private-installation')
+  const installedData = join(installedRoot, 'manager-workspace/harness-engineering-platform-data')
+  const instanceRoot = join(installedData, '.hep/state/instances/zz-test-host')
+  const standaloneRoot = join(root, 'private-standalone/security-operations-expert')
+  const contractSha256 = directoryContractSha256()
+  const layout = (name, root) => ({ ok: true, layout: name, root, contractSha256, issues: [], delegated: [] })
+  const mounts = (directory, home) => [
+    { Type: 'bind', Source: join(directory, home), Destination: '/var/lib/dsh', RW: true },
+    { Type: 'bind', Source: join(directory, 'project-workspace'), Destination: '/work/project', RW: true },
+  ]
   f.report.options.agent = 'security-operations-expert'
   const release = f.report.batch.release, image = release.image
   const parent = release.repositories.business_agents.commit, commit = 'b'.repeat(40)
@@ -136,14 +228,17 @@ function bindSameBatch(f, alter = () => {}) {
   const variant = instance(prefix + '/variants/VAR-1@' + 'c'.repeat(40), 'variant')
   Object.assign(variant.turn, { modelCalls: 0, workflowReceiptSha256: digest('workflow') })
   const results = {
-    '02': { image, selection }, '03': instance(source, 'original'),
+    '02': { image, selection }, '03': { ...instance(source, 'original'), directoryLayout: layout('workspace', installedRoot),
+      directoryMounts: mounts(instanceRoot, 'dsh-home') },
     '04': { edited: true, before: 'before', reloaded: { digest: 'after' }, evaluation: { authoredCase: { id: sample.caseId }, sha256: sample.evaluationSha256 } },
     '05': { ...sample, source, runId: 'baseline' }, '06': { feedbackId: 'feedback', preview: true, sessionId: 'session-a' },
     '07': { feedbackId: 'feedback', commit, parent, sourceId: next }, '08': { ...sample, source: next, runId: 'candidate', baselineRunId: 'baseline' },
     '09': { ...variant, variantId: 'VAR-1', parent: next },
-    '10': { source, hosted: 'original', arch: 'amd64', installation: { mode: 'offline', archiveSha256: standalone.sha256 },
+    '10': { source, hosted: 'original', arch: 'amd64', installation: { target: standaloneRoot, mode: 'offline', archiveSha256: standalone.sha256 },
+      directoryLayout: layout('standalone', standaloneRoot),
       installerSha256: standalone.installerSha256, image: { ...image, archiveSha256: standalone.runtimeSha256 },
-      runtime: { sourceId: source, image: image.id }, business: { replyVerified: true, result: mock } },
+      runtime: { sourceId: source, image: image.id, directoryMounts: mounts(standaloneRoot, 'harness/dsh-home') },
+      business: { replyVerified: true, result: mock } },
     '11': { ...instance(source, 'restarted'), session: { sessionId: 'session-a', requestId: 'request-1' } },
     '12': { ...instance(next, 'switched'), previous: source },
   }
@@ -160,7 +255,8 @@ function bindSameBatch(f, alter = () => {}) {
         '首次启动默认管理员凭据'].map(name => ({ name, ok: true })),
     ],
     journey01: ['installation-handoff'].map(id => ({ id, state: 'pass', evidence: ['result.json'] })),
-    journey01Details: { database: { workspaceId }, 'installation-handoff': { releaseId, archiveSha256, workspaceId } },
+    journey01Details: { database: { workspaceId },
+      'installation-handoff': { releaseId, archiveSha256, workspaceId, program: join(installedRoot, 'harness-engineering-platform'), data: installedData } },
   })
   f.report.journeyChain = f.report.journeys.map((phase, index) => {
     const childRunId = `b0000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`
@@ -181,7 +277,8 @@ function bindSameBatch(f, alter = () => {}) {
     const child = bytes({ ...f.report, runId: childRunId, journeyScope: phase.id, evidenceSha256: staged,
       evidence: relative(root, join(f.evidence, childDirectory)), environment: { root },
       ...(previous ? { [journeyHandoffFields[phase.id]]: previous } : {}),
-      startedAt: at(1950 - index * 50), finishedAt: at(1900 - index * 50), journeys: [{ ...phase, checkpoints }] })
+      startedAt: at(1950 - index * 50), finishedAt: at(1900 - index * 50),
+      journeys: [{ ...phase, checkpoints }] })
     const report = `stages/${phase.id}.json`
     writeFileSync(join(f.evidence, report), child, { mode: 0o600 })
     writeFileSync(join(f.evidence, childDirectory, 'report.json'), child, { mode: 0o600 })
@@ -304,6 +401,12 @@ test('正式发布流式核验平台 ZIP 字节与随包摘要', async t => {
 })
 
 for (const [title, change, reason] of [
+  ['缺少托管目录校验原件', r => { delete r['03'].directoryLayout }, /workspace 目录校验缺失/],
+  ['借用其他安装根的目录报告', r => { r['03'].directoryLayout.root += '-other' }, /安装根或合同摘要不符/],
+  ['使用其他版本的独立目录合同', r => { r['10'].directoryLayout.contractSha256 = '0'.repeat(64) }, /standalone 目录校验缺失/],
+  ['独立安装含未登记目录', r => { r['10'].directoryLayout.issues = [{ code: 'undeclared_directory', path: 'unknown' }] }, /存在违规路径/],
+  ['托管 HOME 借用独立安装目录', r => { r['03'].directoryMounts[0].Source = r['10'].runtime.directoryMounts[0].Source }, /实际运行目录挂载不符/],
+  ['独立任务目录挂载至旧路径', r => { r['10'].runtime.directoryMounts[1].Destination = '/work/harness/workspace' }, /实际运行目录挂载不符/],
   ['回归复用基线 Run', r => { r['08'].runId = r['05'].runId }, /同一用例/],
   ['低算力变体仍调用远程模型', r => { r['09'].turn.modelCalls = 1 }, /低算力变体/],
   ['独立包替换镜像原件', r => { r['10'].image.archiveSha256 = '0'.repeat(64) }, /标准镜像原件/],

@@ -5,9 +5,9 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { businessIdentity, businessSelector } from '../harness-engineering-platform/platform/plugin/src/business-identity.ts'
-import { instanceOperation } from '../harness-engineering-platform/platform/plugin/src/instances/operation-client.ts'
-import { instanceContainerName } from '../harness-engineering-platform/platform/plugin/src/workspace.ts'
+import { businessIdentity, businessSelector } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
+import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
+import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { openPrivatePlatform } from './configuration.mts'
@@ -15,7 +15,7 @@ import type { readDeliveryHandoff } from './delivery-journey-handoff.mts'
 import { probeInstanceSession } from './instance-journey-native.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 
-const yaml = createRequire(new URL('../harness-engineering-platform/platform/plugin/package.json', import.meta.url))('js-yaml')
+const yaml = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))('js-yaml')
 const imageIdentity = /^sha256:[a-f0-9]{64}$/
 type Save = (file: string, value: unknown) => void
 type Restart = { name: string; source: string; port: number; containerId: string }

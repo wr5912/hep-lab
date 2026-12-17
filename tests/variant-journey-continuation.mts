@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { businessIdentity, businessIdentityPath } from '../harness-engineering-platform/platform/plugin/src/business-identity.ts'
-import { canonical } from '../harness-engineering-platform/platform/plugin/src/mcp/json-canonical.ts'
+import { businessIdentity, businessIdentityPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
+import { canonical } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/json-canonical.ts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import type { openPrivatePlatform } from './configuration.mts'
@@ -74,7 +74,7 @@ function argumentsOf(row: any) {
 }
 
 /** 从原生会话事件核对自动登记，平台列表负责回读仍可用的固定来源。 */
-export function observeVariantGeneration(events: any[], index: EvidenceIndex, input: Handoff,
+export function observeVariantGeneration(events: any[], index: Pick<EvidenceIndex, 'generation' | 'sourceId'>, input: Handoff,
   sourcePath: string, candidateSha256: string) {
   const id = index.generation.requestId
   const start = events.findIndex(row => row.type === 'user/message' && row.data?.source?.rpcId === id)
@@ -111,11 +111,11 @@ export function observeVariantGeneration(events: any[], index: EvidenceIndex, in
   return { ...conversion, sha256: hash(JSON.stringify(conversion)) }
 }
 
-async function generationEvents(native: Client['native'], sessionId: string, requestId: string) {
+export async function generationEvents(native: Client['native'], sessionId: string, requestId: string, signal?: AbortSignal) {
   const events: any[] = []
   let beforeSeq: number | undefined
   for (let pageNumber = 0; pageNumber < 100; pageNumber++) {
-    const page = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100, beforeSeq })
+    const page = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100, beforeSeq }, signal)
     const rows = page.records.map((item: any) => item.event)
     events.unshift(...rows)
     if (rows.some((row: any) => row.type === 'user/message' && row.data?.source?.rpcId === requestId) || !page.hasMore) return events
@@ -123,6 +123,19 @@ async function generationEvents(native: Client['native'], sessionId: string, req
     beforeSeq = rows[0].seq
   }
   throw new Error('变体生成的原生会话超出本次回查范围')
+}
+
+export async function readRegisteredLowVariant(platform: Client['platform'], source: ReturnType<typeof businessIdentity>,
+  sourceId: string, parentSourceId: string, signal?: AbortSignal) {
+  const sourcePath = businessIdentityPath(source)
+  const [catalog, fixed] = await Promise.all([
+    platform('agents/compute-variants/list', {}, signal), platform('agents/compute-variants/resolve', { source_id: sourceId }, signal),
+  ])
+  assert.ok(fixed.read_only === true && fixed.source_id === sourceId && fixed.commit === source.tag && fixed.source_path === sourcePath
+    && digest.test(fixed.asset_sha256) && catalog.variants.some((row: any) => row.source_id === sourceId
+      && row.parent_source_id === parentSourceId && row.source_path === sourcePath && row.compute_tier === 'low'),
+  '变体尚无指向同一固定父版和目录的正式登记')
+  return fixed
 }
 
 async function observeRun(client: Client, runId: string, evaluationSource: string, evaluationDocumentSha256: string, expected: Handoff['parent']) {
@@ -184,33 +197,30 @@ async function observeRun(client: Client, runId: string, evaluationSource: strin
     reviewPolicySha256: locked.review_contract?.model_policy_sha256, mockSha256: locked.mcp_fixture?.sha256 }
 }
 
+export async function observeVariantEnvironment(platform: Client['platform'], target: { data: string; base: URL }, parent: Handoff['parent']) {
+  const { modelRevision, reviewer, mcpRevision, effectiveControlSha256 } = parent.environment
+  const [mcp, models, control, mock] = await Promise.all([
+    platform('mcp/configuration'), platform('models/list'), platform('mcp/control/status'), verifyBaselineMockService(),
+  ])
+  const projection = verifyMcpAssetPublication(mcp, target.data, target.base.hostname, mcpRevision)
+  assert.equal(models.business_model_revision, modelRevision, '09 的业务模型修订已偏离同批环境')
+  assert.deepEqual(models.business_default, reviewer, '09 的独立评审模型已偏离同批环境')
+  assert.equal(hash(JSON.stringify(control.configuration)), effectiveControlSha256, '09 的实际运行权限已变化')
+  return { projection, mock }
+}
+
 export async function observeVariantContinuation(client: Client, target: { data: string; base: URL },
   input: Handoff, evidence: EvidenceIndex) {
   const { parent, releaseId, archiveSha256, workspaceId } = input
   const { platform, native } = client, source = businessIdentity(evidence.sourceId)
   const sourcePath = businessIdentityPath(source)
-  const verifyEnvironment = async () => {
-    const { modelRevision, reviewer, mcpRevision, effectiveControlSha256 } = parent.environment
-    const [mcp, models, control, mock] = await Promise.all([
-      platform('mcp/configuration'), platform('models/list'), platform('mcp/control/status'), verifyBaselineMockService(),
-    ])
-    const projection = verifyMcpAssetPublication(mcp, target.data, target.base.hostname, mcpRevision)
-    assert.equal(models.business_model_revision, modelRevision, '09 的业务模型修订已偏离同批环境')
-    assert.deepEqual(models.business_default, reviewer, '09 的独立评审模型已偏离同批环境')
-    assert.equal(hash(JSON.stringify(control.configuration)), effectiveControlSha256, '09 的实际运行权限已变化')
-    return { projection, mock }
-  }
-  const environment = await verifyEnvironment()
-  const [catalog, fixed, instanceResult, document, events] = await Promise.all([
-    platform('agents/compute-variants/list'), platform('agents/compute-variants/resolve', { source_id: evidence.sourceId }),
+  const environment = await observeVariantEnvironment(platform, target, parent)
+  const [fixed, instanceResult, document, events] = await Promise.all([
+    readRegisteredLowVariant(platform, source, evidence.sourceId, parent.version.sourceId),
     platform('instances/detail', { name: evidence.instance }),
     platform('agents/detail', { agent_id: source.id, source_id: evidence.evaluationSource }),
     generationEvents(native, evidence.generation.sessionId, evidence.generation.requestId),
   ])
-  assert.ok(fixed.read_only === true && fixed.source_id === evidence.sourceId && fixed.commit === source.tag && fixed.source_path === sourcePath
-    && digest.test(fixed.asset_sha256) && catalog.variants.some((row: any) => row.source_id === evidence.sourceId
-      && row.parent_source_id === parent.version.sourceId && row.source_path === sourcePath && row.compute_tier === 'low'),
-  '变体尚无指向同一固定父版和目录的正式登记')
   const generation = observeVariantGeneration(events, evidence, input, sourcePath, fixed.asset_sha256)
   const developmentRuns = await Promise.all(generation.sourceRunIds.map((run_id: string) => platform('agents/runs/show', { run_id })))
   assert.ok(developmentRuns.every(run => run.manifest?.status === 'completed'
@@ -261,7 +271,7 @@ export async function observeVariantContinuation(client: Client, target: { data:
     return { caseIds: runs[0].caseIds, runs }
   }
   const holdout = await group(evidence.runs.holdout), exceptions = await group(evidence.runs.exceptions), stability = await group(evidence.runs.stability)
-  assert.deepEqual(await verifyEnvironment(), environment, '09 回读时私有平台环境发生变化')
+  assert.deepEqual(await observeVariantEnvironment(platform, target, parent), environment, '09 回读时私有平台环境发生变化')
   const left = parentRun.runProof, right = variant.runProof
   const budget = { max_model_calls: 0, max_tokens: 0 }
   const addedCaseIds = right.caseIds.filter((id: string) => !parent.caseIds.includes(id))

@@ -5,7 +5,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, mkdirSync, mkdtempSync, writeFileSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import os from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { applyWorkspaceLock, readWorkspaceLock } from './workspace-lock.mts'
 
@@ -21,6 +21,15 @@ type Config = { schema_version: number, repositories: Record<string, Repo>, skil
 const exists = (path: string) => { try { lstatSync(path); return true } catch { return false } }
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+async function layoutContract(root: string) {
+  const program = join(root, repositoryPaths.platform)
+  const entry = join(program, 'packages/host/hep-context/contracts/directory-layout.ts')
+  if (!lstatSync(entry, { throwIfNoEntry: false })?.isFile() || realpathSync(entry) !== entry) {
+    throw Error(`五仓目录合同未就位：${entry}`)
+  }
+  return await import(pathToFileURL(entry).href) as typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts')
+}
 const publicGitText = (text: string) => text.replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, '$1[redacted]@')
   .replace(/\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+/g, '[redacted]')
   .replace(/([?&](?:access_token|token|password)=)[^&\s]+/gi, '$1[redacted]')
@@ -105,8 +114,8 @@ export function configureCheckHooks(path: string) {
 }
 function cacheBusinessCheck(root: string) {
   const program = join(root, repositoryPaths.platform)
-  const publisher = join(program, 'platform/check/distribute.mts')
-  if (![publisher, join(program, 'platform/check/node_modules'), join(program, 'platform/plugin/node_modules/esbuild')].every(exists)) return
+  const publisher = join(program, 'scripts/check/distribute.mts')
+  if (![publisher, join(program, 'scripts/check/node_modules'), join(program, 'packages/tooling/hep-deploy/platform-support/plugin/node_modules/esbuild')].every(exists)) return
   const commit = git(program, ['rev-parse', 'HEAD'])
   const cache = join(root, repositoryPaths.business_agents, '.hep/state/hep-check')
   const destination = join(cache, commit)
@@ -506,7 +515,7 @@ export async function doctor(root: string, environment?: string) {
 function printUsage(suiteNames: Iterable<string>) {
   console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，复用已备平台与独立离线包，默认续跑，添加 --restart 启动新一轮。--timeout-ms 设置单步无进展等待。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单项深度诊断 01：test journeys --journey 01 --release <与当前源码一致的候选包>。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON>，固定验证 security-operations-expert。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
   console.log('workspace migrate-layout [--dry-run | --apply] 预览或迁移旧工作区的本地文件')
-  console.log('阶段 01 和同批验收可加 --scratch-root <目录>，指定安装时临时解包的位置。')
+  console.log('阶段 01 和同批验收在控制仓 .tmp/work 登记解包暂存，可显式传入 --scratch-root .tmp/work。')
   console.log('单独验收 05：test journeys --journey 05 --handoff <04通过报告JSON>，冻结适用范围并执行同一候选的基线评测。')
   console.log('单独验收 06：test journeys --journey 06 --handoff <05通过报告JSON> [--feedback-review <业务复核JSON> --holdout <独立冻结目录>]，核对原生反馈、用例复核与补充基线。')
   console.log('单独验收 07：test journeys --journey 07 --handoff <06通过报告JSON> [--candidate-program-root <准备好的本机候选程序根>] [--assistant-behavior-report <同次私有安装的管理助手复核JSON>]，核对问题归属、开发集与独立留出集。')
@@ -554,7 +563,7 @@ async function main() {
     const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
     const timeoutMs = values['timeout-ms'] === undefined ? undefined : Number(values['timeout-ms'])
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1000)) throw Error('--timeout-ms 必须是大于等于 1000 的整数')
-    autoClean(root)
+    await autoClean(root)
     const result = await runTests({ root, suite: positionals[1], report: values.report, timeoutMs, environment: values.environment, agent: values.agent,
       release: values.release, runtimeImage: values['runtime-image'], journey: values.journey, journeyTarget: values['journey-target'], handoff: values.handoff,
       chain: values.chain, restart: values.restart, scratchRoot: values['scratch-root'], feedbackReview: values['feedback-review'], holdout: values.holdout, standaloneArchive: values['standalone-archive'],
@@ -591,8 +600,13 @@ async function main() {
   }
   if (positionals.length !== 1 || !['init', 'sync', 'diff', 'status', 'verify', 'doctor'].includes(command)) throw Error('未知命令，使用 --help')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
-  if (command === 'init' || command === 'sync') autoClean(root)
   const result = command === 'status' ? status(root) : command === 'init' ? await initialize(root, values['allow-floating-ref']) : command === 'sync' ? sync(root) : command === 'diff' ? plan(root) : command === 'verify' ? verify(root) : await doctor(root, values.environment)
+  if (command === 'verify') {
+    const contract = await layoutContract(root)
+    const layout = contract.inspectLayout(root)
+    Object.assign(result, { layout, valid: layout.ok && 'valid' in result && result.valid })
+  }
+  if (command === 'init' || command === 'sync') await autoClean(root)
   console.log(JSON.stringify(result, null, 2))
   if ('valid' in result && !result.valid) process.exitCode = 1
 }

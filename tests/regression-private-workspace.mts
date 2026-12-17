@@ -3,12 +3,12 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { managedModelCredential } from '../harness-engineering-platform/platform/env/model-credential.mts'
+import { managedModelCredential } from '../harness-engineering-platform/packages/host/hep-context/contracts/model-credential.ts'
 
 const verificationHomeInputs = ['locked-user.patch.yml', 'locked-global.AGENTS.md', 'locked-bootstrap.env', 'web-profile.package.json'] as const
 
 export function verifyEvaluationHomeControls(program: string, origin?: string) {
-  const directory = (root: string) => join(root, 'runtime/adapters/dsh-container/verification-home-controls')
+  const directory = (root: string) => join(root, 'packages/runtime/hep-business-runtime/adapter/verification-home-controls')
   for (const name of verificationHomeInputs) {
     const file = join(directory(program), name)
     const state = lstatSync(file)
@@ -41,7 +41,7 @@ export async function resolveRegressionCredential(originalProgramRoot: string, o
   assert.ok(state.isFile() && state.uid === process.getuid?.() && (state.mode & 0o077) === 0,
     '08 要求同批管理身份拥有私有 DSH 凭据文件')
 
-  const provider = join(originalProgramRoot, 'runtime/dsh/packages/credentials/credentials-local')
+  const provider = join(originalProgramRoot, '.hep/toolchain/installed/dsh/packages/credentials/credentials-local')
   const fromRuntime = createRequire(join(provider, 'package.json'))
   const { Context } = await import(pathToFileURL(fromRuntime.resolve('@deepseek-ai/cordis')).href)
   const { credentialRef } = await import(pathToFileURL(fromRuntime.resolve('@deepseek-ai/dsh-credentials')).href)
