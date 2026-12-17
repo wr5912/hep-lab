@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { journeyAgentId } from './journey-contract.mts'
 import { sha256, type selectRelease } from './deploy.mts'
+import { offlineManifestByteLimit } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
 
 type Release = ReturnType<typeof selectRelease>
 const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
@@ -24,7 +25,7 @@ async function metadata(path: string, name: string) {
   try {
     for await (const entry of zip.eachEntry()) {
       if (entry.fileName !== name) continue
-      assert.ok(entry.uncompressedSize < 64 * 1024 * 1024, '离线包清单过大')
+      assert.ok(entry.uncompressedSize < offlineManifestByteLimit, '离线包清单过大')
       const blocks: Buffer[] = []
       for await (const block of await zip.openReadStreamPromise(entry)) blocks.push(block)
       return JSON.parse(Buffer.concat(blocks).toString('utf8'))
