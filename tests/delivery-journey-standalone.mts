@@ -17,7 +17,7 @@ import { standaloneInstallRoot } from '../harness-engineering-platform/packages/
 import { harnessDigest } from '../harness-engineering-platform/packages/host/hep-assets/contracts/installed-harness-digest.ts'
 import { deployToolRoot } from './deploy-tool-path.mts'
 import { publicOutput } from '../tools/package.mts'
-import { beginOperation } from '../tools/operation-registry.mts'
+import { beginOperation, requireOperationScratch } from '../tools/operation-registry.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { deepSeekFlash1017 } from './configuration-settings.mts'
@@ -391,6 +391,12 @@ async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, 
 async function runStandaloneInstall({ source, medium, exportSha256 }: StandaloneEdition, save: Save, progress: Progress,
   reuse?: { port: number; retainHome: true; keepRunning?: boolean; temporaryRoot?: string }, basic?: { directory: string; idle: number }) {
   assert.equal(medium.arch, source.arch, '独立介质架构与安装来源不一致')
+  const explicit = reuse?.temporaryRoot
+  if (explicit) {
+    const scope = /^operation-([0-9a-f-]{36})-([a-z0-9][a-z0-9-]{0,39})$/.exec(basename(explicit))
+    assert.ok(scope && dirname(explicit) === join(controlRoot, '.tmp/work'), '独立介质的解包暂存须由控制仓登记')
+    assert.equal(requireOperationScratch(controlRoot, 'hep-operation-' + scope[1], scope[2]), explicit)
+  }
   const archiveIdentity = () => {
     const item = lstatSync(medium.archive)
     assert.ok(item.isFile() && realpathSync(medium.archive) === medium.archive, '独立介质必须是已核对的普通文件')
@@ -399,10 +405,6 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
   const archiveStat = archiveIdentity()
   const mock = await verifyBaselineMockService()
   const expected = await requireSafeMedium(medium, source, mock.upstream, exportSha256)
-  const explicit = reuse?.temporaryRoot && realpathSync(reuse.temporaryRoot)
-  if (explicit && (explicit !== reuse?.temporaryRoot || !`${explicit}/`.includes('/.tmp/work/'))) {
-    throw Error('独立介质的解包暂存须位于实体 .tmp/work/ 路径')
-  }
   const operation = beginOperation(controlRoot, { kind: 'standalone-install', archiveSha256: medium.archiveSha256 })
   let scratch: string | undefined, temporary: string | undefined, launch: StandaloneLaunch | undefined
   let primaryFailure: unknown
