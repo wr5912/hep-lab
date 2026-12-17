@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, s
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { beginOperation, reconcileOperations } from '../tools/operation-registry.mts'
+import { beginOperation, reconcileOperations, requireOperationScratch } from '../tools/operation-registry.mts'
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'zz-test-hep-operations-'))
@@ -39,12 +39,14 @@ test('完成或失败后只回收登记暂存并保留原始证据', t => {
   const scratch = batch.createScratch('expand')
   writeFileSync(join(scratch, 'generated'), 'ephemeral')
   assert.match(scratch, /\/\.tmp\/work\/operation-[0-9a-f-]+-expand$/)
+  assert.equal(requireOperationScratch(root, batch.id, 'expand'), scratch)
   assert.equal(statSync(batch.directory).mode & 0o777, 0o700)
   assert.equal(statSync(join(batch.directory, 'operation.json')).mode & 0o777, 0o600)
   assert.equal(reconcileOperations(root).candidates.length, 0)
   assert.deepEqual(batch.close('failed').deleted.map(row => row.path), [scratch])
   assert.equal(readFileSync(raw, 'utf8'), 'evidence')
   assert.equal(existsSync(scratch), false)
+  assert.throws(() => requireOperationScratch(root, batch.id, 'expand'), /已回收/)
   assert.equal(existsSync(join(batch.directory, 'operation.json')), true)
   assert.equal(reconcileOperations(root, { apply: true }).deleted.length, 0)
 })
@@ -87,6 +89,7 @@ test('保护替换目录、符号链接、Git 工作树、证据引用和未知�
   const replaced = batch.createScratch('replaced')
   renameSync(replaced, replaced + '-original')
   mkdirSync(replaced)
+  assert.throws(() => requireOperationScratch(root, batch.id, 'replaced'), /身份已变化/)
   const repo = batch.createScratch('repository')
   writeFileSync(join(repo, '.git'), 'gitdir: somewhere')
   const evidence = batch.createScratch('with-evidence')

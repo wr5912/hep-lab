@@ -7,6 +7,8 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { harnessDigest } from '../harness-engineering-platform/packages/tooling/hep-deploy/agent/layout.mts'
 import { publicOutput } from '../tools/package.mts'
+import { beginOperation, requireOperationScratch } from '../tools/operation-registry.mts'
+import { standaloneJourneyOperation } from './delivery-journey-standalone.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { checkpointEvidence } from './journey-checks.mts'
 import { readNativeEvents } from './operations-journey-native.mts'
@@ -55,10 +57,11 @@ async function main() {
   const observation = JSON.parse(readFileSync(resolve(values.observation), 'utf8'))
   const { installation, runtime, business } = observation.redeployed
   const target = installation.target
+  const recorded = standaloneJourneyOperation(target)
   const finalized = handoff.delivery.standalone
   assert.ok(observation.state === 'pass' && runtime.id === finalized.runtimeId && runtime.image === finalized.image
     && runtime.harnessSha256 === finalized.harnessSha256 && installation.archiveSha256 === finalized.archiveSha256 && business.replyVerified
-    && /^\/var\/tmp\/hep-journey-10-[a-zA-Z0-9]+\/home\/standalone\/security-operations-expert$/.test(target)
+    && recorded && requireOperationScratch(process.cwd(), recorded.operationId, 'installation') === recorded.scratch
     && realpathSync(target) === target, '独立运维只允许 10 交接的私有安装与运行代次')
   const entry = new URL(runtime.entry)
   assert.ok(entry.protocol === 'http:' && entry.hostname === '127.0.0.1' && Number(entry.port) >= 1024 && entry.port !== '18120'
@@ -66,7 +69,7 @@ async function main() {
   const owner = sha256(target)
   const project = `hep-agent-security-operations-expert-${owner.slice(0, 12)}`
   assert.equal(installation.project, project)
-  const home = dirname(dirname(target)), scratch = dirname(home)
+  const home = dirname(dirname(target)), { scratch } = recorded
   const installed = JSON.parse(readFileSync(join(target, 'manifest.json'), 'utf8'))
   const nativeHome = join(target, installed.source?.paths?.home === 'harness/dsh-home' ? 'harness/dsh-home' : 'state/home')
   assert.equal(realpathSync(nativeHome), nativeHome)
@@ -81,64 +84,71 @@ async function main() {
     writeFileSync(join(output, name), bytes, { mode: 0o600, flag: 'wx' })
     evidenceSha256[name] = sha256(bytes)
   }
-  const temp = join(output, 'tmp')
-  mkdirSync(temp, { mode: 0o700 })
-  const env = privateAccountEnvironment(output, home, { HOME: home, TMPDIR: temp, USER: account.username, LOGNAME: account.username,
-    LANG: 'C.UTF-8', PATH: '/usr/local/bin:/usr/bin:/bin' })
-  const docker = async (...args: string[]) => (await exec('/usr/bin/docker', args, { timeout: 15_000, env })).stdout.trim()
-  const cli = async (...args: string[]) => {
-    console.error(`阶段：独立实例 ${args.join(' ')}`)
-    try { await exec(join(target, 'dsh-dev'), args, { env, cwd: scratch, timeout: 240_000 }) }
-    catch (error) { throw new Error(`独立实例 ${args[0]} 执行失败。${publicOutput(String((error as {stderr?: string}).stderr ?? '')).slice(-500)}`) }
+  const operation = beginOperation(process.cwd(), { kind: 'standalone-lifecycle', archiveSha256: finalized.archiveSha256 })
+  let completed = false
+  try {
+    const temp = operation.createScratch('cli')
+    const env = privateAccountEnvironment(temp, home, { HOME: home, TMPDIR: temp, TMP: temp, TEMP: temp, USER: account.username, LOGNAME: account.username,
+      LANG: 'C.UTF-8', PATH: '/usr/local/bin:/usr/bin:/bin' })
+    const docker = async (...args: string[]) => (await exec('/usr/bin/docker', args, { timeout: 15_000, env })).stdout.trim()
+    const cli = async (...args: string[]) => {
+      console.error(`阶段：独立实例 ${args.join(' ')}`)
+      try { await exec(join(target, 'dsh-dev'), args, { env, cwd: scratch, timeout: 240_000 }) }
+      catch (error) { throw new Error(`独立实例 ${args[0]} 执行失败。${publicOutput(String((error as {stderr?: string}).stderr ?? '')).slice(-500)}`) }
+    }
+    async function instances() {
+      const ids = (await docker('ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`)).split('\n').filter(Boolean)
+      if (!ids.length) return []
+      const rows = (await docker('inspect', '--format', '{"id":{{json .Id}},"image":{{json .Image}},"running":{{json .State.Running}},' +
+        '"owner":{{json (index .Config.Labels "io.hep.standalone")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"mounts":{{json .Mounts}}}', ...ids))
+        .split('\n').map(line => JSON.parse(line))
+      assert.ok(rows.every(row => row.owner === owner && row.image === finalized.image))
+      return rows
+    }
+    async function observe(stage: string, original?: ReturnType<typeof observeOperationsTrace>) {
+      const [container] = (await instances()).filter(row => row.service === 'dsh')
+      assert.ok(container?.running && identity() === homeIdentity, '独立容器或原生 HOME 丢失')
+      const harness = container.mounts.find((mount: any) => mount.Destination === '/opt/standalone/harness')
+      assert.ok(harness?.Type === 'bind' && harness.RW === false && harness.Source === join(target, 'harness')
+        && harnessDigest(harness.Source) === finalized.harnessSha256, '实际独立 Harness 与交付摘要不同')
+      const events = await readNativeEvents(entry, business.sessionId)
+      assert.ok(events, '独立实例原会话无法回读')
+      const trace = observeOperationsTrace(events, { agentId: 'security-operations-expert', sessionId: business.sessionId,
+        requestId: business.requestId, deliveredAt: handoff.hostedBusiness?.deliveredAt ?? Date.now(),
+        model: { provider: business.model.provider, name: business.model.model } })
+      if (original) assert.deepEqual(trace.events, original.events, '独立运行生命周期改变了已交付的原生会话')
+      const result = { stage, containerId: container.id, image: container.image, traceSha256: sha256(JSON.stringify(trace.events)), homeIdentity }
+      save(`${stage}.json`, result)
+      return { trace, ...result }
+    }
+    const initial = await observe('initial')
+    assert.equal(initial.containerId, finalized.runtimeId)
+    save('native-trace.json', initial.trace.events)
+    await cli('stop')
+    const stopped = await instances()
+    assert.ok(stopped.some(row => row.id === initial.containerId) && stopped.every(row => row.running === false) && identity() === homeIdentity)
+    save('stop.json', { running: false, homeIdentity })
+    await cli('up')
+    const started = await observe('start', initial.trace)
+    await cli('up', '--replace')
+    const restarted = await observe('restart', initial.trace)
+    assert.notEqual(restarted.containerId, started.containerId, '独立重启缺少新运行代次')
+    await cli('cleanup')
+    assert.deepEqual(await instances(), [])
+    assert.equal(await docker('network', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`), '')
+    assert.equal(identity(), homeIdentity)
+    save('cleanup.json', { project, containerRemoved: true, networkRemoved: true, homeIdentity })
+    await cli('up')
+    const recreated = await observe('recreate', initial.trace)
+    assert.notEqual(recreated.containerId, restarted.containerId)
+    save('result.json', { state: 'pass', sourceReportSha256: handoff.sha256, releaseId: handoff.releaseId, workspaceId: handoff.workspaceId,
+      target, entry: entry.href, homeIdentity, sessionId: business.sessionId, requestId: business.requestId, traceSha256: initial.traceSha256, evidenceSha256,
+      containers: { initial: initial.containerId, started: started.containerId, restarted: restarted.containerId, recreated: recreated.containerId } })
+    completed = true
+  } finally {
+    const cleanup = operation.close(completed ? 'succeeded' : 'failed')
+    if (completed && cleanup.failed.length) throw Error('独立运维暂存回收失败')
   }
-  async function instances() {
-    const ids = (await docker('ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`)).split('\n').filter(Boolean)
-    if (!ids.length) return []
-    const rows = (await docker('inspect', '--format', '{"id":{{json .Id}},"image":{{json .Image}},"running":{{json .State.Running}},' +
-      '"owner":{{json (index .Config.Labels "io.hep.standalone")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"mounts":{{json .Mounts}}}', ...ids))
-      .split('\n').map(line => JSON.parse(line))
-    assert.ok(rows.every(row => row.owner === owner && row.image === finalized.image))
-    return rows
-  }
-  async function observe(stage: string, original?: ReturnType<typeof observeOperationsTrace>) {
-    const [container] = (await instances()).filter(row => row.service === 'dsh')
-    assert.ok(container?.running && identity() === homeIdentity, '独立容器或原生 HOME 丢失')
-    const harness = container.mounts.find((mount: any) => mount.Destination === '/opt/standalone/harness')
-    assert.ok(harness?.Type === 'bind' && harness.RW === false && harness.Source === join(target, 'harness')
-      && harnessDigest(harness.Source) === finalized.harnessSha256, '实际独立 Harness 与交付摘要不同')
-    const events = await readNativeEvents(entry, business.sessionId)
-    assert.ok(events, '独立实例原会话无法回读')
-    const trace = observeOperationsTrace(events, { agentId: 'security-operations-expert', sessionId: business.sessionId,
-      requestId: business.requestId, deliveredAt: handoff.hostedBusiness?.deliveredAt ?? Date.now(),
-      model: { provider: business.model.provider, name: business.model.model } })
-    if (original) assert.deepEqual(trace.events, original.events, '独立运行生命周期改变了已交付的原生会话')
-    const result = { stage, containerId: container.id, image: container.image, traceSha256: sha256(JSON.stringify(trace.events)), homeIdentity }
-    save(`${stage}.json`, result)
-    return { trace, ...result }
-  }
-  const initial = await observe('initial')
-  assert.equal(initial.containerId, finalized.runtimeId)
-  save('native-trace.json', initial.trace.events)
-  await cli('stop')
-  const stopped = await instances()
-  assert.ok(stopped.some(row => row.id === initial.containerId) && stopped.every(row => row.running === false) && identity() === homeIdentity)
-  save('stop.json', { running: false, homeIdentity })
-  await cli('up')
-  const started = await observe('start', initial.trace)
-  await cli('up', '--replace')
-  const restarted = await observe('restart', initial.trace)
-  assert.notEqual(restarted.containerId, started.containerId, '独立重启缺少新运行代次')
-  await cli('cleanup')
-  assert.deepEqual(await instances(), [])
-  assert.equal(await docker('network', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`), '')
-  assert.equal(identity(), homeIdentity)
-  save('cleanup.json', { project, containerRemoved: true, networkRemoved: true, homeIdentity })
-  await cli('up')
-  const recreated = await observe('recreate', initial.trace)
-  assert.notEqual(recreated.containerId, restarted.containerId)
-  save('result.json', { state: 'pass', sourceReportSha256: handoff.sha256, releaseId: handoff.releaseId, workspaceId: handoff.workspaceId,
-    target, entry: entry.href, homeIdentity, sessionId: business.sessionId, requestId: business.requestId, traceSha256: initial.traceSha256, evidenceSha256,
-    containers: { initial: initial.containerId, started: started.containerId, restarted: restarted.containerId, recreated: recreated.containerId } })
 }
 
 if (import.meta.main) main().catch(error => {

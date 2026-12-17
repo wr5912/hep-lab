@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { createRequire } from 'node:module'
 import { createServer, isIPv4 } from 'node:net'
 import { userInfo } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseEnv, promisify } from 'node:util'
@@ -33,6 +33,7 @@ import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts } from '
 const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 const run = promisify(execFile)
 const agentId = journeyAgentId
+const controlRoot = fileURLToPath(new URL('..', import.meta.url))
 const sourceServer = 'ai-soc-master'
 const rawTool = 'get_soc_asset_by_asset_id'
 const tool = `mcp__${sourceServer}__${rawTool}`
@@ -398,18 +399,18 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
   const archiveStat = archiveIdentity()
   const mock = await verifyBaselineMockService()
   const expected = await requireSafeMedium(medium, source, mock.upstream, exportSha256)
-  const scratch = mkdtempSync(join(realpathSync(basic?.directory ?? '/var/tmp'), 'hep-journey-10-'))
   const explicit = reuse?.temporaryRoot && realpathSync(reuse.temporaryRoot)
   if (explicit && (explicit !== reuse?.temporaryRoot || !`${explicit}/`.includes('/.tmp/work/'))) {
     throw Error('独立介质的解包暂存须位于实体 .tmp/work/ 路径')
   }
-  const operation = explicit ? undefined : beginOperation(fileURLToPath(new URL('..', import.meta.url)),
-    { kind: 'standalone-install', archiveSha256: medium.archiveSha256 })
-  const temporary = explicit ? mkdtempSync(join(explicit, 'operation-standalone-unpack-')) : operation!.createScratch('unpack')
-  const launch = isolatedStandalone(scratch, progress, medium.homeDirectory, temporary)
-  const { home, target, project, command, containers, networks } = launch
+  const operation = beginOperation(controlRoot, { kind: 'standalone-install', archiveSha256: medium.archiveSha256 })
+  let scratch: string | undefined, temporary: string | undefined, launch: StandaloneLaunch | undefined
   let primaryFailure: unknown
   try {
+    scratch = basic ? mkdtempSync(join(realpathSync(basic.directory), 'hep-journey-10-')) : operation.createScratch('installation')
+    temporary = explicit ? mkdtempSync(join(explicit, 'operation-standalone-unpack-')) : operation.createScratch('unpack')
+    launch = isolatedStandalone(scratch, progress, medium.homeDirectory, temporary)
+    const { home, target, project, command, containers, networks } = launch
     assert.ok(!(await containers()).length && !(await networks()) && !lstatSync(target, { throwIfNoEntry: false }), '独立安装目标或 Docker 项目已存在')
     assert.equal(await command('核对本次隔离的系统账户主目录', process.execPath, ['-p', 'require("node:os").userInfo().homedir'], 10_000), home)
     const port = await httpPort(reuse?.port)
@@ -445,19 +446,24 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
   } catch (error) { primaryFailure = error; throw error }
   finally {
     try {
-      if (reuse?.keepRunning && !primaryFailure) {
-        save('standalone-cleanup.json', { project, target, cleaned: false, retainedHome: true, retainedForHandoff: true })
-      } else {
-        let cleaned = false
-        try { await launch.cleanup(reuse?.retainHome ?? false); cleaned = true }
-        catch (error) { if (!primaryFailure) throw error }
-        finally { save('standalone-cleanup.json', { project, target, cleaned, ...(reuse ? { retainedHome: existsSync(launch.runtimeHome) } : {}) }) }
+      if (launch) {
+        const { project, target, runtimeHome } = launch
+        if (reuse?.retainHome && existsSync(runtimeHome)) operation.recordRetained(runtimeHome, '独立验收交接保留的原生 HOME')
+        if (reuse?.keepRunning && !primaryFailure) {
+          save('standalone-cleanup.json', { project, target, cleaned: false, retainedHome: true, retainedForHandoff: true })
+        } else {
+          let cleaned = false
+          try { await launch.cleanup(reuse?.retainHome ?? false); cleaned = true }
+          catch (error) { if (!primaryFailure) throw error }
+          finally { save('standalone-cleanup.json', { project, target, cleaned, ...(reuse ? { retainedHome: existsSync(runtimeHome) } : {}) }) }
+        }
+      } else if (basic && scratch) {
+        rmSync(scratch, { recursive: true, force: true })
       }
     } finally {
-      if (operation) {
-        const cleanup = operation.close(primaryFailure ? 'failed' : 'succeeded')
-        if (cleanup.failed.length && !primaryFailure) throw Error('独立包解包暂存回收失败')
-      } else rmSync(temporary, { recursive: true, force: true })
+      if (explicit && temporary) rmSync(temporary, { recursive: true, force: true })
+      const cleanup = operation.close(primaryFailure ? 'failed' : 'succeeded')
+      if (cleanup.failed.length && !primaryFailure) throw Error('独立包验收暂存回收失败')
     }
   }
 }
@@ -570,6 +576,15 @@ function readSealedStandaloneFile({ path, sha256 }: SealedFile) {
   return JSON.parse(bytes.toString('utf8'))
 }
 
+export function standaloneJourneyOperation(target: unknown) {
+  if (typeof target !== 'string') return undefined
+  const scratch = dirname(dirname(dirname(target)))
+  const match = /^operation-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-installation$/.exec(basename(scratch))
+  if (match && dirname(scratch) === join(controlRoot, '.tmp/work') && target === standaloneInstallRoot(agentId, join(scratch, 'home'))) {
+    return { scratch, operationId: 'hep-operation-' + match[1] }
+  }
+}
+
 /** 使用首次同批离线安装和清理的原始回执，后续演练可复用这次业务结果和回环端口。 */
 export function verifyInitialStandaloneObservation(edition: StandaloneEdition, observation: InitialStandaloneObservation) {
   const initial = readSealedStandaloneFile(observation.delivery)
@@ -580,7 +595,8 @@ export function verifyInitialStandaloneObservation(edition: StandaloneEdition, o
   const codeOnly = source.computeRoute === 'code-only'
   const expectedResult = digest(JSON.stringify(result))
   assert.ok(installation?.mode === 'offline' && installation.archiveSha256 === medium.archiveSha256
-    && typeof installation.target === 'string' && /^\/var\/tmp\/hep-journey-10-[A-Za-z0-9]+\/home\/standalone\/security-operations-expert$/.test(installation.target)
+    && typeof installation.target === 'string' && (standaloneJourneyOperation(installation.target)
+      || /^\/var\/tmp\/hep-journey-10-[A-Za-z0-9]+\/home\/standalone\/security-operations-expert$/.test(installation.target))
     && installation.project === `hep-agent-${agentId}-${digest(installation.target).slice(0, 12)}`
     && cleanup?.cleaned === true && cleanup.project === installation.project && cleanup.target === installation.target
     && sha256Pattern.test(runtime?.id) && runtime.image === medium.image.id && runtime.fingerprint === medium.image.fingerprint

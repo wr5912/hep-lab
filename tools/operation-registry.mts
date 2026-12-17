@@ -177,6 +177,21 @@ function checkedScratch(scratch: Scratch, named: string, tomb: string) {
   return actual
 }
 
+export function requireOperationScratch(root: string, id: string, name: string) {
+  root = resolve(root)
+  if (!batchName.test(id) || !resourceName.test(name)) throw Error('验收暂存标识无效')
+  const base = operationsDirectory(root, false)
+  if (!base) throw Error('缺少验收批次登记目录')
+  const directory = join(base, id)
+  const manifest = readManifest(directory, id)
+  const scratch = manifest.scratch.find(row => row.name === name && row.base === join(root, operationWork) && row.removedAt === undefined)
+  if (!scratch) throw Error('验收暂存未登记或已回收')
+  const named = scratchPath(root, directory, manifest, scratch)
+  gcDirectory(root, relative(root, named))
+  if (checkedScratch(scratch, named, named + '.reclaim') !== named) throw Error('验收暂存缺失或正在回收')
+  return named
+}
+
 export function storageMounts() {
   const host: string[] = []
   for (const line of readFileSync('/proc/self/mountinfo', 'utf8').trimEnd().split('\n')) {

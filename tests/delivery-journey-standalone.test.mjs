@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { confirmStandaloneTurn, runStandaloneRollback, standaloneMockMcp, verifyInitialStandaloneObservation,
+import { confirmStandaloneTurn, runStandaloneRollback, standaloneJourneyOperation, standaloneMockMcp, verifyInitialStandaloneObservation,
   verifyStandalonePredecessor } from './delivery-journey-standalone.mts'
 
 const endpoint = 'http://172.17.0.1:18087/mcp/'
@@ -129,6 +130,17 @@ test('从首次正式离线验收复用原入口，必须同时核对原生业�
     cleanup: write('standalone-cleanup.json', { target, project, cleaned: true }) }
   const edition = { source, medium, exportSha256 }
   assert.equal(verifyInitialStandaloneObservation(edition, observations).port, 43503)
+  const operationId = '00000000-0000-4000-8000-000000000001'
+  const managed = fileURLToPath(new URL('../.tmp/work/operation-' + operationId + '-installation', import.meta.url))
+  const managedTarget = join(managed, 'home/standalone/security-operations-expert')
+  assert.deepEqual(standaloneJourneyOperation(managedTarget), { scratch: managed, operationId: 'hep-operation-' + operationId })
+  assert.equal(standaloneJourneyOperation(target), undefined)
+  const current = { installation: { ...delivery.installation, target: managedTarget,
+    project: `hep-agent-security-operations-expert-${hash(managedTarget).slice(0, 12)}` }, runtime: delivery.runtime, business: delivery.business }
+  assert.equal(verifyInitialStandaloneObservation(edition, {
+    delivery: write('managed-observation.json', current),
+    cleanup: write('managed-cleanup.json', { target: managedTarget, project: current.installation.project, cleaned: true }),
+  }).port, 43503)
   assert.throws(() => verifyInitialStandaloneObservation({ ...edition, exportSha256: '0'.repeat(64) }, observations), /交付版本不一致/)
   const wrong = { ...observations, cleanup: write('cleanup-wrong.json', { target, project, cleaned: false }) }
   assert.throws(() => verifyInitialStandaloneObservation(edition, wrong), /退出状态/)
