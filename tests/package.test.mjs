@@ -7,6 +7,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { assertLocked, candidateChecker, frozenSourceDigest, inspectPackageInputs, main, repositorySnapshot, reusePlatformBundle } from '../tools/package.mts'
 import { loadSources, repositoryPaths } from '../tools/hep-lab-space.mts'
+import { candidateDirectoryRules, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
@@ -233,7 +234,7 @@ test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台�
   write(join(assetRoot, '.gitignore'), '/.hep/state/\n/.tmp/\n')
   const candidateDrift = join(program, 'candidate-drift')
   const changedConfig = join(program, 'changed-config')
-  write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n')
+  write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/block-directory-scan\n/block-lfx-check\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n')
   plan.agentImage = { ...plan.image }
   write(join(program, 'plan.json'), JSON.stringify(plan))
   write(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0', hepHarnessAssetContract: '^2.0.0' }))
@@ -254,23 +255,38 @@ export function releasePlan(program, data, environment, { strictImage } = {}) {
 }
 `)
   const checkerVersion = '1.1.0'
+  write(join(program, 'packages/host/hep-context/package.json'), '{"name":"@harness-engineering-platform/hep-context"}\n')
+  write(join(program, 'packages/host/hep-context/resources/directory-layout.json'), '{"schemaVersion":2}\n')
+  write(join(program, 'packages/host/hep-context/contracts/directory-layout.ts'), `
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+export function inspectLayout(root, layout) {
+  const issues = existsSync(join(root, 'harness-engineering-platform/block-directory-scan'))
+    ? [{code:'required_directory_missing',path:'business-agents',message:'fixture missing directory'}] : []
+  return {root,layout,ok:issues.length===0,issues,delegated:[]}
+}
+`)
   write(join(program, 'scripts/check/package.json'), JSON.stringify({ version: checkerVersion }))
   write(join(program, 'scripts/check/runner.mts'), `
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-const [rootFlag, root, pointFlag, point, idFlag, id, jsonFlag] = process.argv.slice(2)
-assert.deepEqual([rootFlag, pointFlag, point, idFlag, jsonFlag], ['--root', '--point', 'B', '--id', '--json'])
-assert.match(id, /^(C-CFG-0[234]|C-DEP-07)$/)
+const [rootFlag, root, pointFlag, point, idFlag, id, ...flags] = process.argv.slice(2)
+assert.deepEqual([rootFlag, pointFlag, idFlag], ['--root', '--point', '--id'])
+assert.deepEqual(flags, point === 'B' ? ['--json'] : ['--strict','--inventory','--json'])
+assert.match(id, point === 'B' ? /^(C-CFG-0[234]|C-DEP-07)$/ : /^(C-SSOT-06|C-LFX-01)$/)
 const startedAt = new Date().toISOString()
 const commit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-appendFileSync(join(root, 'checks-run'), id + '\\n')
-const ok = !(existsSync(join(root, 'block-check')) && id === 'C-CFG-03')
+const program = new URL('../../', import.meta.url)
+appendFileSync(new URL('checks-run', program), id + '\\n')
+const ok = !(existsSync(new URL('block-check', program)) && id === 'C-CFG-03')
+  && !(existsSync(new URL('block-lfx-check', program)) && id === 'C-LFX-01')
 console.log(JSON.stringify({ schema_version: 1, ok,
   checker: { version: ${JSON.stringify(checkerVersion)}, nodeVersion: process.versions.node, platform: process.platform, arch: process.arch },
-  repositories: [{ root, point, ok, startedAt, finishedAt: new Date().toISOString(), source: { commit, dirty: false, changedOnly: false },
-    checks: [{ id, mode: 'block', status: ok ? 'pass' : 'fail', findings: ok ? [] : [{ message: 'blocked by fixture' }] }] }] }))
+  repositories: [{ root, point, ok, grace: false, startedAt, finishedAt: new Date().toISOString(),
+    source: { commit, dirty: false, changedOnly: false, worktreeSha256: 'e'.repeat(64) },
+    checks: [{ id, mode: 'block', status: ok ? 'pass' : 'fail', accepted: [], findings: ok ? [] : [{ message: 'blocked by fixture' }] }] }] }))
 if (!ok) process.exitCode = 1
 `)
   // 单元替身只检查进程边界，不代表真实 ARM 部署验收。
@@ -418,8 +434,16 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(existsSync(join(blockedCandidate, 'logs/prepare.log')), false)
   rmSync(join(program, 'block-check'))
   rmSync(join(program, 'checks-run'))
+  const directoryBlocked = join(root, '.hep/releases/official-directory-blocked')
+  write(join(program, 'block-directory-scan'), '')
+  await assert.rejects(main([...candidateArgs, '--output', directoryBlocked]), /候选五仓实体目录报告缺失、合同摘要不符或存在违规路径/)
+  assert.equal(json(join(directoryBlocked, `evidence/${workspaceDirectoryReport}.json`)).ok, false)
+  assert.equal(existsSync(join(directoryBlocked, 'logs/prepare.log')), false)
+  rmSync(join(program, 'block-directory-scan'))
+  rmSync(join(program, 'checks-run'))
   await main(candidateArgs)
-  assert.deepEqual(readFileSync(join(program, 'checks-run'), 'utf8').trim().split('\n'), ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-DEP-07'])
+  assert.deepEqual(readFileSync(join(program, 'checks-run'), 'utf8').trim().split('\n'),
+    ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-DEP-07', ...Array(5).fill('C-SSOT-06'), 'C-LFX-01'])
   const official = json(join(candidate, 'release.manifest.yaml'))
   const officialConfig = json(join(candidate, 'config.snapshot.json'))
   const platformArgs = json(join(candidate, 'platform-bundle/arguments.json'))
@@ -436,6 +460,18 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
     assert.equal(official.buildCheckEvidence.reports[id], createHash('sha256').update(original).digest('hex'))
     assert.equal(JSON.parse(original).repositories[0].source.commit, official.repositories.platform.commit)
   }
+  assert.equal(official.directoryCheckEvidence.sourceSha256, official.sourceSha256)
+  for (const rule of candidateDirectoryRules) {
+    const label = directoryRuleReport(rule), original = readFileSync(join(candidate, 'evidence', `${label}.json`))
+    assert.equal(official.directoryCheckEvidence.reports[label], sha256(original))
+    assert.equal(JSON.parse(original).repositories[0].source.commit, official.repositories[rule.repository].commit)
+  }
+  const lfxDiagnostic = join(root, '.hep/releases/official-lfx-diagnostic')
+  write(join(program, 'block-lfx-check'), '')
+  await main([...candidateArgs, '--output', lfxDiagnostic])
+  assert.equal(json(join(lfxDiagnostic, 'release.manifest.yaml')).status, 'completed')
+  assert.equal(json(join(lfxDiagnostic, 'evidence/C-LFX-01.data.json')).repositories[0].checks[0].status, 'fail')
+  rmSync(join(program, 'block-lfx-check'))
   assert.ok(!platformArgs.includes('--include-working-tree'))
   assert.equal(platformArgs[platformArgs.indexOf('--image-id') + 1], official.image.id)
   assert.deepEqual(official.agentImage, plan.agentImage)

@@ -5,6 +5,8 @@ import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { acceptRelease, readReleaseCandidate } from '../tools/release.mts'
 import { candidateBuildChecks, frozenSourceDigest } from '../tools/package.mts'
+import { repositoryPaths } from '../tools/hep-lab-space.mts'
+import { candidateDirectoryRules, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
 import { journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { journeyHandoffFields } from './journey-checks.mts'
 import { directoryContractSha256 } from './journey-layout.mts'
@@ -62,6 +64,21 @@ function fixture(t) {
     return [id, digest(original)]
   }))
   manifest.buildCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256, workspaceLockSha256: digest(lock), checkerVersion: '1.0.3', reports }
+  const contractSha256 = directoryContractSha256()
+  const scan = bytes({ schemaVersion: 1, root, layout: 'workspace', ok: true, issues: [], delegated: [], commits: revisions,
+    checkedAt: at(4500), contractSha256 })
+  write(join(release, 'evidence', `${workspaceDirectoryReport}.json`), scan)
+  const directoryReports = Object.fromEntries(candidateDirectoryRules.map(rule => {
+    const label = directoryRuleReport(rule)
+    const original = bytes({ schema_version: 1, ok: true, checker: { version: '1.0.3', nodeVersion: '24.13.0', platform: 'linux', arch: 'x64' },
+      repositories: [{ root: join(root, repositoryPaths[rule.repository] ?? '.'), point: 'L', grace: false, ok: true, startedAt: at(4400), finishedAt: at(4000),
+        source: { commit: revisions[rule.repository], dirty: false, changedOnly: false, worktreeSha256: digest(rule.repository) },
+        checks: [{ id: rule.id, mode: 'block', status: 'pass', accepted: [], findings: [] }] }] })
+    write(join(release, 'evidence', `${label}.json`), original)
+    return [label, digest(original)]
+  }))
+  manifest.directoryCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256, workspaceRoot: root, contractSha256,
+    reports: { ...directoryReports, [workspaceDirectoryReport]: digest(scan) } }
   write(manifestPath, bytes(manifest))
   write(join(release, 'config.snapshot.json'), bytes(snapshot))
   write(zipPath, media)
@@ -158,6 +175,48 @@ test('正式发布要求构建检查原件与同一程序提交、锁和检查�
   assert.equal(existsSync(f.receiptPath), false)
 })
 
+test('正式发布拒绝缺少五仓严格目录证据、借用检查结果或冻结组合检查失败', async t => {
+  const f = fixture(t)
+  bindSameBatch(f)
+  const binding = f.manifest.directoryCheckEvidence
+  const saveManifest = () => writeFileSync(f.manifestPath, bytes(f.manifest))
+  delete f.manifest.directoryCheckEvidence
+  saveManifest()
+  await assert.rejects(f.run(true), /缺少绑定本批次的严格目录检查原件/)
+  f.manifest.directoryCheckEvidence = binding
+  const label = 'C-SSOT-06.platform_manager_dsh_home', sha = binding.reports[label]
+  delete binding.reports[label]
+  saveManifest()
+  await assert.rejects(f.run(true), /严格目录检查原件集合不全/)
+  binding.reports[label] = sha
+  const replace = (name, mutate) => {
+    const path = join(f.release, 'evidence', `${name}.json`)
+    const original = readFileSync(path)
+    const report = JSON.parse(original)
+    mutate(report)
+    const tampered = bytes(report)
+    writeFileSync(path, tampered)
+    binding.reports[name] = digest(tampered)
+    saveManifest()
+    return () => { writeFileSync(path, original); binding.reports[name] = digest(original); saveManifest() }
+  }
+  const restoreRoot = replace(label, report => { report.repositories[0].root = binding.workspaceRoot })
+  await assert.rejects(f.run(true), /platform_manager_dsh_home.*严格 L 点检查/)
+  restoreRoot()
+  const restoreScan = replace(workspaceDirectoryReport, report => { report.ok = false; report.issues = [{ path: '.local' }] })
+  await assert.rejects(f.run(true), /五仓实体目录报告缺失、合同摘要不符或存在违规路径/)
+  restoreScan()
+  const restoreWorktree = replace('C-LFX-01.data', report => { report.repositories[0].source.worktreeSha256 = 'f'.repeat(64) })
+  await assert.rejects(f.run(true), /C-LFX-01.data 的数据工作树与目录检查不一致/)
+  restoreWorktree()
+  replace('C-LFX-01.data', report => {
+    report.ok = report.repositories[0].ok = false
+    Object.assign(report.repositories[0].checks[0], { status: 'fail', findings: [{ message: '冻结组件校验失败' }] })
+  })
+  await assert.rejects(f.run(true), /C-LFX-01.data 未通过/)
+  assert.equal(existsSync(f.receiptPath), false)
+})
+
 test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候选清单', async t => {
   const f = fixture(t)
   bindSameBatch(f)
@@ -173,11 +232,14 @@ test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候�
   assert.equal(first.accepted.manifestSha256, digest(original))
   assert.equal(first.accepted.sourceSha256, f.manifest.sourceSha256)
   assert.deepEqual(first.accepted.buildCheckEvidence, f.manifest.buildCheckEvidence)
+  assert.deepEqual(first.accepted.directoryCheckEvidence, f.manifest.directoryCheckEvidence)
   assert.equal(first.accepted.reportSha256, digest(readFileSync(f.reportPath)))
   assert.equal(Object.keys(first.accepted.evidence).length, Object.keys(f.report.evidenceSha256).length + 2 * journeyContract.length + 1)
   assert.deepEqual(JSON.parse(readFileSync(f.receiptPath, 'utf8')), first.accepted)
   assert.deepEqual(readFileSync(f.manifestPath), original)
-  assert.deepEqual(readdirSync(dirname(f.receiptPath)).sort(), [...candidateBuildChecks.map(id => `${id}.json`), 'journey-acceptance.json'])
+  assert.deepEqual(readdirSync(dirname(f.receiptPath)).sort(), [
+    ...candidateBuildChecks, ...Object.keys(f.manifest.directoryCheckEvidence.reports), 'journey-acceptance',
+  ].map(name => `${name}.json`).sort())
   const evidence = f.report.journeys.at(-1).checkpoints.at(-1).evidence[0]
   writeFileSync(join(f.evidence, evidence), 'changed after acceptance')
   await assert.rejects(f.run(), /必验检查项证据与报告摘要不一致/)
@@ -204,6 +266,9 @@ function bindSameBatch(f, alter = () => {}) {
   const standaloneRoot = join(root, 'private-standalone/security-operations-expert')
   const contractSha256 = directoryContractSha256()
   const layout = (name, root) => ({ ok: true, layout: name, root, contractSha256, issues: [], delegated: [] })
+  const frozen = `mcp/compositions/fixture-flow/versions/${'a'.repeat(64)}`
+  const hostedLayout = layout('workspace', installedRoot)
+  hostedLayout.delegated.push({ path: join(repositoryPaths.data, frozen), owner: '冻结组合合同', status: 'not_checked' })
   const mounts = (directory, home) => {
     const taskId = randomUUID()
     const temporary = join(directory, 'project-workspace/.tmp', taskId)
@@ -234,7 +299,8 @@ function bindSameBatch(f, alter = () => {}) {
   const variant = instance(prefix + '/variants/VAR-1@' + 'c'.repeat(40), 'variant')
   Object.assign(variant.turn, { modelCalls: 0, workflowReceiptSha256: digest('workflow') })
   const results = {
-    '02': { image, selection }, '03': { ...instance(source, 'original'), directoryLayout: layout('workspace', installedRoot),
+    '01': { frozenSources: [{ id: 'frozen-lfx-sources', status: 'ok', paths: [frozen] }] },
+    '02': { image, selection }, '03': { ...instance(source, 'original'), directoryLayout: hostedLayout,
       directoryMounts: mounts(instanceRoot, 'dsh-home') },
     '04': { edited: true, before: 'before', reloaded: { digest: 'after' }, evaluation: { authoredCase: { id: sample.caseId }, sha256: sample.evaluationSha256 } },
     '05': { ...sample, source, runId: 'baseline' }, '06': { feedbackId: 'feedback', preview: true, sessionId: 'session-a' },
@@ -258,7 +324,8 @@ function bindSameBatch(f, alter = () => {}) {
         'Docker镜像事件连续采集完整结束', '完整连续采集期间未观察到包内镜像pull',
         '首次启动状态属于本次安装且就绪', '首次启动私有安装密码认证', '首次启动真实清单RPC绑定私有数据根',
         '首次启动安装后正式verify取得真实在线身份', '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录',
-        '首次启动默认管理员凭据'].map(name => ({ name, ok: true })),
+        '首次启动默认管理员凭据'].map(name => ({ name, ok: true,
+          ...(name === '首次启动安装后正式verify取得真实在线身份' ? { detail: results['01'].frozenSources } : {}) })),
     ],
     journey01: ['installation-handoff'].map(id => ({ id, state: 'pass', evidence: ['result.json'] })),
     journey01Details: { database: { workspaceId },
@@ -411,6 +478,9 @@ for (const [title, change, reason] of [
   ['借用其他安装根的目录报告', r => { r['03'].directoryLayout.root += '-other' }, /安装根或合同摘要不符/],
   ['使用其他版本的独立目录合同', r => { r['10'].directoryLayout.contractSha256 = '0'.repeat(64) }, /standalone 目录校验缺失/],
   ['独立安装含未登记目录', r => { r['10'].directoryLayout.issues = [{ code: 'undeclared_directory', path: 'unknown' }] }, /存在违规路径/],
+  ['冻结组合目录缺少安装组件检查', r => { r['01'].frozenSources = [] }, /缺少冻结组合合同的实际安装目录检查结果/],
+  ['冻结组合目录使用了其他版本的组件结果', r => { r['01'].frozenSources[0].paths[0] = `mcp/compositions/fixture-flow/versions/${'b'.repeat(64)}` },
+    /冻结组合合同的实际安装目录与托管目录扫描记录不一致/],
   ['托管 HOME 借用独立安装目录', r => { r['03'].directoryMounts[0].Source = r['10'].runtime.directoryMounts[0].Source }, /实际运行目录挂载不符/],
   ['独立任务目录挂载至旧路径', r => { r['10'].runtime.directoryMounts[1].Destination = '/work/harness/workspace' }, /实际运行目录挂载不符/],
   ['缺少托管实例的暂存挂载', r => { r['03'].directoryMounts.splice(2, 1) }, /缺少实际运行暂存挂载/],

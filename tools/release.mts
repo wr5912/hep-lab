@@ -9,7 +9,10 @@ import { proofPath } from '../tests/journey-stage.mts'
 import { selectRelease } from '../tests/deploy.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from '../tests/journey-checks.mts'
 import { journeyAgentId, journeyContract, journeyContractVersion } from '../tests/journey-contract.mts'
+import { directoryContractSha256 } from '../tests/journey-layout.mts'
 import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, verifyBuildCheck } from './package.mts'
+import { candidateDirectoryRules, directoryRuleReport, verifySourceDirectoryReport, verifyWorkspaceDirectoryReport,
+  workspaceDirectoryReport } from './release-directory-evidence.mts'
 import { writePersistentOutput } from './storage.mts'
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -137,7 +140,39 @@ function verifyCandidateBuildChecks(directory: string, { manifest, commits }: Re
     if (checker) assert.deepEqual(current, checker, `候选构建前检查 ${id} 的检查器版本或环境不一致`)
     else checker = current
   }
-  return { binding, identities }
+  return { binding, identities, checker }
+}
+
+function verifyCandidateDirectories(directory: string, { manifest, commits }: ReturnType<typeof readReleaseCandidate>,
+  buildChecks: ReturnType<typeof verifyCandidateBuildChecks>) {
+  const binding = manifest.directoryCheckEvidence
+  assert.ok(binding?.schemaVersion === 1 && binding.sourceSha256 === manifest.sourceSha256,
+    '候选缺少绑定本批次的严格目录检查原件')
+  assert.ok(typeof binding.workspaceRoot === 'string' && binding.workspaceRoot === resolve(binding.workspaceRoot),
+    '候选严格目录检查缺少安装前的五仓实体根')
+  const contractSha256 = directoryContractSha256()
+  assert.equal(binding.contractSha256, contractSha256, '候选严格目录检查的合同摘要与签发版本不符')
+  const required = [workspaceDirectoryReport, ...candidateDirectoryRules.map(directoryRuleReport)].sort()
+  assert.deepEqual(Object.keys(binding.reports ?? {}).sort(), required, '候选严格目录检查原件集合不全')
+  const raw = (label: string) => {
+    const path = join(directory, 'evidence', `${label}.json`)
+    buildChecks.identities.push([path, fileIdentity(regularFile(path))])
+    const bytes = readReport(path)
+    assert.equal(digest(bytes), binding.reports[label], `候选严格目录检查 ${label} 原件摘要不符`)
+    return bytes
+  }
+  const scope = { workspaceRoot: binding.workspaceRoot, contractSha256, commits,
+    checkerVersion: buildChecks.binding.checkerVersion, createdAt: manifest.createdAt, finishedAt: Date.parse(manifest.finishedAt) }
+  verifyWorkspaceDirectoryReport(raw(workspaceDirectoryReport), scope)
+  const worktrees = new Map<string, string>()
+  for (const rule of candidateDirectoryRules) {
+    const label = directoryRuleReport(rule)
+    const result = verifySourceDirectoryReport(raw(label), rule, scope)
+    assert.deepEqual(result.checker, buildChecks.checker, `${label} 的检查器版本或环境与构建前检查不同`)
+    if (worktrees.has(rule.repository)) assert.equal(result.worktreeSha256, worktrees.get(rule.repository), `${label} 的数据工作树与目录检查不一致`)
+    worktrees.set(rule.repository, result.worktreeSha256)
+  }
+  return binding
 }
 
 function readJourneyReport(reportPath: string, candidate: ReturnType<typeof readReleaseCandidate>) {
@@ -270,6 +305,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   const candidate = readReleaseCandidate(root, directory)
   const { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits } = candidate
   const buildChecks = verifyCandidateBuildChecks(directory, candidate)
+  const directoryCheckEvidence = verifyCandidateDirectories(directory, candidate, buildChecks)
   const reportPath = resolve(root, options.report)
   const journey = readJourneyReport(reportPath, candidate)
   const { report, reportBytes, finished, manifestSha256, archiveSha256 } = journey
@@ -296,7 +332,7 @@ export async function acceptRelease(options: { root: string; release: string; re
     evidence.push([file, sha256])
     fileIdentities.push([path, identity])
   }
-  verifyCoreProof(evidenceDirectory, report.journeyChain, report.batch.release, report.online.workspace)
+  verifyCoreProof(evidenceDirectory, report.journeyChain, report.batch.release, report.online.workspace, { verifyFrozenOwners: true })
   const standalone = report.batch.release.standalone
   fileIdentities.push(...await verifyStandaloneFiles(directory, manifest, standalone))
   const sidecar = `${release.archive}.sha256`
@@ -321,7 +357,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   const binding = { schemaVersion: 1, journeyContractVersion, releaseId: manifest.id, runId: report.runId,
     inputSha256: report.inputSha256, reportSha256: digest(reportBytes), manifestSha256, archiveSha256, sourceSha256: manifest.sourceSha256,
     standaloneSha256: standalone.sha256, runtimeArchiveSha256: standalone.runtimeSha256, archive: release.artifact.path, environment: snapshot.environment, arch: snapshot.arch, runtimeImage: manifest.image.id,
-    workspace: report.online.workspace, repositories: commits, buildCheckEvidence: buildChecks.binding, evidence: Object.fromEntries(evidence) }
+    workspace: report.online.workspace, repositories: commits, buildCheckEvidence: buildChecks.binding, directoryCheckEvidence, evidence: Object.fromEntries(evidence) }
   return issueReceipt(root, directory, binding, finished, options.dryRun)
 }
 

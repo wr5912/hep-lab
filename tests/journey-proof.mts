@@ -1,13 +1,29 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
+import { repositoryPaths } from '../tools/hep-lab-space.mts'
 import { checkpointEvidence } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-contract.mts'
 import { proofPath } from './journey-stage.mts'
 import { assertJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
 
+function verifyFrozenCompositionDirectories(installed: any, directoryLayout: any) {
+  const initial = installed.checks?.find((check: any) => check.name === '首次启动安装后正式verify取得真实在线身份')
+  assert.ok(initial?.ok === true && Array.isArray(initial.detail), '缺少首次实际安装的组件核验原件')
+  const expected = directoryLayout.delegated.filter((row: any) => row?.owner === '冻结组合合同')
+    .map(({ path }: { path: string }) => path).sort()
+  const prefix = repositoryPaths.data + '/'
+  const rows = initial.detail.filter((check: any) => check.id === 'frozen-lfx-sources')
+  if (!expected.length && !rows.length) return
+  assert.ok(rows.length === 1 && rows[0].status === 'ok' && Array.isArray(rows[0].paths)
+    && rows[0].paths.every((path: unknown) => typeof path === 'string'
+      && /^mcp\/compositions\/[a-z0-9-]+\/versions\/[0-9a-f]{64}$/.test(path)), '缺少冻结组合合同的实际安装目录检查结果')
+  const observed = rows[0].paths.map((path: string) => prefix + path).sort()
+  assert.deepEqual(observed, expected, '冻结组合合同的实际安装目录与托管目录扫描记录不一致')
+}
+
 /** 执行结束和签发时都从阶段原件回读关键业务身份，清理安装副本后仍能复验。 */
-export function verifyCoreProof(directory: string, phases: any[], release: any, workspaceId: string) {
+export function verifyCoreProof(directory: string, phases: any[], release: any, workspaceId: string, { verifyFrozenOwners = false } = {}) {
   const [installed, config, hosted, edit, baseline, feedback, candidate, regression, variant, delivery, restart, switched] =
     journeyContract.map(({ id }, index) => {
       const entry = phases[index]
@@ -25,6 +41,7 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
     '目录校验须绑定同批五仓安装和独立安装的实体根')
   assertJourneyLayout(hosted.directoryLayout, dirname(program), 'workspace')
   assertJourneyLayout(delivery.directoryLayout, standaloneRoot, 'standalone')
+  if (verifyFrozenOwners) verifyFrozenCompositionDirectories(installed, hosted.directoryLayout)
   assert.equal(data, join(dirname(program), 'manager-workspace/harness-engineering-platform-data'))
   assert.match(hosted.name, /^zz-test-[a-z0-9-]+$/)
   const instance = join(data, '.hep/state/instances', hosted.name)

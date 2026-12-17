@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { listRepositories } from './hep-lab-repos.mts'
 import { readWorkspaceLock } from './workspace-lock.mts'
+import { candidateDirectoryRules, captureCandidateDirectories, directoryRuleReport } from './release-directory-evidence.mts'
 import { journeyAgentId } from '../tests/journey-contract.mts'
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -239,9 +240,9 @@ export function candidateChecker(program: string, platformCommit: string) {
   return { runner: join(program, entry), checkerVersion }
 }
 
-function checkCandidateBuild(root: string, out: string, platformCommit: string, createdAt: string) {
+function checkCandidateBuild(root: string, out: string, platformCommit: string, createdAt: string,
+  { runner, checkerVersion }: ReturnType<typeof candidateChecker>) {
   const program = join(root, 'harness-engineering-platform')
-  const { runner, checkerVersion } = candidateChecker(program, platformCommit)
   const reports = Object.fromEntries(candidateBuildChecks.map(id => {
     const report = join(out, 'evidence', `${id}.json`)
     const result = spawnSync(process.execPath, [runner, '--root', program, '--point', 'B', '--id', id, '--json'], { stdio: ['ignore', 'pipe', 'inherit'] })
@@ -568,12 +569,16 @@ async function completePackage(build: PackageBuild, plan: any, steps: ReturnType
   const manifestPath = join(out, 'release.manifest.yaml')
   save(manifestPath, manifest)
   try {
-    const buildReports = frozen ? checkCandidateBuild(root, out, repositories.platform.commit, createdAt) : undefined
+    const checker = frozen && candidateChecker(join(root, 'harness-engineering-platform'), repositories.platform.commit)
+    const buildReports = checker && checkCandidateBuild(root, out, repositories.platform.commit, createdAt, checker)
+    const directoryReports = frozen && checker && await captureCandidateDirectories(root, out,
+      Object.fromEntries(Object.entries(frozen.repositories).map(([id, repo]) => [id, repo.commit])), createdAt, checker)
     if (seed) await writeJourneySeed(root, plan, repositories.business_agents.commit, seed)
     await buildRelease(build, steps, checkSource)
     await verifyPackageAtFinish(root, environment, manifest, checkSource, frozen)
     if (buildReports) manifest.buildCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256,
       workspaceLockSha256: digest(readFileSync(join(out, 'workspace.lock.yaml'))), ...buildReports }
+    if (directoryReports) manifest.directoryCheckEvidence = { ...directoryReports, sourceSha256: manifest.sourceSha256 }
     manifest.status = 'completed'
     console.log(relative(root, manifestPath))
   } catch (error) {
@@ -593,7 +598,8 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
   const checkSource = packageSourceCheck(root, resilience, frozen)
   if (frozen) checkSource()
   if (values['dry-run']) {
-    console.log(JSON.stringify({ out, steps, resilience, sourceMode, ...(frozen ? { buildChecks: candidateBuildChecks } : {}) }, null, 2))
+    console.log(JSON.stringify({ out, steps, resilience, sourceMode,
+      ...(frozen ? { buildChecks: candidateBuildChecks, directoryChecks: candidateDirectoryRules.map(directoryRuleReport) } : {}) }, null, 2))
     return
   }
   if (existsSync(out)) throw Error(`发布目录已存在，请使用新的 release-id：${out}`)
