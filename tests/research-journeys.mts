@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { networkInterfaces } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
+import { writePersistentOutput } from '../tools/storage.mts'
 import { journeyAgentId, journeyContract } from './journey-deep.mts'
 
 type Budget = { max_model_calls: number; max_tokens: number }
@@ -46,6 +47,7 @@ const targetSha256 = createHash('sha256').update(rawTarget).digest('hex')
 const runId = values['run-id'] ?? randomUUID(), inputSha256 = values['input-sha256'] ?? targetSha256
 if (values['target-sha256'] && values['target-sha256'] !== targetSha256) throw new Error('隔离目标已变化，请重新执行验收')
 const target: Target = JSON.parse(rawTarget)
+const root = resolve(import.meta.dirname, '..')
 const directory = resolve(values.output)
 mkdirSync(directory, { mode: 0o700 })
 const data = realpathSync(target.data), program = realpathSync(target.program)
@@ -65,9 +67,7 @@ assert.ok(base.port && base.origin === `http://${base.hostname}:${base.port}` &&
 const report = { state: 'blocked' as State, runId, inputSha256, workspace: target.workspace, data, program, base: base.href,
   startedAt: new Date().toISOString(), finishedAt: '', journeys: {} as Record<string, ResearchResult> }
 function save(name: string, value: unknown) {
-  const file = join(directory, `${name}.json`), temporary = `${file}.tmp`
-  writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
-  renameSync(temporary, file)
+  writePersistentOutput(root, join(directory, `${name}.json`), JSON.stringify(value, null, 2) + '\n')
 }
 const blocked = (message: string) => Object.assign(new Error(message), { state: 'blocked' })
 const inconclusive = (message: string) => Object.assign(new Error(message), { state: 'inconclusive' })

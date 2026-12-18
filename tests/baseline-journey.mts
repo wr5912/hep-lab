@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { publicOutput } from '../tools/package.mts'
+import { writePersistentOutput } from '../tools/storage.mts'
 import { verifyBaselineCatalog, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { reviewBaseline } from './baseline-journey-review.mts'
@@ -38,9 +39,7 @@ async function main() {
   const saved = new Set<string>()
   const save = (name: string, value: unknown) => {
     assert.match(name, /^[a-z0-9-]+\.json$/)
-    const file = join(output, name), temporary = `${file}.tmp`
-    writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
-    renameSync(temporary, file)
+    writePersistentOutput(root, join(output, name), JSON.stringify(value, null, 2) + '\n')
     saved.add(name)
   }
   let phase = checks[0].id

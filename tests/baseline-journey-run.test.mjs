@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { mcpRuntimeCatalogPath } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/runtime-catalog.ts'
+import { testScratch } from '../tools/storage.mts'
 import { verifyConfirmedMockCases, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
-import { executeBaselineRun, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
-import { firstRequiredToolsProof } from './journey-checks.mts'
+import { checkProgramOrigin, executeBaselineRun, executionProgram, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
+import { firstRequiredToolsProof, verifyBaselineToolSource } from './journey-checks.mts'
+import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 
 test('开发对照可读取 06 新增用例，要求同一原文摘要和精确只读合同', async () => {
@@ -90,7 +92,7 @@ test('开发对照预览必须回显所选策略与必需工具', async () => {
 })
 
 test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异版回执与启动前漂移', async t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hep-eval-program-')))
+  const root = testScratch()
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const adapter = join(root, 'packages/runtime/hep-business-runtime/adapter')
   const fileNames = ['dsh-eval', 'dsh-eval-api.mjs', 'dsh-eval-common.mjs', 'evaluation-wait.mts', 'mcp-fixture.mts',
@@ -182,7 +184,8 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
   receipt.evaluation_implementation = { ...program.implementation, 'instance-execution.mts': '4'.repeat(64) }
   await assert.rejects(executeBaselineRun(platform, selected, save, options), /实际评测执行文件摘要.*instance-execution\.mts/)
   receipt.evaluation_implementation = { ...program.implementation, [parser]: '4'.repeat(64) }
-  await assert.rejects(executeBaselineRun(platform, selected, save, options), /实际评测执行文件摘要.*runtime\/research\/evaluation_contract\.py/)
+  await assert.rejects(executeBaselineRun(platform, selected, save, options),
+    error => error.message.includes('实际评测执行文件摘要与冻结候选不同：' + parser))
   receipt.evaluation_implementation = program.implementation
   locked.program_origin.commit = 'f'.repeat(40)
   await assert.rejects(executeBaselineRun(platform, selected, save, options), /实际执行程序提交/)
@@ -217,7 +220,7 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
 })
 
 test('按目标程序同一清单冻结 TypeScript 评测、启动和重载，捕获来源漂移和缺件', t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hep-journey-implementation-')))
+  const root = testScratch()
   t.after(() => rmSync(root, { recursive: true, force: true }))
   execFileSync('git', ['init', '-q', root])
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
@@ -385,10 +388,10 @@ test('托管基线缺少私有只读发布证明时不得提交', async () => {
 })
 
 test('托管基线检查分组发布的工具，拒绝虚拟编排入口', t => {
-  const data = mkdtempSync(join(tmpdir(), 'hep-05-mcp-'))
+  const data = testScratch()
   t.after(() => rmSync(data, { recursive: true, force: true }))
-  const runtime = join(data, '.hep/state/mcp/runtime')
-  mkdirSync(runtime, { recursive: true })
+  const runtime = mcpRuntimeCatalogPath(data)
+  mkdirSync(dirname(runtime), { recursive: true })
   const revision = 'a'.repeat(64)
   const projectionRevision = 'b'.repeat(64)
   const tool = 'get_soc_asset_by_asset_id'
@@ -400,7 +403,7 @@ test('托管基线检查分组发布的工具，拒绝虚拟编排入口', t => 
   const config = { revision, value: { servers, groups: [], sharedToken } }
   function saveGroup(member) {
     config.value.groups = [{ id: 'fixture-group', members: [member] }]
-    writeFileSync(join(runtime, 'manager.json'), JSON.stringify({
+    writeFileSync(runtime, JSON.stringify({
       schemaVersion: 'runtime', revision: projectionRevision,
       servers: servers.map(({ headers, ...server }) => server),
       groups: config.value.groups, publicationAuth: { bearerToken: sharedToken },

@@ -1,18 +1,28 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
-import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
+import { directory, testScratch } from '../tools/storage.mts'
 
 const program = resolve(import.meta.dirname, '..')
 const execute = promisify(execFile)
 
+function workspaceFixture(test) {
+  const root = testScratch(program)
+  const evidence = mkdtempSync(join(directory(program, '.hep/evidence', true), 'zz-test-research-'))
+  test.after(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(evidence, { recursive: true, force: true })
+  })
+  return { root, evidence }
+}
+
 test('07 未核对同一智能体的独立留出集时不编辑资产、不启动评测', async t => {
-  const root = temporaryDirectory(t, 'hep-07-scope-')
+  const { root, evidence } = workspaceFixture(t)
   const data = join(root, 'data'), business = join(root, 'business-agents')
   const agent = 'zz-test-07-scope', workspace = 'workspace-j07-scope'
   const editPath = 'dsh/workspace/note.md'
@@ -61,7 +71,7 @@ test('07 未核对同一智能体的独立留出集时不编辑资产、不启�
     [{ ...regression, holdout_case_ids: ['U-ASSET-001'] }, '独立留出集重合'],
   ]
   for (const [index, [scope, reason]] of scenarios.entries()) {
-    const target = join(root, `target-${index}.json`), output = join(root, `output-${index}`)
+    const target = join(root, `target-${index}.json`), output = join(evidence, `output-${index}`)
     writeFileSync(target, JSON.stringify({ base, data, workspace, program, improvement, regression: scope }))
     requests.length = 0
     await assert.rejects(execute(process.execPath, [join(program, 'tests/research-journeys.mts'),
@@ -74,7 +84,7 @@ test('07 未核对同一智能体的独立留出集时不编辑资产、不启�
 })
 
 test('08 手写目标绕不开正式交接，旧入口不请求平台', async t => {
-  const root = temporaryDirectory(t, 'hep-08-handoff-')
+  const { root, evidence } = workspaceFixture(t)
   const data = join(root, 'data')
   mkdirSync(join(data, '.hep/state/credentials'), { recursive: true })
   mkdirSync(join(root, 'business-agents'))
@@ -88,7 +98,7 @@ test('08 手写目标绕不开正式交接，旧入口不请求平台', async t 
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close() })
 
-  const target = join(root, 'target.json'), output = join(root, 'output')
+  const target = join(root, 'target.json'), output = join(evidence, 'output')
   writeFileSync(target, JSON.stringify({
     base: `http://127.0.0.1:${server.address().port}/hep/`,
     data, workspace: 'workspace-j08-handoff', program,
@@ -105,7 +115,7 @@ test('08 手写目标绕不开正式交接，旧入口不请求平台', async t 
 })
 
 test('固定变体预览核对两侧冻结来源和 Case，全部场景均不派发', async t => {
-  const root = temporaryDirectory(t, 'hep-research-pair-')
+  const { root, evidence } = workspaceFixture(t)
   const data = join(root, 'data'), business = join(root, 'business-agents')
   const agent = 'zz-test-research-pair', workspace = 'workspace-research-pair'
   const agentRoot = join(business, 'agents', agent)
@@ -176,7 +186,7 @@ test('固定变体预览核对两侧冻结来源和 Case，全部场景均不派
     { commit: unchanged, reason: '固定变体仅预览', previewed: true },
   ]
   for (const [index, scenario] of scenarios.entries()) {
-    const target = join(root, `target-${index}.json`), output = join(root, `output-${index}`)
+    const target = join(root, `target-${index}.json`), output = join(evidence, `output-${index}`)
     writeFileSync(target, JSON.stringify({ base, data, workspace, program: join(program, 'harness-engineering-platform'),
       variants: { ...variants, commits: [left, scenario.commit] } }))
     requests.length = 0
@@ -198,7 +208,7 @@ test('固定变体预览核对两侧冻结来源和 Case，全部场景均不派
   }
   requests.length = 0
   await assert.rejects(execute(process.execPath, [join(program, 'tests/research-journeys.mts'),
-    '--target', join(root, 'target-4.json'), '--output', join(root, 'blocked-09'), '--journey', '09'], { timeout: 15_000 }),
+    '--target', join(root, 'target-4.json'), '--output', join(evidence, 'blocked-09'), '--journey', '09'], { timeout: 15_000 }),
   error => error.code === 2)
   assert.equal(requests.length, 0, '没有正式交接时旧入口不得请求平台')
 })

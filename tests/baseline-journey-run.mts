@@ -233,20 +233,11 @@ function checkedReceipt(receipt: any, frozen: Frozen) {
     fixtureSha256: receipt.mcp_fixture?.sha256 as string | undefined }
 }
 
-async function readRunStatus(platform: PlatformCall, runId: string, deadline: number, signal?: AbortSignal) {
-  signal?.throwIfAborted()
-  const timeout = AbortSignal.timeout(Math.max(1, deadline - Date.now()))
-  const result = await platform('agents/eval/status', { run_id: runId }, signal ? AbortSignal.any([signal, timeout]) : timeout)
-    .catch(() => undefined)
-  signal?.throwIfAborted()
-  return result
-}
-
 async function recoverFromStatus(platform: PlatformCall, frozen: Frozen, submissionError: unknown, signal?: AbortSignal) {
   const deadline = Date.now() + 25_000
   do {
     signal?.throwIfAborted()
-    const observed = await readStatus(() => platform('agents/eval/status', { run_id: frozen.preview.runId }), signal)
+    const observed = await readStatus(() => platform('agents/eval/status', { run_id: frozen.preview.runId }, signal), signal)
     if (observed?.run_created) return checkedReceipt(observed, frozen)
     const remaining = deadline - Date.now()
     if (remaining > 0) await delay(Math.min(1500, remaining), undefined, { signal })
@@ -259,7 +250,7 @@ async function submit(platform: PlatformCall, frozen: Frozen, signal?: AbortSign
   signal?.throwIfAborted()
   let response: any
   try {
-    response = await platform('agents/eval/start', { ...frozen.request, run_id: frozen.preview.runId })
+    response = await platform('agents/eval/start', { ...frozen.request, run_id: frozen.preview.runId }, signal)
   } catch (error) {
     const code = (error as { rpcCode?: string } | null)?.rpcCode
     if ((error as any)?.httpStatus && !transient(error) || code && !uncertainRpcCodes.has(code)) throw error
@@ -276,7 +267,7 @@ function logReference(value: unknown) {
 async function waitForSeal(platform: PlatformCall, runId: string, options: ExecutionOptions) {
   const watch = idleWatch(options.timeoutMs)
   for (;;) {
-    const status = await readStatus(() => platform('agents/eval/status', { run_id: runId }), options.signal)
+    const status = await readStatus(() => platform('agents/eval/status', { run_id: runId }, options.signal), options.signal)
     assert.equal(status?.run_id, runId, '轮询回执不能切换 Run')
     if (states.has(status.status) && status.process_finished === true) return status
     const observation = [status.status, status.process_finished, status.completed_cases, status.actual_model_calls,
@@ -366,11 +357,11 @@ export async function executeBaselineRun(platform: PlatformCall, frozen: Frozen,
   save('baseline-operation.json', { runId, inputsSha256: frozen.preview.inputsSha256, requestSha256: frozen.requestSha256 })
   let first: Awaited<ReturnType<typeof submit>>
   if (options.submission === 'resume') {
-    const status = await readStatus(() => platform('agents/eval/status', { run_id: runId }), options.signal)
+    const status = await readStatus(() => platform('agents/eval/status', { run_id: runId }, options.signal), options.signal)
     first = { receipt: checkedReceipt(status, frozen), via: 'status' }
   } else if (options.submitInBrowser) {
     await options.submitInBrowser(frozen)
-    const status = await platform('agents/eval/status', { run_id: runId })
+    const status = await platform('agents/eval/status', { run_id: runId }, options.signal)
     first = { receipt: checkedReceipt(status, frozen), via: 'status' }
   } else first = await submit(platform, frozen, options.signal)
   assert.equal(requestDigest(frozen.request), frozen.requestSha256)

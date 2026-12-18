@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { publicOutput } from '../tools/package.mts'
+import { writePersistentOutput } from '../tools/storage.mts'
 import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { activateHandoff, openPrivatePlatform } from './configuration.mts'
 import { authorAndReadback, buildAuthoredHarness, prepareHarnessAuthoring, rebuildDeclaredHarnessAssets, restoreAuthoredHarness, webHarnessLayout } from './harness-journey-assets.mts'
@@ -98,9 +99,7 @@ async function main() {
   let operations: NonNullable<Parameters<typeof assertHarnessOperationsSettled>[1]> = []
   const save = (name: string, evidence: unknown) => {
     if (name === 'runtime-operations.json') operations = structuredClone(evidence) as typeof operations
-    const file = join(output, name), temporary = `${file}.tmp`
-    writeFileSync(temporary, JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
-    renameSync(temporary, file)
+    writePersistentOutput(root, join(output, name), JSON.stringify(evidence, null, 2) + '\n')
   }
   const checks = journeyContract[3].checkpoints
   let phase = checks[0].id
