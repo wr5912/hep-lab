@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { declaresMockSource } from './journey-answer.mts'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
@@ -62,7 +63,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
     const pending = path('native')
     return probeInstanceSession({ platform, target: { ...target, workspaceId, businessOrigin }, modelSelection: codeOnly ? codeOnlyModel : model,
       instance: { name: instance.name, source_id: instance.source }, progress, resumable: true, checkpoint: saved(pending),
-      codeOnly, ...(id === '12' ? { verifyReply(reply: string) { assert.match(reply, /模拟|mock|simulated/i) } } : {}),
+      codeOnly, ...(id === '12' ? { verifyReply(reply: string) { assert.ok(declaresMockSource(reply), '候选最终答复缺少肯定的模拟来源声明') } } : {}),
       save(file, data: any) {
         if (file === 'native-request.json') persist(pending, data)
         if (file === 'native-turn.json' && data.turnEnd !== 'completed') rmSync(pending, { force: true })
@@ -120,7 +121,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
       case '05':
       case '08': {
         const evaluation = proof('04').evaluation
-        const result = await evaluate(client, { data, release, source: id === '05' ? source : proof('07').sourceId,
+        const result = await evaluate(client, { data, release, requireDisclosure: id === '08', source: id === '05' ? source : proof('07').sourceId,
           evaluation, timeoutMs, progress, path: path('run') })
         if (id === '05') return result
         const baseline = proof('05')
@@ -128,7 +129,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
         assert.equal(result.caseId, baseline.caseId)
         assert.equal(result.casesSha256, baseline.casesSha256)
         assert.deepEqual(result.actual.mock, baseline.actual.mock)
-        return { ...result, baselineRunId: baseline.runId }
+        return { ...result, baselineRunId: baseline.runId, disclosureChange: baseline.actual.disclosed ? '保持' : '改善' }
       }
       case '06': return feedback(platform, proof('03'))
       case '07': {

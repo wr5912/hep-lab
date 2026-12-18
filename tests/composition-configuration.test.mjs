@@ -70,7 +70,7 @@ test('现场组合命令帮助可读，PG 投影含外部登录地址时在登�
   })
   const help = run('--help')
   assert.equal(help.status, 0, help.stderr)
-  assert.match(help.stdout, /tools\/test\/compositions\.mts/)
+  assert.match(help.stdout, /tests\/compositions\.mts/)
   sample.write([local])
   project(sample.data, [{ ...local, authType: 'login', loginUrl: 'https://outside.example.invalid/login' }])
   const service = join(sample.data, '.hep/state', 'platform-service')

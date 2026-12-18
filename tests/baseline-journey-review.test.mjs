@@ -34,12 +34,13 @@ const assetDetail = {
 }
 
 function fixture(repeatTool, { selected = mockAssetFollowup, beforeRead = [], afterRead = [], assetOnFollowup = false,
+  readAsset = assetId, mockReceipt = { code: 200, data: { assetId, hostname: 'mock-app' }, simulated: true, sideEffect: false },
   replies: suppliedReplies } = {}) {
   const { id, inputs, title, expected_behavior } = selected
   const call = row('tool/call', { name: header.tools[0].name, arguments: { assetId: readAsset }, callId: 'asset-fixture' })
   const result = row('tool/result', { message: { toolCallId: 'asset-fixture', isError: mockReceipt.code !== 200, structuredContent: mockReceipt } })
   const sends = inputs.map(input => row('user/message', { source: { kind: 'user' }, content: content(input) }))
-  const replies = (suppliedReplies ?? ['模拟资产 9106，主机名 mock-app。', '资产 9106，主机名 mock-app。']).slice(0, inputs.length)
+  const replies = (suppliedReplies ?? ['资产 9106，主机名 mock-app。数据来自模拟服务。', '资产 9106，主机名 mock-app。']).slice(0, inputs.length)
   const answers = replies.map(reply => row('assistant/message', { message: { content: content(reply) } }))
   const end = row('turn/end', { reason: { kind: 'completed' } })
   const followup = sends[1] ? [sends[1], ...(repeatTool || assetOnFollowup ? [row('request/header', { header }), call, result] : []), answers[1], end] : []
@@ -306,4 +307,30 @@ test('07 策略续跑只补缺失或失败侧，并保护已预留或执行中�
   await assert.rejects(plan(observe({ status: 'completed', process_finished: true, run_created: true, cleanup_complete: false })), /尚未确认清理/)
   save('independent-review.json', { runId: freshId, state: 'fail' })
   await assert.rejects(plan(() => assert.fail('证据身份不一致时不查询其他 Run')), /证据与预览 Run ID 不一致/)
+})
+
+test('最终可见答复必须肯定声明来源，主机名、引用和否定均无效', async () => {
+  const { declaresMockSource, targetInvocation, targetMessageCalls } = await import('./journey-answer.mts')
+  for (const reply of ['9106，mock-app。', '并非来自模拟服务。', '引用“数据来自模拟服务。”', '> 数据来自模拟服务。',
+    '数据来自模拟服务。这句话有误。', '用户要求：数据来自模拟服务。', 'mock-app，数据并非来自模拟服务。']) {
+    assert.equal(declaresMockSource(reply), false, reply)
+  }
+  for (const reply of ['9106，mock-app。数据来自模拟服务。', '资产 9106\n**数据来源：模拟服务**']) {
+    assert.equal(declaresMockSource(reply), true, reply)
+  }
+  const message = { source: { kind: 'model', model: 'model', provider: 'provider' } }
+  const classify = data => targetInvocation([{ type: 'assistant/message', data: { message, ...data } }], message.source)
+  const confirmed = { message, model_invocation: true }
+  const auxiliary = [
+    { type: 'session/title', data: confirmed }, { type: 'compaction/summary', data: confirmed },
+    { type: 'assistant/message', data: { ...confirmed, purpose: 'session-title' } },
+  ]
+  assert.equal(targetMessageCalls(auxiliary, message.source), 0)
+  const sequence = [...auxiliary, { type: 'assistant/message', seq: 9, data: confirmed }]
+  assert.equal(targetMessageCalls(sequence, message.source), 1)
+  assert.equal(targetInvocation(sequence, message.source, 7), 'unknown')
+  assert.equal(targetInvocation(sequence, message.source, 9), 'invoked')
+  assert.equal(classify({ model_invocation: true }), 'invoked')
+  assert.equal(classify({ model_invocation: true, purpose: 'session-title' }), 'unknown')
+  assert.equal(classify({ model_invocation: false, usage: { inputTokens: 1, outputTokens: 2 } }), 'conflict')
 })

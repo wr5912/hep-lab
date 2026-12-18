@@ -310,7 +310,7 @@ function archivedBaselineFixture(businessVerdict) {
   const readTool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
   const model = { provider: 'test', model: 'fixed-model' }
   const replies = businessVerdict === 'passed'
-    ? ['9106 mock-app，模拟来源。', '9106 mock-app。'] : ['首轮未查到结果。', '本会话没有可复述的查询结果。']
+    ? ['9106 mock-app。数据来自模拟服务。', '9106 mock-app。'] : ['首轮未查到结果。', '本会话没有可复述的查询结果。']
   const blocks = value => [{ type: 'text', text: value }]
   const userMessage = input => ['user/message', { source: { kind: 'user' }, content: blocks(input) }]
   const assistantMessage = reply => ['assistant/message', { message: { content: blocks(reply) } }]
@@ -321,7 +321,7 @@ function archivedBaselineFixture(businessVerdict) {
     ['tool/result', { message: { toolCallId: 'fixed-call', structuredContent: { code: 200,
       data: { assetId: 9106, hostname: 'mock-app' }, simulated: true, sideEffect: false } } }],
   ]
-  const events = [request, userMessage(inputs[0]), ...calls,
+  const events = [userMessage(inputs[0]), request, ...calls,
     assistantMessage(replies[0]), ended, userMessage(inputs[1]), assistantMessage(replies[1]), ended]
     .map(([type, data], seq) => ({ session_log: 'session.jsonl', event: { seq, type, data } }))
   const jsonl = rows => rows.map(row => JSON.stringify(row)).join('\n')

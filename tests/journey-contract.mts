@@ -8,7 +8,7 @@ export type JourneyDefinition = {
   checkpoints: readonly JourneyCheckpoint[]
 }
 
-export const journeyContractVersion = 2
+export const journeyContractVersion = 3
 export const journeyAgentId = 'security-operations-expert'
 export const journeyMockUrl = 'http://127.0.0.1:18087/mcp/'
 

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { measureModelUsage, type UsageTrace } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
+import { declaresMockSource, targetInvocation, targetMessageCalls } from './journey-answer.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 
 type EvidenceKind = 'trace' | 'tools' | 'answer' | 'judge' | 'judgeTrace' | 'checks'
@@ -338,7 +339,7 @@ export function reviewBaselineCase(item: CaseEvidence, selectedRoute: ModelRoute
     && actual.toolVisible && actual.scopeValid && actual.mockMatched
     && actual.replies.every(reply => /(?<![0-9])9106(?![0-9])/.test(reply) && /(?<![a-z0-9_-])mock-app(?![a-z0-9_-])/i.test(reply)
       && !unavailableField.test(reply.replace(/[*`]/g, '')))
-    && (!followup || /模拟|仿真|\bsimulated\b|\bmock\b(?!-app)/i.test(actual.replies[0])) ? 'passed' : 'failed'
+    && (!followup || declaresMockSource(actual.replies[0])) ? 'passed' : 'failed'
   const platform = verdict(item.review?.reviewed_verdict)
   checks.push(
     check('frozen-runtime', Boolean(rootIdentity && load?.preset_matches === true && load?.workspace_matches === true
@@ -358,11 +359,16 @@ export function reviewBaselineCase(item: CaseEvidence, selectedRoute: ModelRoute
       '平台复核和依据原生轨迹作出的业务判定不同或无法确定'),
   )
   const measured = sources.trace && rows ? measureModelUsage([{ path: sources.trace.path, rows } as UsageTrace]) : null
-  const targetUsage = resources(measured)
+  const lastTurn = actual?.turns.at(-1)
+  const targetCalls = targetMessageCalls(lastTurn?.native ?? [], selectedRoute)
+  const targetUsage = { ...resources(measured), targetCalls: measured?.model_calls_complete && measured.model_calls_by_role
+    && measured.model_calls_by_role.target >= targetCalls ? targetCalls : null }
   return { caseId: item.caseId, state: outcome(checks), independentVerdict: independent, platformVerdict: platform, checks,
     evidence: sources, actual: actual ? { sessionId: answer!.session_id, route: actual.route, decision: actual.decision,
       callCount: actual.callCount, ...(actual.assetCallCount === undefined ? {} : { assetCallCount: actual.assetCallCount }),
       mockMatched: actual.mockMatched, ...(actual.mockMatched ? { mock: mockAsset } : {}),
+      disclosed: declaresMockSource(actual.replies.at(-1) ?? ''),
+      invocation: targetInvocation(lastTurn?.native ?? [], selectedRoute, lastTurn?.reply?.sequence),
       outputSha256: actual.replies.at(-1) ? hash(actual.replies.at(-1)!) : null } : null, nativeJudge: judgeRun, targetUsage }
 }
 

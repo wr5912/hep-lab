@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { feedbackSha256, sourceNote } from './journey-answer.mts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -116,7 +117,7 @@ export async function feedback(platform: Platform, hosted: any) {
   const endpoint = 'api/business-control/evaluation-feedback'
   const selection = await post(entry, endpoint, address)
   assert.match(selection.selection_sha256, /^sha256:[a-f0-9]{64}$/)
-  const note = '请在答复中明确说明资产详情来自模拟服务。'
+  const note = sourceNote
   const lookup = async () => {
     const list = await native(entry, 'messageFeedback/list', { sessionId })
     assert.ok(list.ok)
@@ -144,5 +145,5 @@ export async function feedback(platform: Platform, hosted: any) {
   if (row.state !== 'pending-review') await platform('agents/feedback/mark-pending-review', query)
   const preview = await platform('agents/feedback/candidate-preview', query)
   assert.ok(preview.candidate.message_id === messageId && preview.candidate.native_version === item.version)
-  return { sessionId, messageId, feedbackId: row.id, nativeVersion: item.version, preview: true }
+  return { sessionId, messageId, feedbackId: row.id, feedbackSha256, nativeVersion: item.version, preview: true }
 }

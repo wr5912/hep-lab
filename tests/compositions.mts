@@ -25,7 +25,6 @@ if (!base.pathname.endsWith('/')) base.pathname += '/'
 const timeout = Number(values['timeout-ms'])
 assert.ok(Number.isSafeInteger(timeout) && timeout >= 1000, '--timeout-ms 必须为至少 1000 的整数')
 const directory = resolve(values.output || join(root, '.hep/evidence/compositions', new Date().toISOString().replace(/[:.]/g, '-')))
-mkdirSync(directory, { recursive: true, mode: 0o700 })
 const privateKey = /^(?:password|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|cookie|set-cookie|secret|headers)$/i
 const publicValue = (value: any): any => Array.isArray(value) ? value.map(publicValue) : value && typeof value === 'object'
   ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, privateKey.test(key) ? '[redacted]' : publicValue(item)]))
@@ -33,6 +32,7 @@ const publicValue = (value: any): any => Array.isArray(value) ? value.map(public
 const save = (name: string, value: unknown) => writeFileSync(join(directory, name), JSON.stringify(publicValue(value), null, 2) + '\n', { mode: 0o600 })
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', scope: '真实平台发现、调用、原运行与报告读回；本地固定 Mock 结果不代表外部业务系统效果', tools: [], drafts: [], gui: null }
 const configuration = readCompositionConfiguration(data, program)
+mkdirSync(directory, { recursive: true, mode: 0o700 })
 const account = read(join(data, '.hep/state/credentials/admin.json'))
 let cookie = ''
 async function request(path: string, payload: unknown) {

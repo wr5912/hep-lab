@@ -58,7 +58,7 @@ export async function generateLowComputeVariant(client: Client, data: string, in
       const prepared = await platform('assistant/prepare-session', {}, signal)
       sessionId = prepared.session_id
       assert.match(sessionId, sessionPattern, '09 未取得独立原生管理会话')
-      atomicWrite(journal, JSON.stringify({ ...scope, sessionId }) + '\n', 0o600)
+      atomicWrite(data, journal, JSON.stringify({ ...scope, sessionId }) + '\n', 0o600)
     }
     assert.match(sessionId, sessionPattern, '09 原生管理会话身份无效')
     const generation = { sessionId, requestId, tuningCaseIds }

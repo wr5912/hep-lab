@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { feedbackSha256, instructionSha256 } from './journey-answer.mts'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -308,8 +309,10 @@ function bindSameBatch(f, alter = () => {}) {
   const mock = { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false }
   const selection = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
   const instance = (source, label) => ({ name: 'zz-test-host', source, containerId: digest(label), turn: { sourceId: source,
-    harnessContainerId: digest(label), replyVerified: true, sessionId: 'session-a', requestId: 'request-1', tool: mock } })
-  const sample = { caseId: 'U-ASSET-001', casesSha256: digest('case'), evaluationSha256: digest('evaluation'), actual: { mock, route: selection }, verdict: 'passed' }
+    harnessContainerId: digest(label), replyVerified: true, invocation: 'invoked', disclosed: true, replySha256: digest(label), sessionId: 'session-a', requestId: 'request-1', tool: mock } })
+  const sample = { caseId: 'U-ASSET-001', casesSha256: digest('case'), evaluationSha256: digest('evaluation'), reviewState: 'pass',
+    independentVerdict: 'passed', platformVerdict: 'passed', targetUsage: { targetCalls: 1, calls: 1, unknownReasons: [] },
+    actual: { mock, route: selection, mockMatched: true, callCount: 1, invocation: 'invoked', disclosed: true, outputSha256: digest('reply') }, verdict: 'passed' }
   const variant = instance(prefix + '/variants/VAR-1@' + 'c'.repeat(40), 'variant')
   Object.assign(variant.turn, { modelCalls: 0, workflowReceiptSha256: digest('workflow') })
   const hostedWritable = webDirectories(hostedLayout, instanceRoot, 'dsh-home', digest('original'))
@@ -324,8 +327,8 @@ function bindSameBatch(f, alter = () => {}) {
     '02': { image, selection }, '03': { ...instance(source, 'original'), directoryLayout: hostedLayout, ...hostedWritable,
       readonlyWeb: { name: readonlyName, source, imageId: image.id, containerId: readonlyId, ...hostedReadonly } },
     '04': { edited: true, before: 'before', reloaded: { digest: 'after' }, evaluation: { authoredCase: { id: sample.caseId }, sha256: sample.evaluationSha256 } },
-    '05': { ...sample, source, runId: 'baseline' }, '06': { feedbackId: 'feedback', preview: true, sessionId: 'session-a' },
-    '07': { feedbackId: 'feedback', commit, parent, sourceId: next }, '08': { ...sample, source: next, runId: 'candidate', baselineRunId: 'baseline' },
+    '05': { ...sample, source, runId: 'baseline' }, '06': { feedbackId: 'feedback', feedbackSha256, preview: true, sessionId: 'session-a' },
+    '07': { feedbackId: 'feedback', feedbackSha256, instructionSha256, commit, parent, sourceId: next }, '08': { ...sample, source: next, runId: 'candidate', baselineRunId: 'baseline', disclosureChange: '保持' },
     '09': { ...variant, variantId: 'VAR-1', parent: next },
     '10': { source, hosted: digest('original'), arch: 'amd64', installation: { target: standaloneRoot, mode: 'offline', archiveSha256: standalone.sha256 },
       directoryLayout: standaloneLayout,
@@ -548,4 +551,18 @@ test('签发前回查已实际安装的独立 ZIP', async t => {
   bindSameBatch(f)
   writeFileSync(f.report.batch.release.standalone.archive, 'replacement')
   await assert.rejects(f.run(true), /独立离线 ZIP/)
+})
+
+for (const [title, alter] of [
+  ['详细复核失败', r => { r['08'].reviewState = 'fail' }],
+  ['详细复核不确定', r => { r['05'].reviewState = 'inconclusive' }],
+  ['只有辅助请求', r => { r['08'].targetUsage.targetCalls = 0 }],
+  ['未披露模拟来源', r => { r['08'].actual.disclosed = false }],
+  ['切换后无可见来源', r => { r['12'].turn.disclosed = false }],
+  ['将保持写为改善', r => { r['08'].disclosureChange = '改善' }],
+]) test('旅程终验拒绝' + title, t => {
+  const f = fixture(t)
+  bindSameBatch(f, alter)
+  assert.throws(() => verifyCoreProof(f.evidence, f.report.journeyChain, f.report.batch.release, f.report.online.workspace),
+    /完整复核|候选可见来源/)
 })

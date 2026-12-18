@@ -1,8 +1,8 @@
+import { journeyEvidenceFixture } from './journey-evidence-fixture.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { idleWatch, readStatus } from './journey-status.mts'
 import { operate } from './journey-operations.mts'
-import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { join } from 'node:path'
 
 test('认证与参数错误只查询一次，临时错误最多额外重试三次', async () => {
@@ -30,7 +30,7 @@ test('相同状态不刷新无进展时钟，状态变化延长等待', () => {
 })
 
 test('实例操作丢失回执后续跑查询同一 ID，不再次提交', async t => {
-  const dir = temporaryDirectory(t, 'hep-journey-operation-'), path = join(dir, 'operation.json')
+  const dir = journeyEvidenceFixture(t), path = join(dir, 'operation.json')
   const imageId = 'image', source = 'business:security-operations-expert@fixed', name = 'zz-test-original'
   const selection = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
   const request = { name, source, operation: 'create' }

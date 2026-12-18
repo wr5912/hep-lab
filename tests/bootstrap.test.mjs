@@ -171,9 +171,9 @@ function repositories(f) {
       mkdirSync(join(path, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
       for (const file of ['packages/tooling/hep-deploy/platform-support/runtime-env.sh', 'apps/cli/package.json',
         'apps/cli/paths.mts', 'packages/host/hep-context/package.json', 'packages/host/hep-context/contracts/paths.ts',
-        'packages/host/hep-context/contracts/directory-layout.ts',
+        'packages/host/hep-context/contracts/directory-layout.ts', 'packages/host/hep-context/contracts/temporary-gc.ts',
         'packages/host/hep-context/resources/directory-layout.json', 'packages/host/hep-context/resources/plugin-catalog.json',
-        'packages/tooling/hep-deploy/layout/temporary-gc.mts']) {
+        'packages/tooling/hep-deploy/layout/allocate-command-temporary.mts', 'packages/tooling/hep-deploy/layout/temporary-gc.mts']) {
         const target = join(path, file)
         mkdirSync(dirname(target), { recursive: true })
         cpSync(join(root, 'harness-engineering-platform', file), target)

@@ -14,7 +14,7 @@ test('正式接续使用 01 回执内的真实隔离安装，并拒绝另一个�
   const data = join(installation, 'manager-workspace/harness-engineering-platform-data')
   const program = join(installation, 'harness-engineering-platform')
   const business = join(installation, 'manager-workspace/business-agents')
-  const evaluation = join(business, 'agents/security-operations-expert-mock/evaluation.md')
+  const evaluation = join(business, 'agents/security-operations-expert/evaluation.md')
   const evidence = join(evidenceRoot, 'result.json')
   const workspaceId = 'workspace-zz-test-evolution-adopt'
   for (const path of [program, data, dirname(evaluation)]) mkdirSync(path, { recursive: true })

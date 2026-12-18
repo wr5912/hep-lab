@@ -9,8 +9,8 @@ import { evolvedReplySha256, readEvolutionRegressionEvidence } from './evolution
 
 const hash = digit => digit.repeat(64)
 const newCommit = 'a'.repeat(40)
-const sourceId = `business:security-operations-expert-mock@${newCommit}`
-const oldSource = `business:security-operations-expert-mock@${'b'.repeat(40)}`
+const sourceId = `business:security-operations-expert@${newCommit}`
+const oldSource = `business:security-operations-expert@${'b'.repeat(40)}`
 const input = { id: 'feedback-input', feedbackId: 'feedback-id', feedbackBinding: {}, sourceId: oldSource,
   runtimeId: hash('1'), requestId: 'run-request-11', traceSha256: hash('2') }
 const version = { sourceId: oldSource, candidateSha256: hash('3'), programCommit: 'd'.repeat(40), executionSha256: hash('4') }
@@ -18,7 +18,7 @@ const image = `sha256:${hash('5')}`
 const imageFingerprint = `sha256:${hash('6')}`
 const name = 'zz-test-12-mock'
 const assetSha256 = hash('7')
-const entry = 'http://127.0.0.1:19000/agents/security-operations-expert-mock/instances/zz-test-12-mock/'
+const entry = 'http://127.0.0.1:19000/agents/security-operations-expert/instances/zz-test-12-mock/'
 const source = { sha256: hash('8'), workspaceId: 'workspace-test', releaseId: 'test-release', inputs: [input],
   selection: { version, caseIds: ['U-ASSET-003', 'U-ASSET-005'], holdoutCaseIds: ['U-ASSET-005'], runId: 'previous-run', image, imageFingerprint },
   delivery: { hosted: { instanceId: name } } }

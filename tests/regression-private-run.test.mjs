@@ -139,7 +139,7 @@ function writeSealedRun(preview, { workspace_id, imageId, names, trialStatus }) 
   const arg = flag => process.argv[process.argv.indexOf(flag) + 1]
   const run_id = arg('--run-id'), base = 'evolution/runs/' + run_id, data = arg('--repo')
   const path = join(data, base), model = arg('--model'), source_id = preview.source_id, case_id = preview.case_ids[0]
-  const program = resolve(__dirname, '../../..')
+  const program = resolve(__dirname, '../../../..')
   const commit = execFileSync('git', ['-C', program, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
   const write = (name, value) => writeFileSync(join(path, name), JSON.stringify(value))

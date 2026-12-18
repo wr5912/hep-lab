@@ -88,7 +88,7 @@ test('保护替换目录、符号链接、Git 工作树、证据引用和未知�
   const batch = beginOperation(root, { kind: 'offline-install' })
   const replaced = batch.createScratch('replaced')
   renameSync(replaced, replaced + '-original')
-  mkdirSync(replaced)
+  mkdirSync(replaced, { mode: 0o700 })
   assert.throws(() => requireOperationScratch(root, batch.id, 'replaced'), /身份已变化/)
   const repo = batch.createScratch('repository')
   writeFileSync(join(repo, '.git'), 'gitdir: somewhere')

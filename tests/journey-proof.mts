@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { validSample, feedbackSha256, instructionSha256 } from './journey-answer.mts'
 import { readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { repositoryPaths } from '../tools/hep-lab-space.mts'
@@ -90,9 +91,17 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
   }
   assert.ok(hosted.source === source && edit.edited && edit.reloaded?.digest && edit.before !== edit.reloaded.digest
     && edit.evaluation?.authoredCase?.id, '旅程 03 或 04 缺少原版实例、重载或用例回读')
+  assert.ok(feedback.feedbackSha256 === feedbackSha256 && candidate.feedbackSha256 === feedbackSha256
+    && candidate.instructionSha256 === instructionSha256, '反馈内容与候选指令未绑定')
   assert.ok(feedback.feedbackId && feedback.preview && feedback.sessionId === hosted.turn.sessionId
     && candidate.feedbackId === feedback.feedbackId && candidate.parent === original && candidate.commit !== original
     && /^[a-f0-9]{40}$/.test(candidate.commit) && candidate.sourceId === prefix + '@' + candidate.commit, '反馈与候选父版不符')
+  assert.ok([hosted, switched].every(item => item.turn.invocation === 'invoked'
+    && /^[0-9a-f]{64}$/.test(item.turn.replySha256)) && switched.turn.disclosed === true,
+  '缺少目标模型调用或候选可见来源声明')
+  assert.ok([baseline, regression].every(item => validSample({ ...item, state: item.reviewState })) && regression.actual.disclosed
+    && regression.disclosureChange === (baseline.actual.disclosed ? '保持' : '改善'), '未通过完整复核或模拟来源判定')
+  for (const sample of [baseline, regression]) assert.deepEqual(sample.actual.route, config.selection)
   assert.ok(baseline.source === source && regression.source === candidate.sourceId && baseline.runId
     && regression.runId && baseline.runId !== regression.runId && regression.baselineRunId === baseline.runId
     && baseline.casesSha256 && baseline.casesSha256 === regression.casesSha256 &&

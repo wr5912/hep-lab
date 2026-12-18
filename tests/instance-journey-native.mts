@@ -1,6 +1,7 @@
 import { readStatus } from './journey-status.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
+import { declaresMockSource, targetInvocation } from './journey-answer.mts'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -10,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { mcpRuntimeCatalogPath } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/runtime-catalog.ts'
-import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/src/workflows/code-only-route.ts'
+import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
 import { measureModelUsage } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
 import { waitForSessionTools } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/evaluation-wait.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
@@ -413,9 +414,9 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     const { turn, rows, calls, outcome } = await runTurn()
     if (codeOnly) {
       const proof = confirmCodeOnlyAssetTurn(turn, sessionId, rows)
-      const reply = turn.filter(row => row.type === 'assistant/message').flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
+      const reply = turn.filter(row => row.type === 'assistant/message').slice(-1).flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
         .filter(part => part.type === 'text').map(part => part.text).join('\n')
-      assert.ok(reply.includes(String(proof.tool.assetId)) && reply.includes(proof.tool.hostname) && /模拟|mock|simulated/i.test(reply), '低算力业务答复未回读本次 Mock 结果')
+      assert.ok(reply.includes(String(proof.tool.assetId)) && reply.includes(proof.tool.hostname) && reply.startsWith('模拟服务资产详情 '), '低算力业务答复未回读本次 Mock 结果')
       verifyReply?.(reply)
       await verifyMcpUnchanged()
       const result = { ...identity, ...outcome, calls: [{ name: proof.tool.name, callId: proof.tool.callId }],
@@ -434,14 +435,16 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     const receipts = turn.filter(row => row.type === 'tool/result' && row.data?.message?.toolCallId === call.callId)
     const message = receipts[0]?.data?.message, observation = mockResponse(message)
     assert.ok(receipts.length === 1 && message?.isError !== true && observation, '本轮工具调用未取得匹配的真实 Mock 响应')
-    const reply = turn.filter(row => row.type === 'assistant/message').flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
+    const reply = turn.filter(row => row.type === 'assistant/message').slice(-1).flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
       .filter(part => part.type === 'text').map(part => part.text).join('\n')
     assert.ok(reply.includes(String(observation.assetId)) && reply.includes(observation.hostname), '原生会话最终答复未回读固定模拟资产信息')
+    const invocation = targetInvocation(turn, selection)
+    assert.equal(invocation, 'invoked', '最终答复没有目标模型调用凭据')
     verifyReply?.(reply)
     await verifyMcpUnchanged()
     const result = { ...identity, ...outcome, readiness, attempts,
       tool: { name: call.name, callId: call.callId, arguments: args, resultSequence: receipts[0].seq, ...observation },
-      ...(verifyReply ? { replySha256: createHash('sha256').update(reply.trim()).digest('hex') } : {}),
+      invocation, disclosed: declaresMockSource(reply), replySha256: createHash('sha256').update(reply.trim()).digest('hex'),
       replyVerified: true }
     save?.('native-turn.json', result)
     return result

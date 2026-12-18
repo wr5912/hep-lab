@@ -1,3 +1,4 @@
+import { journeyEvidenceFixture } from './journey-evidence-fixture.mjs'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -639,11 +640,12 @@ test('单独验收 03 至 05 接续同批配置、实例和候选，拒绝替换
   assert.equal(noDriver.state, 'blocked')
   assert.match(noDriver.journeys[0].reason, /实例验收驱动/)
   const driver = fileURLToPath(new URL('./instance-journey.mts', import.meta.url))
+  const resultDirectory = journeyEvidenceFixture(t)
   const missingSource = spawnSync(process.execPath, ['--experimental-transform-types', driver, '--handoff', join(root, options.handoff),
-    '--output', join(root, 'missing-business-source')], { encoding: 'utf8', timeout: 15_000 })
+    '--output', join(resultDirectory, 'missing-business-source')], { encoding: 'utf8', timeout: 15_000 })
   assert.ifError(missingSource.error)
   assert.equal(missingSource.status, 2, missingSource.stderr)
-  const blocked = JSON.parse(readFileSync(join(root, 'missing-business-source/result.json'), 'utf8'))
+  const blocked = JSON.parse(readFileSync(join(resultDirectory, 'missing-business-source/result.json'), 'utf8'))
   assert.equal(blocked.state, 'blocked')
   assert.equal(blocked.checkpoints[0].id, 'selection-and-preview')
   assert.match(blocked.checkpoints[0].reason, /缺少旅程 03 所需的业务智能体 security-operations-expert/)

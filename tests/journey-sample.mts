@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { feedbackSha256, instructionSha256, sourceInstruction, validSample } from './journey-answer.mts'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -43,15 +44,15 @@ export async function editInstructions(platform: Platform, paragraph: string) {
 }
 
 export async function candidate(platform: Platform, repository: string, directory: string, evaluation: any, feedback: any) {
-  assert.ok(feedback.feedbackId && feedback.preview)
-  const instructions = await editInstructions(platform, '在模拟环境查询资产时，在答复中标明数据来自模拟服务。')
+  assert.ok(feedback.feedbackId && feedback.preview && feedback.feedbackSha256 === feedbackSha256)
+  const instructions = await editInstructions(platform, sourceInstruction)
   const { harness } = await platform('agents/business/detail', { source: working })
   const contract = digest(readFileSync(join(repository, webHarnessLayout(harness).contract)))
   const frozen = await freezeCandidate(platform, repository, basename(directory), evaluation, contract)
-  return { ...frozen, instructions, feedbackId: feedback.feedbackId }
+  return { ...frozen, instructions, feedbackSha256, instructionSha256, feedbackId: feedback.feedbackId }
 }
 
-export async function evaluate(client: Client, input: { source: string; evaluation: any; release: any; data: string; path: string;
+export async function evaluate(client: Client, input: { requireDisclosure: boolean; source: string; evaluation: any; release: any; data: string; path: string;
   timeoutMs: number; progress: (message: string) => void }) {
   const { platform, downloadRunEvidence } = client
   const { source, evaluation, release, path, data, timeoutMs, progress } = input
@@ -79,13 +80,14 @@ export async function evaluate(client: Client, input: { source: string; evaluati
     onProgress: progress, downloadEvidence: downloadRunEvidence })
   const first = firstRequiredToolsProof(result, [publishedAssetTool])
   const review = reviewBaselineCase(result.cases[0], model)
-  if (review.independentVerdict !== 'passed' || !review.actual?.mockMatched || review.platformVerdict !== 'passed') {
+  if (!validSample(review) || !review.actual || input.requireDisclosure && !review.actual.disclosed) {
     rmSync(path, { force: true })
     throw Error(`用例 ${caseId} 的实际 Mock 查询或答复未通过，请核对 Run ${result.runId}`)
   }
   assert.ok(review.actual.callCount === 1 && review.actual.route && result.sealed.state === 'completed')
   return { runId: result.runId, caseId, source, evaluationSha256: evaluation.sha256, casesSha256: result.sealed.evaluationCasesSha256,
-    candidateSha256: result.sealed.candidateSha256, image: result.sealed.image, first, actual: review.actual, verdict: review.independentVerdict }
+    candidateSha256: result.sealed.candidateSha256, image: result.sealed.image, first, reviewState: review.state, targetUsage: review.targetUsage, independentVerdict: review.independentVerdict,
+    platformVerdict: review.platformVerdict, actual: review.actual, verdict: review.independentVerdict }
 }
 
 export const codeOnlyModel = { provider: 'harness-code-only', model: 'workflow-v1', reasoningEffort: 'off' } as const

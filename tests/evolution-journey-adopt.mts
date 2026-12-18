@@ -65,8 +65,13 @@ function freezeOtherFiles(repository: string) {
 export function privateRepository(source: Pick<Handoff, 'platform' | 'installBatch' | 'selection' | 'workspaceId'>) {
   const { data, program } = source.platform
   const repository = resolve(data, '..', 'business-agents')
-  const fromEvidence = relative(join(root, '.hep/evidence'), repository)
-  assert.ok(!fromEvidence.startsWith('..' + sep) && !fromEvidence.startsWith(sep) && fromEvidence.includes('/offline-install/home/hep-lab/manager-workspace/')
+  const evidence = resolve(root, source.installBatch.evidence)
+  const installed = resolve(root, source.installBatch.root)
+  assert.ok(basename(evidence) === 'result.json' && basename(dirname(evidence)) === 'offline-install'
+    && realpathSync(evidence) === evidence && lstatSync(evidence).isFile()
+    && installed === join(dirname(evidence), 'home/hep-lab')
+    && program === join(installed, 'harness-engineering-platform')
+    && data === join(installed, 'manager-workspace/harness-engineering-platform-data')
     && realpathSync(repository) === repository && lstatSync(join(repository, '.git')).isDirectory()
     && git(repository, 'rev-parse', '--show-toplevel').trim() === repository, '反馈采纳仅允许 11 同批隔离安装自有的业务 Git 仓')
   assert.equal(read(join(data, 'workspace.json')).id, source.workspaceId, '数据工作区身份与 11 交付交接不同')
