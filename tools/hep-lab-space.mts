@@ -447,38 +447,18 @@ function managerInventory(root: string) {
     [names.data]: 'directory',
     [names.business_agents]: 'directory',
     '.tmp': 'directory',
-    '.local': 'directory',
-    '.local/tasks': 'directory',
   } as Record<string, string>
   const entries: Array<{ path: string; type: string; expected: string | null }> = []
-  const collect = (directory: string) => {
-    if (!lstatSync(join(workspace, directory), { throwIfNoEntry: false })?.isDirectory()) return
-    for (const item of readdirSync(join(workspace, directory), { withFileTypes: true })) {
-      const path = join(directory, item.name)
+  if (lstatSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const item of readdirSync(workspace, { withFileTypes: true })) {
+      const path = item.name
       const type = item.isDirectory() ? 'directory' : item.isFile() ? 'file' : item.isSymbolicLink() ? 'symlink' : 'other'
       entries.push({ path, type, expected: baseline[path] ?? null })
     }
   }
-  if (lstatSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
-    collect('')
-    collect('.local')
-  }
   const unexpected = entries.filter(item => item.expected !== item.type)
   return { path: workspace, baseline, entries, unexpected }
 }
-function inspectStorage(root: string, issues: string[], warnings: string[]) {
-  let storage
-  try {
-    storage = storageInventory(root)
-    for (const name of storage.unexpected) {
-      const stale = ['.hep-lab', '.local', '.pytest_cache', 'hep-lab.yaml', 'skills', 'tests'].includes(name)
-      if (stale && existsSync(join(root, 'tools/hep-lab'))) issues.push(`旧布局残留：${name}`)
-      else warnings.push(`工作区根目录未登记：${name}`)
-    }
-  } catch (error) { issues.push((error as Error).message) }
-  return storage
-}
-
 export async function doctor(root: string, environment?: string) {
   const issues: string[] = []
   const warnings: string[] = []
@@ -489,18 +469,22 @@ export async function doctor(root: string, environment?: string) {
   let verification: ReturnType<typeof verify> | undefined
   try { verification = verify(root); issues.push(...verification.issues); warnings.push(...verification.warnings) }
   catch (error) { issues.push((error as Error).message) }
-  const storage = inspectStorage(root, issues, warnings)
+  let layout
+  try {
+    layout = (await layoutContract(root)).inspectLayout(root)
+    issues.push(...layout.issues.map(issue => `${issue.path}：${issue.message}`))
+  } catch (error) { issues.push((error as Error).message) }
+  let storage
+  try {
+    const unexpected = layout?.issues.filter(issue => !issue.path.includes('/')).map(issue => issue.path) ?? []
+    storage = storageInventory(root, [...new Set(unexpected)])
+  } catch (error) { issues.push((error as Error).message) }
   const manager_workspace = managerInventory(root)
-  for (const item of manager_workspace.unexpected) {
-    issues.push(`${managerWorkspaceName}/${item.path} 类型为 ${item.type}，${item.expected ? `应为 ${item.expected}` : '超出工作区根布局'}`)
-  }
-  if (manager_workspace.entries.some(item => item.path === '.local/tasks' && item.type === 'directory')) {
-    warnings.push(`${managerWorkspaceName}/.local/tasks 是旧任务目录，目标环境验收后按切换方案处理`)
-  }
+  const unexpectedFiles = manager_workspace.unexpected.filter(item => item.type === 'file' && item.expected === null)
+  issues.push(...unexpectedFiles.map(item => `${managerWorkspaceName}/${item.path} 超出工作区根布局`))
   const repository_inventory = status(root).repositories
-  for (const [name, item] of Object.entries(repository_inventory)) {
-    if (item.error || item.missing || !item.commit) issues.push(`无法核对 ${name} 的 Git 元数据：${item.error ?? item.path}`)
-  }
+  const missingMetadata = Object.entries(repository_inventory).filter(([, item]) => item.error || item.missing || !item.commit)
+  issues.push(...missingMetadata.map(([name, item]) => `无法核对 ${name} 的 Git 元数据：${item.error ?? item.path}`))
   let package_inputs
   if (environment) {
     try {
@@ -510,7 +494,7 @@ export async function doctor(root: string, environment?: string) {
     } catch (error) { issues.push(`无法核对打包输入：${(error as Error).message}`) }
   }
   return { command: 'doctor', valid: issues.length === 0, issues, warnings, repositories: verification?.repositories,
-    manager_workspace_root: manager_workspace.path, manager_workspace, storage, repository_inventory, package_inputs }
+    manager_workspace_root: manager_workspace.path, manager_workspace, layout, storage, repository_inventory, package_inputs }
 }
 function printUsage(suiteNames: Iterable<string>) {
   console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，复用已备平台与独立离线包，默认续跑，添加 --restart 启动新一轮。--timeout-ms 设置单步无进展等待。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单项深度诊断 01：test journeys --journey 01 --release <与当前源码一致的候选包>。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON>，固定验证 security-operations-expert。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)

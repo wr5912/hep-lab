@@ -84,10 +84,7 @@ export async function autoClean(root: string) {
   }
 }
 
-export function storageInventory(root: string) {
-  const expected = new Set(['.git', '.gitignore', '.pytest.ini', '.tmp', '.hep', '.agents', 'AGENTS.md', 'README.md', 'tools',
-    'manager-workspace', 'harness-engineering-platform', 'platform-manager-dsh-home'])
-  const unexpected = readdirSync(root).filter(name => !expected.has(name))
+export function storageInventory(root: string, unexpected: string[]) {
   const sizesKiB: Record<string, number> = {}
   for (const name of ['.tmp', '.hep/state', '.hep/operations', '.hep/toolchain', '.hep/evidence', '.hep/releases']) {
     const path = directory(root, name)
