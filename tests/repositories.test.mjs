@@ -280,6 +280,22 @@ test('交付检查按显式功能分支核对五仓的实时远端提交', t => 
   assert.match(business.checkIssues.join(' '), /无法核验远端/)
 })
 
+test('交付检查沿用配置的 SSH 远端，即使工作区启用了 HTTPS 下载代理', t => {
+  const f = fixture(t)
+  const source = git(f.root, 'remote', 'get-url', 'origin')
+  const transport = join(f.temp, 'ssh-repository-fixture')
+  writeFileSync(transport, '#!/bin/sh\nexec git-upload-pack "$TEST_REMOTE_SOURCE"\n', { mode: 0o700 })
+  git(f.root, 'remote', 'set-url', 'origin', 'git@github.com:wr5912/hep-lab.git')
+  const env = { ...process.env, GIT_SSH: transport, GIT_SSH_VARIANT: 'simple',
+    HEP_DOWNLOAD_PROXY: 'http://127.0.0.1:1', TEST_REMOTE_SOURCE: source }
+  delete env.GIT_SSH_COMMAND
+  const result = spawnSync(process.execPath, [
+    resolve('tools/hep-lab-repos.mts'), 'status', '--root', f.root, '--check', '--json',
+  ], { encoding: 'utf8', env })
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  assert.equal(JSON.parse(result.stdout).find(item => item.key === 'workspace').remoteCommit, commit(source))
+})
+
 test('拉取按环境选择双端，优先端失败时回退，不覆盖非快进分歧', t => {
   const f = fixture(t)
   const source = f.sources.business_agents.url

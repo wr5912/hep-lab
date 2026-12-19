@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createRequire } from 'node:module'
-import { names, repositoryPathsFor, sourceRemotes, originIdentity, gitCommandArgs, type Repo } from './hep-lab-space.mts'
+import { names, repositoryPathsFor, sourceRemotes, gitCommandArgs, type Repo } from './hep-lab-space.mts'
 import { applyWorkspaceLock, readWorkspaceLock } from './workspace-lock.mts'
 
 type RepoConfig = Repo
@@ -16,9 +16,9 @@ type Progress = (message: string) => void
 type ConfirmedPull = Pick<RepositoryState, 'path' | 'branch' | 'commit' | 'url' | 'remote'> & { target_commit: string }
 const gitTimeoutMs = 120_000
 
-const commandGit = (path: string, args: string[], timeout = gitTimeoutMs) => execFileSync(
+const commandGit = (path: string, args: string[], timeout = gitTimeoutMs, preserveSsh = false) => execFileSync(
   'git',
-  gitCommandArgs(path, args),
+  gitCommandArgs(path, args, process.env, preserveSsh),
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
 ).trim()
 const commandGitRaw = (path: string, args: string[]) => execFileSync(
@@ -109,12 +109,10 @@ function checkDelivery(state: RepositoryState, ref?: string) {
   let remoteCommit: string | null = null
   if (state.error) return { ...state, checkedRef, remoteCommit, checkIssues: [state.error] }
   if (state.dirty) checkIssues.push(`原工作树有 ${state.changes.length} 项未提交差异`)
-  const location = /^(git@github\.com:|ssh:\/\/git@github\.com\/)/.test(state.url)
-    ? `${originIdentity(state.url)}.git`
-    : state.remote ?? state.url
+  const location = state.remote ?? state.url
   try {
     const ref = `refs/heads/${checkedRef}`
-    const [commit, actualRef] = commandGit(state.path, ['ls-remote', '--exit-code', '--refs', '--', location, ref], 15000).split(/\s+/)
+    const [commit, actualRef] = commandGit(state.path, ['ls-remote', '--exit-code', '--refs', '--', location, ref], 15000, true).split(/\s+/)
     if (actualRef !== ref || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw Error('无有效分支提交')
     remoteCommit = commit
     if (state.commit !== remoteCommit) checkIssues.push(`原工作树提交 ${state.commit} 与远端 ${checkedRef} ${remoteCommit} 不一致`)
