@@ -9,7 +9,8 @@ export const pluginPublicationIndex = 'plugin-publications.json'
 const domains = ['platform', 'business'] as const
 type Domain = typeof domains[number]
 type Pin = { name: string; version: string; sha256: string; domain: Domain }
-type SourcePackage = { name: string; version: string; domain: Domain; dependencies?: Record<string, string> }
+type SourcePackage = { name: string; version: string; domain: Domain; dependencies?: Record<string, string>;
+  sharedRuntime?: Record<string, string> }
 type SourceLock = { commit: string; origin: string; scope: string }
 type SignedRecord = { payload?: unknown; signature?: unknown }
 type ReviewedBuild = { kind: string; domain: Domain; name: string; version: string; origin: string; commit: string; sha256: string; bytes: number;
@@ -172,7 +173,24 @@ function verifyTestEvidence(build: ReviewedBuild, directory: string, identities:
   assert.ok(report.length > 0 && digest(report) === test.reportSha256, `插件测试原件与已审构建的摘要不符：${build.name}`)
 }
 
-async function verifyNpmArchive(path: string, pin: Pin, size: number, identities: Identities) {
+function archiveDependencies(manifest: Record<string, any>, source: SourcePackage) {
+  const actual = new Map<string, string>()
+  for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    for (const [name, range] of Object.entries(manifest[section] ?? {})) {
+      assert.ok(typeof range === 'string' && (actual.get(name) ?? range) === range, `发布归档的依赖声明不一致：${source.name} ${name}`)
+      actual.set(name, range)
+    }
+  }
+  const expected = Object.entries(source.dependencies ?? {})
+  assert.deepEqual([...actual.keys()].sort(), expected.map(([name]) => name).sort(), `发布归档的依赖集合与已审源码不同：${source.name}`)
+  for (const [name, range] of expected) {
+    const published = actual.get(name)!
+    if (range.startsWith('workspace:')) assert.ok(!/^(?:workspace|link|file|portal):/iu.test(published), `发布归档依赖须有可独立装配的版本：${source.name} ${name}`)
+    else assert.equal(published, range, `发布归档的依赖范围与已审源码不同：${source.name} ${name}`)
+  }
+}
+
+async function verifyNpmArchive(path: string, pin: Pin, size: number, identities: Identities, source: SourcePackage) {
   const original = bytesOf(physicalFile(path))
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
@@ -189,6 +207,7 @@ async function verifyNpmArchive(path: string, pin: Pin, size: number, identities
     assert.ok(result.status === 0 && result.stdout.length > 0, `插件归档缺少可读 npm 包清单：${pin.name}`)
     const manifest = JSON.parse(result.stdout)
     assert.ok(manifest?.name === pin.name && manifest.version === pin.version, `插件归档内的包名或版本与锁不符：${pin.name}`)
+    archiveDependencies(manifest, source)
     assert.deepEqual(bytesOf(physicalFile(path)), original, `插件归档核验期间发生变化：${pin.name}`)
     identities.push([path, original])
   } finally { closeSync(fd) }
@@ -198,6 +217,7 @@ export async function verifyPluginPublications(root: string, directory: string, 
   sourcePackages: SourcePackage[]) {
   const identities: Identities = []
   const trust = readTrust(root, identities), pins = pinnedPackages(lock.published, sourcePackages)
+  const sources = new Map(sourcePackages.map(source => [source.name, source]))
   const dir = resolve(directory), index = readFixedFile(join(dir, pluginPublicationIndex), identities)
   const data = JSON.parse(index.toString('utf8')) as { schemaVersion: number; packages: ReleaseEntry[] }
   assert.ok(data?.schemaVersion === 1 && Array.isArray(data.packages) && data.packages.length === pins.size, '插件发布原件集合与选装锁不一致')
@@ -213,10 +233,12 @@ export async function verifyPluginPublications(root: string, directory: string, 
     const { body: publication, sha256: publicationSha256 } = verifiedRecord<Publication>(record.publication, authority.publish.key, '插件发布')
     assert.ok(publication.kind === 'hep-plugin-publication-v1' && publication.domain === pin.domain && publication.buildSha256 === buildSha256
       && publication.sha256 === build.sha256 && reference(publication.release), `发布件未提升已审已测的同一制品：${pin.name}`)
-    await verifyNpmArchive(join(dir, `${pin.sha256}.tgz`), pin, build.bytes, identities)
+    const source = sources.get(pin.name)!
+    await verifyNpmArchive(join(dir, `${pin.sha256}.tgz`), pin, build.bytes, identities, source)
     packages.push({ ...pin, commit: build.commit, origin: authority.origin, change: build.review.change, run: build.test.run,
       testReportSha256: build.test.reportSha256, buildSha256, publicationSha256, release: publication.release, bytes: build.bytes,
-      reviewer: authority.review.fingerprint, publisher: authority.publish.fingerprint })
+      reviewer: authority.review.fingerprint, publisher: authority.publish.fingerprint,
+      ...(source.sharedRuntime && { sharedRuntime: source.sharedRuntime }) })
   }
   return { binding: { schemaVersion: 1, indexSha256: digest(index), packages: packages.sort((a, b) => a.name.localeCompare(b.name)) }, identities }
 }

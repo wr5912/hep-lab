@@ -8,17 +8,17 @@ const json = value => JSON.stringify(value, null, 2) + '\n'
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const writeProof = (path, value) => writeFileSync(path, value, { mode: 0o600 })
 
-function packageFixture(root, domain, name, version) {
+function packageFixture(root, domain, name, version, dependencies) {
   const stage = join(root, domain), archive = join(stage, 'package.tgz')
   mkdirSync(join(stage, 'package'), { recursive: true })
-  writeFileSync(join(stage, 'package/package.json'), json({ name, version, exports: './index.js' }))
+  writeFileSync(join(stage, 'package/package.json'), json({ name, version, exports: './index.js', dependencies }))
   writeFileSync(join(stage, 'package/index.js'), `export const domain = '${domain}'\n`)
   execFileSync('tar', ['-czf', archive, '-C', stage, 'package'])
   return archive
 }
 
 export function publicationFixture(root, { evidence = join(root, 'plugin-evidence'), platformCommit = 'a'.repeat(40),
-  businessCommit = 'b'.repeat(40), businessArtifact } = {}) {
+  businessCommit = 'b'.repeat(40), businessArtifact, businessRuntime = {} } = {}) {
   const configuration = { repositories: {}, pluginPublicationTrust: {} }
   const lock = { published: [] }, packages = [], proofs = []
   const indexPath = join(evidence, 'plugin-publications.json')
@@ -26,7 +26,9 @@ export function publicationFixture(root, { evidence = join(root, 'plugin-evidenc
   for (const [domain, commit] of [['platform', platformCommit], ['business', businessCommit]]) {
     const name = `@hep-${domain}/fixture`, version = '1.0.0', origin = `git@example.invalid:hep/${domain}.git`
     const supplied = domain === 'business' ? businessArtifact : undefined
-    const archive = supplied?.path ?? packageFixture(root, domain, name, version)
+    const sharedRuntime = domain === 'business' ? businessRuntime : {}
+    const dependencies = domain === 'business' && !supplied ? { '@hep-platform/fixture': version, ...sharedRuntime } : {}
+    const archive = supplied?.path ?? packageFixture(root, domain, name, version, dependencies)
     const archiveSha256 = sha256(readFileSync(archive)), bytes = statSync(archive).size, published = join(evidence, `${archiveSha256}.tgz`)
     if (supplied) copyFileSync(archive, published)
     else renameSync(archive, published)
@@ -38,7 +40,7 @@ export function publicationFixture(root, { evidence = join(root, 'plugin-evidenc
     configuration.pluginPublicationTrust[domain] = { review: publicPem(reviewKey.publicKey), publish: publicPem(publishKey.publicKey) }
     lock[domain] = { commit, origin, scope: `@hep-${domain}` }
     lock.published.push({ name, version, sha256: archiveSha256 })
-    packages.push({ name, version, domain, dependencies: domain === 'business' ? { '@hep-platform/fixture': version } : {} })
+    packages.push({ name, version, domain, dependencies, ...(Object.keys(sharedRuntime).length && { sharedRuntime }) })
     const build = { kind: 'hep-plugin-reviewed-build-v1', domain, name, version, origin, commit, sha256: archiveSha256, bytes,
       review: { status: 'approved', commit, ref: 'refs/heads/main', change: '42' },
       test: { status: 'pass', commit, run: 'fixture-ci', sha256: archiveSha256, reportSha256: sha256(report) } }

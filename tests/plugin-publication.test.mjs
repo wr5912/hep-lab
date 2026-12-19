@@ -25,6 +25,17 @@ test('同批插件发布保留已测归档、报告和两域签名原件', async
   assert.throws(() => copyPluginPublicationEvidence(f.evidence, retained, proof), { code: 'EEXIST' })
 })
 
+test('发布介质携带公共 Runtime 锁，真实归档的依赖声明须与已审源码一致', async t => {
+  const root = pluginTestWorkspace(t)
+  const { evidence, lock, packages } = publicationFixture(root, { businessRuntime: { zod: '4.6.6' } })
+  const verify = () => verifyPluginPublications(root, evidence, lock, packages)
+  const { binding } = await verify()
+  assert.deepEqual(binding.packages.find(item => item.domain === 'business').sharedRuntime, { zod: '4.6.6' })
+  const business = packages.find(item => item.domain === 'business')
+  business.dependencies.zod = '^4.0.0'
+  await assert.rejects(verify(), /发布归档的依赖范围与已审源码不同.*zod/)
+})
+
 test('重签仍须匹配最终审批、测试归档和已审制品', async t => {
   const f = fixture(t), { build, release } = f.proofs[0]
   build.review.commit = 'd'.repeat(40)
