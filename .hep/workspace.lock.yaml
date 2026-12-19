@@ -11,7 +11,7 @@
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "edf1066d21b469fc7de2e7d04877f3a03587c3c7"
+      "commit": "414b1694ee440497449d70a2be703c8ce1edcd9f"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
