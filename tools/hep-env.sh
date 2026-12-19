@@ -82,7 +82,7 @@ export HEP_LAB_ROOT
 
 # 源码工作区的程序根和数据根随工具链一起生效。安装包通过程序仓 .hep/toolchain/installed/bin/hep-env.sh 定位。
 if [ -z "${HARNESS_PROGRAM_ROOT:-}" ]; then HARNESS_PROGRAM_ROOT="$HEP_LAB_ROOT/harness-engineering-platform"; fi
-if [ -z "${HARNESS_ASSET_ROOT:-}" ] && [ -d "$HEP_LAB_ROOT/manager-workspace/harness-engineering-platform-data" ]; then
+if [ -z "${HARNESS_ASSET_ROOT:-}" ] && [ ! -f "$HARNESS_PROGRAM_ROOT/packages/tooling/hep-deploy/platform-support/tool-env.sh" ] && [ -d "$HEP_LAB_ROOT/manager-workspace/harness-engineering-platform-data" ]; then
   HARNESS_ASSET_ROOT="$HEP_LAB_ROOT/manager-workspace/harness-engineering-platform-data"
 fi
 if [ -z "${HARNESS_MANAGER_DSH_HOME:-}" ] && [ -d "$HEP_LAB_ROOT/platform-manager-dsh-home" ]; then

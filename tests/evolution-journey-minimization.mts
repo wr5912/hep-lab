@@ -1,3 +1,4 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -247,7 +248,7 @@ async function main() {
       [prior.development.environment.base, '34319', prior.source.instance.data, prior.source.instance.program, origin, previous.sha256],
       '只复用通过 08 的同批 34319 私有安装')
   } else assert.ok(workspaceId !== origin && base.port !== '34319', '配对须隔离评测工作区')
-  const repository = sameBatch ? resolve(data, '../business-agents') : checkout
+  const repository = sameBatch ? installedRepositoryLayout(dirname(program)).business : checkout
   const verifyWorktree = () => {
     if (!sameBatch) return undefined
     verifyRegisteredSources(repository, checkout, candidate)

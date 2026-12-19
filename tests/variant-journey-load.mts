@@ -5,11 +5,11 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
-import { probeInstanceSession } from './instance-journey-native.mts'
+import { codeOnlyVariantModel, probeInstanceSession } from './instance-journey-native.mts'
+import { journeyAgentId } from './journey-contract.mts'
 
 type Probe = typeof probeInstanceSession
-type ModelSelection = Parameters<Probe>[0]['modelSelection']
-type Target = { data: string; base: URL; workspaceId: string; modelSelection: ModelSelection; image: string; imageFingerprint: string }
+type Target = { data: string; base: URL; workspaceId: string; image: string; imageFingerprint: string }
 type Platform = (method: string, payload?: unknown) => Promise<any>
 type Save = (file: string, proof: unknown) => void
 const hash = /^[a-f0-9]{64}$/
@@ -21,9 +21,9 @@ export async function qualifyGeneratedVariant(platform: Platform, target: Target
   save: Save, probe = probeInstanceSession) {
   const { sourceId, assetSha256 } = generated
   const source = businessIdentity(sourceId)
-  assert.ok(source.id === 'security-operations-expert-mock' && source.variantId && /^[a-f0-9]{40}$/.test(source.tag ?? '')
+  assert.ok(source.id === journeyAgentId && source.variantId && /^[a-f0-9]{40}$/.test(source.tag ?? '')
     && hash.test(assetSha256), '09 局部验证仅接收本轮登记的固定 Mock 低算力来源')
-  const { data, base, workspaceId, modelSelection, image, imageFingerprint } = target
+  const { data, base, workspaceId, image, imageFingerprint } = target
   const config = JSON.parse(readFileSync(join(data, 'config/business-access.json'), 'utf8'))
   const businessOrigin = new URL(config.gateway.publicOrigin)
   assert.ok(businessOrigin.protocol === 'http:' && businessOrigin.hostname === base.hostname && businessOrigin.port
@@ -31,13 +31,15 @@ export async function qualifyGeneratedVariant(platform: Platform, target: Target
     && !businessOrigin.password && !businessOrigin.search && !businessOrigin.hash, '09 缺少同批私有业务网关')
 
   const name = `zz-test-09-${randomUUID().replaceAll('-', '').slice(0, 16)}`
-  const request = { name, operation: 'create', source: sourceId, model_selection: modelSelection,
-    identity_mode: 'development', access_mode: 'anonymous', business_control: true }
-  const call = <T,>(method: string, payload: unknown): Promise<T> => platform(`instances/${method}`, payload)
-  const [detail, preview] = await Promise.all([platform('agents/business/detail', { source: sourceId }), call<any>('preview', request)])
+  const detail = await platform('agents/business/detail', { source: sourceId })
   const sourceDigest = `sha256:${assetSha256}`
   assert.ok(detail.source_id === sourceId && detail.commit === source.tag && detail.dirty === false
     && detail.digest === sourceDigest, '09 托管来源与固定登记的构建摘要不一致')
+  const modelSelection = codeOnlyVariantModel(detail.harness)
+  const request = { name, operation: 'create', source: sourceId, model_selection: modelSelection,
+    identity_mode: 'development', access_mode: 'anonymous', business_control: true }
+  const call = <T,>(method: string, payload: unknown): Promise<T> => platform(`instances/${method}`, payload)
+  const preview = await call<any>('preview', request)
   const { plan } = preview
   assert.ok(preview.name === name && plan?.source_id === sourceId && plan.image_id === image
     && plan.image_build_fingerprint === imageFingerprint && plan.business_control?.source_digest === sourceDigest
@@ -46,7 +48,7 @@ export async function qualifyGeneratedVariant(platform: Platform, target: Target
   assert.deepEqual(plan.missing_env_names, [], '09 变体托管入口缺少必要环境')
   assert.deepEqual(preview.model_selection, modelSelection, '09 托管预览的业务模型策略已变化')
   const create = { name, operation: 'create', operation_id: randomUUID() }
-  save('variant-load-intent.json', { ...create, sourceId, sourceDigest, workspaceId, image, port: plan.port })
+  save('variant-load-intent.json', { ...create, sourceId, sourceDigest, workspaceId, image, port: plan.port, modelSelection })
   const receipt = await instanceOperation(call, create, { submit: { ...request, ...create, port: plan.port,
     expected_source_id: sourceId, expected_source_digest: sourceDigest, expected_launch_digest: plan.launch_digest,
     expected_model_policy_hash: preview.model_policy_hash, expected_provider_config_sha256: preview.provider_config_sha256 } })

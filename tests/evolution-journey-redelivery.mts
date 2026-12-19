@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -105,7 +106,7 @@ async function main() {
   save('', 'preflight.json', { sourceReportSha256: source.sha256, workspaceId: source.workspaceId, approved,
     input: { feedbackId: expected.feedbackId, scope: preflight, runtimeId: expected.runtimeId }, execute: values.execute === true })
   if (!values.execute) return
-  const repository = join(source.platform.data, '../business-agents')
+  const repository = installedRepositoryLayout(dirname(source.platform.program)).business
   assert.equal(realpathSync(repository), resolve(repository))
   const { candidate, sealed } = approved
   const git = (args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8', timeout: 20_000 }).trim()

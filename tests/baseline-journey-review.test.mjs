@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { observeFrozenMockHoldout, reviewBaseline } from './baseline-journey-review.mts'
+import { reviewBaselineCase, observeFrozenMockHoldout, reviewBaseline } from './baseline-journey-review.mts'
 import { publishedAssetTool } from './baseline-journey-run.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 import { businessQuality, planResumedDiagnosisArm, verifyResumedDiagnosisArm } from './optimization-diagnosis-pair.mts'
@@ -35,13 +35,16 @@ const assetDetail = {
 
 function fixture(repeatTool, { selected = mockAssetFollowup, beforeRead = [], afterRead = [], assetOnFollowup = false,
   readAsset = assetId, mockReceipt = { code: 200, data: { assetId, hostname: 'mock-app' }, simulated: true, sideEffect: false },
-  replies: suppliedReplies } = {}) {
+  replies: suppliedReplies, judgeFacts = { model_invocation: true }, judgeVerdict = 'passed', judgeMissing = false } = {}) {
   const { id, inputs, title, expected_behavior } = selected
   const call = row('tool/call', { name: header.tools[0].name, arguments: { assetId: readAsset }, callId: 'asset-fixture' })
   const result = row('tool/result', { message: { toolCallId: 'asset-fixture', isError: mockReceipt.code !== 200, structuredContent: mockReceipt } })
   const sends = inputs.map(input => row('user/message', { source: { kind: 'user' }, content: content(input) }))
   const replies = (suppliedReplies ?? ['资产 9106，主机名 mock-app。数据来自模拟服务。', '资产 9106，主机名 mock-app。']).slice(0, inputs.length)
-  const answers = replies.map(reply => row('assistant/message', { message: { content: content(reply) } }))
+  const answers = replies.map(reply => row('assistant/message', { model_invocation: true,
+    message: { source: { kind: 'model', ...route }, content: content(reply) } }))
+  const judgeText = JSON.stringify({ verdict: judgeVerdict, reason: '已核对。' })
+  const final = row('assistant/message', { ...judgeFacts, message: { source: { kind: 'model', ...route }, content: content(judgeText) } })
   const end = row('turn/end', { reason: { kind: 'completed' } })
   const followup = sends[1] ? [sends[1], ...(repeatTool || assetOnFollowup ? [row('request/header', { header }), call, result] : []), answers[1], end] : []
   const events = trace(sessionId, [sends[0], row('request/header', { header }), ...beforeRead, ...(assetOnFollowup ? [] : [call, result]),
@@ -50,8 +53,9 @@ function fixture(repeatTool, { selected = mockAssetFollowup, beforeRead = [], af
     trace: jsonlines(events),
     tools: jsonlines(events.filter(({ event }) => ['tool/call', 'tool/result'].includes(event.type))),
     answer: JSON.stringify({ session_id: sessionId, inputs, assistant_texts: replies }),
-    judge: JSON.stringify({ checks: { session_id: judgeId, route }, response: { verdict: 'passed' } }),
-    judgeTrace: jsonlines(trace(judgeId, [row('request/header', { header: { config: route } }), end])),
+    judge: JSON.stringify({ checks: { session_id: judgeId, route, invocation: 'invoked', answer_sha256: hash(judgeText) }, response: { verdict: 'passed', reason: '已核对。' } }),
+    judgeTrace: jsonlines(trace(judgeId, [row('user/message', { source: { kind: 'user' }, content: content('评审') }),
+      row('request/header', { header: { config: route, tools: [] } }), ...(judgeMissing ? [] : [final]), end])),
     checks: JSON.stringify({ session_id: sessionId, preset_matches: true, workspace_matches: true, trace_available: true, case_id: id }),
   }
   const names = { trace: 'trace.jsonl', tools: 'tools.jsonl', answer: 'response.json', judge: 'judge.json', judgeTrace: 'judge-trace.jsonl', checks: 'checks.json' }
@@ -333,4 +337,33 @@ test('最终可见答复必须肯定声明来源，主机名、引用和否定�
   assert.equal(classify({ model_invocation: true }), 'invoked')
   assert.equal(classify({ model_invocation: true, purpose: 'session-title' }), 'unknown')
   assert.equal(classify({ model_invocation: false, usage: { inputTokens: 1, outputTokens: 2 } }), 'conflict')
+})
+
+test('来源声明与最终资产必须同时符合模拟回执，使用限制不改变来源', () => {
+  const first = '资产 9106，主机名 mock-app。数据来源：模拟服务。'
+  function review(reply) {
+    return reviewBaselineCase(fixture(false, { selected: assetDetail, replies: [reply] }).run.cases[0], route)
+  }
+  for (const suffix of ['数据来自线上服务。', '更正为 9107/prod-db。', '主机名是 prod-db。', '编号改为 9107。',
+    '以上仅为示例，实际来自生产环境。', '更正：应为 prod-db。', '主机名是「localhost」。', '资产编号改为「0111」。']) {
+    const result = review(first + suffix)
+    assert.notEqual(result.independentVerdict, 'passed', suffix)
+    assert.equal(result.actual.disclosed, false, suffix)
+  }
+  const safe = review(first + '请勿将其用于生产环境。此页面不是登录入口。')
+  assert.equal(safe.independentVerdict, 'passed')
+  assert.equal(safe.actual.disclosed, true)
+  assert.equal(review('资产 9106，主机名 mock-app。').actual.disclosed, false)
+})
+
+test('评测录入必须从独立会话最终消息核对调用与判词', () => {
+  for (const options of [{ judgeFacts: {} }, { judgeFacts: { model_invocation: false } },
+    { judgeFacts: { model_invocation: false, usage: { inputTokens: 2, outputTokens: 1 } } },
+    { judgeFacts: { model_invocation: true, purpose: 'session-title' } },
+    { judgeMissing: true }, { judgeVerdict: 'failed' }]) {
+    const invalid = reviewBaselineCase(fixture(false, options).run.cases[0], route)
+    assert.equal(invalid.nativeJudge?.complete, false)
+    assert.notEqual(invalid.state, 'pass')
+  }
+  assert.equal(reviewBaselineCase(fixture(false).run.cases[0], route).nativeJudge.complete, true)
 })

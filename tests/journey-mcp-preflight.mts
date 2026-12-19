@@ -1,3 +1,4 @@
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -192,7 +193,7 @@ export function verifyMockProjection(previous: McpConfiguration, candidate: McpC
 }
 
 export async function preflightJourneyMcp(root: string, hostMockRoot?: string) {
-  const data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  const data = join(root, repositoryPathsFor(root).data)
   const business = join(root, 'manager-workspace/business-agents')
   const agent = join(business, 'agents', mockAgent)
   const manifest = readFileSync(join(agent, 'harness.yaml'), 'utf8')

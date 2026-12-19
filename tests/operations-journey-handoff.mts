@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -183,9 +184,10 @@ export function readComponentUpdateEvidence(root: string, file: string, expected
       && revision === report.release.repositories?.[key]?.commit && installedCheck(`ZIP内 ${key} 与选定发布批次匹配`)
   }), '离线组件报告缺少与原发布一致的五仓基线')
   const { installation, program, data, manager } = report.paths ?? {}
+  const paths = repositoryPathsForLayout(release.snapshot.directoryLayoutVersion)
   requireEvidence(installation === (source ? installationReport.paths.installation : join(directory, 'home', 'hep-lab'))
     && program === join(installation, 'harness-engineering-platform')
-    && data === join(installation, 'manager-workspace', 'harness-engineering-platform-data')
+    && data === join(installation, paths.data)
     && manager === join(installation, 'platform-manager-dsh-home') && report.install?.status === 'installed'
     && report.install.prefix === program && report.install.dataRoot === data && report.install.installationRoot === installation
     && report.install.prepare === 'ok' && installedCheck('正式外部安装器完整离线准备且未配置自启动')
@@ -214,7 +216,7 @@ export function readComponentUpdateEvidence(root: string, file: string, expected
     requireEvidence(isDeepStrictEqual(parseCommandReceipt(log(install!)), report.install), '缺少同一发布介质的安装器实际执行日志')
   }
 
-  const roots = [program, manager, data, join(dirname(data), 'business-agents')]
+  const roots = [program, manager, data, join(installation, paths.business_agents)]
   const sessionStages: RetentionStage[] = []
   const verifyComponent = (component: typeof componentNames[number]) => {
     const status = report.component_updates?.[component], stage = `${component}独立更新`, label = `component-${component}`

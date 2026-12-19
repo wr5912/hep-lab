@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import childProcess, { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { mcpRuntimeCatalogPath } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/runtime-catalog.ts'
@@ -29,7 +30,20 @@ test('开发对照可读取 06 新增用例，要求同一原文摘要和精确�
   await assert.rejects(read(response => ({ ...response, case: { ...response.case, title: '本次未确认的用例' } })), /固定只读 Mock 合同/)
 })
 
-test('开发对照预览必须回显所选策略与必需工具', async () => {
+test('开发对照预览必须回显所选策略与必需工具', async t => {
+  const gateway = '192.0.2.35'
+  const execute = childProcess.execFileSync
+  const commands = t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+    if (file === 'docker' && args.join(' ') === 'network inspect bridge --format {{json .}}') {
+      return JSON.stringify({ Driver: 'bridge', Scope: 'local', IPAM: { Config: [{ Gateway: gateway }] } })
+    }
+    if (file === 'ip' && args.join(' ') === '-j -4 addr show dev docker0') {
+      return JSON.stringify([{ ifname: 'docker0', addr_info: [{ family: 'inet', local: gateway }] }])
+    }
+    return execute(file, args, options)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { commands.mock.restore(); syncBuiltinESMExports() })
   const commit = 'a'.repeat(40)
   const source = {
     source: `business:security-operations-expert@${commit}`, sourceRef: `git:${commit}`,

@@ -1,3 +1,4 @@
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -20,7 +21,7 @@ if (values.help) {
   process.exit(0)
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
+const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, repositoryPathsFor(root).data))
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const state = read(join(data, '.hep/state/platform-service/state.json'))
 const base = new URL(values.base || state.publicUrl || state.url)

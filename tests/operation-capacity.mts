@@ -1,4 +1,7 @@
+import assert from 'node:assert/strict'
 import { statfsSync, statSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 type ZipSize = {
   uncompressed_bytes: number
@@ -6,9 +9,14 @@ type ZipSize = {
   installed_bytes?: number
   installed_entries?: number
 }
-type Paths = { scratch: string; installation: string }
+type DockerStorage = { path: string; bytes: number; archives: string[] }
+type Paths = { scratch: string; installation: string; docker?: DockerStorage }
 type Filesystem = { device: number; availableBytes: number; freeInodes: number | null }
 type Budget = Filesystem & { paths: string[]; requiredBytes: number; requiredEntries: number }
+type ImageArchive = { id: string; archive: string }
+type Command = (label: string, executable: string, args: string[]) => Promise<{ stdout: string }>
+
+export const offlineInstallMeasurement = 'zip-and-docker-estimate'
 
 function filesystem(path: string): Filesystem {
   const { bsize, bavail, files, ffree } = statfsSync(path)
@@ -25,7 +33,23 @@ export class OfflineInstallCapacityError extends Error {
   }
 }
 
-/** 安装器先在 TMPDIR 解包，再复制工作区和运行时，两份材料在安装时同时占用。 */
+export async function dockerInstallStorage(zip: string, images: ImageArchive[], command: Command, storageRoot?: string): Promise<DockerStorage | undefined> {
+  const { stdout } = await command('docker-image-inventory', 'docker', ['image', 'ls', '--all', '--quiet', '--no-trunc'])
+  const existing = new Set(stdout.trim().split(/\s+/))
+  const archives = [...new Set(images.filter(image => !existing.has(image.id)).map(image => image.archive))]
+  if (!archives.length) return undefined
+
+  const reported = storageRoot ?? (await command('docker-storage-root', 'docker', ['info', '--format', '{{.DockerRootDir}}'])).stdout.trim()
+  assert.ok(isAbsolute(reported), 'Docker 镜像存储须是本机绝对路径')
+  const script = fileURLToPath(new URL('./docker-archive-capacity.py', import.meta.url))
+  const python = process.env.HEP_PYTHON || 'python3'
+  const estimate = await command('docker-archive-capacity', python, [script, process.execPath, zip, ...archives])
+  const { bytes } = JSON.parse(estimate.stdout)
+  assert.ok(Number.isSafeInteger(bytes) && bytes > 0, 'Docker 冷镜像容量记录无效')
+  return { path: reported, bytes, archives }
+}
+
+/** 解包、安装副本和冷镜像导入按各自所在文件系统累计。 */
 export function assertOfflineInstallCapacity(zip: ZipSize, paths: Paths, inspect = filesystem) {
   const demands = [
     { path: paths.scratch, bytes: zip.uncompressed_bytes, entries: zip.zip_entries },
@@ -33,6 +57,11 @@ export function assertOfflineInstallCapacity(zip: ZipSize, paths: Paths, inspect
   ]
   if (!demands.every(({ bytes, entries }) => Number.isSafeInteger(bytes) && bytes > 0 && Number.isSafeInteger(entries) && entries > 0)) {
     throw Error('ZIP 容量记录缺失或无效')
+  }
+  if (paths.docker) {
+    const { path, bytes } = paths.docker
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) throw Error('Docker 冷镜像容量记录无效')
+    demands.push({ path, bytes, entries: 0 })
   }
   const byDevice = new Map<number, Budget>()
   for (const { path, bytes, entries } of demands) {
@@ -55,6 +84,6 @@ export function assertOfflineInstallCapacity(zip: ZipSize, paths: Paths, inspect
       throw new OfflineInstallCapacityError(`离线安装文件节点不足：${target} 至少需要 ${budget.requiredEntries} 个文件节点，当前可用 ${budget.freeInodes} 个`, volumes)
     }
   }
-  // 按介质和已知复制内容估算；共享块、Docker 存储及介质内二次解包不在此统计口径。
-  return { measurement: 'zip-payload-estimate' as const, volumes }
+  // 按归档和展开内容估算，未抵扣镜像共享层或估算 Docker 元数据的 inode。
+  return { measurement: offlineInstallMeasurement, volumes }
 }

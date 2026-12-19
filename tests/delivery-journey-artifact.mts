@@ -6,11 +6,12 @@ import { createRequire } from 'node:module'
 import { testScratch } from '../tools/storage.mts'
 import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parseEnv } from 'node:util'
+import { parseEnv, promisify } from 'node:util'
 import { sha256File, type FileEntry } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
 import { standaloneAdapterFiles } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/runtime-role.mts'
 import { standaloneRuntimeAdapterPath } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/standalone-runtime-adapter.mts'
 import { nativeHarnessHome } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
+import { businessAssetRootExclusions, businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { nativeStandalonePaths } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/standalone/source.mts'
 import { deployToolRoot } from './deploy-tool-path.mts'
 
@@ -30,18 +31,18 @@ type File = typeof files[number]
 type ImageArchiveIdentity = { id: string; fingerprint: string; archiveSha256: string }
 type MediaSource = { agentId: string; sourceId: string; sourceCommit: string; candidateSha256: string; arch: 'amd64' | 'arm64'; image: ImageArchiveIdentity }
 type ExportPreview = { files: Array<{ path: string; sha256: string }>; image?: ImageArchiveIdentity & { role?: 'managed' | 'standalone' } }
+type ExportSource = { programRoot: string; assetRoot: string; agentId: string; experimentId: string; arch: 'amd64' | 'arm64'; mode: 'offline' }
 
 /** 独立包在冻结 Git 来源上补齐制品，两个摘要分别锚定来源和实际导出内容。 */
-export async function verifyStandaloneExportSource(input: {
-  programRoot: string; assetRoot: string; agentId: string; experimentId: string; arch: 'amd64' | 'arm64'; mode: 'offline';
-}, expected: { sourceCommit: string; candidateSha256: string }, preview: ExportPreview & { candidateSha256: string }) {
+export async function verifyStandaloneExportSource(input: ExportSource, expected: { sourceCommit: string; candidateSha256: string },
+  preview: ExportPreview & { candidateSha256: string }) {
   const [{ inspectAgentSnapshot }, { candidateDigest }] = await Promise.all([
     import(pathToFileURL(join(deployToolRoot(input.programRoot), 'agent/snapshot.mts')).href),
     import(pathToFileURL(join(input.programRoot, 'packages/host/hep-assets/contracts/candidate-files.ts')).href),
   ])
   const snapshot = inspectAgentSnapshot(input)
   assert.deepEqual(snapshot.git, { commit: expected.sourceCommit, dirty: false }, '独立导出器未使用评测所在的固定 Git 提交')
-  const sourceSha256 = candidateDigest(snapshot.candidate)
+  const sourceSha256 = candidateDigest(snapshot.candidate, businessAssetRootExclusions(businessIdentity(input.experimentId).variantId))
   assert.equal(sourceSha256, expected.candidateSha256, '独立导出的 Git 源码与实际评测不同')
   assert.match(preview.candidateSha256, digest)
   assert.equal(preview.candidateSha256, snapshot.candidateSha256, '独立导出预览的完整资产发生变化')
@@ -49,6 +50,24 @@ export async function verifyStandaloneExportSource(input: {
     path: `harness/${file.sourcePath}`, sha256: file.sha256,
   })), '独立导出预览的文件范围与实际来源不符')
   return { sourceSha256, exportSha256: snapshot.candidateSha256, fileCount: snapshot.files.length }
+}
+
+export async function buildStandaloneMedia(input: ExportSource & {
+  out: string; seedFile: string; expectedCandidateSha256: string; image: ImageArchiveIdentity;
+}) {
+  const { programRoot, assetRoot, agentId, experimentId, arch, mode, out, seedFile, expectedCandidateSha256, image } = input
+  assert.ok(digest.test(expectedCandidateSha256) && identity.test(image.id) && digest.test(image.archiveSha256), '独立打包缺少冻结资产或 Runtime 原件摘要')
+  const launcher = join(deployToolRoot(programRoot), 'platform-support', 'dsh-deploy')
+  const { stdout } = await promisify(execFile)(launcher, ['agent-pack', '--program-root', programRoot, '--data-root', assetRoot,
+    '--agent-id', agentId, '--source', experimentId, '--arch', arch, '--mode', mode, '--out', out, '--seed-file', seedFile,
+    '--expected-candidate-sha256', expectedCandidateSha256, '--expected-image-id', image.id, '--expected-archive-sha256', image.archiveSha256],
+  { cwd: programRoot, encoding: 'utf8', timeout: 1_800_000, maxBuffer: 4 * 1024 * 1024 })
+  const artifact = JSON.parse(stdout)
+  assert.ok(artifact.agentId === agentId && artifact.experimentId === experimentId && artifact.arch === arch && artifact.mode === mode
+    && typeof artifact.archive === 'string' && artifact.archive.endsWith('.zip') && dirname(artifact.archive) === out
+    && Number.isSafeInteger(artifact.size) && artifact.size > 0 && digest.test(artifact.sha256), '独立打包回执的候选、输出或摘要不符')
+  assert.equal(fileStamp(artifact.archive)[2], artifact.size, '独立打包回执与 ZIP 文件大小不符')
+  return { archive: artifact.archive as string, sha256: artifact.sha256 as string, size: artifact.size as number }
 }
 
 function fileStamp(path: string) {

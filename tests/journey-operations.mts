@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { feedbackSha256, sourceNote } from './journey-answer.mts'
+import { feedbackSha256, sourceNote, finalMessage, requestHistory } from './journey-answer.mts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -98,20 +98,21 @@ async function native(entry: string, method: string, request: object) {
   return response.result.value
 }
 
-export async function originalSession(platform: Platform, hosted: any) {
+export async function originalSession(platform: Platform, hosted: any, read = native) {
   const { url } = await platform('instances/url', { name: hosted.name })
   const { sessionId, requestId, gatewayUrl } = hosted.turn
   assert.equal(url, gatewayUrl)
-  const page = await native(url, 'session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 })
-  const events = page.records.map((item: any) => item.event)
-  assert.ok(events.some((e: any) => e.type === 'user/message' && e.data.source.rpcId === requestId), '原生会话缺少原请求')
-  const messageId = events.findLast((e: any) => e.type === 'assistant/message' && e.data.message.content.some((p: any) => p.type === 'text'))?.data.message.id
-  assert.ok(messageId, '无法定位原生业务答复')
-  return { messageId, sessionId, requestId }
+  const { begin, end, turn } = await requestHistory(sessionId, requestId, request => read(url, 'session/events', request))
+  assert.ok(begin && end && begin.seq === hosted.turn.requestSequence && end.seq === hosted.turn.completionSequence
+    && end.data?.reason?.kind === 'completed', '原生会话缺少原请求或完整轮末')
+  const { messageId, replySha256 } = finalMessage(turn)
+  assert.ok(messageId === hosted.turn.messageId && replySha256 === hosted.turn.replySha256, '原始答复与保存的消息或摘要不一致')
+  return { messageId, sessionId, requestId, replySha256 }
 }
 
 export async function feedback(platform: Platform, hosted: any) {
-  const { sessionId, messageId } = await originalSession(platform, hosted)
+  const original = await originalSession(platform, hosted)
+  const { sessionId, messageId } = original
   const entry = hosted.turn.gatewayUrl
   const address = { session_id: sessionId, message_id: messageId, turn_count: 1 }
   const endpoint = 'api/business-control/evaluation-feedback'
@@ -145,5 +146,5 @@ export async function feedback(platform: Platform, hosted: any) {
   if (row.state !== 'pending-review') await platform('agents/feedback/mark-pending-review', query)
   const preview = await platform('agents/feedback/candidate-preview', query)
   assert.ok(preview.candidate.message_id === messageId && preview.candidate.native_version === item.version)
-  return { sessionId, messageId, feedbackId: row.id, feedbackSha256, nativeVersion: item.version, preview: true }
+  return { ...original, feedbackId: row.id, feedbackSha256, nativeVersion: item.version, preview: true }
 }

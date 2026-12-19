@@ -16,7 +16,7 @@ tools/hep-lab workspace verify --fast
 
 当前工作区的 `business-agents` 通过 GitHub 初始化和拉取。需要连接内网 GitLab 的环境可在来源清单显式登记 `internal_url`，按该环境的来源和锁定提交准备工作区。
 
-在 `172.16.*.*` 环境中，`init` 和实际 `pull` 会将仓库的 Git 提交邮箱设为 `luopeng@123.com`，保留提交者姓名。其他环境沿用原有 Git 身份，`show` 和 `--dry-run` 不改配置。
+网络位置只影响镜像选择。初始化和同步保留开发者配置的 Git 姓名和邮箱。
 
 根目录按用途分组。四个子仓分别维护 Git。
 
@@ -117,13 +117,16 @@ tools/hep-lab workspace test smoke           # 环境生效、控制仓测试与
 
 五仓推送后用 `status --check` 直接读取各仓远端目标分支的 SHA，并比较规范工作树的 HEAD 和未提交差异。远端查询失败、提交仍有差异、工作树仍有未提交文件时，命令返回非零，并列出原因。检查本身只读，不 fetch、不更新跟踪引用，也不改动工作树。
 
-默认从控制仓的当前分支和四个子仓的配置分支拉取。五仓均在同名功能分支时，可用 `--ref` 指定分支。指定后逐仓核对当前分支，分支不同会报告失败并保留原工作树。有未提交改动时只获取远端提交。工作树干净时只尝试快进，已包含远端的本地提交继续保留。
+默认使用来源锁中的控制仓分支和各子仓的配置分支。`--ref` 指定五仓共同目标分支。当前分支必须显式跟踪已登记来源的同名分支。游离快照保持固定，工作树有改动时最多获取远端信息。`--dry-run` 读取远端提交和变动路径，只缓存 Git 对象。同步在快进前复核分支、提交和工作树，遇到历史分叉或本地忽略项冲突时停止。
 
 ```sh
 tools/hep-lab-repos pull
 tools/hep-lab-repos pull --ref feat/PLATFORM-quasi-production-20261122 --dry-run
-tools/hep-lab-repos pull --ref feat/PLATFORM-quasi-production-20261122
+tools/hep-lab-repos pull --dry-run --json > .tmp/work/repository-pull-preview.json
+tools/hep-lab-repos pull --from-preview .tmp/work/repository-pull-preview.json
 ```
+
+`--from-preview` 仅快进预览中列出的待同步仓库，逐仓复核当前提交、远端来源和目标提交。生成预览时指定了 `--ref`，同步时使用同一个分支参数。
 
 `.hep/state/manifest.json` 记录来源提交、工作树状态和 Skill 包摘要，`.hep/state/hep-lab.yaml` 供平台入口读取当前工作区信息。首次同步可按旧登记和内容摘要退役曾分发的副本，发现现场改动时保留并报告路径。指定 `--root <目录>` 可核对另一套五仓工作区。
 
@@ -161,6 +164,12 @@ mkdir -p .hep/evidence
 端到端验收使用 `tools/hep-lab workspace test journeys --chain --release <发布目录>`，从预备好的平台和独立离线包开始，固定使用 `security-operations-expert` 在私有安装中运行 01 至 12 的代表性主路径。[01～12 核心用户旅程](tests/README.md)
 
 `tools/hep-lab package --release-candidate --environment <环境> --resilience-report <通过的报告.json>` 从与目标环境工作区锁一致的干净五仓构建正式候选。候选记录实际五仓提交、配置、业务资产合同和 Runtime 身份，附同批五仓实体目录扫描、逐仓 `C-SSOT-06` 和数据仓 `C-LFX-01` 原件。实体目录或任一仓的目录门禁失败时停止打包。`C-LFX-01` 失败的候选保留原件供诊断。
+
+启用两个插件来源仓的正式候选还须提供 `--plugin-publications <发布原件目录>`。在 `.hep/sources.json` 登记两个插件仓的 URL、受保护分支与 `pluginPublicationTrust`，其中 `platform` 和 `business` 各自登记 `review`、`publish` 两个独立的 Ed25519 公钥。`.hep/workspace.lock.yaml` 的 `pluginSources.published` 固定选装包的 `name`、`version` 和 `sha256`，并覆盖选装包之间的依赖。
+
+`pluginSources.consumers` 用 `platform`、`management` 和 `business:<agent-id>` 登记各目标直接选装的包名，打包按冻结依赖图补齐依赖。平台和管理 Profile 仅能选平台域的包，业务可选业务域的包及 `publicPlatformPackages` 中的公开平台包。安装清单保存其对应的公开包范围，安装和启动时核对。平台安装件携带原归档，安装后按摘要保存在数据根的 `.hep/state/artifacts/`。独立包仅携带目标声明及其依赖，签发回读两份 ZIP 内的安装清单和实际归档。
+
+发布原件目录提供 `plugin-publications.json`、按摘要命名的 `<sha256>.tgz` 和 `<sha256>.test-report`。索引的 `schemaVersion` 为 `1`，`packages` 的每项包含 `name` 和两个签名记录 `reviewedBuild`、`publication`。签名记录的 `payload` 是声明原始 JSON 的 Base64，`signature` 是对同一原始字节签名的 Base64。审批记录绑定受保护分支最终提交、通过测试的制品和报告摘要，发布记录绑定审批声明摘要及原制品摘要。打包保留原件，签发时重新核对签名和实际字节。[发布声明字段](tools/plugin-publication.mts)
 
 项目正式发布使用 `tools/hep-lab release --release <候选批次目录> --report <journeys报告.json>`。签发回读候选的目录检查原件，并逐目录核对同批安装的冻结组合。01 至 12 主路径须同批通过，MCP 配置须恢复。普通打包可继续使用当前工作树进行开发验收。
 

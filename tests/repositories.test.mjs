@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -72,13 +72,16 @@ test('show 暴露控制仓和四个子仓的远程地址与当前提交', t => {
   assert.deepEqual(result.map(item => item.path), [f.root, ...Object.values(repositoryPaths).map(path => join(f.root, path))])
   assert.ok(result.every(item => item.url && item.commit && item.branch === 'main' && !item.dirty && !item.error))
   const preview = pullRepositories(f.root, true)
-  assert.equal(preview.results.find(item => item.name === names.business_agents).message, '将快进到 gitlab/main')
+  const alreadyCurrent = preview.results.find(item => item.name === names.business_agents)
+  assert.equal(alreadyCurrent.action, 'already-current')
+  assert.equal(alreadyCurrent.remote, 'gitlab')
+  assert.equal(alreadyCurrent.commit, alreadyCurrent.target_commit)
   const cli = spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'show', '--root', f.root, '--json'], { encoding: 'utf8' })
   assert.equal(cli.status, 0, cli.stderr)
   assert.equal(JSON.parse(cli.stdout).length, 5)
 })
 
-test('pull 快进分支及初始化的 detached HEAD，保留 dirty 工作树', t => {
+test('pull 只快进跟踪分支，保持锁定快照和未提交工作树', t => {
   const f = fixture(t)
   const source = join(f.temp, 'sources', names.business_agents)
   writeFileSync(join(source, 'new.txt'), 'new\n')
@@ -98,7 +101,7 @@ test('pull 快进分支及初始化的 detached HEAD，保留 dirty 工作树', 
   git(platformSource, 'add', '.')
   git(platformSource, 'commit', '-qm', 'advance detached source')
   const preview = pullRepositories(f.root, true)
-  assert.equal(preview.results.find(item => item.name === names.platform).action, 'would-pull')
+  assert.equal(preview.results.find(item => item.name === names.platform).action, 'skip')
   assert.equal(commit(detached), f.sources.platform.commit)
   writeFileSync(join(source, 'latest.txt'), 'latest\n')
   git(source, 'add', '.')
@@ -106,10 +109,15 @@ test('pull 快进分支及初始化的 detached HEAD，保留 dirty 工作树', 
   const second = pullRepositories(f.root)
   assert.equal(second.ok, true)
   assert.equal(second.results.find(item => item.name === names.data).action, 'fetched-not-applied')
-  assert.equal(second.results.find(item => item.name === names.platform).action, 'pulled')
-  assert.equal(commit(detached), commit(platformSource))
+  assert.equal(second.results.find(item => item.name === names.platform).action, 'skip')
+  assert.equal(commit(detached), f.sources.platform.commit)
+  assert.equal(pullRepositories(f.root, false, undefined, 'main').ok, false)
+  assert.equal(commit(detached), f.sources.platform.commit)
   assert.equal(git(detached, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
   assert.equal(second.results.find(item => item.name === names.business_agents).action, 'pulled')
+  git(detached, 'switch', 'main')
+  assert.equal(pullRepositories(f.root).ok, true)
+  assert.equal(commit(detached), commit(platformSource))
   assert.equal(existsSync(dirtyPath), true)
   assert.equal(commit(join(f.root, repositoryPaths.data)), f.sources.data.commit)
   assert.equal(commit(join(f.root, repositoryPaths.business_agents)), commit(source))
@@ -123,6 +131,9 @@ test('pull --ref 核对并拉取五仓同名功能分支，保留已包含远端
   for (const { path, url } of targets) {
     git(path, 'switch', '-c', branch)
     git(url, 'switch', '-c', branch)
+    const remote = git(path, 'remote')
+    git(path, 'fetch', '--quiet', remote)
+    git(path, 'branch', '--set-upstream-to', remote + '/' + branch)
     writeFileSync(join(url, 'branch-update.txt'), 'feature update\n')
     git(url, 'add', 'branch-update.txt')
     git(url, 'commit', '-qm', 'advance feature branch')
@@ -145,10 +156,14 @@ test('pull --ref 核对并拉取五仓同名功能分支，保留已包含远端
   git(path, 'add', 'local.txt')
   git(path, 'commit', '-qm', 'keep local feature work')
   const localCommit = commit(path)
-  const ahead = pull()
-  assert.equal(ahead.status, 0, ahead.stderr)
-  assert.equal(JSON.parse(ahead.stdout).results.at(-1).target_commit, commit(url))
-  assert.equal(commit(path), localCommit)
+  for (const mode of [['--dry-run'], []]) {
+    const ahead = pull(...mode)
+    assert.equal(ahead.status, 0, ahead.stderr)
+    const observed = JSON.parse(ahead.stdout).results.at(-1)
+    assert.equal(observed.action, 'already-current')
+    assert.equal(observed.target_commit, commit(url))
+    assert.equal(commit(path), localCommit)
+  }
 
   git(path, 'switch', 'main')
   const before = commit(path)
@@ -170,8 +185,7 @@ test('detached HEAD 本地提交与远端分歧时保留双方历史和工作文
   git(source, 'add', '.')
   git(source, 'commit', '-qm', 'remote work')
   const result = pullRepositories(f.root).results.find(item => item.name === names.platform)
-  assert.equal(result.ok, false)
-  assert.equal(result.action, 'error')
+  assert.equal(result.action, 'skip')
   assert.equal(commit(detached), before)
   assert.equal(existsSync(join(detached, 'local.txt')), true)
   assert.equal(existsSync(join(detached, 'remote.txt')), false)
@@ -293,7 +307,10 @@ test('拉取按环境选择双端，优先端失败时回退，不覆盖非快�
   assert.equal(internal.ok, true)
   assert.equal(internal.remote, 'gitlab')
   assert.equal(commit(business), commit(source))
-  for (const path of [f.root, ...Object.values(repositoryPaths).map(name => join(f.root, name))]) assert.equal(git(path, 'config', '--local', 'user.email'), 'luopeng@123.com')
+  assert.equal(git(business, 'config', '--local', 'user.email'), 'outside@example.invalid')
+  for (const path of [f.root, ...Object.values(repositoryPaths).map(name => join(f.root, name))].filter(path => path !== business)) {
+    assert.equal(git(path, 'config', '--local', '--get-regexp', '^user[.]|^remote[.]origin[.]url').includes('user.email'), false)
+  }
 
   // GitHub 可连通但历史分歧，不能静默改用 GitLab 把这次拉取报告为成功。
   writeFileSync(join(mirror, 'outside.txt'), 'outside\n')
@@ -311,4 +328,101 @@ test('拉取按环境选择双端，优先端失败时回退，不覆盖非快�
   assert.equal(fallback.ok, true)
   assert.equal(fallback.remote, 'gitlab')
   assert.equal(commit(business), commit(source))
+})
+
+function advance(source, path) {
+  const file = join(source, path)
+  mkdirSync(join(file, '..'), { recursive: true })
+  writeFileSync(file, 'remote\n')
+  git(source, 'add', '-f', '--', path)
+  git(source, 'commit', '-qm', 'advance')
+}
+
+for (const [local, incoming, late] of [
+  ['my-local.txt', 'my-local.txt', false],
+  ['private/note', 'private', false],
+  ['private/note', 'private/note', false],
+  ['private', 'private/note', false],
+  ['my-local.txt', 'my-local.txt', true],
+]) {
+  test(`忽略冲突 ${local} → ${incoming}${late ? '（预览后创建）' : ''} 保留 HEAD、索引和文件`, t => {
+    const f = fixture(t), path = join(f.root, repositoryPaths.platform)
+    advance(f.sources.platform.url, incoming)
+    writeFileSync(join(path, '.git/info/exclude'), 'my-local.txt\nprivate\n')
+    if (late) assert.equal(pullRepositories(f.root, true).ok, true)
+    mkdirSync(join(path, local, '..'), { recursive: true })
+    writeFileSync(join(path, local), 'local-private\n')
+    const before = [commit(path), git(path, 'ls-files', '-s'), git(path, 'hash-object', '--', local)]
+    const preview = late ? null : pullRepositories(f.root, true).results[1]
+    const actual = pullRepositories(f.root).results[1]
+    const after = [commit(path), git(path, 'ls-files', '-s'), existsSync(join(path, local)) ? git(path, 'hash-object', '--', local) : 'lost']
+    t.diagnostic(JSON.stringify({ local, incoming, late, before, after, ok: actual.ok }))
+    assert.deepEqual(after, before)
+    for (const item of [preview, actual].filter(Boolean)) {
+      assert.equal(item.ok, false)
+      assert.ok(item.message.includes(incoming))
+      assert.doesNotMatch(item.message, /local-private/)
+    }
+    assert.equal(readFileSync(join(path, local), 'utf8'), 'local-private\n')
+  })
+}
+
+test('分支无上游、上游指向陌生来源或个人分支时均保留本地提交', t => {
+  const f = fixture(t), path = join(f.root, repositoryPaths.platform)
+  const before = commit(path)
+  advance(f.sources.platform.url, 'new.txt')
+  git(path, 'branch', '--unset-upstream')
+  assert.equal(pullRepositories(f.root).results[1].ok, false)
+  assert.equal(commit(path), before)
+  git(path, 'remote', 'add', 'other', f.sources.data.url)
+  git(path, 'fetch', 'other')
+  git(path, 'branch', '--set-upstream-to=other/main')
+  assert.equal(pullRepositories(f.root).results[1].ok, false)
+  assert.equal(commit(path), before)
+  git(path, 'switch', '-c', 'personal')
+  assert.equal(pullRepositories(f.root).results[1].action, 'skip')
+  assert.equal(commit(path), before)
+})
+
+test('按预览同步时保留已变化的远端，重新确认后仅快进已确认的仓库', t => {
+  const f = fixture(t)
+  const path = join(f.root, repositoryPaths.business_agents), source = f.sources.business_agents.url
+  const before = [commit(path), git(path, 'ls-files', '-s')]
+  const cli = (...args) => spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'pull', '--root', f.root, '--json', ...args],
+    { encoding: 'utf8' })
+  const plan = join(f.temp, 'preview.json')
+  const preview = () => {
+    const result = cli('--dry-run')
+    assert.equal(result.status, 0, result.stderr)
+    writeFileSync(plan, result.stdout)
+  }
+  advance(source, 'first.txt')
+  preview()
+  advance(source, 'second.txt')
+  const stale = cli('--from-preview', plan)
+  assert.equal(stale.status, 1)
+  assert.match(JSON.parse(stale.stdout).results.at(-1).message, /预览后远端来源或目标提交已变化/)
+  assert.deepEqual([commit(path), git(path, 'ls-files', '-s')], before)
+  preview()
+  const confirmed = cli('--from-preview', plan)
+  assert.equal(confirmed.status, 0, confirmed.stderr)
+  const moved = JSON.parse(confirmed.stdout).results.filter(item => item.action === 'pulled')
+  assert.deepEqual(moved.map(item => item.name), [names.business_agents])
+  assert.equal(commit(path), commit(source))
+})
+
+test('fetch 失败保留两名开发者的本地身份', t => {
+  const f = fixture(t)
+  t.mock.method(os, 'networkInterfaces', () => ({ eth0: [{ address: '172.16.3.42', family: 'IPv4', internal: false }] }))
+  const paths = [repositoryPaths.data, repositoryPaths.platform].map(p => join(f.root, p))
+  for (const [i, path] of paths.entries()) {
+    git(path, 'config', 'user.name', 'Developer ' + i)
+    git(path, 'config', 'user.email', `developer-${i}@example.invalid`)
+    git(path, 'config', 'remote.origin.uploadpack', 'false')
+  }
+  assert.equal(pullRepositories(f.root).ok, false)
+  for (const [i, path] of paths.entries()) {
+    assert.equal(git(path, 'config', '--local', 'user.name'), 'Developer ' + i)
+    assert.equal(git(path, 'config', '--local', 'user.email'), `developer-${i}@example.invalid`)
+  }
 })

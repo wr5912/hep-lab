@@ -1,3 +1,4 @@
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -21,7 +22,7 @@ if (values.help) {
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const program = resolve(process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform'))
-const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
+const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, repositoryPathsFor(root).data))
 const runId = `runtime-uat-${Date.now().toString(36)}`, directory = resolve(values.output || join(root, '.hep/evidence/image', runId))
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))

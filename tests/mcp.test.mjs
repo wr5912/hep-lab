@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join } from 'node:path'
 import { createInstanceOperationStore } from '../harness-engineering-platform/packages/host/hep-instances/src/operations.ts'
-import { catalogIdentity, mcpInstallationHost, mcpInstanceOperation, privateGroupConnections, resourceIdentity } from './mcp.mts'
+import { catalogIdentity, mcpInstanceOperation, privateGroupConnections, resourceIdentity } from './mcp.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 test('目录比较保留真实Schema差异，顺序和部署地址不造成差异', () => {
@@ -23,11 +23,6 @@ test('分组模板比较解码唯一原生URI，不吞掉路径和模板参数�
   assert.equal(resourceIdentity(uri), '/uat/asset/{id}{?page}')
   assert.notEqual(resourceIdentity(uri), resourceIdentity(uri.replace(Buffer.from(source).toString('base64url'), Buffer.from(source.replace('{id}', '{assetId}')).toString('base64url'))))
   assert.equal(resourceIdentity('native://resource/one'), 'native://resource/one')
-})
-
-test('MCP私有安装只选择已有Docker bridge IPv4，不退回容器不可达的loopback', () => {
-  assert.equal(mcpInstallationHost({ docker0: [{ family: 'IPv6', address: '::1', internal: false }, { family: 'IPv4', address: '172.17.0.1', internal: false }] }), '172.17.0.1')
-  assert.throws(() => mcpInstallationHost({ lo: [{ family: 'IPv4', address: '127.0.0.1', internal: true }] }), /已有 Docker docker0 IPv4/)
 })
 
 for (const succeed of [true, false]) {

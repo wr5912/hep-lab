@@ -1,10 +1,11 @@
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { readGatewayProjection } from '../harness-engineering-platform/packages/host/hep-instances/contracts/route-projection.ts'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
@@ -72,7 +73,7 @@ export async function startFeedbackTrial(platform: PlatformCall, handoff: Handof
     platform('models/list'), verifyEnvironment(),
   ])
   assert.ok(pinned.id === agentId && pinned.source_id === source && pinned.commit === candidate.commit && pinned.dirty === false
-    && pinned.digest === candidate.platformDigest && pinned.repository === realpathSync(join(active.data, '../business-agents')),
+    && pinned.digest === candidate.platformDigest && pinned.repository === realpathSync(installedRepositoryLayout(dirname(active.program)).business),
   '06 实际解析的业务来源与 04 固定提交不同')
   assert.ok(images.selected?.id === active.imageId && images.selected?.fingerprint === handoff.source.source.configuration.imageFingerprint,
     '06 实例必须使用同批标准 Runtime 镜像')

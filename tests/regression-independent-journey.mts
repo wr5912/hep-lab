@@ -1,3 +1,4 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -32,7 +33,7 @@ export function prepareRegressionAssets(input: ReturnType<typeof readRegressionH
   assert.ok(realpathSync(holdout) === holdout && ![dirname(original.data), dirname(original.program), setup]
     .some(directory => withinDirectory(directory, holdout) || withinDirectory(holdout, directory)),
   '原始留出须位于开发与执行工作区之外')
-  const document = development ?? join(dirname(original.data), 'business-agents/agents/security-operations-expert/evaluation.md')
+  const document = development ?? join(installedRepositoryLayout(dirname(original.program)).business, 'agents/security-operations-expert/evaluation.md')
   assert.ok(realpathSync(document) === document && lstatSync(document).isFile() && !withinDirectory(holdout, document),
     '开发评测文档须使用独立于留出的普通文件')
   assert.equal(sha256(readFileSync(document)), binding.developmentEvaluationSha256, '开发用例原始文档与 06 冻结摘要不同')

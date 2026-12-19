@@ -1,17 +1,51 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { confirmStandaloneTurn, runStandaloneRollback, standaloneJourneyOperation, standaloneMockMcp, verifyInitialStandaloneObservation,
   verifyStandalonePredecessor } from './delivery-journey-standalone.mts'
+import { buildStandaloneMedia } from './delivery-journey-artifact.mts'
+import { testScratch } from '../tools/storage.mts'
 
 const endpoint = 'http://172.17.0.1:18087/mcp/'
 const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const request = 'test-request'
 const model = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
+
+test('10 自动导出向正式入口传递固定变体、离线种子和原始镜像摘要', async t => {
+  const root = testScratch()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const launcher = join(root, 'packages/tooling/hep-deploy/platform-support/dsh-deploy')
+  const out = join(root, 'media'), seedFile = join(root, 'seed.json')
+  mkdirSync(dirname(launcher), { recursive: true })
+  mkdirSync(out)
+  writeFileSync(seedFile, '{}\n')
+  writeFileSync(launcher, '#!' + process.execPath + '\n' + `
+const { writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+const args = process.argv.slice(2), option = key => args[args.indexOf(key) + 1]
+const out = option('--out'), archive = join(out, 'agent.zip')
+writeFileSync(join(out, 'arguments.json'), JSON.stringify(args))
+writeFileSync(archive, 'fixture')
+console.log(JSON.stringify({ archive, size: 7, sha256: '3'.repeat(64), agentId: option('--agent-id'),
+  experimentId: option('--source'), arch: option('--arch'), mode: option('--mode') }))
+`, { mode: 0o700 })
+  const source = `business:security-operations-expert/variants/VAR-test@${'4'.repeat(40)}`
+  const image = { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), archiveSha256: 'a'.repeat(64) }
+  const result = await buildStandaloneMedia({ programRoot: root, assetRoot: join(root, 'data'), agentId: 'security-operations-expert',
+    experimentId: source, arch: 'amd64', mode: 'offline', out, seedFile, expectedCandidateSha256: 'b'.repeat(64), image })
+  assert.equal(result.archive, join(out, 'agent.zip'))
+  const args = JSON.parse(readFileSync(join(out, 'arguments.json'), 'utf8'))
+  assert.equal(args[0], 'agent-pack')
+  const option = key => args[args.indexOf(key) + 1]
+  for (const [key, expected] of [['--source', source], ['--mode', 'offline'], ['--seed-file', seedFile],
+    ['--expected-image-id', image.id], ['--expected-archive-sha256', image.archiveSha256], ['--expected-candidate-sha256', 'b'.repeat(64)]]) {
+    assert.equal(option(key), expected)
+  }
+})
 
 test('独立启动之前只连接本机固定 Mock，保留并禁用声明中的其它来源', () => {
   assert.deepEqual(standaloneMockMcp(['soc-readonly', 'ai-soc-master', 'other', 'other'], endpoint), {

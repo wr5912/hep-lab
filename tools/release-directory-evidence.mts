@@ -4,14 +4,17 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { repositoryPaths } from './hep-lab-space.mts'
+import { repositoryPaths, repositoryPathsForLayout, verifyWorkspacePluginSources } from './hep-lab-space.mts'
 
-const paths = { workspace: '.', ...repositoryPaths }
-type Repository = keyof typeof paths
+const basePaths = { workspace: '.', ...repositoryPaths }
+export type CandidatePaths = typeof basePaths & Partial<Record<'platform_plugins' | 'business_plugins', string>>
+type Repository = keyof CandidatePaths
 type DirectoryRule = { id: string; repository: Repository }
 type SourceScope = {
   workspaceRoot: string
   commits: Readonly<Record<string, string>>
+  paths: CandidatePaths
+  directoryLayoutVersion?: number
   contractSha256: string
   checkerVersion: string
   createdAt: string
@@ -19,10 +22,27 @@ type SourceScope = {
 }
 
 export const workspaceDirectoryReport = 'workspace-directory-layout'
-export const candidateDirectoryRules: DirectoryRule[] = [
-  ...(Object.keys(paths) as Repository[]).map(repository => ({ id: 'C-SSOT-06', repository })),
-  { id: 'C-LFX-01', repository: 'data' },
-]
+export function candidateRepositoryPaths(repositories: Record<string, { path?: string }>, version: unknown, includesPluginSources = false): CandidatePaths {
+  const paths = { workspace: '.', ...repositoryPathsForLayout(version, includesPluginSources) }
+  assert.deepEqual(Object.keys(repositories).sort(), Object.keys(paths).sort(), '候选仓库集合与目录合同不符')
+  for (const [name, path] of Object.entries(paths)) {
+    const declared = repositories[name]?.path
+    // 早期五仓候选只保存提交；两种新布局的检查原件都需要精确路径。
+    if (version !== undefined || declared !== undefined) assert.equal(declared, path, `候选仓库路径与目录合同不符：${name}`)
+  }
+  return paths
+}
+
+export function candidateDirectoryRulesFor(paths: CandidatePaths): DirectoryRule[] {
+  return [
+    ...(Object.keys(paths) as Repository[]).map(repository => ({ id: 'C-SSOT-06', repository })),
+    { id: 'C-LFX-01', repository: 'data' },
+    ...(['platform_plugins', 'business_plugins'] as const).filter(key => paths[key])
+      .map(repository => ({ id: 'C-EXT-01', repository })),
+  ]
+}
+
+export const candidateDirectoryRules = candidateDirectoryRulesFor(basePaths)
 export const directoryRuleReport = ({ id, repository }: DirectoryRule) => `${id}.${repository}`
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 
@@ -34,7 +54,8 @@ export function verifySourceDirectoryReport(bytes: Buffer, rule: DirectoryRule, 
     && [checker.nodeVersion, checker.platform, checker.arch].every(value => typeof value === 'string' && value), `${label} 的检查器版本或环境不符`)
   const repo = report.repositories?.[0], result = repo?.checks?.[0]
   assert.ok(report?.schema_version === 1 && typeof report.ok === 'boolean' && Array.isArray(report.repositories) && report.repositories.length === 1
-    && repo?.root === resolve(scope.workspaceRoot, paths[rule.repository]) && report.ok === repo.ok && repo.point === 'L' && repo.grace === false,
+    && repo?.root === resolve(scope.workspaceRoot, scope.paths[rule.repository]!) && report.ok === repo.ok && repo.point === 'L' && repo.grace === false
+    && !report.skipped?.length && !report.deferred?.length && !repo.skipped?.length && !repo.deferred?.length,
   `${label} 须来自候选仓库的严格 L 点检查`)
   const source = repo.source
   assert.ok(source?.commit === scope.commits[rule.repository] && source.dirty === false && source.changedOnly === false
@@ -42,7 +63,7 @@ export function verifySourceDirectoryReport(bytes: Buffer, rule: DirectoryRule, 
   const started = Date.parse(repo.startedAt), finished = Date.parse(repo.finishedAt)
   assert.ok(started >= Date.parse(scope.createdAt) && finished >= started && finished <= scope.finishedAt, `${label} 未在打包批次内检查`)
   assert.ok(Array.isArray(repo.checks) && repo.checks.length === 1 && result.id === rule.id && result.mode === 'block' && Array.isArray(result.findings)
-    && Array.isArray(result.accepted), `${label} 缺少该规则的原始结果`)
+    && Array.isArray(result.accepted) && !result.skipped && !result.deferred, `${label} 缺少该规则的原始结果`)
   assert.ok(report.ok ? result.status === 'pass' && result.findings.length === 0 && result.accepted.length === 0
     : keepFailure && rule.id === 'C-LFX-01' && result.status === 'fail' && result.findings.length > 0, `${label} 未通过`)
   return { checker, ok: report.ok as boolean, worktreeSha256: source.worktreeSha256 as string }
@@ -54,32 +75,43 @@ export function verifyWorkspaceDirectoryReport(bytes: Buffer, scope: SourceScope
     && report.contractSha256 === scope.contractSha256 && Array.isArray(report.issues) && report.issues.length === 0
     && Array.isArray(report.delegated), '候选五仓实体目录报告缺失、合同摘要不符或存在违规路径')
   assert.deepEqual(report.commits, scope.commits, '五仓实体目录报告的来源与候选不符')
+  assert.equal(report.directoryLayoutVersion, scope.directoryLayoutVersion, '实体目录报告使用了不同版本的目录合同')
+  if (scope.paths.platform_plugins) {
+    const plugins = report.pluginSources
+    assert.ok(plugins?.platform === scope.commits.platform_plugins && plugins?.business === scope.commits.business_plugins
+      && Array.isArray(plugins.packages) && ['platform', 'business'].every(domain => plugins.packages.some((entry: any) => entry.domain === domain)),
+    '七仓实体目录报告缺少两插件仓的包及来源原件')
+  }
   const measured = Date.parse(report.checkedAt)
   assert.ok(measured >= Date.parse(scope.createdAt) && measured <= scope.finishedAt, '五仓实体目录报告不在打包批次内')
+  return report.pluginSources as Awaited<ReturnType<typeof verifyWorkspacePluginSources>>
 }
 
-export async function captureCandidateDirectories(root: string, out: string, commits: SourceScope['commits'], createdAt: string,
+export async function captureCandidateDirectories(root: string, out: string,
+  candidate: Pick<SourceScope, 'commits' | 'paths' | 'directoryLayoutVersion' | 'createdAt'>,
   { runner, checkerVersion }: { runner: string; checkerVersion: string }) {
+  const { paths, commits, directoryLayoutVersion } = candidate
   const workspaceRoot = realpathSync(root)
   const platform = join(workspaceRoot, paths.platform)
   const layoutFile = join(platform, 'packages/host/hep-context/contracts/directory-layout.ts')
   const contractFile = join(platform, 'packages/host/hep-context/resources/directory-layout.json')
   const contractSha256 = sha256(readFileSync(contractFile))
-  const scope = () => ({ commits, workspaceRoot, contractSha256, checkerVersion, createdAt, finishedAt: Date.now() })
+  const scope = () => ({ ...candidate, workspaceRoot, contractSha256, checkerVersion, finishedAt: Date.now() })
   const save = (label: string, bytes: Buffer) => {
     writeFileSync(join(out, 'evidence', `${label}.json`), bytes, { mode: 0o600, flag: 'wx' })
     return sha256(bytes)
   }
   const { inspectLayout } = await import(pathToFileURL(layoutFile).href)
+  const pluginSources = paths.platform_plugins && await verifyWorkspacePluginSources(workspaceRoot)
   const scan = Buffer.from(JSON.stringify({ ...inspectLayout(workspaceRoot, 'workspace'), schemaVersion: 1,
-    checkedAt: new Date().toISOString(), contractSha256, commits }, null, 2) + '\n')
+    checkedAt: new Date().toISOString(), contractSha256, commits, directoryLayoutVersion, ...(pluginSources && { pluginSources }) }, null, 2) + '\n')
   const reports: Record<string, string> = { [workspaceDirectoryReport]: save(workspaceDirectoryReport, scan) }
   verifyWorkspaceDirectoryReport(scan, scope())
 
-  for (const rule of candidateDirectoryRules) {
+  for (const rule of candidateDirectoryRulesFor(paths)) {
     const label = directoryRuleReport(rule)
-    const repo = resolve(workspaceRoot, paths[rule.repository])
-    assert.equal(realpathSync(repo), repo, `${label} 的仓库必须在候选五仓实体路径上`)
+    const repo = resolve(workspaceRoot, paths[rule.repository]!)
+    assert.equal(realpathSync(repo), repo, `${label} 的仓库必须在候选实体路径上`)
     const result = spawnSync(process.execPath, [runner, '--root', repo, '--point', 'L', '--id', rule.id, '--strict', '--inventory', '--json'],
       { stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 32 * 1024 * 1024, timeout: 180_000 })
     if (result.stdout?.length) reports[label] = save(label, result.stdout)

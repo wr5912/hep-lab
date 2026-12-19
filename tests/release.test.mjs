@@ -6,13 +6,17 @@ import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { acceptRelease, readReleaseCandidate } from '../tools/release.mts'
 import { candidateBuildChecks, frozenSourceDigest } from '../tools/package.mts'
-import { repositoryPaths } from '../tools/hep-lab-space.mts'
-import { candidateDirectoryRules, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
-import { journeyContract, journeyContractVersion } from './journey-contract.mts'
+import { bindPluginConsumers, verifyPluginPublications } from '../tools/plugin-publication.mts'
+import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
+import { candidateDirectoryRulesFor, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
+import { journeyAgentId, journeyContract, journeyContractVersion } from './journey-contract.mts'
 import { journeyHandoffFields } from './journey-checks.mts'
 import { directoryContractSha256 } from './journey-layout.mts'
 import { verifyCoreProof } from './journey-proof.mts'
+import { publicationFixture } from './plugin-publication-fixture.mjs'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
+import { stagePluginReleaseMedia } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
+import { zipCommand } from '../harness-engineering-platform/packages/tooling/hep-deploy/zip.mts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const bytes = value => JSON.stringify(value, null, 2) + '\n'
@@ -29,7 +33,7 @@ function replaceEvidence(report, path) {
   }
 }
 
-function fixture(t) {
+function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
   const root = temporaryDirectory(t, 'hep-release-')
   const release = join(root, '.hep/releases/candidate')
   const manifestPath = join(release, 'release.manifest.yaml')
@@ -44,11 +48,13 @@ function fixture(t) {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, value, { mode: 0o600 })
   }
-  const repositories = Object.fromEntries(['business_agents', 'data', 'platform', 'platform_manager_dsh_home', 'workspace']
-    .map((name, index) => [name, { commit: String(index + 1).repeat(40) }]))
+  const repositoryPaths = { workspace: '.', ...repositoryPathsForLayout(directoryLayoutVersion, plugins) }
+  const repositories = Object.fromEntries(Object.entries(repositoryPaths)
+    .map(([name, path], index) => [name, { commit: String(index + 1).repeat(40), ...(directoryLayoutVersion && { path }) }]))
   const revisions = Object.fromEntries(Object.entries(repositories).map(([name, value]) => [name, value.commit]))
   const image = { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), arch: 'amd64' }
-  const snapshot = { sourceMode: 'committed', arch: 'amd64', environment: 'acceptance-amd64', image,
+  const snapshot = { sourceMode: 'committed', arch: 'amd64', environment: 'acceptance-amd64', image, directoryLayoutVersion,
+    ...(plugins && { pluginSourceRepositories: true }),
     runtime: { sha256: '3'.repeat(64) }, config: { sha256: '4'.repeat(64), references: [] },
     assetContract: { range: '^1.0.0', schemaId: 'https://example.invalid/business-contract', path: 'contract/asset-contract.v1.schema.json', sha256: '5'.repeat(64) } }
   const configSnapshotSha256 = digest(bytes(snapshot))
@@ -56,21 +62,28 @@ function fixture(t) {
     configSnapshotSha256, sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256), repositories, image,
     resilience: { status: 'verified', commit: revisions.platform },
     artifacts: [{ path: 'platform-bundle/platform.zip', size: media.length, sha256: digest(media) }] }
-  const lock = bytes({ schemaVersion: 1, controlCommit: 'exact', repositories, ...snapshot })
+  const pluginSources = plugins && Object.fromEntries([['platform', 'platform_plugins'], ['business', 'business_plugins']]
+    .map(([domain, key]) => [domain, { path: repositoryPaths[key], commit: revisions[key] }]))
+  const lock = bytes({ schemaVersion: 1, controlCommit: 'exact', repositories, ...snapshot,
+    ...(pluginSources && { pluginSources }) })
   write(join(release, 'workspace.lock.yaml'), lock)
   const reports = Object.fromEntries(candidateBuildChecks.map(id => {
     const original = bytes({ schema_version: 1, ok: true, checker: { version: '1.0.3', nodeVersion: '24.13.0', platform: 'linux', arch: 'x64' },
-      repositories: [{ point: 'B', ok: true, startedAt: at(4400), finishedAt: at(4000), source: { commit: revisions.platform, dirty: false, changedOnly: false },
-        checks: [{ id, mode: 'block', status: 'pass', findings: [] }] }] })
+      repositories: [{ root: join(root, id.startsWith('data-') ? repositoryPaths.data : repositoryPaths.platform), point: 'B',
+        ok: true, grace: false, startedAt: at(4400), finishedAt: at(4000), source: { commit: id.startsWith('data-') ? revisions.data : revisions.platform, dirty: false, changedOnly: false },
+        checks: [{ id: id.replace(/^data-/, ''), mode: 'block', status: 'pass', findings: [], accepted: [] }] }] })
     write(join(release, 'evidence', `${id}.json`), original)
     return [id, digest(original)]
   }))
-  manifest.buildCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256, workspaceLockSha256: digest(lock), checkerVersion: '1.0.3', reports }
+  manifest.buildCheckEvidence = { schemaVersion: 1, workspaceRoot: root, sourceSha256: manifest.sourceSha256, workspaceLockSha256: digest(lock), checkerVersion: '1.0.3', reports,
+    exitCodes: Object.fromEntries(candidateBuildChecks.map(id => [id, 0])) }
   const contractSha256 = directoryContractSha256()
   const scan = bytes({ schemaVersion: 1, root, layout: 'workspace', ok: true, issues: [], delegated: [], commits: revisions,
-    checkedAt: at(4500), contractSha256 })
+    checkedAt: at(4500), contractSha256, directoryLayoutVersion,
+    ...(plugins && { pluginSources: { platform: revisions.platform_plugins, business: revisions.business_plugins,
+      packages: [{ domain: 'platform' }, { domain: 'business' }] } }) })
   write(join(release, 'evidence', `${workspaceDirectoryReport}.json`), scan)
-  const directoryReports = Object.fromEntries(candidateDirectoryRules.map(rule => {
+  const directoryReports = Object.fromEntries(candidateDirectoryRulesFor(repositoryPaths).map(rule => {
     const label = directoryRuleReport(rule)
     const original = bytes({ schema_version: 1, ok: true, checker: { version: '1.0.3', nodeVersion: '24.13.0', platform: 'linux', arch: 'x64' },
       repositories: [{ root: join(root, repositoryPaths[rule.repository] ?? '.'), point: 'L', grace: false, ok: true, startedAt: at(4400), finishedAt: at(4000),
@@ -91,7 +104,7 @@ function fixture(t) {
     evidence: relative(root, evidence), startedAt: at(2000), finishedAt: at(1000), options: { environment: snapshot.environment },
     environment: { arch: 'x64' }, online: { workspace: 'acceptance-workspace', revisions }, batch: { release: {
       id: manifest.id, manifestSha256: digest(bytes(manifest)), archiveSha256: digest(media), environment: snapshot.environment,
-      arch: snapshot.arch, repositories, image,
+      arch: snapshot.arch, repositories, image, directoryLayoutVersion,
     } }, journeys: journeyContract.map(stage => ({ id: stage.id, title: stage.title, required: true, state: 'pass',
       checkpoints: stage.checkpoints.map(check => {
         const file = `stage-${stage.id}/${check.id}.json`
@@ -102,7 +115,7 @@ function fixture(t) {
       }),
     })) }
   const save = () => { write(reportPath, bytes(report)); write(archive, bytes(report)) }
-  const fixture = { release, manifestPath, manifest, media, zipPath, reportPath, archive, evidence, receiptPath, report, save,
+  const fixture = { release, manifestPath, manifest, media, zipPath, reportPath, archive, evidence, receiptPath, report, save, repositoryPaths,
     run: (dryRun = false) => acceptRelease({ root, release, report: reportPath, dryRun }) }
   save()
   return fixture
@@ -219,6 +232,103 @@ test('正式发布拒绝缺少五仓严格目录证据、借用检查结果或�
   assert.equal(existsSync(f.receiptPath), false)
 })
 
+test('分离布局的签发依据冻结数据仓路径，拒绝旧布局回执', async t => {
+  const f = fixture(t, { directoryLayoutVersion: 3 })
+  bindSameBatch(f)
+  assert.equal((await f.run(true)).accepted, null)
+  const label = 'data-C-DEP-07', path = join(f.release, 'evidence', `${label}.json`)
+  const report = JSON.parse(readFileSync(path, 'utf8'))
+  report.repositories[0].root = join(dirname(f.reportPath), 'manager-workspace/harness-engineering-platform-data')
+  writeFileSync(path, bytes(report))
+  f.manifest.buildCheckEvidence.reports[label] = digest(bytes(report))
+  writeFileSync(f.manifestPath, bytes(f.manifest))
+  await assert.rejects(f.run(true), /C-DEP-07\.?.*仓根不符/)
+})
+
+test('七仓候选拒绝缺失的插件来源、互换的根和缺失的边界检查原件', async t => {
+  const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
+  const read = () => readReleaseCandidate(dirname(f.reportPath), f.release)
+  const save = () => writeFileSync(f.manifestPath, bytes(f.manifest))
+  assert.equal(Object.keys(read().commits).length, 7)
+  const { business_plugins, platform_plugins } = f.manifest.repositories
+  delete f.manifest.repositories.business_plugins
+  save()
+  assert.throws(read, /仓库集合与目录合同不符/)
+  f.manifest.repositories.business_plugins = platform_plugins
+  save()
+  assert.throws(read, /仓库路径与目录合同不符：business_plugins/)
+  f.manifest.repositories.business_plugins = business_plugins
+  f.manifest.sourceSha256 = frozenSourceDigest(f.manifest.repositories, f.manifest.configSnapshotSha256)
+  f.manifest.buildCheckEvidence.sourceSha256 = f.manifest.directoryCheckEvidence.sourceSha256 = f.manifest.sourceSha256
+  save()
+  delete f.manifest.directoryCheckEvidence.reports['C-EXT-01.business_plugins']
+  save()
+  await assert.rejects(f.run(true), /严格目录检查原件集合不全/)
+})
+
+async function bindPluginPublication(f) {
+  const root = dirname(f.reportPath), evidence = join(f.release, 'evidence')
+  const { platform_plugins, business_plugins } = f.manifest.repositories
+  const originals = publicationFixture(root, { evidence, platformCommit: platform_plugins.commit, businessCommit: business_plugins.commit })
+  const [platform, business] = originals.lock.published.map(item => item.name)
+  originals.lock.publicPlatformPackages = [platform]
+  originals.lock.consumers = { platform: [platform], management: [platform], [`business:${journeyAgentId}`]: [business] }
+  const published = await verifyPluginPublications(root, evidence, originals.lock, originals.packages)
+  const binding = bindPluginConsumers(published.binding, originals.lock, originals.packages)
+  const snapshotPath = join(f.release, 'config.snapshot.json'), lockPath = join(f.release, 'workspace.lock.yaml')
+  const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8')), locked = JSON.parse(readFileSync(lockPath, 'utf8'))
+  snapshot.pluginPublications = binding
+  writeFileSync(snapshotPath, bytes(snapshot))
+  locked.pluginSources = { ...originals.lock, platform: { ...originals.lock.platform, path: platform_plugins.path },
+    business: { ...originals.lock.business, path: business_plugins.path } }
+  const lockedBytes = bytes({ ...locked, ...snapshot })
+  writeFileSync(lockPath, lockedBytes)
+  f.manifest.buildCheckEvidence.workspaceLockSha256 = digest(lockedBytes)
+  const scanPath = join(evidence, `${workspaceDirectoryReport}.json`), scan = JSON.parse(readFileSync(scanPath, 'utf8'))
+  scan.pluginSources.packages = originals.packages
+  writeFileSync(scanPath, bytes(scan))
+  f.manifest.directoryCheckEvidence.reports[workspaceDirectoryReport] = digest(bytes(scan))
+  f.manifest.configSnapshotSha256 = digest(bytes(snapshot))
+  const sourceSha256 = frozenSourceDigest(f.manifest.repositories, f.manifest.configSnapshotSha256)
+  f.manifest.sourceSha256 = f.manifest.buildCheckEvidence.sourceSha256 = f.manifest.directoryCheckEvidence.sourceSha256 = sourceSha256
+  await preparePluginMedia(f, snapshotPath)
+  writeFileSync(f.manifestPath, bytes(f.manifest))
+  f.report.batch.release.manifestSha256 = digest(bytes(f.manifest))
+  f.save()
+  return { binding, evidence }
+}
+
+async function preparePluginMedia(f, snapshotPath) {
+  const root = dirname(f.reportPath)
+  const platform = join(root, 'platform-media'), agent = join(root, 'agent-media')
+  const platformMedia = stagePluginReleaseMedia(platform, snapshotPath)
+  const agentMedia = stagePluginReleaseMedia(agent, snapshotPath, journeyAgentId)
+  writeFileSync(join(platform, 'install/manifest.json'), bytes({ pluginMedia: platformMedia }))
+  writeFileSync(join(agent, 'manifest.json'), bytes({ pluginMedia: agentMedia, source: { agentId: journeyAgentId } }))
+  await zipCommand(['create', platform, f.zipPath])
+  const media = readFileSync(f.zipPath), sha256 = digest(media)
+  Object.assign(f.manifest.artifacts[0], { size: media.length, sha256 })
+  f.report.batch.release.archiveSha256 = sha256
+  writeFileSync(f.zipPath + '.sha256', sha256 + '  platform.zip\n')
+  const archive = join(root, 'with-plugins.zip')
+  await zipCommand(['create', agent, archive])
+  f.standaloneMedia = readFileSync(archive)
+}
+
+test('七仓签发须回读实际插件发布件与审批证据', async t => {
+  const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
+  await assert.rejects(f.run(true), /缺少绑定已审构建与发布件/)
+  const { binding, evidence } = await bindPluginPublication(f)
+  bindSameBatch(f)
+  const accepted = await f.run()
+  assert.deepEqual(accepted.accepted.pluginPublications, binding)
+  const archive = join(evidence, `${binding.packages[0].sha256}.tgz`)
+  const changed = readFileSync(archive)
+  changed[0] ^= 1
+  writeFileSync(archive, changed)
+  await assert.rejects(f.run(), /归档字节与已测 SHA-256 不符/)
+})
+
 test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候选清单', async t => {
   const f = fixture(t)
   bindSameBatch(f)
@@ -252,7 +362,7 @@ test('正式发布要求候选生成时固定的来源模式和摘要', async t 
   writeFileSync(f.manifestPath, bytes({ ...f.manifest, sourceMode: 'working-tree' }))
   await assert.rejects(f.run(), /需要 package --release-candidate/)
   writeFileSync(f.manifestPath, bytes({ ...f.manifest, sourceSha256: '4'.repeat(64) }))
-  await assert.rejects(f.run(), /五仓来源及打包输入摘要不一致/)
+  await assert.rejects(f.run(), /候选来源及打包输入摘要不一致/)
   assert.equal(existsSync(f.receiptPath), false)
 })
 
@@ -263,14 +373,14 @@ function bindSameBatch(f, alter = () => {}) {
   const workspaceId = f.report.online.workspace
   const releaseId = f.manifest.id
   const installedRoot = join(root, 'private-installation')
-  const installedData = join(installedRoot, 'manager-workspace/harness-engineering-platform-data')
+  const installedData = join(installedRoot, f.repositoryPaths.data)
   const instanceRoot = join(installedData, '.hep/state/instances/zz-test-host')
   const standaloneRoot = join(root, 'private-standalone/security-operations-expert')
   const contractSha256 = directoryContractSha256()
   const layout = (name, root) => ({ ok: true, layout: name, root, contractSha256, issues: [], delegated: [] })
   const frozen = `mcp/compositions/fixture-flow/versions/${'a'.repeat(64)}`
   const hostedLayout = layout('workspace', installedRoot)
-  hostedLayout.delegated.push({ path: join(repositoryPaths.data, frozen), owner: '冻结组合合同', status: 'not_checked' })
+  hostedLayout.delegated.push({ path: join(f.repositoryPaths.data, frozen), owner: '冻结组合合同', status: 'not_checked' })
   const standaloneLayout = layout('standalone', standaloneRoot)
   const webDirectories = (layoutResult, directory, home, containerId, workspaceWritable = true, taskId = randomUUID()) => {
     const project = join(directory, 'project-workspace')
@@ -300,21 +410,26 @@ function bindSameBatch(f, alter = () => {}) {
   const prefix = 'business:' + f.report.options.agent
   const source = prefix + '@' + parent, next = prefix + '@' + commit
   const archive = join(f.release, 'agent-bundles/agent.zip')
-  const standalone = { archive, sourceId: source, sha256: digest('agent'), installerSha256: digest('installer'), runtimeSha256: 'd'.repeat(64) }
+  const standaloneMedia = f.standaloneMedia ?? 'agent'
+  const standalone = { archive, sourceId: source, sha256: digest(standaloneMedia), installerSha256: digest('installer'), runtimeSha256: 'd'.repeat(64) }
   release.standalone = standalone
-  mkdirSync(dirname(archive))
-  writeFileSync(archive, 'agent')
+  mkdirSync(dirname(archive), { recursive: true })
+  writeFileSync(archive, standaloneMedia)
   writeFileSync(archive + '.sha256', standalone.sha256 + '  agent.zip\n')
   writeFileSync(join(dirname(archive), 'install.sh'), 'installer')
   const mock = { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false }
   const selection = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
-  const instance = (source, label) => ({ name: 'zz-test-host', source, containerId: digest(label), turn: { sourceId: source,
-    harnessContainerId: digest(label), replyVerified: true, invocation: 'invoked', disclosed: true, replySha256: digest(label), sessionId: 'session-a', requestId: 'request-1', tool: mock } })
+  const finalAnswer = '资产 9106，主机名 mock-app。数据来源：模拟服务。'
+  const reply = { sessionId: 'session-a', requestId: 'request-1', messageId: 'answer-1', replySha256: digest(finalAnswer) }
+  const instance = (source, label) => ({ name: 'zz-test-host', imageId: image.id, source, containerId: digest(label),
+    turn: { sourceId: source, imageId: image.id,
+    harnessContainerId: digest(label), replyVerified: true, invocation: 'invoked', disclosed: true, finalAnswer, ...reply, tool: mock } })
   const sample = { caseId: 'U-ASSET-001', casesSha256: digest('case'), evaluationSha256: digest('evaluation'), reviewState: 'pass',
     independentVerdict: 'passed', platformVerdict: 'passed', targetUsage: { targetCalls: 1, calls: 1, unknownReasons: [] },
-    actual: { mock, route: selection, mockMatched: true, callCount: 1, invocation: 'invoked', disclosed: true, outputSha256: digest('reply') }, verdict: 'passed' }
+    nativeJudge: { complete: true, verdict: 'passed' }, image: image.id, imageFingerprint: image.fingerprint,
+    actual: { mock, route: selection, finalAnswer, mockMatched: true, callCount: 1, invocation: 'invoked', disclosed: true, outputSha256: digest(finalAnswer) }, verdict: 'passed' }
   const variant = instance(prefix + '/variants/VAR-1@' + 'c'.repeat(40), 'variant')
-  Object.assign(variant.turn, { modelCalls: 0, workflowReceiptSha256: digest('workflow') })
+  Object.assign(variant.turn, { invocation: 'none', modelCalls: 0, workflowReceiptSha256: digest('workflow') })
   const hostedWritable = webDirectories(hostedLayout, instanceRoot, 'dsh-home', digest('original'))
   const readonlyName = 'zz-test-host-readonly', readonlyId = digest('hosted-readonly')
   const hostedReadonly = webDirectories(hostedLayout, join(dirname(instanceRoot), readonlyName), 'dsh-home', readonlyId, false)
@@ -327,8 +442,9 @@ function bindSameBatch(f, alter = () => {}) {
     '02': { image, selection }, '03': { ...instance(source, 'original'), directoryLayout: hostedLayout, ...hostedWritable,
       readonlyWeb: { name: readonlyName, source, imageId: image.id, containerId: readonlyId, ...hostedReadonly } },
     '04': { edited: true, before: 'before', reloaded: { digest: 'after' }, evaluation: { authoredCase: { id: sample.caseId }, sha256: sample.evaluationSha256 } },
-    '05': { ...sample, source, runId: 'baseline' }, '06': { feedbackId: 'feedback', feedbackSha256, preview: true, sessionId: 'session-a' },
-    '07': { feedbackId: 'feedback', feedbackSha256, instructionSha256, commit, parent, sourceId: next }, '08': { ...sample, source: next, runId: 'candidate', baselineRunId: 'baseline', disclosureChange: '保持' },
+    '05': { ...sample, candidateSha256: digest('original-asset'), source, runId: 'baseline' }, '06': { feedbackId: 'feedback', feedbackSha256, preview: true, ...reply },
+    '07': { feedbackId: 'feedback', feedbackSha256, instructionSha256, commit, parent, sourceId: next, platformDigest: 'sha256:' + digest('candidate') },
+    '08': { ...sample, candidateSha256: digest('candidate'), source: next, runId: 'candidate', baselineRunId: 'baseline', disclosureChange: '保持' },
     '09': { ...variant, variantId: 'VAR-1', parent: next },
     '10': { source, hosted: digest('original'), arch: 'amd64', installation: { target: standaloneRoot, mode: 'offline', archiveSha256: standalone.sha256 },
       directoryLayout: standaloneLayout,
@@ -336,7 +452,7 @@ function bindSameBatch(f, alter = () => {}) {
       runtime: { id: digest('standalone'), sourceId: source, image: image.id, ...standaloneWritable },
       readonlyWeb: { id: standaloneReadonlyId, sourceId: source, image: image.id, directoryLayout: standaloneReadonlyLayout, ...standaloneReadonly },
       business: { replyVerified: true, result: mock } },
-    '11': { ...instance(source, 'restarted'), session: { sessionId: 'session-a', requestId: 'request-1' } },
+    '11': { ...instance(source, 'restarted'), session: { ...reply } },
     '12': { ...instance(next, 'switched'), previous: source },
   }
   alter(results)
@@ -456,7 +572,7 @@ for (const [title, change, error] of [
   ['报告对应其他批次', ({ report }) => { report.batch.release.id = 'another' }, /不同候选批次/],
   ['同批次 ID 对应不同清单', ({ report }) => { report.batch.release.manifestSha256 = '4'.repeat(64) }, /不同发布清单/],
   ['同批次 ID 对应不同 ZIP', ({ report }) => { report.batch.release.archiveSha256 = '4'.repeat(64) }, /不同平台 ZIP/],
-  ['实际五仓版本变化', ({ report }) => { report.online.revisions.data = '4'.repeat(40) }, /实际验收环境五仓提交/],
+  ['实际仓库版本变化', ({ report }) => { report.online.revisions.data = '4'.repeat(40) }, /实际验收环境仓库提交/],
   ['报告来自其他架构', ({ report }) => { report.environment.arch = 'arm64' }, /验收目标架构/],
   ['证据目录绑定其他运行', ({ report }) => { report.evidence = 'journeys.logs/another-run' }, /运行证据目录/],
 ]) {
@@ -565,4 +681,50 @@ for (const [title, alter] of [
   bindSameBatch(f, alter)
   assert.throws(() => verifyCoreProof(f.evidence, f.report.journeyChain, f.report.batch.release, f.report.online.workspace),
     /完整复核|候选可见来源/)
+})
+
+for (const [title, alter, error] of [
+  ['同文虚报披露改善', r => {
+    r['05'].actual = { ...r['05'].actual, disclosed: false }
+    r['08'].disclosureChange = '改善'
+  }, /完整复核/],
+  ['候选摘要错配', r => { r['07'].platformDigest = 'sha256:' + '0'.repeat(64) }, /候选摘要/],
+  ['基线镜像错配', r => { r['05'].image = 'wrong' }, /运行镜像/],
+  ['候选镜像错配', r => { r['08'].image = 'wrong' }, /运行镜像/],
+  ['候选指纹错配', r => { r['08'].imageFingerprint = 'wrong' }, /运行镜像/],
+  ['切换镜像错配', r => { r['12'].imageId = 'wrong' }, /运行镜像/],
+  ['切换实例回执错配', r => { r['12'].turn.imageId = 'wrong' }, /运行镜像/],
+  ['低算力标记调用', r => { r['09'].turn.invocation = 'invoked' }, /低算力变体/],
+  ['恢复到另一条消息', r => { r['11'].session.messageId = 'wrong' }, /原始答复/],
+]) test('旅程原件拒绝' + title, t => {
+  const f = fixture(t)
+  bindSameBatch(f, alter)
+  assert.throws(() => verifyCoreProof(f.evidence, f.report.journeyChain, f.report.batch.release, f.report.online.workspace), error)
+})
+
+test('数据仓 B 点原件必须来自同批且没有豁免或延期', async t => {
+  const f = fixture(t)
+  const id = 'data-C-DEP-07'
+  const path = join(f.release, 'evidence', id + '.json')
+  const original = readFileSync(path)
+  const binding = f.manifest.buildCheckEvidence
+  for (const mutate of [
+    repo => { repo.root = '/' },
+    repo => { repo.point = 'L' },
+    repo => { repo.source.commit = f.manifest.repositories.platform.commit },
+    repo => { repo.checks[0].accepted = [{}] },
+    repo => { repo.checks[0].skipped = true },
+    repo => { repo.deferred = ['C-DEP-07'] },
+    repo => { repo.startedAt = '1970-01-01T00:00:00Z' },
+    repo => { repo.checks.length = 0 },
+    () => { binding.exitCodes[id] = 1 },
+  ]) {
+    const report = JSON.parse(original)
+    mutate(report.repositories[0])
+    const contents = bytes(report)
+    writeFileSync(path, contents)
+    binding.reports[id] = digest(contents)
+    writeFileSync(f.manifestPath, bytes(f.manifest))
+    await assert.rejects(f.run(true), /C-DEP-07/)
+  }
 })

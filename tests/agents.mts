@@ -1,3 +1,4 @@
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -19,7 +20,7 @@ if (values.help) {
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), program = process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform')
 const yaml = createRequire(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'))('js-yaml')
-const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
+const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, repositoryPathsFor(root).data))
 const instances = instanceStateRoot(data)
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const state = json(join(data, '.hep/state/platform-service/state.json')), base = new URL(values.base || state.publicUrl || state.url)

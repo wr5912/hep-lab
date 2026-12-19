@@ -1,3 +1,4 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -143,7 +144,7 @@ async function main() {
   }
   const before = await verify()
   const detail = await platform('agents/business/detail', { source })
-  assert.ok(detail.source_id === source && detail.commit === candidate.candidateCommit && detail.repository === resolve(data, '../business-agents') && detail.dirty === false)
+  assert.ok(detail.source_id === source && detail.commit === candidate.candidateCommit && detail.repository === installedRepositoryLayout(dirname(program.root)).business && detail.dirty === false)
   const credential = await resolveRegressionCredential(prior.source.instance.program, prior.source.source.configuration.manager, prior.source.instance.data)
   const asset = JSON.parse(execFileSync(process.env.HEP_PYTHON, [join(root, 'tests/regression-independent-asset.py'), ...args],
     { cwd: setup, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))

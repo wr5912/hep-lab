@@ -138,7 +138,7 @@ async function main() {
       const generation = await generateLowComputeVariant(client, data, input, saveGeneration)
       assert.deepEqual(await observeVariantEnvironment(client.platform, { data, base }, parent), environment, '09 自动生成期间验收环境发生变化')
       console.error('阶段：实际装载低算力变体，验证本地只读资产与零模型计量')
-      await qualifyGeneratedVariant(client.platform, { data, base, workspaceId, modelSelection: baseline.source.development.environment.model,
+      await qualifyGeneratedVariant(client.platform, { data, base, workspaceId,
         image: parent.image, imageFingerprint: parent.imageFingerprint },
       { sourceId: generation.sourceId, assetSha256: generation.conversion.assetSha256 }, saveGeneration)
       assert.deepEqual(await observeVariantEnvironment(client.platform, { data, base }, parent), environment, '09 局部验证期间验收环境发生变化')

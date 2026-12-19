@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { applyGc, executeGc, planGc } from '../tools/gc.mts'
@@ -152,6 +152,24 @@ for (const layout of ['current', 'transition', 'historical']) {
     assert.equal(existsSync(expiring), false)
   })
 }
+
+test('分离数据根的 GC 核对数据库和持久 MCP Run 引用后才清理', async t => {
+  const { root, protectedEvidence, expiring, references } = gcWorkspace(t, 'current')
+  const dataRoot = join(root, contract.splitWorkspace.data)
+  renameSync(join(root, repositoryPaths.data), dataRoot)
+  fixtureFile(root, '.hep/sources.json', JSON.stringify({ directory_layout_version: 3 }))
+  const linked = expiredEvidence(root, 'mcp-linked')
+  fixtureFile(dataRoot, '.hep/state/mcp/runs/run-11111111-2222-4333-8444-555555555555.json', JSON.stringify({ artifact: linked }))
+  writeFileSync(references, `export function postgresRunReferences(_, data) {
+    if (data !== ${JSON.stringify(dataRoot)}) throw Error('回收读取了旧数据根')
+    return [${JSON.stringify(protectedEvidence)}]
+  }`)
+  const report = await executeGc(root, true, () => {})
+  assert.deepEqual(report.deleted, ['.hep/evidence/expiring.json'])
+  assert.equal(existsSync(linked), true)
+  assert.equal(existsSync(protectedEvidence), true)
+  assert.equal(existsSync(expiring), false)
+})
 
 test('当前回收入口缺少 Run 引用契约或读取失败时保留本地文件', async t => {
   const { root, protectedEvidence, expiring, references } = gcWorkspace(t, 'current')

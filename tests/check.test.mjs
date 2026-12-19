@@ -1,29 +1,38 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { rules } from '../harness-engineering-platform/scripts/check/rules.mts'
+import { requiredAt, requiredChecks } from '../harness-engineering-platform/scripts/check/repository-checks.mts'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 
-function workspace(t) {
+function workspace(t, plugins = false) {
   const root = mkdtempSync(join(tmpdir(), 'hep-check-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
+  symlinkSync(fileURLToPath(new URL('../harness-engineering-platform/', import.meta.url)), join(root, 'harness-engineering-platform'), 'dir')
   const tools = join(root, 'tools')
   mkdirSync(tools)
   copyFileSync(new URL('../tools/check.mts', import.meta.url), join(tools, 'check.mts'))
-  const paths = { control: '.', platform: 'program', data: 'manager-workspace/data', manager: 'home', business: 'manager-workspace/business' }
-  writeFileSync(join(tools, 'hep-lab-space.mts'), `export const repositoryPaths = ${JSON.stringify({ platform: paths.platform,
-    data: paths.data, platform_manager_dsh_home: paths.manager, business_agents: paths.business })}`)
+  const paths = { control: '.', platform: 'program', data: plugins ? 'harness-engineering-platform-data' : 'manager-workspace/data',
+    manager: 'home', business: 'manager-workspace/business',
+    ...(plugins ? { platformPlugins: 'dsh-platform-plugins', businessPlugins: 'manager-workspace/dsh-business-plugins' } : {}) }
+  writeFileSync(join(tools, 'hep-lab-space.mts'), `export function repositoryPathsFor() { return ${JSON.stringify({ platform: paths.platform,
+    data: paths.data, platform_manager_dsh_home: paths.manager, business_agents: paths.business,
+    platform_plugins: paths.platformPlugins, business_plugins: paths.businessPlugins })} }`)
   for (const [name, directory] of Object.entries(paths)) {
     const meta = join(root, directory, '.hep'), hooks = join(meta, 'hooks')
     mkdirSync(hooks, { recursive: true })
-    writeFileSync(join(meta, 'checks.json'), JSON.stringify({ checks: ['C-SSOT-06', ...(['platform', 'data'].includes(name) ? ['C-DEP-07'] : [])] }))
+    execFileSync('git', ['-C', join(root, directory), 'init', '-q'])
+    writeFileSync(join(meta, 'checks.json'), JSON.stringify({ checks: requiredChecks[name] }))
     writeFileSync(join(hooks, 'hep-check'), `#!${process.execPath}\n` + `
 const args = process.argv.slice(2), name = ${JSON.stringify(name)};
 if (args.includes('--repo')) process.exit(2);
 const ok = name !== 'business';
-console.log(JSON.stringify({ schema_version: 1, ok, repositories: [{ root: process.cwd(), ok, name }] }));
+const checks = ${JSON.stringify(requiredAt(name, rules, 'L'))}.filter(id => !args.includes('--id') || args[args.indexOf('--id') + 1] === id).map(id => ({ id, status: 'pass' }))
+console.log(JSON.stringify({ schema_version: 1, ok, repositories: [{ root: process.cwd(), ok, name, point: 'L', checks }] }));
 process.exitCode = ok ? 0 : 1;
 `, { mode: 0o755 })
   }
@@ -57,6 +66,24 @@ test('缺少仓库入口时保留错误和其他仓的检查结果', t => {
   assert.equal(data.ok, true)
 })
 
+test('七仓清单的独立插件仓参与检查，缺根或借用登记不能通过', t => {
+  const { root, check } = workspace(t, true)
+  const selected = check('--repo', 'platformPlugins', '--repo', 'businessPlugins')
+  assert.equal(selected.status, 0, selected.stderr)
+  assert.deepEqual(JSON.parse(selected.stdout).repositories.map(repo => repo.root),
+    [join(root, 'dsh-platform-plugins'), join(root, 'manager-workspace/dsh-business-plugins')])
+  writeFileSync(join(root, 'dsh-platform-plugins/.hep/checks.json'), JSON.stringify({ checks: requiredChecks.business }))
+  rmSync(join(root, 'manager-workspace/dsh-business-plugins'), { recursive: true })
+  const invalid = check('--repo', 'platformPlugins', '--repo', 'businessPlugins')
+  assert.equal(invalid.status, 1)
+  assert.deepEqual(JSON.parse(invalid.stdout).repositories.map(repo => repo.ok), [false, false])
+  writeFileSync(join(root, 'dsh-platform-plugins/.hep/checks.json'), JSON.stringify({ checks: requiredChecks.platformPlugins }))
+  rmSync(join(root, 'dsh-platform-plugins/.git'), { recursive: true })
+  const copied = check('--repo', 'platformPlugins')
+  assert.equal(copied.status, 1)
+  assert.match(JSON.parse(copied.stdout).repositories[0].error, /独立 Git 工作树/)
+})
+
 test('独立检出的仓库入口使用已安装的检查包并拒绝旧规则版本', t => {
   const root = mkdtempSync(join(workspaceScratchDirectory(homedir(), 'work'), 'hep-independent-check-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -77,4 +104,31 @@ test('独立检出的仓库入口使用已安装的检查包并拒绝旧规则�
   const current = check('1.0.5')
   assert.equal(current.status, 0, current.stderr)
   assert.deepEqual(current.stdout.trim().split('\n'), ['--root', repo, '--id', 'C-SSOT-06'])
+})
+
+test('平台与数据登记无法相互替代，未知、空或重复的登记失败', t => {
+  const { root, check } = workspace(t)
+  const remove = list => list.filter(id => id !== 'C-DEP-07')
+  const data = join(root, 'manager-workspace/data/.hep/checks.json')
+  for (const checks of [[], [...requiredChecks.data, 'unknown'], [...requiredChecks.data, 'C-DEP-07'], remove(requiredChecks.data)]) {
+    writeFileSync(data, JSON.stringify({ checks }))
+    const result = check('--id', 'C-DEP-07')
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /C-DEP-07|unknown|重复|空/)
+  }
+  writeFileSync(join(root, 'program/.hep/checks.json'), JSON.stringify({ checks: remove(requiredChecks.platform) }))
+  const failures = JSON.parse(check('--id', 'C-DEP-07').stdout).repositories
+  assert.deepEqual(failures.map(item => item.ok), [false, false])
+})
+
+test('成功退出仍须提供本阶段的必检项回执', t => {
+  const { root, check } = workspace(t)
+  const hook = join(root, 'manager-workspace/data/.hep/hooks/hep-check')
+  const original = readFileSync(hook, 'utf8')
+  for (const replacement of ["point: 'B', checks", "point: 'L', checks: []", "point: 'L', checks: [{ id:'C-DEP-07', status:'skipped' }]", "point: 'L'"]) {
+    writeFileSync(hook, original.replace("point: 'L', checks", replacement))
+    const result = check('--id', 'C-DEP-07')
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /C-DEP-07/)
+  }
 })

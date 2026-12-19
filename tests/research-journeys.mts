@@ -1,9 +1,10 @@
+import { splitWorkspaceForData } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { networkInterfaces } from 'node:os'
+import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
@@ -52,18 +53,8 @@ const directory = resolve(values.output)
 mkdirSync(directory, { mode: 0o700 })
 const data = realpathSync(target.data), program = realpathSync(target.program)
 const base = new URL(target.base)
-function localBridgeAddress() {
-  const assigned = networkInterfaces().docker0?.find(item => item.family === 'IPv4' && !item.internal)?.address
-  if (assigned) return assigned
-  // Compose 的自定义网桥仍可访问 docker0 上已分配的主机地址，即使 docker0 本身没有载波。
-  try {
-    const interfaces: Array<{ ifname: string; addr_info?: Array<{ family: string; local: string }> }> = JSON.parse(
-      execFileSync('ip', ['-j', '-4', 'address', 'show', 'dev', 'docker0'], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }))
-    return interfaces.find(item => item.ifname === 'docker0')?.addr_info?.find(item => item.family === 'inet')?.local
-  } catch { return undefined }
-}
-const bridge = localBridgeAddress()
-assert.ok(base.port && base.origin === `http://${base.hostname}:${base.port}` && ['127.0.0.1', bridge].includes(base.hostname), '评测旅程使用本机隔离平台')
+assert.ok(base.port && base.origin === `http://${base.hostname}:${base.port}`
+  && (base.hostname === '127.0.0.1' || base.hostname === dockerBridgeAddress()), '评测旅程使用本机隔离平台')
 const report = { state: 'blocked' as State, runId, inputSha256, workspace: target.workspace, data, program, base: base.href,
   startedAt: new Date().toISOString(), finishedAt: '', journeys: {} as Record<string, ResearchResult> }
 function save(name: string, value: unknown) {
@@ -139,7 +130,7 @@ async function main() {
       return
     }
   }
-  const business = realpathSync(join(dirname(data), 'business-agents'))
+  const business = realpathSync(splitWorkspaceForData(data)?.business ?? join(dirname(data), 'business-agents'))
   const programCommit = git(program, 'rev-parse', 'HEAD')
   const cookie = await authenticate()
   async function rpc(method: string, payload: unknown = {}) {

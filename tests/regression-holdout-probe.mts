@@ -1,3 +1,4 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -124,7 +125,9 @@ async function main() {
   const { development, workspaceId } = handoff
   const { program, data, agentId } = handoff.source.instance
   assert.equal(agentId, journeyAgentId)
-  assert.ok(data.endsWith('/offline-install/home/hep-lab/manager-workspace/harness-engineering-platform-data'))
+  const installation = dirname(program)
+  const layout = installedRepositoryLayout(installation)
+  assert.ok(installation.endsWith('/offline-install/home/hep-lab') && data === layout.data)
   const base = new URL(development.environment.base)
   assert.ok(base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && Number(base.port) >= 1024
     && base.pathname === '/hep/' && !base.username && !base.password && !base.search && !base.hash)
@@ -148,7 +151,7 @@ async function main() {
   assert.deepEqual([...body.matchAll(/^#### (U-[A-Z0-9-]+) /gm)].map(match => match[1]), cases)
   const pendingDocument = Buffer.from(body.slice(section))
   const { platform, downloadRunEvidence } = await openPrivatePlatform(base, data, workspaceId)
-  const path = join(dirname(data), 'business-agents/agents', agentId, 'evaluation.md')
+  const path = join(layout.business, 'agents', agentId, 'evaluation.md')
   assert.equal(realpathSync(path), path)
   const original = readFileSync(path)
   assert.ok(cases.every(id => !original.includes(Buffer.from(id))), '留出已进入当前开发文档')

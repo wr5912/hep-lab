@@ -1,51 +1,68 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { repositoryPaths } from './hep-lab-space.mts'
+import { checkRole, requiredAt, verifyRegistry, verifyResults, type CheckRole } from '../harness-engineering-platform/scripts/check/repository-checks.mts'
+import { registryIds, rules } from '../harness-engineering-platform/scripts/check/rules.mts'
+import type { Point } from '../harness-engineering-platform/scripts/check/types.mts'
+import { repositoryPathsFor } from './hep-lab-space.mts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const paths = { control: '.', platform: repositoryPaths.platform, data: repositoryPaths.data,
-  manager: repositoryPaths.platform_manager_dsh_home, business: repositoryPaths.business_agents }
 const entry = '.hep/hooks/hep-check'
 const registry = '.hep/checks.json'
 type Report = { root: string; ok: boolean; checker?: unknown; error?: string }
 
-function registered(path: string, id: string, staged: boolean) {
-  const bytes = staged ? execFileSync('git', ['-C', path, 'show', `:${registry}`]) : readFileSync(join(path, registry))
-  const { checks } = JSON.parse(bytes.toString('utf8'))
-  if (!Array.isArray(checks) || !checks.length || checks.some(item => typeof item !== 'string')) {
-    throw Error(`仓库缺少有效的检查清单 ${registry}`)
-  }
-  return checks.includes(id)
+function pathsByRole() {
+  const paths = repositoryPathsFor(root)
+  return { control: '.', platform: paths.platform, data: paths.data, manager: paths.platform_manager_dsh_home,
+    business: paths.business_agents, ...(paths.platform_plugins && paths.business_plugins
+      ? { platformPlugins: paths.platform_plugins, businessPlugins: paths.business_plugins } : {}) } satisfies Partial<Record<CheckRole, string>>
 }
 
-function executeCheck(path: string, args: string[], json: boolean): Report {
-  const result = spawnSync(join(path, entry), args, { cwd: path, encoding: 'utf8',
-    stdio: ['inherit', json ? 'pipe' : 'inherit', 'inherit'], maxBuffer: 32 * 1024 * 1024 })
+function registration(path: string, role: CheckRole, staged: boolean) {
+  const inferredRole = checkRole(path)
+  if (realpathSync(path) !== path || inferredRole && inferredRole !== role) throw Error('仓库实体根与检查身份不符')
+  const top = execFileSync('git', ['-C', path, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  if (top !== path) throw Error('目录不是独立 Git 工作树')
+  const bytes = staged ? execFileSync('git', ['-C', path, 'show', `:${registry}`]) : readFileSync(join(path, registry))
+  verifyRegistry(role, registryIds(bytes))
+}
+
+function executeCheck(path: string, args: string[], json: boolean, point: Point, expected: string[]): Report {
+  const version = args.includes('--version')
+  const command = json || version ? args : [...args, '--json']
+  const result = spawnSync(join(path, entry), command, { cwd: path, encoding: 'utf8',
+    stdio: ['inherit', version ? 'inherit' : 'pipe', 'inherit'], maxBuffer: 32 * 1024 * 1024 })
   if (result.error) throw Error(`无法执行 ${entry}：${result.error.message}`)
-  if (!json) return { root: path, ok: result.status === 0 }
+  if (version) return { root: path, ok: result.status === 0 }
   const report = result.stdout && JSON.parse(result.stdout)
   const repository = report?.repositories?.[0]
   if (report?.schema_version !== 1 || report.repositories?.length !== 1 || repository?.root !== path
     || typeof repository.ok !== 'boolean' || report.ok !== repository.ok || repository.ok !== (result.status === 0)) {
     throw Error(`${entry} 未生成该仓库的有效检查报告`)
   }
+  if (repository.ok) verifyResults(repository, point, expected)
+  if (!json) {
+    console.log(path, repository.ok ? 'PASS' : 'FAIL')
+    if (!repository.ok) console.error(JSON.stringify(repository.error ?? repository.checks, null, 2))
+  }
   return { ...repository, ...(report.checker ? { checker: report.checker } : {}) }
 }
 
-function checkRepositories(names: string[], args: string[], json: boolean, id?: string, staged = false) {
+function checkRepositories(paths: Partial<Record<CheckRole, string>>, names: CheckRole[], args: string[], json: boolean, id?: string, point: Point = 'L') {
   const repositories: Report[] = []
   const skipped: string[] = []
   for (const name of names) {
-    const path = resolve(root, paths[name as keyof typeof paths])
+    const path = resolve(root, paths[name]!)
     try {
-      if (id && !registered(path, id, staged)) {
+      registration(path, name, point === 'H')
+      const expected = requiredAt(name, rules, point, id, args.some(item => item.startsWith('--commit-msg')))
+      if (!expected.length && !args.includes('--version')) {
         skipped.push(name)
         continue
       }
-      repositories.push(executeCheck(path, args, json))
+      repositories.push(executeCheck(path, args, json, point, expected))
     } catch (error) {
       const message = (error as Error).message
       console.error(`${path}  ERROR  ${message}`)
@@ -82,19 +99,20 @@ function parseCheckArguments(argv: string[]) {
 function main(argv: string[]) {
   const { values, args } = parseCheckArguments(argv)
   if (values.help) {
-    console.log('用法：tools/hep-lab check [--repo control|platform|data|manager|business] [--id ID] [--changed] [--strict] [--inventory] [--json]\n默认逐仓执行。可重复指定 --repo。指定 --id 时仅执行已登记该规则的仓库。')
+    console.log('用法：tools/hep-lab check [--repo control|platform|data|manager|business|platformPlugins|businessPlugins] [--id ID] [--changed] [--strict] [--inventory] [--json]\n默认检查来源清单中的仓库。可重复指定 --repo。指定 --id 时按仓库职责与执行阶段核对适用范围。')
     return 0
   }
-  const names = [...new Set((values.repo as string[] | undefined) ?? Object.keys(paths))]
+  const paths = pathsByRole()
+  const names = [...new Set((values.repo as CheckRole[] | undefined) ?? Object.keys(paths) as CheckRole[])]
   for (const name of names) if (!Object.hasOwn(paths, name)) throw Error(`未知仓库：${name}`)
   const started = Date.now()
   const json = Boolean(values.json && !values.version)
-  const result = checkRepositories(names, args, json, values.id as string | undefined, values.point === 'H')
+  const result = checkRepositories(paths, names, args, json, values.id as string | undefined, values.point as Point | undefined)
   const { repositories, skipped } = result
-  if (!repositories.length) throw Error(`所选仓库均未登记 ${values.id}`)
+  if (!repositories.length) throw Error(`所选仓库在此阶段无适用检查 ${values.id ?? ''}`)
   const ok = repositories.every(item => item.ok)
   if (json) printJsonReport(result, ok, Date.now() - started)
-  else if (skipped.length) console.error(`未登记 ${values.id} 的仓库：${skipped.join('、')}`)
+  else if (skipped.length) console.error(`当前检查不适用的仓库：${skipped.join('、')}`)
   return ok ? 0 : 1
 }
 

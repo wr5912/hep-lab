@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
-import { repositoryPaths, status as workspaceStatus, verify as verifyWorkspace } from '../tools/hep-lab-space.mts'
+import { repositoryPathsFor, status as workspaceStatus, verify as verifyWorkspace } from '../tools/hep-lab-space.mts'
 import { publicOutput } from '../tools/package.mts'
 import { managerHome } from '../harness-engineering-platform/packages/host/hep-context/contracts/manager-home.ts'
 import { journeyAgentId, journeyContract as userJourneys, journeyContractVersion, type JourneyDefinition, type JourneyId } from './journey-deep.mts'
@@ -20,6 +20,7 @@ import { readOperationsHandoff, operationsJourneyCheckpoints } from './operation
 import { readEvolutionHandoff, evolutionJourneyCheckpoints } from './evolution-journey-handoff.mts'
 import { journeyContract as coreJourneys, journeyContractVersion as currentVersion } from './journey-contract.mts'
 import { verifyCoreProof } from './journey-proof.mts'
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { executeStage, persist } from './journey-stage.mts'
 import { openJourneyProgress } from './journey-progress.mts'
 import type { ChainPhase } from './journey-chain-resume.mts'
@@ -186,7 +187,7 @@ function environmentSnapshot(root: string) {
   const snapshot: Record<string, unknown> = { root, node: process.version, platform: process.platform, arch: process.arch, startedAt: now() }
   try { snapshot.workspace = workspaceStatus(root) } catch (error) { snapshot.workspaceError = (error as Error).message }
   try { snapshot.workspaceVerification = verifyWorkspace(root) } catch (error) { snapshot.workspaceVerificationError = (error as Error).message }
-  for (const file of ['.hep/workspace.lock.yaml', '.hep/state/hep-lab.yaml', 'manager-workspace/harness-engineering-platform-data/config/deployment.yaml']) {
+  for (const file of ['.hep/workspace.lock.yaml', '.hep/state/hep-lab.yaml', join(repositoryPathsFor(root).data, 'config/deployment.yaml')]) {
     const path = join(root, file)
     if (existsSync(path)) snapshot[`sha256:${file}`] = sha256(path)
   }
@@ -380,6 +381,7 @@ async function reportBrowserStep(platform: string, data: string, business: strin
 }
 async function suiteSteps(root: string, suite: SuiteName, options: { environment: string, evidenceDir: string, run: RunIdentity, targetSha256?: string | null, agent?: string, release?: string, runtimeImage?: string, includeMcp?: boolean, journeyTarget?: string, exactBatch?: boolean, onlyInstall?: boolean, scratchRoot?: string }): Promise<{ steps: Step[], blocked: StepResult[] }> {
   const steps: Step[] = [], blocked: StepResult[] = []
+  const repositoryPaths = repositoryPathsFor(root)
   const platform = join(root, repositoryPaths.platform)
   const data = join(root, repositoryPaths.data)
   const business = join(root, repositoryPaths.business_agents)
@@ -591,9 +593,12 @@ type JourneyTarget = { base: string, program: string, data: string, workspace: s
 async function journeyEnvironment(root: string, target: JourneyTarget) {
   if (!isAbsolute(target.program || '') || !isAbsolute(target.data || '')) throw new Error('隔离程序根和数据根需使用绝对路径')
   const program = realpathSync(target.program), data = realpathSync(target.data)
-  const managerWorkspace = dirname(data), business = realpathSync(join(managerWorkspace, 'business-agents'))
+  const installation = dirname(program)
+  const { data: dataPath, business: businessPath } = installedRepositoryLayout(installation)
+  if (data !== dataPath) throw new Error('私有数据根与安装目录合同不符')
+  const business = realpathSync(businessPath), managerWorkspace = dirname(business)
   const workspace = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8')).id
-  const defaultData = join(root, repositoryPaths.data)
+  const defaultData = join(root, repositoryPathsFor(root).data)
   const defaultWorkspace = join(defaultData, 'workspace.json')
   if (!workspace || workspace !== target.workspace || existsSync(defaultData) && data === realpathSync(defaultData)
     || existsSync(defaultWorkspace) && workspace === JSON.parse(readFileSync(defaultWorkspace, 'utf8')).id) {
@@ -622,7 +627,7 @@ async function journeyEnvironment(root: string, target: JourneyTarget) {
       throw new Error('平台最近启动日志仍含文件监视器耗尽或必需插件未激活，不能开始旅程验收')
     }
   }
-  const repositoryRoots = { workspace: root, platform: program, data, platform_manager_dsh_home: manager, business_agents: business }
+  const repositoryRoots = { workspace: installation, platform: program, data, platform_manager_dsh_home: manager, business_agents: business }
   const revisions = Object.fromEntries(Object.entries(repositoryRoots).map(([key, path]) => [
     key, execFileSync('git', ['-C', path, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 }).trim(),
   ]))
@@ -1010,7 +1015,8 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
       const missing = [release.archive, release.archive + '.sha256', release.installer].filter(path => !statSync(path, { throwIfNoEntry: false })?.isFile())
       if (missing.length) throw new Error(`候选批次缺少安装所需文件：${missing.map(path => relative(root, path)).join('、')}`)
     }
-    return { release: { standalone, id: release.manifest.id, arch: release.snapshot.arch, environment: release.snapshot.environment, image: release.manifest.image, archiveSha256: release.artifact.sha256,
+    return { release: { standalone, id: release.manifest.id, arch: release.snapshot.arch, environment: release.snapshot.environment,
+      directoryLayoutVersion: release.snapshot.directoryLayoutVersion, image: release.manifest.image, archiveSha256: release.artifact.sha256,
       manifestSha256: sha256(join(release.directory, 'release.manifest.yaml')), repositories: release.manifest.repositories } }
   }).catch(error => ({ error: (error as Error).message })) : undefined
   const release = batch && 'release' in batch ? batch.release : undefined

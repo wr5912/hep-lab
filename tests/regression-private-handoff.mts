@@ -1,3 +1,4 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
@@ -47,7 +48,7 @@ export function readPrivateRegressionSetup(setup: string, input: RegressionHando
   const original = input.source.source
   const installation = [join(setup, 'home/hep-lab'), join(setup, 'installation')]
     .find(path => join(path, 'harness-engineering-platform') === program)
-  assert.ok(installation && data === join(installation, 'manager-workspace/harness-engineering-platform-data')
+  assert.ok(installation && data === installedRepositoryLayout(installation).data
     && config.originId === input.workspaceId && typeof workspaceId === 'string' && workspaceId !== input.workspaceId
     && config.source === input.optimization.candidate.sourceId && config.image === original.baseline.run.image
     && config.imageFingerprint === original.baseline.run.imageFingerprint,

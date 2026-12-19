@@ -342,8 +342,8 @@ export async function executeBaselineRun(platform: PlatformCall, frozen: Frozen,
     assert.ok(frozen.preview.fixtureSha256 && !options.publishedMock, '独立评测须绑定已冻结的本地 Mock 映射')
   } else {
     const publication = options.publishedMock
+    assert.ok(publication, '托管评测须绑定 04 私有平台发布的只读 Mock')
     const bridge = dockerBridgeAddress()
-    assert.ok(publication && bridge, '托管评测须绑定 04 私有平台发布的只读 Mock')
     const config = await platform('mcp/configuration')
     assert.equal(verifyMcpAssetPublication(config, publication.data, bridge, publication.mcpRevision), publication.runtimeProjectionRevision,
       '托管评测的实际 MCP 投影已变化')

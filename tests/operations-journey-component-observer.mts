@@ -1,3 +1,4 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -93,7 +94,7 @@ export async function createComponentAssetObserver({ root, handoff, planPath, ou
   '只允许在原 01 本机隔离平台和业务网关观测组件')
   const originalEntry = new URL(`/agents/${mockAgent}/instances/${original.name}/`, gateway)
   const save = (name: string, payload: unknown) => writeFileSync(join(output, name), JSON.stringify(payload, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-  const originalBusiness = join(dirname(data), 'business-agents')
+  const originalBusiness = installedRepositoryLayout(dirname(program)).business
   const actualGit = async (repository: string) => (await run('git', ['-C', repository, 'rev-parse', 'HEAD'], { timeout: 8000 })).stdout.trim()
   const { business_agents: baseBusiness, data: baseData } = handoff.installation.release.repositories
   const containerFormat = '{"id":{{json .Id}},"image":{{json .Image}},"running":{{json .State.Running}},"startedAt":{{json .State.StartedAt}},"workspace":{{json (index .Config.Labels "io.hep.workspace")}},"instance":{{json (index .Config.Labels "io.hep.instance")}},"mounts":{{json .Mounts}}}'

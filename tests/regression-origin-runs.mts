@@ -1,3 +1,4 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, realpathSync, rmSync } from 'node:fs'
@@ -14,7 +15,7 @@ export function withOriginRunFiles<T>(origin: ReturnType<typeof readBaselineHand
   const { program, data } = origin.instance
   const { installation, home } = origin.source.source.installation.paths
   assert.equal(program, join(installation, 'harness-engineering-platform'))
-  assert.equal(data, join(installation, 'manager-workspace/harness-engineering-platform-data'))
+  assert.equal(data, installedRepositoryLayout(installation).data)
   for (const directory of [installation, home, program, data]) assert.equal(realpathSync(directory), directory)
   assert.equal(JSON.parse(readFileSync(checkpointEvidence(data, 'workspace.json'), 'utf8')).id, workspaceId)
   assert.ok(ids.length && new Set(ids).size === ids.length && ids.every(id => runId.test(id)))

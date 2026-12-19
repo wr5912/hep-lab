@@ -7,7 +7,7 @@ import { composeProcessEnvironment } from '../harness-engineering-platform/packa
 import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
 import { managedState } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { occupiedPaths, persistentOutput } from '../tools/storage.mts'
-import { repositoryPaths } from '../tools/hep-lab-space.mts'
+import { repositoryPaths, repositoryPathsFor, repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { recoverOperationForReport } from '../tools/operation-registry.mts'
 import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
 import { readConfigurationHandoff } from './journey-checks.mts'
@@ -134,10 +134,11 @@ function findInstall(evidence: string, sharedWorkspaceId?: string): Install {
   ownedPath(evidence)
   const home = join(evidence, 'home')
   const installation = join(home, 'hep-lab')
-  const program = join(installation, repositoryPaths.platform), data = join(installation, repositoryPaths.data)
+  const program = join(installation, repositoryPaths.platform)
+  const record = read(join(evidence, 'result.json'))
+  const data = join(installation, repositoryPathsForLayout(record?.release?.directoryLayoutVersion).data)
   if (stat(home)) ownedPath(home)
   for (const path of [installation, program, data]) if (stat(path)) ownedPath(path, false, true)
-  const record = read(join(evidence, 'result.json'))
   if (record?.paths) {
     const paths = record.paths
     assert.ok(paths.evidence === evidence && paths.home === home && paths.installation === installation
@@ -207,7 +208,7 @@ export async function cleanupJourneyRuntime(options: Options, runtime = host) {
   ownedPath(directory)
   const stages = join(directory, 'stages')
   const current = read(join(stages, '01.json'))
-  const descriptor = join(root, repositoryPaths.data, 'workspace.json')
+  const descriptor = join(root, repositoryPathsFor(root).data, 'workspace.json')
   let sharedWorkspaceId: string | undefined
   if (stat(descriptor)) {
     assert.ok(stat(descriptor)?.isFile() && realpathSync(descriptor) === descriptor, '无法确认正式工作区归属')

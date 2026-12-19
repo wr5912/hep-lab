@@ -1,3 +1,4 @@
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
@@ -85,7 +86,7 @@ export async function journeyPreflight(root: string) {
   const { resolveRegressionCredential } = await import('./regression-private-workspace.mts')
   try {
     const credentials = await resolveRegressionCredential(join(root, 'harness-engineering-platform'),
-      join(root, 'platform-manager-dsh-home'), join(root, 'manager-workspace/harness-engineering-platform-data'))
+      join(root, 'platform-manager-dsh-home'), join(root, repositoryPathsFor(root).data))
     assert.ok(credentials.DEEPSEEK_API_KEY)
   } catch { throw Error('同批 DeepSeek 模型凭据不可用，尚未启动隔离安装') }
 }

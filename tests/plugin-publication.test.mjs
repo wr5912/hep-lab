@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from '../tools/plugin-publication.mts'
+import { pluginTestWorkspace, publicationFixture } from './plugin-publication-fixture.mjs'
+
+function fixture(t) {
+  const root = pluginTestWorkspace(t), materials = publicationFixture(root)
+  const verify = (evidence = materials.evidence) => verifyPluginPublications(root, evidence, materials.lock, materials.packages)
+  return { ...materials, root, verify }
+}
+
+test('同批插件发布保留已测归档、报告和两域签名原件', async t => {
+  const f = fixture(t)
+  const proof = await f.verify()
+  assert.deepEqual(proof.binding.packages.map(item => [item.name, item.commit, item.sha256]), f.proofs
+    .map(({ build }) => [build.name, build.commit, build.sha256]).sort((a, b) => a[0].localeCompare(b[0])))
+  assert.equal(new Set(proof.binding.packages.flatMap(item => [item.reviewer, item.publisher])).size, 4)
+  const retained = join(f.root, 'retained')
+  mkdirSync(retained)
+  copyPluginPublicationEvidence(f.evidence, retained, proof)
+  assert.deepEqual((await f.verify(retained)).binding, proof.binding)
+  assert.throws(() => copyPluginPublicationEvidence(f.evidence, retained, proof), { code: 'EEXIST' })
+})
+
+test('重签仍须匹配最终审批、测试归档和已审制品', async t => {
+  const f = fixture(t), { build, release } = f.proofs[0]
+  build.review.commit = 'd'.repeat(40)
+  f.save()
+  await assert.rejects(f.verify(), /最终提交的审批/)
+  build.review.commit = build.commit
+  build.test.status = 'fail'
+  f.save()
+  await assert.rejects(f.verify(), /缺少对应提交和制品的通过测试/)
+  build.test.status = 'pass'
+  build.test.sha256 = 'd'.repeat(64)
+  f.save()
+  await assert.rejects(f.verify(), /缺少对应提交和制品的通过测试/)
+  build.test.sha256 = build.sha256
+  release.buildSha256 = 'd'.repeat(64)
+  f.save()
+  await assert.rejects(f.verify(), /未提升已审已测的同一制品/)
+})
+
+test('业务审批和发布身份不能签发平台插件', async t => {
+  const f = fixture(t), [platform, business] = f.proofs
+  const original = platform.reviewKey
+  platform.reviewKey = business.reviewKey
+  f.save()
+  await assert.rejects(f.verify(), /已审构建 签名与登记身份不符/)
+  platform.reviewKey = original
+  platform.publishKey = business.publishKey
+  f.save()
+  await assert.rejects(f.verify(), /插件发布 签名与登记身份不符/)
+  f.configuration.pluginPublicationTrust.platform.publish = f.configuration.pluginPublicationTrust.business.publish
+  f.saveTrust()
+  await assert.rejects(f.verify(), /各自的独立身份/)
+})
+
+test('同名版本不同字节、测试原件变更及链接路径均拒绝', async t => {
+  const f = fixture(t), { build } = f.proofs[0]
+  const archive = join(f.evidence, `${build.sha256}.tgz`)
+  const original = readFileSync(archive), changed = Buffer.from(original)
+  changed[0] ^= 1
+  writeFileSync(archive, changed)
+  await assert.rejects(f.verify(), /归档字节与已测 SHA-256 不符/)
+  writeFileSync(archive, original)
+  const report = join(f.evidence, `${build.test.reportSha256}.test-report`), reportBytes = readFileSync(report)
+  writeFileSync(report, '测试输出被改动')
+  await assert.rejects(f.verify(), /测试原件.*摘要不符/)
+  writeFileSync(report, reportBytes)
+  renameSync(archive, `${archive}.original`)
+  symlinkSync(`${archive}.original`, archive)
+  await assert.rejects(f.verify(), /须为现有实体文件/)
+  chmodSync(join(f.root, '.hep/sources.json'), 0o666)
+  await assert.rejects(f.verify(), /不得由其他用户写入/)
+})
+
+test('锁定的插件必须属于权威来源和选装依赖闭包', async t => {
+  const f = fixture(t)
+  const [platform, business] = f.lock.published
+  f.lock.platform.scope = '@other'
+  await assert.rejects(f.verify(), /命名空间或提交/)
+  f.lock.platform.scope = '@hep-platform'
+  f.lock.published.push(platform)
+  await assert.rejects(f.verify(), /重复的插件制品锁/)
+  f.lock.published.pop()
+  f.packages.push({ name: '@hep-platform/utility', version: platform.version, domain: 'platform' })
+  f.packages.find(item => item.name === business.name).dependencies['@hep-platform/utility'] = platform.version
+  await assert.rejects(f.verify(), /遗漏选装的插件依赖/)
+})
+
+test('逐目标核对原顺序和公开依赖，拒绝跨域选装', async t => {
+  const f = fixture(t)
+  const { binding } = await f.verify()
+  const [platform, business] = f.lock.published.map(item => item.name)
+  f.lock.publicPlatformPackages = [platform]
+  f.lock.consumers = { platform: [platform], management: [platform], 'business:fixture': [business] }
+  const selection = bindPluginConsumers(binding, f.lock, f.packages)
+  assert.deepEqual(selection.consumers['business:fixture'], { roots: [business], packages: [platform, business] })
+  assert.deepEqual(selection.publicPlatformPackages, [platform])
+  f.lock.consumers.management = [business]
+  assert.throws(() => bindPluginConsumers(binding, f.lock, f.packages), /超出 management 的发布范围/)
+  f.lock.consumers.management = [platform]
+  f.lock.publicPlatformPackages = []
+  assert.throws(() => bindPluginConsumers(binding, f.lock, f.packages), /超出 business:fixture 的发布范围/)
+  f.lock.publicPlatformPackages = [business]
+  assert.throws(() => bindPluginConsumers(binding, f.lock, f.packages), /平台公开包范围须由平台插件仓/u)
+})
+
+function buildAndTestCommit(root, source, revision, git) {
+  const directory = join(root, revision)
+  mkdirSync(directory)
+  const archive = join(directory, 'plugin.tgz')
+  const commit = git('rev-parse', 'HEAD')
+  execFileSync('git', ['-C', source, 'archive', '--format=tar.gz', `--output=${archive}`, commit])
+  execFileSync('tar', ['-xzf', archive, '-C', directory])
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  const result = spawnSync(process.execPath, ['--test', join(directory, 'package/label.test.mjs')], { env })
+  return { path: archive, commit, status: result.status, report: result.stdout }
+}
+
+test('从修复前失败的 Git 提交复现，发布通过测试的同一份归档', async t => {
+  const root = pluginTestWorkspace(t), source = join(root, 'business-source')
+  mkdirSync(join(source, 'package'), { recursive: true })
+  const git = (...args) => execFileSync('git', ['-C', source, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  git('init', '-b', 'main')
+  git('config', 'user.name', 'Plugin Fixture')
+  git('config', 'user.email', 'fixture@example.invalid')
+  git('config', 'core.hooksPath', '/dev/null')
+  writeFileSync(join(source, 'package/package.json'), JSON.stringify({ name: '@hep-business/fixture', version: '1.0.0', type: 'module' }))
+  writeFileSync(join(source, 'package/label.test.mjs'), `import assert from 'node:assert/strict'
+import { label } from './label.js'
+assert.equal(label('  ready  '), 'ready')\n`)
+  const update = code => {
+    writeFileSync(join(source, 'package/label.js'), `export const label = value => ${code}\n`)
+    git('add', '.')
+    git('commit', '-qm', '业务标签规范化')
+  }
+  update('value')
+  const failing = buildAndTestCommit(root, source, 'before', git)
+  assert.equal(failing.status, 1)
+  assert.match(failing.report.toString(), /AssertionError/)
+  update('value.trim()')
+  const fixed = buildAndTestCommit(root, source, 'fixed', git)
+  assert.equal(fixed.status, 0)
+  assert.notEqual(failing.commit, fixed.commit)
+  const f = publicationFixture(root, { businessCommit: fixed.commit, businessArtifact: fixed })
+  const verified = await verifyPluginPublications(root, f.evidence, f.lock, f.packages)
+  const published = verified.binding.packages.find(item => item.domain === 'business')
+  assert.equal(published.commit, fixed.commit)
+  assert.deepEqual(readFileSync(join(f.evidence, `${published.sha256}.tgz`)), readFileSync(fixed.path))
+  assert.deepEqual(readFileSync(join(f.evidence, `${published.testReportSha256}.test-report`)), fixed.report)
+})

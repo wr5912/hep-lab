@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
-import { doctor, initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls, configureCommitIdentity } from '../tools/hep-lab-space.mts'
+import { doctor, initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls } from '../tools/hep-lab-space.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -373,10 +373,12 @@ test('初始化按环境选择真实镜像，登记双端且保留 origin 和已
   assert.equal(git(business, 'rev-parse', 'HEAD'), before)
   assert.equal(readFileSync(join(business, 'keep.txt'), 'utf8'), 'local\n')
   assert.equal(git(business, 'remote', 'get-url', 'origin'), mirror)
-  for (const name of Object.values(repositoryPaths)) assert.equal(git(join(f.root, name), 'config', '--local', 'user.email'), 'luopeng@123.com')
+  for (const name of Object.values(repositoryPaths)) {
+    assert.doesNotMatch(git(join(f.root, name), 'config', '--local', '--name-only', '--list'), /^user\.(email|name)$/m)
+  }
   git(business, 'config', 'user.email', 'outside@example.invalid')
   interfaces.mock.mockImplementation(() => ({}))
-  configureCommitIdentity(business)
+  await initialize(f.root)
   assert.equal(git(business, 'config', 'user.email'), 'outside@example.invalid')
 })
 test('优先镜像连接失败后清理未完成克隆，使用另一端的固定提交', async t => {

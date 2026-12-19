@@ -1,10 +1,11 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { businessIdentity, businessSelector } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
 import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
@@ -12,7 +13,7 @@ import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { openPrivatePlatform } from './configuration.mts'
 import type { readDeliveryHandoff } from './delivery-journey-handoff.mts'
-import { probeInstanceSession } from './instance-journey-native.mts'
+import { codeOnlyVariantModel, probeInstanceSession } from './instance-journey-native.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 
 const yaml = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))('js-yaml')
@@ -42,12 +43,12 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
   const parent = options.qualifyPredecessor && selected.variantId ? selection.rollbackVersion?.sourceId : undefined
   const source = options.source ?? parent ?? businessSelector({ ...selected,
     tag: options.qualifyPredecessor ? execFileSync('git', ['rev-parse', '--verify', `${selected.tag}^`],
-      { cwd: join(data, '../business-agents'), encoding: 'utf8', timeout: 8000 }).trim() : options.revision ?? selected.tag })
+      { cwd: installedRepositoryLayout(dirname(program)).business, encoding: 'utf8', timeout: 8000 }).trim() : options.revision ?? selected.tag })
   const { tag: revision } = fixedDeliverySource(source)
   const codeOnly = selection.computeRoute === 'code-only' && source === evaluated.sourceId
   const sourceRef = `git:${revision}`
-  const model = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
-  assert.deepEqual(environment.model, model, '08 交接未使用冻结的 DeepSeek Flash 1017/off')
+  const parentModel = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
+  assert.deepEqual(environment.model, parentModel, '08 交接未使用冻结的 DeepSeek Flash 1017/off')
   const deployment = yaml.load(readFileSync(join(data, 'config/deployment.yaml'), 'utf8'))
   assert.equal(deployment?.runtimeEnvironment?.SECURITY_NOTIFICATIONS_NATS_URL, 'nats://127.0.0.1:14222', '通知来源超出本机范围')
   const { platform } = await openPrivatePlatform(base, data, workspaceId)
@@ -64,17 +65,17 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
       && instance.port === options.restart.port && instance.image_id === selection.image
       && instance.asset_status?.loaded?.container_id === options.restart.containerId, '托管切换前的实例代次发生变化')
   }
-  const request = { name, source, model_selection: model, ...(options.restart ? { port: options.restart.port, expected_source_id: options.restart.source }
-    : { identity_mode: 'development', access_mode: 'anonymous', business_control: true }) }
-  const [plannedEnvironment, detail, preview] = await Promise.all([
-    verifyEnvironment(), platform('agents/business/detail', { source }), platform('instances/preview', { ...request, operation: operationType }),
-  ])
+  const [plannedEnvironment, detail] = await Promise.all([verifyEnvironment(), platform('agents/business/detail', { source })])
   assert.equal(detail.source_id, source)
   assert.equal(detail.commit, revision)
   assert.equal(detail.dirty, false, '托管来源必须固定 Git 版本')
   assert.match(detail.digest, imageIdentity)
   if (source === evaluated.sourceId) assert.equal(detail.digest, `sha256:${evaluated.candidateSha256}`, '托管来源资产与封存评测不同')
   if (source === selection.rollbackVersion?.sourceId) assert.equal(detail.digest, `sha256:${selection.rollbackVersion.candidateSha256}`, '托管回退资产与已验收父版不同')
+  const model = codeOnly ? codeOnlyVariantModel(detail.harness) : parentModel
+  const request = { name, source, model_selection: model, ...(options.restart ? { port: options.restart.port, expected_source_id: options.restart.source }
+    : { identity_mode: 'development', access_mode: 'anonymous', business_control: true }) }
+  const preview = await platform('instances/preview', { ...request, operation: operationType })
   const { plan } = preview
   save('hosted-preview.json', { name, source: plan.source_id, sourceRef: plan.source_ref, image: plan.image_id,
     imageFingerprint: plan.image_build_fingerprint, missing: plan.missing_env_names, launchDigest: plan.launch_digest,
@@ -160,7 +161,7 @@ export async function switchHostedDeliveryVersions(handoff: ReturnType<typeof re
   const trialIdentity = fixedDeliverySource(trial)
   assert.equal(trialIdentity.tag, trialRevision, '变体回退目标须是 08 已评测的固定父版')
   const history = selected.variantId ? [trialRevision, releasedRevision] : [releasedRevision, trialRevision]
-  execFileSync('git', ['merge-base', '--is-ancestor', ...history], { cwd: join(data, '../business-agents'), timeout: 8000, stdio: 'ignore' })
+  execFileSync('git', ['merge-base', '--is-ancestor', ...history], { cwd: installedRepositoryLayout(dirname(program)).business, timeout: 8000, stdio: 'ignore' })
   const name = initial.business.instance
   assert.match(name, /^zz-test-10-[a-z0-9-]+$/)
   const home = join(data, '.hep/state/instances', name, 'dsh-home')

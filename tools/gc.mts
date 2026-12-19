@@ -3,9 +3,8 @@ import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpat
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { repositoryPaths } from './hep-lab-space.mts'
 import { reconcileOperations } from './operation-registry.mts'
-import { directoryAt, ensureDirectory, requireLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
+import { contract, directoryAt, ensureDirectory, requireLayout, workspaceDirectoryLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 import { cleanTmp } from '../harness-engineering-platform/packages/tooling/hep-deploy/layout/temporary-gc.mts'
 
 const worktree = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -66,7 +65,7 @@ function readReleases(root: string): Release[] {
   })
 }
 
-function recordReferences(root: string, sources: string[]) {
+function recordReferences(root: string, sources: string[], fileName = /^(?:run|manifest|summary|artifacts|execution|inputs\.lock)\.(?:json|ya?ml)$/) {
   const directories = [root], visited = new Set<string>()
   for (const directory of directories) {
     const stat = lstatSync(directory, { throwIfNoEntry: false })
@@ -78,19 +77,22 @@ function recordReferences(root: string, sources: string[]) {
       const path = join(directory, entry.name)
       if (entry.isSymbolicLink()) sources.push(resolve(dirname(path), readlinkSync(path)))
       else if (entry.isDirectory()) directories.push(path)
-      else if (entry.isFile() && /^(?:run|manifest|summary|artifacts|execution|inputs\.lock)\.(?:json|ya?ml)$/.test(entry.name)) sources.push(readFileSync(path, 'utf8'))
+      else if (entry.isFile() && fileName.test(entry.name)) sources.push(readFileSync(path, 'utf8'))
     }
   }
 }
 
 function protectedReferences(root: string) {
   const sources: string[] = []
-  const data = join(root, repositoryPaths.data)
+  const data = join(root, workspaceDirectoryLayout(root).repositories.data)
   for (const name of ['workspace.lock.yaml', 'workspace.lock.previous.yaml']) {
     const path = join(root, '.hep', name)
     if (existsSync(path) && realpathSync(path) === path && lstatSync(path).isFile()) sources.push(readFileSync(path, 'utf8'))
   }
-  for (const path of ['evolution/runs', '.hep/state/evaluation-staging', '.hep/state/mcp/runs']) recordReferences(join(data, path), sources)
+  for (const path of ['evolution/runs', '.hep/state/evaluation-staging']) recordReferences(join(data, path), sources)
+  for (const [directory, segment] of [['runs', 'composition-run-file'], ['executions', 'composition-execution-file']] as const) {
+    recordReferences(join(data, '.hep/state/mcp', directory), sources, new RegExp(`^${contract.segments[segment]}$`, 'u'))
+  }
   return sources
 }
 
@@ -230,7 +232,8 @@ function gcContractFiles(programRoot: string) {
 export async function executeGc(root: string, apply: boolean, progress: Progress) {
   root = requireLayout(root)
   progress('正在查找符合保留规则的制品和测试回执')
-  const programRoot = join(root, repositoryPaths.platform), dataRoot = join(root, repositoryPaths.data)
+  const { repositories } = workspaceDirectoryLayout(root)
+  const programRoot = join(root, repositories.program), dataRoot = join(root, repositories.data)
   const workspace = document(join(dataRoot, 'workspace.json'))
   if (!/^workspace-[a-zA-Z0-9-]+$/.test(workspace?.id ?? '') || realpathSync(dataRoot) !== dataRoot) throw Error('工作区归属无法核对')
   const { audit, references } = gcContractFiles(programRoot)

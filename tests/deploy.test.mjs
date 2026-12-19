@@ -184,6 +184,7 @@ async function inspectFixture(t, changes = {}) {
   for (const [path, content] of Object.entries(changes.contents ?? {})) paths.set(path, content)
   const manifest = JSON.stringify({ schemaVersion: changes.schemaVersion ?? 1,
     files: [...paths.keys()].filter(path => path !== changes.unlisted).map(path => ({ path })),
+    ...(changes.image && { image: changes.image }),
     package: { arch: 'amd64', ...(changes.cli && { cliLayout: changes.cli }),
       ...(changes.deployLayout !== undefined && { deployLayout: changes.deployLayout }) } }, null, 2) + '\n'
   paths.set('install/manifest.json', manifest)
@@ -204,9 +205,16 @@ test('ZIP 检查接受解压根五仓相对布局及集中安装材料', async t
   const result = await inspectFixture(t)
   assert.equal(result.package.arch, 'amd64')
   assert.equal(result.manifest_files, 16)
-  assert.equal(result.installed_bytes, 84)
+  assert.equal(result.installed_bytes, 91)
   assert.equal(result.image, null)
   assert.equal(result.preconfigured_database, false)
+})
+
+test('ZIP 容量预算包含随工作区保留的 Runtime 归档', async t => {
+  const image = { id: 'sha256:' + 'a'.repeat(64), archive: 'install/images/runtime.tar' }
+  const result = await inspectFixture(t, { image })
+  assert.equal(result.installed_bytes, 98)
+  assert.deepEqual(result.image, image)
 })
 
 test('ZIP 新 CLI 布局须含应用入口、清单标记和单一分派实现', async t => {

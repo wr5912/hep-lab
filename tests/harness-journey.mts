@@ -1,3 +1,4 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -122,7 +123,7 @@ async function main() {
     const gatewayOrigin = new URL(handoff.entry).origin
     const target = { ...active, workspaceId, gatewayOrigin, businessOrigin: gatewayOrigin }
     const { platform } = await openPrivatePlatform(target.base, target.data, workspaceId)
-    const repository = realpathSync(resolve(target.data, '../business-agents'))
+    const repository = realpathSync(installedRepositoryLayout(dirname(target.program)).business)
     const [observed, connectivity, access, business] = await Promise.all([
       platform('instances/detail', { name: handoff.instance.name }), platform('mcp/configuration'),
       platform('mcp/control/status'), platform('agents/business/detail', { source: sourceId }),

@@ -7,7 +7,7 @@
     "max-depth": 0,
     "max-lines": 0,
     "max-lines-per-function": 0,
-    "sonarjs/cognitive-complexity": 4,
+    "sonarjs/cognitive-complexity": 1,
     "floating-promise": 0,
     "duplicate-blocks": 2,
     "ruff-complexity": 0,
@@ -19,5 +19,10 @@
   },
   "C-TEST-02": {
     "source-text-assertions": 0
+  },
+  "C-REV-01.fingerprints": {
+    "547221ec324edd8ed1f425c3ac07e30b4fb4742706c2076af35e554ea54b1e43": 1,
+    "5902d76fbd64da2a5b4174c36750b7e75782fba9d5efd1cbec2454048634a00d": 1,
+    "c8aeeb57d1803971f3ed288546719b12dd8fd86fade5de1c23a7e930e4bf1566": 1
   }
 }

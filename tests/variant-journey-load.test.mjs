@@ -4,18 +4,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { qualifyGeneratedVariant } from './variant-journey-load.mts'
+import { journeyAgentId } from './journey-contract.mts'
 
-const sourceId = `business:security-operations-expert-mock/variants/VAR-0123456789abcdef0123@${'b'.repeat(40)}`
+const sourceId = `business:${journeyAgentId}/variants/VAR-0123456789abcdef0123@${'b'.repeat(40)}`
 const image = `sha256:${'a'.repeat(64)}`
 const imageFingerprint = `sha256:${'2'.repeat(64)}`
 const build = `sha256:${'c'.repeat(64)}`
 const loadedDigest = `sha256:${'e'.repeat(64)}`
 const instanceId = 'f'.repeat(32)
-const model = { provider: 'fixture', model: 'fixture', reasoningEffort: 'off' }
+const model = { provider: 'harness-code-only', model: 'workflow-v1', reasoningEffort: 'off' }
 const base = new URL('http://172.17.0.1:18440/hep/')
 const businessOrigin = 'http://172.17.0.1:18441/'
 
-function fixture(t, { previewSource = sourceId, probeFails = false, cleanupSource = sourceId } = {}) {
+function fixture(t, { previewSource = sourceId, probeFails = false, cleanupSource = sourceId, main = model } = {}) {
   const data = mkdtempSync(join(tmpdir(), 'hep-09-qualify-'))
   t.after(() => rmSync(data, { recursive: true, force: true }))
   mkdirSync(join(data, 'config'))
@@ -24,7 +25,8 @@ function fixture(t, { previewSource = sourceId, probeFails = false, cleanupSourc
   const changes = []
   let registered
   const platform = async (method, request) => {
-    if (method === 'agents/business/detail') return { source_id: sourceId, commit: 'b'.repeat(40), digest: build, dirty: false }
+    if (method === 'agents/business/detail') return { source_id: sourceId, commit: 'b'.repeat(40), digest: build, dirty: false,
+      harness: { model_bindings: { main } } }
     if (method === 'instances/preview' && request.operation === 'create') return { name: request.name, plan: {
       source_id: previewSource, image_id: image, image_build_fingerprint: imageFingerprint, port: 19400, missing_env_names: [],
       business_control: { source_digest: build }, launch_digest: loadedDigest,
@@ -56,7 +58,7 @@ function fixture(t, { previewSource = sourceId, probeFails = false, cleanupSourc
     return { tool: { name: 'asset-read', callId: 'current', assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false },
       modelCalls: 0, modelReceiptSha256: '3'.repeat(64), workflowReceiptSha256: '4'.repeat(64), replyVerified: true }
   }
-  const run = () => qualifyGeneratedVariant(platform, { data, base, workspaceId: 'workspace-fixture', modelSelection: model, image, imageFingerprint },
+  const run = () => qualifyGeneratedVariant(platform, { data, base, workspaceId: 'workspace-fixture', image, imageFingerprint },
     { sourceId, assetSha256: build.slice(7) }, (file, proof) => evidence.set(file, proof), probe)
   return { run, evidence, changes }
 }
@@ -70,6 +72,7 @@ test('09 自动加载经过源身份核对的固定低算力变体，验证原�
   assert.deepEqual(changes.map(row => row.operation), ['create', 'delete'])
   assert.match(changes[0].name, /^zz-test-09-[0-9a-f]+$/)
   assert.equal(changes[0].expected_source_digest, build)
+  assert.deepEqual(changes[0].model_selection, model)
   assert.equal(changes[1].expected_instance_id, instanceId)
   assert.ok(evidence.has('variant-load-cleanup.json'))
 })
@@ -78,6 +81,11 @@ test('09 源变化时不创建实例，探针失败时仍清理本次实例', as
   const refused = fixture(t, { previewSource: 'business:different' })
   await assert.rejects(refused.run(), /托管预览/)
   assert.deepEqual(refused.changes, [])
+  for (const main of [null, { ...model, reasoningEffort: 'high' }, { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }]) {
+    const wrong = fixture(t, { main })
+    await assert.rejects(wrong.run(), /关闭推理的本机 main 路由/)
+    assert.deepEqual(wrong.changes, [])
+  }
   const failed = fixture(t, { probeFails: true })
   await assert.rejects(failed.run(), /回执缺少零模型证据/)
   assert.deepEqual(failed.changes.map(row => row.operation), ['create', 'delete'])

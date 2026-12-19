@@ -86,7 +86,8 @@ export async function evaluate(client: Client, input: { requireDisclosure: boole
   }
   assert.ok(review.actual.callCount === 1 && review.actual.route && result.sealed.state === 'completed')
   return { runId: result.runId, caseId, source, evaluationSha256: evaluation.sha256, casesSha256: result.sealed.evaluationCasesSha256,
-    candidateSha256: result.sealed.candidateSha256, image: result.sealed.image, first, reviewState: review.state, targetUsage: review.targetUsage, independentVerdict: review.independentVerdict,
+    candidateSha256: result.sealed.candidateSha256, image: result.sealed.image, imageFingerprint: result.sealed.imageFingerprint,
+    first, nativeJudge: review.nativeJudge, reviewState: review.state, targetUsage: review.targetUsage, independentVerdict: review.independentVerdict,
     platformVerdict: review.platformVerdict, actual: review.actual, verdict: review.independentVerdict }
 }
 

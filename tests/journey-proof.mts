@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict'
-import { validSample, feedbackSha256, instructionSha256 } from './journey-answer.mts'
+import { validSample, validMockAnswer, feedbackSha256, instructionSha256 } from './journey-answer.mts'
 import { readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
-import { repositoryPaths } from '../tools/hep-lab-space.mts'
+import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { checkpointEvidence } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-contract.mts'
 import { proofPath } from './journey-stage.mts'
 import { assertJourneyLayout } from './journey-layout.mts'
 import { verifyWebDirectoryEvidence, type WebScope } from './journey-web-directory.mts'
 
-function verifyFrozenCompositionDirectories(installed: any, directoryLayout: any) {
+function verifyFrozenCompositionDirectories(installed: any, directoryLayout: any, repositoryPath: string) {
   const initial = installed.checks?.find((check: any) => check.name === '首次启动安装后正式verify取得真实在线身份')
   assert.ok(initial?.ok === true && Array.isArray(initial.detail), '缺少首次实际安装的组件核验原件')
   const expected = directoryLayout.delegated.filter((row: any) => row?.owner === '冻结组合合同')
     .map(({ path }: { path: string }) => path).sort()
-  const prefix = repositoryPaths.data + '/'
+  const prefix = repositoryPath + '/'
   const rows = initial.detail.filter((check: any) => check.id === 'frozen-lfx-sources')
   if (!expected.length && !rows.length) return
   assert.ok(rows.length === 1 && rows[0].status === 'ok' && Array.isArray(rows[0].paths)
@@ -53,10 +53,11 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
     '目录校验须绑定同批五仓安装和独立安装的实体根')
   assertJourneyLayout(hosted.directoryLayout, dirname(program), 'workspace')
   assertJourneyLayout(delivery.directoryLayout, standaloneRoot, 'standalone')
-  assert.equal(data, join(dirname(program), 'manager-workspace/harness-engineering-platform-data'))
+  const dataPath = repositoryPathsForLayout(release.directoryLayoutVersion).data
+  assert.equal(data, join(dirname(program), dataPath), '旅程数据仓路径与候选目录合同不符')
   assert.match(hosted.name, /^zz-test-[a-z0-9-]+$/)
   const instance = join(data, '.hep/state/instances', hosted.name)
-  if (verifyFrozenOwners) verifyFrozenCompositionDirectories(installed, hosted.directoryLayout)
+  if (verifyFrozenOwners) verifyFrozenCompositionDirectories(installed, hosted.directoryLayout, dataPath)
   verifyWebDirectoryOwners(hosted.directoryLayout, hosted.directoryRuntime, { root: dirname(program), layout: 'workspace',
     home: join(instance, 'dsh-home'), projectWorkspace: join(instance, 'project-workspace'), containerId: hosted.containerId,
     mounts: hosted.directoryMounts, workspaceWritable: true })
@@ -96,7 +97,18 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
   assert.ok(feedback.feedbackId && feedback.preview && feedback.sessionId === hosted.turn.sessionId
     && candidate.feedbackId === feedback.feedbackId && candidate.parent === original && candidate.commit !== original
     && /^[a-f0-9]{40}$/.test(candidate.commit) && candidate.sourceId === prefix + '@' + candidate.commit, '反馈与候选父版不符')
+  for (const originalReply of [feedback, restart.session]) {
+    assert.ok(hosted.turn.messageId && ['messageId', 'sessionId', 'requestId', 'replySha256'].every(key =>
+      originalReply?.[key] === hosted.turn[key]), '反馈或恢复未绑定原始答复')
+  }
+  assert.ok([baseline, regression].every(item => item.image === release.image.id && item.imageFingerprint === release.image.fingerprint)
+    && [hosted, variant, switched, restart].every(item => item.imageId === release.image.id)
+    && [hosted, variant, switched].every(item => item.turn.imageId === item.imageId), '阶段运行镜像与本批次不一致')
+  assert.ok([baseline, regression].every(item => /^[a-f0-9]{64}$/.test(item.candidateSha256))
+    && baseline.candidateSha256 !== regression.candidateSha256
+    && candidate.platformDigest === 'sha256:' + regression.candidateSha256, '业务候选摘要与评测原件不一致')
   assert.ok([hosted, switched].every(item => item.turn.invocation === 'invoked'
+    && validMockAnswer(item.turn, item.turn.replySha256)
     && /^[0-9a-f]{64}$/.test(item.turn.replySha256)) && switched.turn.disclosed === true,
   '缺少目标模型调用或候选可见来源声明')
   assert.ok([baseline, regression].every(item => validSample({ ...item, state: item.reviewState })) && regression.actual.disclosed
@@ -109,7 +121,7 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
       && item.evaluationSha256 === edit.evaluation.sha256 && mock(item.actual?.mock) && item.actual?.route?.model === config.selection.model),
   '基线与候选未在同一用例上完成真实模型和 Mock 查询')
   assert.ok(variant.parent === candidate.sourceId && variant.source.startsWith(prefix + '/variants/' + variant.variantId + '@')
-    && variant.turn.modelCalls === 0 && variant.turn.workflowReceiptSha256, '低算力变体缺少运行证据')
+    && variant.turn.modelCalls === 0 && variant.turn.invocation === 'none' && variant.turn.workflowReceiptSha256, '低算力变体缺少运行证据')
   assert.ok(media?.sourceId === source && delivery.source === source && delivery.hosted === hosted.containerId
     && delivery.arch === release.arch && delivery.installation?.mode === 'offline' && delivery.installation.archiveSha256 === media.sha256
     && delivery.installerSha256 === media.installerSha256 && delivery.runtime?.image === release.image.id

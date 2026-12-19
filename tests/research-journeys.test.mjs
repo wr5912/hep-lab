@@ -116,7 +116,9 @@ test('08 手写目标绕不开正式交接，旧入口不请求平台', async t 
 
 test('固定变体预览核对两侧冻结来源和 Case，全部场景均不派发', async t => {
   const { root, evidence } = workspaceFixture(t)
-  const data = join(root, 'data'), business = join(root, 'business-agents')
+  const data = join(root, 'harness-engineering-platform-data'), business = join(root, 'manager-workspace', 'business-agents')
+  mkdirSync(join(root, '.hep'), { recursive: true })
+  writeFileSync(join(root, '.hep/sources.json'), JSON.stringify({ directory_layout_version: 3 }))
   const agent = 'zz-test-research-pair', workspace = 'workspace-research-pair'
   const agentRoot = join(business, 'agents', agent)
   mkdirSync(join(data, '.hep/state/credentials'), { recursive: true })

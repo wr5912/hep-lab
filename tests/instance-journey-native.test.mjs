@@ -129,3 +129,35 @@ for (const [status, body, expectedCode, message] of [
     assert.deepEqual(failure, { method: 'evaluation.tools-ready', sessionId, requiredTool, ready: false, code: expectedCode, httpStatus: status })
   })
 }
+
+test('反馈与重启后回读按原始请求、轮末、消息及摘要选择答复，拒绝跨页替代', async () => {
+  const { originalSession } = await import('./journey-operations.mts')
+  const { createHash } = await import('node:crypto')
+  const replySha256 = createHash('sha256').update('reply1').digest('hex')
+  const url = 'http://127.0.0.1:1/'
+  const turn = { gatewayUrl: url, sessionId: 'original', requestId: 'req1', requestSequence: 1,
+    completionSequence: 3, messageId: 'msg1', replySha256 }
+  const rows = [1, 2].flatMap(i => [
+    { seq: 3 * i - 2, type: 'user/message', data: { source: { kind: 'user', rpcId: 'req' + i } } },
+    { seq: 3 * i - 1, type: 'assistant/message', data: { message: { id: 'msg' + i, content: [{ type: 'text', text: 'reply' + i }] } } },
+    { seq: 3 * i, type: 'turn/end', data: { reason: { kind: 'completed' } } },
+  ])
+  const load = (history, pages, fields = {}) => originalSession(async () => ({ url }), { turn: { ...turn, ...fields } },
+    async (_, method, { beforeSeq, address }) => {
+      assert.equal(method, 'session/events')
+      assert.equal(address.sessionId, 'original')
+      const records = history.filter(row => row.seq < (beforeSeq ?? Infinity)).map(event => ({ event }))
+      return { records: records.slice(-pages), hasMore: records.length > pages }
+    })
+  for (const pages of [10, 3, 2, 1]) {
+    const receipt = await load(rows, pages)
+    assert.equal(receipt.messageId, 'msg1')
+    assert.equal(receipt.replySha256, replySha256)
+  }
+  const aborted = structuredClone(rows)
+  aborted[2].data.reason.kind = 'aborted'
+  for (const history of [rows.slice(3), rows.filter(row => row.seq !== 2), aborted]) await assert.rejects(load(history, 2))
+  for (const fields of [{ messageId: 'msg2' }, { replySha256: 'e'.repeat(64) }, { completionSequence: 6 }]) {
+    await assert.rejects(load(rows, 2, fields))
+  }
+})

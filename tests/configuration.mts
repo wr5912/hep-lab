@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -125,7 +126,7 @@ export async function activateHandoff(handoff: ReturnType<typeof readConfigurati
   assert.equal(receipt.paths.home, home)
   assert.ok([join(home, 'hep-lab'), join(evidence, 'installation')].includes(installation), '01 安装须位于本次离线验收目录')
   const program = join(installation, 'harness-engineering-platform')
-  const data = join(installation, 'manager-workspace/harness-engineering-platform-data')
+  const data = join(installation, repositoryPathsForLayout(receipt.release?.directoryLayoutVersion).data)
   const manager = join(installation, 'platform-manager-dsh-home')
   for (const path of [installation, home, program, data, manager]) assert.equal(realpathSync(path), path, '01 安装目录须保持真实路径')
   assert.equal(receipt.paths.program, program)

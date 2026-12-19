@@ -326,14 +326,22 @@ function archivedBaselineFixture(businessVerdict) {
     .map(([type, data], seq) => ({ session_log: 'session.jsonl', event: { seq, type, data } }))
   const jsonl = rows => rows.map(row => JSON.stringify(row)).join('\n')
   const checkedLoad = { workspace_matches: true, preset_matches: true, session_id: session }
+  const decision = { verdict: businessVerdict, reason: '已核对固定用例的原始回执。' }
+  const judgeText = JSON.stringify(decision)
+  const judgeEvents = [
+    userMessage('复核固定用例'),
+    ['request/header', { header: { config: model, tools: [] } }],
+    ['assistant/message', { usage: { inputTokens: 10, outputTokens: 5 }, message: { source: { kind: 'model', ...model }, content: blocks(judgeText) } }],
+    ended,
+  ].map(([type, data], seq) => ({ session_log: 'judge.jsonl', event: { seq, type, data } }))
   const evidence = {
     trace: ['trace.jsonl', jsonl([{ session_log: 'session.jsonl', event: { type: 'session', id: session } }, ...events])],
     tools: ['tools.jsonl', jsonl(events.filter(row => row.event.type.startsWith('tool/')))],
     answer: ['response.json', JSON.stringify({ session_id: session, inputs, assistant_texts: replies })],
     checks: ['checks.json', JSON.stringify({ ...checkedLoad, case_id: caseId, trace_available: true })],
-    judge: ['judge.json', JSON.stringify({ checks: { session_id: judgeSession, route: model }, response: { verdict: businessVerdict } })],
-    judgeTrace: ['judge-trace.jsonl', jsonl([{ session_log: 'judge.jsonl', event: { type: 'session', id: judgeSession } },
-      ...[request, ended].map(([type, data], seq) => ({ session_log: 'judge.jsonl', event: { seq, type, data } }))])],
+    judge: ['judge.json', JSON.stringify({ checks: { session_id: judgeSession, route: model, invocation: 'invoked',
+      answer_sha256: createHash('sha256').update(judgeText).digest('hex') }, response: decision })],
+    judgeTrace: ['judge-trace.jsonl', jsonl([{ session_log: 'judge.jsonl', event: { type: 'session', id: judgeSession } }, ...judgeEvents])],
   }
   const evidencePath = name => `${runPath}/evidence/${caseId}/${name}`
   const sources = Object.fromEntries(Object.entries(evidence).map(([kind, [name, text]]) => [kind, { path: evidencePath(name),

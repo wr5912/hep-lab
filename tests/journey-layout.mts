@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { basename, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { contract } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
+import { contract, workspaceDirectoryLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 
 const contractPath = 'packages/host/hep-context/resources/directory-layout.json'
 const sourceProgram = fileURLToPath(new URL('../harness-engineering-platform/', import.meta.url))
@@ -11,6 +11,11 @@ const taskIdPattern = new RegExp(`^${contract.segments.UUID}$`, 'u')
 type Layout = 'workspace' | 'standalone'
 type Inspection = ReturnType<typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts').inspectLayout>
 type Mount = { Type: string; Source: string; Destination: string; RW: boolean }
+
+export function installedRepositoryLayout(root: string) {
+  const { repositories } = workspaceDirectoryLayout(root)
+  return { data: join(root, repositories.data), business: join(root, repositories.business) }
+}
 
 export function directoryContractSha256(program = sourceProgram) {
   const path = resolve(program, contractPath)

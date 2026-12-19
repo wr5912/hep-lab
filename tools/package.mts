@@ -3,13 +3,15 @@ import { autoClean, persistentOutput } from './storage.mts'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, writeSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { repositoryLayoutFor, repositoryPathsFor, verifyWorkspacePluginSources } from './hep-lab-space.mts'
 import { listRepositories } from './hep-lab-repos.mts'
 import { readWorkspaceLock } from './workspace-lock.mts'
-import { candidateDirectoryRules, captureCandidateDirectories, directoryRuleReport } from './release-directory-evidence.mts'
+import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, type CandidatePaths } from './release-directory-evidence.mts'
+import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from './plugin-publication.mts'
 import { journeyAgentId } from '../tests/journey-contract.mts'
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -18,7 +20,7 @@ const git = (root: string, args: string[]) => execFileSync('git', ['-C', root, .
 const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
 const sha256Pattern = /^[0-9a-f]{64}$/
 const packageInputKeys = ['environment', 'arch', 'image', 'agentImage', 'runtime', 'config', 'assetContract'] as const
-export const candidateBuildChecks = ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-DEP-07'] as const
+export const candidateBuildChecks = ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'data-C-DEP-07'] as const
 type CandidateBuildCheck = typeof candidateBuildChecks[number]
 const resilienceCases = ['module-start', 'async-reject', 'mcp-upstream', 'optional-plugin', 'model-429', 'supervisor-restart', 'evidence-disk', 'postgres-offline']
 const releaseReport = 'evidence/platform-resilience.json'
@@ -60,7 +62,7 @@ function verifyPackageSource(root: string, result: Resilience) {
 export function repositorySnapshot(root: string, requireClean = false) {
   return Object.fromEntries(listRepositories(root, 'normal').map(repo => {
     if (repo.error || !repo.commit) throw Error(repo.error ?? `${repo.name} 缺少提交`)
-    if (requireClean && repo.dirty) throw Error(`正式候选要求五仓工作树干净：${repo.name} 有未提交改动`)
+    if (requireClean && repo.dirty) throw Error(`正式候选要求仓库工作树干净：${repo.name} 有未提交改动`)
     return [repo.key, { path: relative(root, repo.path) || '.', url: repo.url, ref: repo.branch, commit: repo.commit }]
   }))
 }
@@ -94,7 +96,7 @@ async function readPackagePlan(root: string, environment: string, strictImage = 
   const current = join(program, 'packages/tooling/hep-deploy/release-config.mts')
   const entry = existsSync(current) ? current : join(program, 'platform/deploy/release-config.mts')
   const { releasePlan } = await import(pathToFileURL(entry).href)
-  return releasePlan(program, join(root, 'manager-workspace/harness-engineering-platform-data'), environment, { strictImage })
+  return releasePlan(program, join(root, repositoryPathsFor(root).data), environment, { strictImage })
 }
 
 function packageInputDrift(lock: any, plan: any, keys: readonly string[] = packageInputKeys) {
@@ -163,6 +165,7 @@ function candidateLock(root: string, repositories: ReturnType<typeof repositoryS
   if (readFileSync(join(root, '.hep/workspace.lock.yaml'), 'utf8').trim() !== git(root, ['show', `${repositories.workspace.commit}:.hep/workspace.lock.yaml`])) {
     throw Error('正式候选的工作区锁与控制仓提交不同')
   }
+  assert.deepEqual(Object.keys(lock.repositories ?? {}).sort(), Object.keys(repositories).sort(), '正式候选工作区锁的仓库集合与来源清单不符')
   for (const [key, source] of Object.entries(repositories)) {
     const pinned = lock.repositories?.[key]?.commit
     if (!/^[0-9a-f]{40}$/.test(pinned ?? '')) throw Error(`正式候选的工作区锁缺少 ${key} 来源提交`)
@@ -173,6 +176,29 @@ function candidateLock(root: string, repositories: ReturnType<typeof repositoryS
     throw Error(`正式候选的 ${key} 来源提交与工作区锁不同`)
   }
   return lock
+}
+
+async function freezeCandidateSources(root: string, publicationInput?: string) {
+  const repositories = repositorySnapshot(root, true)
+  const declared = repositoryLayoutFor(root)
+  const directoryLayoutVersion = declared.version
+  const paths = candidateRepositoryPaths(repositories, directoryLayoutVersion, Boolean(declared.paths.platform_plugins))
+  const lock = candidateLock(root, repositories)
+  if (Boolean(paths.platform_plugins) !== Boolean(publicationInput)) {
+    throw Error(paths.platform_plugins ? '七仓正式候选需要 --plugin-publications <插件发布原件目录>' : '--plugin-publications 仅用于七仓正式候选')
+  }
+  const publication = publicationInput ? await freezePluginPublication(root, publicationInput, lock.pluginSources) : undefined
+  return { repositories, lock, paths, directoryLayoutVersion, publication }
+}
+
+async function freezePluginPublication(root: string, input: string,
+  lock: Parameters<typeof verifyPluginPublications>[2] & Parameters<typeof bindPluginConsumers>[1]) {
+  const sources = await verifyWorkspacePluginSources(root)
+  assert.ok(sources, '七仓正式候选缺少插件仓冻结来源')
+  const directory = resolve(root, input)
+  const verified = await verifyPluginPublications(root, directory, lock, sources.packages)
+  const binding = bindPluginConsumers(verified.binding, lock, sources.packages)
+  return { directory, sources, verified, binding }
 }
 
 async function candidatePlan(root: string, environment: string, repositories: ReturnType<typeof repositorySnapshot>, lock: any, combined: boolean) {
@@ -209,23 +235,38 @@ function assertSharedRuntime(plan: any) {
   }
 }
 
-export function verifyBuildCheck(bytes: Buffer, id: CandidateBuildCheck, platformCommit: string, checkerVersion: string, createdAt: string, finishedAt: number) {
+type BuildScope = {
+  workspaceRoot: string; commits: Record<string, string>; paths: CandidatePaths; checkerVersion: string
+  createdAt: string; finishedAt: number
+}
+
+function buildTarget(root: string, paths: CandidatePaths, label: CandidateBuildCheck) {
+  const repository = label === 'data-C-DEP-07' ? 'data' : 'platform'
+  return { path: resolve(root, paths[repository]), id: label.replace(/^data-/, ''), repository }
+}
+
+export function verifyBuildCheck(bytes: Buffer, label: CandidateBuildCheck, scope: BuildScope) {
+  const { checkerVersion, createdAt, finishedAt } = scope
+  const { id, path, repository: key } = buildTarget(scope.workspaceRoot, scope.paths, label)
   const report = JSON.parse(bytes.toString('utf8'))
   const checker = report?.checker
   assert.equal(checker?.version, checkerVersion, `候选构建前检查 ${id} 的检查器版本与候选不一致`)
   assert.ok(report?.schema_version === 1
     && [checker.nodeVersion, checker.platform, checker.arch].every(value => typeof value === 'string' && value), `候选构建前检查 ${id} 的检查器版本或环境缺失`)
-  assert.ok(report.ok === true && Array.isArray(report.repositories) && report.repositories.length === 1, `候选构建前检查 ${id} 未通过`)
+  assert.ok(report.ok === true && Array.isArray(report.repositories) && report.repositories.length === 1
+    && !report.skipped?.length && !report.deferred?.length, `候选构建前检查 ${label} 未通过`)
   const repository = report.repositories[0]
-  assert.equal(repository?.source?.commit, platformCommit, `候选构建前检查 ${id} 的程序提交与候选不一致`)
-  assert.ok(repository?.source?.dirty === false && repository.source.changedOnly === false && repository.point === 'B',
-    `候选构建前检查 ${id} 须在干净程序仓执行 B 点全量检查`)
+  assert.equal(repository?.root, path, `构建前检查 ${label} 仓根不符`)
+  assert.equal(repository?.source?.commit, scope.commits[key], `候选构建前检查 ${id} 的${key === 'data' ? '数据' : '程序'}提交与候选不一致`)
+  assert.ok(repository?.source?.dirty === false && repository.source.changedOnly === false && repository.point === 'B'
+    && !repository.skipped?.length && !repository.deferred?.length && repository.grace === false, `候选构建前检查 ${label} 须在干净${key === 'data' ? '数据' : '程序'}仓执行 B 点全量检查`)
   const check = repository.checks?.[0]
   assert.ok(repository.ok === true && Array.isArray(repository.checks) && repository.checks.length === 1 && check?.id === id
-    && check.mode === 'block' && check.status === 'pass' && Array.isArray(check.findings) && !check.findings.length,
-    `候选构建前检查 ${id} 缺少通过原件`)
+    && check.mode === 'block' && check.status === 'pass' && Array.isArray(check.findings) && !check.findings.length
+    && !check.deferred && !check.skipped && Array.isArray(check.accepted) && !check.accepted.length,
+    `候选构建前检查 ${label} 缺少通过原件`)
   const start = Date.parse(repository.startedAt), finish = Date.parse(repository.finishedAt)
-  assert.ok(start >= Date.parse(createdAt) && finish >= start && finish <= finishedAt, `候选构建前检查 ${id} 的执行时间不在候选批次内`)
+  assert.ok(start >= Date.parse(createdAt) && finish >= start && finish <= finishedAt, `候选构建前检查 ${label} 的执行时间不在候选批次内`)
   return checker
 }
 
@@ -240,24 +281,29 @@ export function candidateChecker(program: string, platformCommit: string) {
   return { runner: join(program, entry), checkerVersion }
 }
 
-function checkCandidateBuild(root: string, out: string, platformCommit: string, createdAt: string,
+function checkCandidateBuild(root: string, out: string, candidate: Pick<BuildScope, 'commits' | 'paths' | 'createdAt'>,
   { runner, checkerVersion }: ReturnType<typeof candidateChecker>) {
-  const program = join(root, 'harness-engineering-platform')
-  const reports = Object.fromEntries(candidateBuildChecks.map(id => {
-    const report = join(out, 'evidence', `${id}.json`)
-    const result = spawnSync(process.execPath, [runner, '--root', program, '--point', 'B', '--id', id, '--json'], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const workspaceRoot = realpathSync(root)
+  const exitCodes: Record<string, number> = {}
+  const reports = Object.fromEntries(candidateBuildChecks.map(label => {
+    const { path, id } = buildTarget(workspaceRoot, candidate.paths, label)
+    assert.equal(realpathSync(path), path, `构建检查 ${label} 需要实体仓库`)
+    const report = join(out, 'evidence', `${label}.json`)
+    const result = spawnSync(process.execPath, [runner, '--root', path, '--point', 'B', '--id', id, '--strict', '--json'], { stdio: ['ignore', 'pipe', 'inherit'] })
     if (result.stdout?.length) writeFileSync(report, result.stdout, { mode: 0o600, flag: 'wx' })
     if (result.status !== 0 || result.error || !result.stdout?.length) throw new Error(`正式候选构建前检查 ${id} 未通过，检查原件 ${report}`, { cause: result.error })
-    verifyBuildCheck(result.stdout, id, platformCommit, checkerVersion, createdAt, Date.now())
-    return [id, digest(result.stdout)]
+    exitCodes[label] = result.status
+    verifyBuildCheck(result.stdout, label, { ...candidate, workspaceRoot, checkerVersion, finishedAt: Date.now() })
+    return [label, digest(result.stdout)]
   }))
-  return { checkerVersion, reports }
+  return { checkerVersion, workspaceRoot, reports, exitCodes }
 }
 
-async function platformPlan(root: string, environment: string) {
-  const program = join(root, 'harness-engineering-platform'), data = join(root, 'manager-workspace/harness-engineering-platform-data')
+async function platformPlan(root: string, environment: string, kind?: string) {
+  const program = join(root, 'harness-engineering-platform'), data = join(root, repositoryPathsFor(root).data)
   console.error('hep-lab: 正在解析打包计划并准备构建环境')
-  return JSON.parse(await runPackageCommand(root, ['release-plan', '--program-root', program, '--data-root', data, '--environment', environment], { capture: true }))
+  return JSON.parse(await runPackageCommand(root, ['release-plan', '--program-root', program, '--data-root', data, '--environment', environment,
+    ...(kind === 'agent' ? ['--kind', 'agent'] : [])], { capture: true }))
 }
 
 export function assertLocked(root: string, lock: any, plan: any) {
@@ -280,18 +326,33 @@ export function assertLocked(root: string, lock: any, plan: any) {
   return warnings
 }
 
+function registeredImageArgs(plan: any) {
+  const { image, agentImage, agent } = plan
+  if (!/^sha256:[0-9a-f]{64}$/.test(image?.id ?? '') || !sha256Pattern.test(image?.archiveSha256 ?? '')
+    || image.arch !== plan.arch || !isAbsolute(agent?.imageArchive ?? '')) throw Error('独立包缺少默认 Runtime 原包、完整 Image ID 或归档摘要')
+  assertRegisteredImage(image, agentImage)
+  return ['--expected-image-id', image.id, '--expected-archive-sha256', image.archiveSha256]
+}
+
+function assertRegisteredImage(expected: any, observed: any) {
+  for (const key of ['id', 'arch', 'fingerprint', 'archiveSha256']) {
+    if (!expected?.[key] || expected[key] !== observed?.[key]) throw Error('独立包默认 Runtime 原包已变更')
+  }
+}
+
 function commands(root: string, plan: any, out: string, kind: string, agent?: string, frozen?: ReturnType<typeof repositorySnapshot>) {
-  const program = join(root, 'harness-engineering-platform'), data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  const program = join(root, 'harness-engineering-platform'), data = join(root, repositoryPathsFor(root).data)
   const common = ['--program-root', program, '--data-root', data, '--arch', plan.arch]
-  const result: Array<{ name: string; args: string[] }> = [{ name: 'prepare', args: ['release-prepare', '--program-root', program, '--data-root', data, '--environment', plan.environment, '--kind', kind, ...(agent ? ['--agent-id', agent] : [])] }]
+  const result: Array<{ name: string; args: string[] }> = [{ name: 'prepare', args: ['release-prepare', '--program-root', program, '--data-root', data, '--environment', plan.environment, '--kind', kind, ...(agent ? ['--agent-id', agent] : []), ...(kind === 'agent' ? registeredImageArgs(plan) : [])] }]
   if (kind === 'platform' || kind === 'all') result.push({ name: 'platform', args: ['pack', ...common, '--assets-dir', plan.platform.assetsDir, '--image-archive', plan.platform.imageArchive,
     ...(frozen ? ['--image-id', plan.image.id, '--image-fingerprint', plan.image.fingerprint] : ['--include-working-tree']), '--out', join(out, 'platform-bundle')] })
   if (kind === 'agent' || kind === 'all') {
     if (!agent) throw Error('独立包需要 --agent <智能体ID>')
     const source = `business:${agent}${frozen ? `@${frozen.business_agents.commit}` : ''}`
     result.push({ name: 'agent', args: ['agent-pack', ...common, '--agent-id', agent, '--source', source, '--mode', plan.agent.mode,
-      '--resources-dir', plan.agent.resourcesDir, ...(plan.agent.platformUrl ? ['--target-platform-url', plan.agent.platformUrl] : []),
-      ...(kind === 'all' ? ['--current-runtime'] : []),
+      ...(plan.agent.platformUrl ? ['--target-platform-url', plan.agent.platformUrl] : []),
+      ...(kind === 'all' ? ['--current-runtime', '--resources-dir', plan.agent.resourcesDir, '--image-archive', plan.platform.imageArchive]
+        : [...registeredImageArgs(plan), '--image-archive', plan.agent.imageArchive]),
       '--out', join(out, 'agent-bundles'), '--evidence-dir', join(out, 'evidence')] })
   }
   return result
@@ -375,65 +436,107 @@ export async function runPackageCommand(root: string, args: string[], options: {
   } finally { if (fd !== undefined) closeSync(fd) }
 }
 
-export async function main(argv = process.argv.slice(2)) {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
-    root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
-    'sources-only': { type: 'boolean' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
-    'reuse-platform': { type: 'string' }, 'journey-standalone': { type: 'boolean' },
-  } })
-  if (values.help || !positionals.length) {
-    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n离线环境可用 --kind all --agent security-operations-expert --journey-standalone 准备旅程专用独立包。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出：.hep/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
-    return
-  }
-  const [command] = positionals
-  const root = resolve(values.root ?? defaultRoot)
-  const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
-  if (values['reuse-platform'] !== undefined
-    && (!values['reuse-platform'] || command !== 'package' || !values['release-candidate'] || kind !== 'platform')) {
+function validatePlatformReuse(path: string | undefined, candidate: boolean, kind: string) {
+  if (path !== undefined && (!path || !candidate || kind !== 'platform')) {
     throw Error('--reuse-platform 仅用于 package --release-candidate --kind platform')
   }
-  if (values['journey-standalone'] && (command !== 'package' || kind !== 'all' ||
-    values.agent !== journeyAgentId || !values['release-candidate'])) {
+}
+
+function packageKind(command: string, values: {
+  kind?: string; agent?: string; 'reuse-platform'?: string; 'release-candidate'?: boolean
+  'journey-standalone'?: boolean; 'resilience-report'?: string; 'accept-risk'?: boolean; 'plugin-publications'?: string
+}) {
+  const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
+  const releaseCandidate = command === 'package' && values['release-candidate'] === true
+  validatePlatformReuse(values['reuse-platform'], releaseCandidate, kind)
+  if (values['journey-standalone'] && (!releaseCandidate || kind !== 'all' || values.agent !== journeyAgentId)) {
     throw Error('--journey-standalone 需要 package --release-candidate --kind all --agent security-operations-expert')
   }
+  if (values['plugin-publications'] !== undefined && (!releaseCandidate || !values['plugin-publications'])) throw Error('--plugin-publications 仅用于七仓正式候选')
   if (command !== 'package' && (values['resilience-report'] !== undefined || values['accept-risk'] || values['release-candidate'])) throw Error('resilience 报告、风险参数与 --release-candidate 仅用于 package')
-  if (values['sources-only']) {
-    if (positionals.length !== 1 || command !== 'lock' || values.environment || values.kind || values.agent || values.output) {
-      throw Error('使用 lock --sources-only [--dry-run]')
-    }
-    const existing = readWorkspaceLock(root)
-    if (existing?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep/workspace.lock.yaml')
-    const repositories = repositorySnapshot(root)
-    const lock = { ...existing, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD' }
-    if (values['dry-run']) console.log(JSON.stringify(lock, null, 2))
-    else { save(join(root, '.hep/workspace.lock.yaml'), lock); console.log('.hep/workspace.lock.yaml') }
-    return
+  return kind
+}
+
+function saveLock(root: string, lock: object, dryRun?: boolean) {
+  if (dryRun) console.log(JSON.stringify(lock, null, 2))
+  else {
+    save(join(root, '.hep/workspace.lock.yaml'), lock)
+    console.log('.hep/workspace.lock.yaml')
   }
-  if (positionals.length !== 1 || !['lock', 'package'].includes(command) || !values.environment) throw Error('使用 lock|package --environment <环境>')
-  if (values['release-candidate'] && values['accept-risk']) throw Error('正式候选要求通过 resilience 验收')
-  if (values['release-candidate'] && !['platform', 'all'].includes(kind)) throw Error('正式候选须包含平台包，使用 --kind platform 或 --kind all')
-  const frozen = values['release-candidate'] ? repositorySnapshot(root, true) : undefined
-  const lock = frozen ? candidateLock(root, frozen) : undefined
+}
+
+function lockFromSources(root: string) {
+  const existing = readWorkspaceLock(root)
+  if (existing?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep/workspace.lock.yaml')
+  const repositories = repositorySnapshot(root)
+  return { ...existing, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD' }
+}
+
+function validateSourceLockCommand(command: string, count: number, values: {
+  environment?: string; kind?: string; agent?: string; output?: string
+}) {
+  if (count !== 1 || command !== 'lock' || values.environment || values.kind || values.agent || values.output) {
+    throw Error('使用 lock --sources-only [--dry-run]')
+  }
+}
+
+function validateReleasePackage(candidate: boolean | undefined, acceptRisk: boolean | undefined, kind: string) {
+  if (!candidate) return
+  if (acceptRisk) throw Error('正式候选要求通过 resilience 验收')
+  if (!['platform', 'all'].includes(kind)) throw Error('正式候选须包含平台包，使用 --kind platform 或 --kind all')
+}
+
+function parsePackageArguments(argv: string[]) {
+  return parseArgs({ args: argv, allowPositionals: true, options: {
+    root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
+    'sources-only': { type: 'boolean' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
+    'reuse-platform': { type: 'string' }, 'journey-standalone': { type: 'boolean' }, 'plugin-publications': { type: 'string' },
+  } })
+}
+
+async function packageOrLock(root: string, command: string, kind: string, environment: string,
+  values: ReturnType<typeof parsePackageArguments>['values']) {
+  validateReleasePackage(values['release-candidate'], values['accept-risk'], kind)
+  const frozen = values['release-candidate'] ? await freezeCandidateSources(root, values['plugin-publications']) : undefined
   const evidence = command === 'package' ? resilienceEvidence(root, values['resilience-report'], values['accept-risk']) : undefined
   if (evidence?.result.status === 'required' && !values['dry-run']) {
     throw Error(`C-ISO-03 ${evidence.result.reason}；请提供 --resilience-report <文件>${frozen ? '' : '，或显式 --accept-risk'}`)
   }
-  const plan = frozen ? await candidatePlan(root, values.environment, frozen, lock, kind === 'all') : await platformPlan(root, values.environment)
+  const plan = frozen ? await candidatePlan(root, environment, frozen.repositories, frozen.lock, kind === 'all') : await platformPlan(root, environment, command === 'package' ? kind : undefined)
   if (values['journey-standalone'] && plan.agent?.mode !== 'offline') throw Error('旅程独立包需要 deployment.yaml 中的离线目标环境')
   if (command === 'lock') {
     const repositories = repositorySnapshot(root)
-    const lock = { schemaVersion: 1, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD', ...plan }
+    const { pluginSources } = readWorkspaceLock(root) ?? {}
+    const lock = { schemaVersion: 1, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD',
+      ...(pluginSources && { pluginSources }), ...plan }
     // 绝对资源路径属于本地计划，不写进可移植的来源锁。
     delete lock.platform; delete lock.agent
-    if (values['dry-run']) console.log(JSON.stringify(lock, null, 2))
-    else { save(join(root, '.hep/workspace.lock.yaml'), lock); console.log('.hep/workspace.lock.yaml') }
+    saveLock(root, lock, values['dry-run'])
     return
   }
-  await packageWithPlan(root, { ...values, environment: values.environment }, plan, evidence!, frozen && { repositories: frozen, lock })
+  await packageWithPlan(root, { ...values, environment: environment }, plan, evidence!, frozen)
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const { values, positionals } = parsePackageArguments(argv)
+  if (values.help || !positionals.length) {
+    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新五仓 Git 来源。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n七仓正式候选提供 --plugin-publications <插件发布原件目录>。\n离线环境可用 --kind all --agent security-operations-expert --journey-standalone 准备旅程专用独立包。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出：.hep/releases/<ID>；可指定其他磁盘上的新目录。\n部署配置：manager-workspace/harness-engineering-platform-data/config/deployment.yaml；实际打包：平台 dsh-deploy。')
+    return
+  }
+  const [command] = positionals
+  const root = resolve(values.root ?? defaultRoot)
+  const kind = packageKind(command, values)
+  if (values['sources-only']) {
+    validateSourceLockCommand(command, positionals.length, values)
+    saveLock(root, lockFromSources(root), values['dry-run'])
+    return
+  }
+  if (positionals.length !== 1 || !['lock', 'package'].includes(command) || !values.environment) throw Error('使用 lock|package --environment <环境>')
+  await packageOrLock(root, command, kind, values.environment, values)
 }
 
 type PackageOptions = { environment: string; agent?: string; kind?: string; output?: string; 'dry-run'?: boolean; 'reuse-platform'?: string; 'journey-standalone'?: boolean }
-type FrozenSources = { repositories: ReturnType<typeof repositorySnapshot>; lock: any }
+type FrozenSources = Awaited<ReturnType<typeof freezeCandidateSources>>
 
 async function verifyPackageAtFinish(root: string, environment: string, manifest: any, checkSource: () => void, frozen?: FrozenSources) {
   if (frozen) {
@@ -441,7 +544,9 @@ async function verifyPackageAtFinish(root: string, environment: string, manifest
     checkSource()
     return
   }
-  manifest.warnings.push(...assertLocked(root, readWorkspaceLock(root), await platformPlan(root, environment)))
+  const finalPlan = await platformPlan(root, environment, manifest.kind)
+  if (manifest.kind === 'agent') assertRegisteredImage(manifest.image, finalPlan.image)
+  manifest.warnings.push(...assertLocked(root, readWorkspaceLock(root), finalPlan))
   checkSource()
   const repositoriesAtFinish = repositorySnapshot(root)
   if (!isDeepStrictEqual(repositoriesAtFinish, manifest.repositories)) {
@@ -459,9 +564,11 @@ async function initializePackageOutput(root: string, out: string, plan: any, com
   const repositories = frozen?.repositories ?? repositorySnapshot(root)
   const snapshot = { schemaVersion: 1, sourceMode: frozen ? 'committed' : 'working-tree', environment: plan.environment,
     arch: plan.arch, config: plan.config, image: plan.image, runtime: plan.runtime,
+    directoryLayoutVersion: frozen ? frozen.directoryLayoutVersion : repositoryLayoutFor(root).version,
+    ...(frozen?.publication && { pluginSourceRepositories: true, pluginPublications: frozen.publication.binding }),
     ...(combined ? { agentImage: plan.agentImage ?? plan.image } : {}), ...(frozen ? { assetContract: plan.assetContract } : {}) }
   const snapshotPath = join(out, 'config.snapshot.json')
-  save(join(out, 'workspace.lock.yaml'), { ...readWorkspaceLock(root), ...snapshot, repositories, controlCommit: 'exact' })
+  save(join(out, 'workspace.lock.yaml'), { ...(frozen?.lock ?? readWorkspaceLock(root)), ...snapshot, repositories, controlCommit: 'exact' })
   save(snapshotPath, snapshot)
   if (evidence.bytes) writeFileSync(join(out, releaseReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
   return { repositories, snapshot, configSnapshotSha256: digest(readFileSync(snapshotPath)) }
@@ -469,7 +576,7 @@ async function initializePackageOutput(root: string, out: string, plan: any, com
 
 async function writeJourneySeed(root: string, plan: any, commit: string, seed: string) {
   const { writeStandaloneAcceptanceSeed } = await import('../tests/delivery-journey-standalone.mts')
-  const program = join(root, 'harness-engineering-platform'), data = join(root, 'manager-workspace/harness-engineering-platform-data')
+  const program = join(root, 'harness-engineering-platform'), data = join(root, repositoryPathsFor(root).data)
   await writeStandaloneAcceptanceSeed({ program, data, arch: plan.arch,
     sourceId: `business:${journeyAgentId}@${commit}` }, seed)
 }
@@ -498,6 +605,12 @@ function plannedBuild(root: string, values: PackageOptions, plan: any, kind: str
   persistentOutput(root, out)
   const steps = values['reuse-platform'] ? [{ name: 'reuse-platform', args: [resolve(root, values['reuse-platform'])] }]
     : commands(root, plan, out, kind, values.agent, frozen?.repositories)
+  if (frozen?.publication) {
+    if (kind === 'all') assert.ok(frozen.publication.binding.consumers[`business:${values.agent}`], `工作区锁缺少独立智能体 ${values.agent} 的插件选装声明`)
+    for (const step of steps.filter(step => step.name === 'platform' || step.name === 'agent')) {
+      step.args.push('--plugin-publication-snapshot', join(out, 'config.snapshot.json'))
+    }
+  }
   const seed = values['journey-standalone'] ? join(out, 'evidence', 'standalone-journey-seed.json') : undefined
   if (seed) steps.find(step => step.name === 'agent')!.args.push('--seed-file', seed)
   return { out, steps, seed }
@@ -512,7 +625,8 @@ async function recordPreparedRuntime({ root, out, environment, manifest, snapsho
   const { repositories, kind } = manifest
   if (frozen) await candidatePlan(root, environment, repositories, frozen.lock, kind === 'all')
   else {
-    const prepared = await platformPlan(root, environment)
+    const prepared = await platformPlan(root, environment, kind)
+    if (kind === 'agent') assertRegisteredImage(manifest.image, prepared.image)
     manifest.image = prepared.image
     snapshot.image = prepared.image
     if (kind === 'all') {
@@ -559,8 +673,17 @@ async function buildRelease(build: PackageBuild, steps: ReturnType<typeof comman
 function packageSourceCheck(root: string, resilience: Resilience, frozen?: FrozenSources) {
   if (!frozen) return () => verifyPackageSource(root, resilience)
   return () => {
-    if (!isDeepStrictEqual(frozen.repositories, repositorySnapshot(root, true))) throw Error('正式候选打包期间五仓来源提交发生变化')
+    if (!isDeepStrictEqual(frozen.repositories, repositorySnapshot(root, true))) throw Error('正式候选打包期间仓库来源提交发生变化')
   }
+}
+
+async function retainPluginPublication(root: string, out: string, frozen: FrozenSources) {
+  const publication = frozen.publication
+  if (!publication) return
+  const destination = join(out, 'evidence')
+  copyPluginPublicationEvidence(publication.directory, destination, publication.verified)
+  const copied = await verifyPluginPublications(root, destination, frozen.lock.pluginSources, publication.sources.packages)
+  assert.deepEqual(copied.binding, publication.verified.binding, '候选归档的插件发布原件与构建预检不符')
 }
 
 async function completePackage(build: PackageBuild, plan: any, steps: ReturnType<typeof commands>, checkSource: () => void, seed?: string) {
@@ -569,16 +692,16 @@ async function completePackage(build: PackageBuild, plan: any, steps: ReturnType
   const manifestPath = join(out, 'release.manifest.yaml')
   save(manifestPath, manifest)
   try {
-    const checker = frozen && candidateChecker(join(root, 'harness-engineering-platform'), repositories.platform.commit)
-    const buildReports = checker && checkCandidateBuild(root, out, repositories.platform.commit, createdAt, checker)
-    const directoryReports = frozen && checker && await captureCandidateDirectories(root, out,
-      Object.fromEntries(Object.entries(frozen.repositories).map(([id, repo]) => [id, repo.commit])), createdAt, checker)
+    if (frozen) await retainPluginPublication(root, out, frozen)
+    const sourceChecks = frozen && await captureSourceChecks(root, out, frozen, createdAt)
     if (seed) await writeJourneySeed(root, plan, repositories.business_agents.commit, seed)
     await buildRelease(build, steps, checkSource)
     await verifyPackageAtFinish(root, environment, manifest, checkSource, frozen)
-    if (buildReports) manifest.buildCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256,
-      workspaceLockSha256: digest(readFileSync(join(out, 'workspace.lock.yaml'))), ...buildReports }
-    if (directoryReports) manifest.directoryCheckEvidence = { ...directoryReports, sourceSha256: manifest.sourceSha256 }
+    if (sourceChecks) {
+      manifest.buildCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256,
+        workspaceLockSha256: digest(readFileSync(join(out, 'workspace.lock.yaml'))), ...sourceChecks.build }
+      manifest.directoryCheckEvidence = { ...sourceChecks.directories, sourceSha256: manifest.sourceSha256 }
+    }
     manifest.status = 'completed'
     console.log(relative(root, manifestPath))
   } catch (error) {
@@ -587,28 +710,39 @@ async function completePackage(build: PackageBuild, plan: any, steps: ReturnType
   } finally { manifest.finishedAt = new Date().toISOString(); save(manifestPath, manifest) }
 }
 
+async function captureSourceChecks(root: string, out: string, frozen: FrozenSources, createdAt: string) {
+  const { paths, repositories, directoryLayoutVersion } = frozen
+  const checker = candidateChecker(join(root, paths.platform), repositories.platform.commit)
+  const commits = Object.fromEntries(Object.entries(repositories).map(([id, repo]) => [id, repo.commit]))
+  const candidate = { paths, commits, directoryLayoutVersion, createdAt }
+  const build = checkCandidateBuild(root, out, candidate, checker)
+  const directories = await captureCandidateDirectories(root, out, candidate, checker)
+  return { build, directories }
+}
+
 async function packageWithPlan(root: string, values: PackageOptions, plan: any, evidence: ReturnType<typeof resilienceEvidence>,
   frozen?: FrozenSources) {
   const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
   if (!['platform', 'agent', 'all'].includes(kind)) throw Error('--kind 只能是 platform、agent 或 all')
   const resilience = evidence.result
+  if (kind === 'agent') registeredImageArgs(plan)
   const warnings = packageWarnings(root, plan, resilience, frozen)
   const { out, steps, seed } = plannedBuild(root, values, plan, kind, frozen)
   const sourceMode = frozen ? 'committed' : 'working-tree'
   const checkSource = packageSourceCheck(root, resilience, frozen)
   if (frozen) checkSource()
   if (values['dry-run']) {
-    console.log(JSON.stringify({ out, steps, resilience, sourceMode,
-      ...(frozen ? { buildChecks: candidateBuildChecks, directoryChecks: candidateDirectoryRules.map(directoryRuleReport) } : {}) }, null, 2))
+    console.log(JSON.stringify({ out, steps, resilience, sourceMode, ...(frozen?.publication && { pluginPublications: frozen.publication.binding }),
+      ...(frozen ? { buildChecks: candidateBuildChecks, directoryChecks: candidateDirectoryRulesFor(frozen.paths).map(directoryRuleReport) } : {}) }, null, 2))
     return
   }
   if (existsSync(out)) throw Error(`发布目录已存在，请使用新的 release-id：${out}`)
   checkSource()
-  const { repositories, snapshot, configSnapshotSha256 } = await initializePackageOutput(root, out, plan, kind === 'all', evidence, frozen)
+  const { repositories, snapshot, configSnapshotSha256 } = await initializePackageOutput(root, out, plan, kind !== 'platform', evidence, frozen)
   if (kind === 'all' && frozen) assertCandidateIdentity(snapshot, true)
   const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, sourceMode,
     repositories, resilience, warnings, configSnapshotSha256, image: plan.image, artifacts: [],
-    ...(kind === 'all' ? { agentImage: snapshot.agentImage } : {}),
+    ...(kind !== 'platform' ? { agentImage: snapshot.agentImage } : {}),
     ...(frozen ? { sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256) } : {}) }
   await completePackage({ root, out, environment: values.environment, manifest, snapshot, frozen }, plan, steps, checkSource, seed)
 }

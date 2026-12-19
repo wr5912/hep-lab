@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -15,7 +15,8 @@ import { buildStandaloneMedia, inspectStandaloneMedia, verifyStandaloneExportSou
 import { readDeliveryHandoff } from './delivery-journey-handoff.mts'
 import { fixedDeliverySource, runHostedDelivery } from './delivery-journey-hosted.mts'
 import { resumeDelivery } from './delivery-journey-recovery.mts'
-import { runStandaloneDelivery } from './delivery-journey-standalone.mts'
+import { runStandaloneDelivery, writeStandaloneAcceptanceSeed } from './delivery-journey-standalone.mts'
+import { testScratch } from '../tools/storage.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { observeArchivedVariantParent, observeVariantParent } from './variant-journey.mts'
 
@@ -112,20 +113,23 @@ async function main() {
   }
   let generated
   if (!archive) {
+    const scratch = testScratch(root)
     try {
       console.error('阶段：生成同一候选的独立离线介质')
       const out = join(output, 'standalone-media')
       mkdirSync(out, { mode: 0o700 })
+      const seed = await writeStandaloneAcceptanceSeed({ program, data, arch,
+        sourceId: selection.version.sourceId, computeRoute: selection.computeRoute }, join(scratch, 'seed.json'))
       generated = await buildStandaloneMedia({ programRoot: program, assetRoot: data, agentId: detail.id, arch, mode: 'offline', out,
-        experimentId: selection.version.sourceId, expectedCandidateSha256: exportSource.exportSha256, expectedImageId: preview.image.id })
+        experimentId: selection.version.sourceId, expectedCandidateSha256: exportSource.exportSha256, image: preview.image, seedFile: seed.path })
       archive = generated.archive
-      save('standalone-export.json', generated)
+      save('standalone-export.json', { ...generated, seedSha256: seed.sha256 })
       evidence.push('standalone-export.json')
     } catch (error) {
       const reason = publicOutput((error as Error).message).replace(/\s*\r?\n\s*/g, ' ').slice(0, 1600)
       stop(`独立离线介质未能生成 · ${reason}`, evidence, 'standalone-offline', /空间不足/.test(reason) ? 'blocked' : 'fail')
       return
-    }
+    } finally { rmSync(scratch, { recursive: true, force: true }) }
   }
   let medium, programMatch
   try {
@@ -134,6 +138,7 @@ async function main() {
     medium = await inspectStandaloneMedia(resolve(root, archive), { agentId: detail.id, sourceId: selection.version.sourceId,
       sourceCommit, candidateSha256: exportSource.exportSha256, arch,
       image: { id: sharedImage.id, fingerprint: sharedImage.fingerprint, archiveSha256: sharedImage.sha256 } }, preview)
+    if (generated) assert.equal(medium.archiveSha256, generated.sha256, '独立离线介质与打包回执的 ZIP 摘要不同')
     console.error('阶段：复核同批独立运行入口与安装器')
     programMatch = await verifyStandaloneProgram(program, medium)
   } catch (error) {

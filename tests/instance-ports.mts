@@ -1,3 +1,4 @@
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -15,7 +16,7 @@ import { runHarnessCommand } from './harness-support.mts'
 const { values } = parseArgs({ options: { output: { type: 'string' }, 'data-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '300000' }, help: { type: 'boolean' } } })
 if (values.help) { console.log('tools/with-env.sh node tests/instance-ports.mts [--output PATH] [--data-root PATH]\n真实平台专用bridge实例停止后，私有数据根CLI自动选另一端口，再恢复原实例。只删本次两实例，保留HOME/空Session；不调用模型或更改默认镜像。'); process.exit(0) }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), program = resolve(process.env.HARNESS_PROGRAM_ROOT || join(root, 'harness-engineering-platform'))
-const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data'))
+const data = resolve(values['data-root'] || process.env.HARNESS_ASSET_ROOT || join(root, repositoryPathsFor(root).data))
 const registryFile = workspaceLocalPath(data, 'artifacts', 'runtime-images', 'registry.json')
 const runId = 'ports-uat-' + Date.now().toString(36), a = runId, b = runId
 const directory = resolve(values.output || join(root, '.hep/evidence/instance-ports', runId)), privateData = join(directory, 'data'), business = join(directory, 'business-agents')

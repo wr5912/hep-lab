@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
 import type { readDeliveryHandoff } from './delivery-journey-handoff.mts'
@@ -171,7 +172,8 @@ export async function resumeDelivery(input: ResumeInput) {
   const source = candidates.value.source
   const commit = source.split('@')[1]
   assert.ok(source.startsWith(version.sourceId.split('@')[0] + '@') && /^[a-f0-9]{40}$/.test(commit) && source !== version.sourceId)
-  execFileSync('git', ['merge-base', '--is-ancestor', version.sourceRef.slice(4), commit], { cwd: join(input.data, '../business-agents'), timeout: 8000 })
+  const repository = installedRepositoryLayout(dirname(input.program)).business
+  execFileSync('git', ['merge-base', '--is-ancestor', version.sourceRef.slice(4), commit], { cwd: repository, timeout: 8000 })
   const detail = await platform('agents/business/detail', { source })
   assert.ok(detail.dirty === false && detail.commit === commit && detail.source_id === source
     && detail.digest === `sha256:${candidates.value.exported.sourceSha256}` && containerId.test(detail.digest.slice(7)))

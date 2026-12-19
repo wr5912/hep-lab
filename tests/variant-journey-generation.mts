@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { journeyAgentId } from './journey-contract.mts'
 import { closeSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { openConfigLock, tryConfigLock } from '../harness-engineering-platform/packages/host/hep-context/contracts/config-lock.ts'
 import { workspaceLocalPath } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
@@ -26,7 +27,7 @@ export async function generateLowComputeVariant(client: Client, data: string, in
   const { parent, sha256: parentReportSha256, workspaceId } = input
   const { sourceId: parentSourceId, sourceRef, candidateSha256 } = parent.version
   const identity = businessIdentity(parentSourceId)
-  assert.ok(identity.id === 'security-operations-expert-mock' && !identity.variantId && /^[a-f0-9]{40}$/.test(identity.tag ?? '')
+  assert.ok(identity.id === journeyAgentId && !identity.variantId && /^[a-f0-9]{40}$/.test(identity.tag ?? '')
     && sourceRef === `git:${identity.tag}` && /^[a-f0-9]{64}$/.test(candidateSha256) && /^[a-f0-9]{64}$/.test(parentReportSha256),
   '09 自动生成仅使用同批固定的 Mock 主线父版')
   const signal = AbortSignal.timeout(300_000)
@@ -42,11 +43,12 @@ export async function generateLowComputeVariant(client: Client, data: string, in
     return run.cases.map((item: any) => item.case_id)
   }))].sort()
   const requestId = `journey09-${parentReportSha256}`
-  const directory = workspaceLocalPath(data, 'journey-09')
-  const journal = join(directory, requestId + '.json')
+  const journal = workspaceLocalPath(data, 'artifacts', 'variant-generations', requestId + '.acceptance.json')
+  const mutex = workspaceLocalPath(data, 'config-locks', requestId + '.lock')
   const scope = { requestId, parentReportSha256, workspaceId, parentSourceId, candidateSha256, sourceRunIds, tuningCaseIds }
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const lock = openConfigLock(journal + '.lock')
+  mkdirSync(dirname(journal), { recursive: true, mode: 0o700 })
+  mkdirSync(dirname(mutex), { recursive: true, mode: 0o700 })
+  const lock = openConfigLock(mutex)
   try {
     assert.ok(tryConfigLock(lock), '09 同一父版的生成请求正在处理')
     let sessionId: string
@@ -69,6 +71,7 @@ export async function generateLowComputeVariant(client: Client, data: string, in
         const goal = '依据授权的本地 Mock 资产详情只读开发 Run，生成纯代码低算力变体。'
         const task = [goal, '使用 compute-variant-research，按原请求查询已分配的变体草稿。',
           '只转换固定资产详情的查询与同一会话回执复述。仅使用原有本地 Mock 查询工具与受信只读回执；其余输入明确中止。',
+          '在变体的 harness.yaml 中将 model_bindings.main 设为 harness-code-only/workflow-v1，reasoningEffort 设为 off。于角色工具矩阵登记同一条本机路由。',
           '只修改已分配的草稿，以现有公开 Harness 工具在本地核对构建及摘要，再调用 compute-variants/finalize 固定登记。',
           '保持业务执行模型调用和 Token 为零。禁止训练、连接外部服务、扫描探测、写外部系统、创建实例、启动评测或读取独立留出。',
           '缺少证据或工具时报告阻塞并结束。'].join('\n')

@@ -190,5 +190,5 @@ test('01 直接校验正式候选的提交快照和制品，无须开发候选�
   const accepted = await prepareInstallCandidate(options('committed', { release }), () => assert.fail('正式候选不可重打包'))
   assert.deepEqual(accepted, { release, environment: defaultEnvironment, sourceSha256, reused: true })
   write(join(root, repositoryPaths.business_agents, 'README.md'), '不属于正式候选')
-  await assert.rejects(prepareInstallCandidate(options('committed-dirty', { release })), { state: 'blocked', message: /五仓工作树干净/ })
+  await assert.rejects(prepareInstallCandidate(options('committed-dirty', { release })), { state: 'blocked', message: /仓库工作树干净/ })
 })

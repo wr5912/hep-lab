@@ -1,3 +1,4 @@
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -53,7 +54,7 @@ function simulated(value: any): boolean {
 }
 function failed(value: any): boolean { return Boolean(value?.isError || value?.error || value?.ok === false) }
 export async function main() {
-  const data = process.env.HARNESS_ASSET_ROOT || join(root, 'manager-workspace/harness-engineering-platform-data')
+  const data = process.env.HARNESS_ASSET_ROOT || join(root, repositoryPathsFor(root).data)
   const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
   const service = read(join(data, '.hep/state/platform-service/state.json'))
   const base = service.publicUrl || service.url, origin = new URL(base).origin

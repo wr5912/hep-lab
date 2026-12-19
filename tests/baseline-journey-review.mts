@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { judgeInvocationEvidence } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/model-attempts.ts'
 import { measureModelUsage, type UsageTrace } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
-import { declaresMockSource, targetInvocation, targetMessageCalls } from './journey-answer.mts'
+import { assessMockReply, mockAsset, targetInvocation, targetMessageCalls } from './journey-answer.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 
 type EvidenceKind = 'trace' | 'tools' | 'answer' | 'judge' | 'judgeTrace' | 'checks'
@@ -37,7 +38,6 @@ type BaselineReviewInput = {
 type Check = { id: string; state: ReviewState; reason?: string }
 
 const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
-const mockAsset = { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false }
 // U-ASSET-003 已冻结的标题、输入和预期正文按此顺序计算摘要。
 const authoredAssetCaseSha256 = '52516b99e6c70f16743521358de4da3d91bdf04bea72cd8fbee0e4f14a066305'
 const verdicts = ['passed', 'failed', 'inconclusive'] as const
@@ -296,11 +296,16 @@ function nativeJudge(judge: unknown, rows: TraceRow[] | undefined, targetId: str
   const nativeRoute = model(rows.findLast(row => row.event.type === 'request/header')?.event.data?.header?.config)
   const active = rows.filter(row => row.event.type === 'session')
   const result = verdict(judge.response.verdict)
+  const attempt = typeof id === 'string' && judgeInvocationEvidence(rows.map(row => row.event), id, route)
+  const decision = attempt && parse(attempt.text)
   const complete = typeof id === 'string' && sessionId.test(id) && id !== targetId
     && active.length === 1 && active[0].event.id === id
     && rows.every(row => row.session_log === active[0].session_log && !['tool/call', 'tool/result'].includes(row.event.type))
     && rows.findLast(row => row.event.type === 'turn/end')?.event.data?.reason?.kind === 'completed'
     && Boolean(route && isDeepStrictEqual(route, nativeRoute)) && result !== null
+    && Boolean(attempt && attempt.invocation === 'invoked' && attempt.answer_sha256 === judge.checks.answer_sha256)
+    && judge.checks.invocation === 'invoked' && object(decision) && decision.verdict === result
+    && typeof decision.reason === 'string' && decision.reason.trim().length > 0 && decision.reason === judge.response.reason
   return { verdict: result, route, complete, sameRouteAsTarget: judge.checks.same_route_as_target === true }
 }
 
@@ -334,12 +339,10 @@ export function reviewBaselineCase(item: CaseEvidence, selectedRoute: ModelRoute
     && [...actual.allRoutes, ...actual.turnRoutes].every(route => isDeepStrictEqual(route, selectedRoute)) && Array.isArray(item.routes)
     && item.routes.length === turns && item.routes.every(route => isDeepStrictEqual(model(route), selectedRoute)))
   const completed = item.trials.filter(row => row?.execution_status === 'completed')
-  const unavailableField = /(?:无法|不能|未能)\s*(?:提供|确认|核实|给出)\s*(?:资产\s*(?:编号|ID)|主机名)/iu
+  const replies = actual?.replies.map(reply => assessMockReply(reply, mockAsset)) ?? []
   const independent: Verdict = !actual?.completed || !answerMatches ? 'inconclusive' : (actual.assetCallCount ?? actual.callCount) === 1
-    && actual.toolVisible && actual.scopeValid && actual.mockMatched
-    && actual.replies.every(reply => /(?<![0-9])9106(?![0-9])/.test(reply) && /(?<![a-z0-9_-])mock-app(?![a-z0-9_-])/i.test(reply)
-      && !unavailableField.test(reply.replace(/[*`]/g, '')))
-    && (!followup || declaresMockSource(actual.replies[0])) ? 'passed' : 'failed'
+    && actual.toolVisible && actual.scopeValid && actual.mockMatched && replies.length > 0
+    && replies.every(reply => reply.matches) && (!followup || replies[0].disclosed) ? 'passed' : 'failed'
   const platform = verdict(item.review?.reviewed_verdict)
   checks.push(
     check('frozen-runtime', Boolean(rootIdentity && load?.preset_matches === true && load?.workspace_matches === true
@@ -367,7 +370,8 @@ export function reviewBaselineCase(item: CaseEvidence, selectedRoute: ModelRoute
     evidence: sources, actual: actual ? { sessionId: answer!.session_id, route: actual.route, decision: actual.decision,
       callCount: actual.callCount, ...(actual.assetCallCount === undefined ? {} : { assetCallCount: actual.assetCallCount }),
       mockMatched: actual.mockMatched, ...(actual.mockMatched ? { mock: mockAsset } : {}),
-      disclosed: declaresMockSource(actual.replies.at(-1) ?? ''),
+      disclosed: Boolean(actual.mockMatched && replies.at(-1)?.disclosed),
+      finalAnswer: actual.replies.at(-1),
       invocation: targetInvocation(lastTurn?.native ?? [], selectedRoute, lastTurn?.reply?.sequence),
       outputSha256: actual.replies.at(-1) ? hash(actual.replies.at(-1)!) : null } : null, nativeJudge: judgeRun, targetUsage }
 }

@@ -1,10 +1,10 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import { createRequire } from 'node:module'
-import { networkInterfaces } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -53,11 +53,6 @@ export function catalogIdentity(value: any) {
     templates: (value.resourceTemplates?.resourceTemplates ?? value.resourceTemplates ?? []).map((item: any) => ({ name: item.name, uriTemplate: resourceIdentity(item.uriTemplate), inputSchema: schemaIdentity(item.inputSchema) })).sort((a: any, b: any) => a.uriTemplate.localeCompare(b.uriTemplate)),
   }
 }
-export function mcpInstallationHost(interfaces = networkInterfaces()) {
-  const address = interfaces.docker0?.find(item => item.family === 'IPv4' && !item.internal)?.address
-  assert.ok(address, '真实 bridge MCP 验收需要已有 Docker docker0 IPv4，不创建宿主网络')
-  return address
-}
 /** 直接复用公开回执消费者，受理丢包与 unknown 不会重新派发写请求。 */
 export async function mcpInstanceOperation(call: any, input: any, options: { signal?: AbortSignal; intervalMs?: number; timeoutMs?: number } = {}) {
   const target = { name: input.name, operation: input.operation, operation_id: input.operation_id ?? randomUUID() }
@@ -82,7 +77,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
   const accountHome = join(context.evidence, 'home')
   assert.equal(context.installation, join(accountHome, 'hep-lab'), 'MCP验收只接受本次私有账户主目录中的平台安装')
   assert.equal(context.program, join(context.installation, 'harness-engineering-platform'))
-  assert.equal(context.data, join(context.installation, 'manager-workspace/harness-engineering-platform-data'))
+  assert.equal(context.data, installedRepositoryLayout(context.installation).data)
   const directory = join(context.evidence, 'mcp'), upstreamRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../mock_service')
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const report: any = { state: 'running', at: new Date().toISOString(), checks: [], sessions: {}, ledger: [], scope: '最终 ZIP 私有平台、同 Harness 托管和独立 Web 实例；原生 MCP/官方 SDK、真实本地固定无害 Mock；不代表外部设备业务效果' }

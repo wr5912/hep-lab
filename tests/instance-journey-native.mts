@@ -1,7 +1,7 @@
 import { readStatus } from './journey-status.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
-import { declaresMockSource, targetInvocation } from './journey-answer.mts'
+import { assessMockReply, mockAsset, finalMessage, requestHistory, targetInvocation } from './journey-answer.mts'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -21,8 +21,8 @@ import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
 const agentId = journeyAgentId
 const rawTool = 'get_soc_asset_by_asset_id'
 const toolName = `mcp__ai-soc-master__${rawTool}`
-const toolArguments = { assetId: 9106 }
-const expected = { assetId: toolArguments.assetId, hostname: 'mock-app', simulated: true, sideEffect: false }
+const toolArguments = { assetId: mockAsset.assetId }
+const expected = mockAsset
 const sha256 = /^sha256:[0-9a-f]{64}$/
 const loopback = ['127.0.0.1', 'localhost', '[::1]']
 const discoveryBudgetMs = 10_000
@@ -196,6 +196,12 @@ function modelRoute(config: any) {
   return { provider: config?.provider, model: config?.model, reasoningEffort: config?.reasoningEffort }
 }
 
+export function codeOnlyVariantModel(harness: { model_bindings?: { main?: unknown } } | undefined) {
+  const selected = modelRoute(harness?.model_bindings?.main)
+  assert.ok(isCodeOnlyModelRoute(selected) && selected.reasoningEffort === 'off', '低算力变体须声明关闭推理的本机 main 路由')
+  return selected
+}
+
 function mockResponse(value: any): typeof expected | undefined {
   if (typeof value === 'string') {
     try { return mockResponse(JSON.parse(value)) } catch { return undefined }
@@ -361,19 +367,19 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     let turn: any[] = [], rows: any[] = [], begin: any, end: any
     let observed = -1
     while (resumable || Date.now() < deadline) {
-      const page = await readStatus(() => native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 }), signal)
-      const sequence = page.records.at(-1)?.event?.seq
+      const history = await requestHistory(sessionId, requestId, request =>
+        readStatus(() => native('session/events', request), signal))
+      const sequence = history.rows.at(-1)?.seq ?? -1
       if (resumable && sequence > observed) {
         observed = sequence
         progress?.(`会话 ${sessionId} · 事件 ${sequence}`)
       }
-      assert.ok(!page.hasMore, '验收会话超出可归因的原生事件证据窗口')
-      rows = page.records.map((record: any) => record.event)
-      begin = rows.find((row: any) => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
-      end = begin && rows.find((row: any) => row.type === 'turn/end' && row.seq > begin.seq)
-      if (end) {
+      if (history.end && history.begin) {
         pendingRequestId = undefined
-        turn = rows.filter((row: any) => row.seq > begin.seq && row.seq < end.seq)
+        rows = history.rows
+        begin = history.begin
+        end = history.end
+        turn = history.turn
         break
       }
       if (!resumable && Date.now() >= nextNotice) {
@@ -420,7 +426,7 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
       verifyReply?.(reply)
       await verifyMcpUnchanged()
       const result = { ...identity, ...outcome, calls: [{ name: proof.tool.name, callId: proof.tool.callId }],
-        modelCalls: proof.modelCalls, modelReceiptSha256: proof.modelReceiptSha256, workflowReceiptSha256: proof.workflowReceiptSha256,
+        invocation: 'none', modelCalls: proof.modelCalls, modelReceiptSha256: proof.modelReceiptSha256, workflowReceiptSha256: proof.workflowReceiptSha256,
         readiness, attempts, tool: proof.tool, replyVerified: true }
       save?.('native-turn.json', result)
       return result
@@ -435,16 +441,16 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     const receipts = turn.filter(row => row.type === 'tool/result' && row.data?.message?.toolCallId === call.callId)
     const message = receipts[0]?.data?.message, observation = mockResponse(message)
     assert.ok(receipts.length === 1 && message?.isError !== true && observation, '本轮工具调用未取得匹配的真实 Mock 响应')
-    const reply = turn.filter(row => row.type === 'assistant/message').slice(-1).flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
-      .filter(part => part.type === 'text').map(part => part.text).join('\n')
-    assert.ok(reply.includes(String(observation.assetId)) && reply.includes(observation.hostname), '原生会话最终答复未回读固定模拟资产信息')
+    const { messageId, reply, replySha256 } = finalMessage(turn)
+    const assessment = assessMockReply(reply, observation)
+    assert.ok(assessment.matches, '原生会话最终答复与模拟资产回执不符')
     const invocation = targetInvocation(turn, selection)
     assert.equal(invocation, 'invoked', '最终答复没有目标模型调用凭据')
     verifyReply?.(reply)
     await verifyMcpUnchanged()
     const result = { ...identity, ...outcome, readiness, attempts,
       tool: { name: call.name, callId: call.callId, arguments: args, resultSequence: receipts[0].seq, ...observation },
-      invocation, disclosed: declaresMockSource(reply), replySha256: createHash('sha256').update(reply.trim()).digest('hex'),
+      invocation, messageId, finalAnswer: reply, disclosed: assessment.disclosed, replySha256,
       replyVerified: true }
     save?.('native-turn.json', result)
     return result

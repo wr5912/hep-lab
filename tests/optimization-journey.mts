@@ -1,3 +1,4 @@
+import { installedRepositoryLayout } from './journey-layout.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -270,8 +271,8 @@ async function main() {
   const installed = prior.source.instance
   const active = await activateHandoff(prior.source.source.source)
   assert.equal(active.data, installed.data)
-  const repository = realpathSync(join(active.data, '../business-agents'))
-  assert.equal(repository, join(dirname(active.data), 'business-agents'))
+  const repository = installedRepositoryLayout(dirname(active.program)).business
+  assert.equal(realpathSync(repository), repository)
   const { platform } = await openPrivatePlatform(active.base, active.data, prior.workspaceId)
   mkdirSync(output, { mode: 0o700 })
   console.error('阶段：candidate-generation')

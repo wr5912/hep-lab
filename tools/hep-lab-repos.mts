@@ -3,15 +3,17 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { names, repositoryPaths, sourceRemotes, originIdentity, configureCommitIdentity, gitCommandArgs, type Repo } from './hep-lab-space.mts'
-import { applyWorkspaceLock } from './workspace-lock.mts'
+import { createRequire } from 'node:module'
+import { names, repositoryPathsFor, sourceRemotes, originIdentity, gitCommandArgs, type Repo } from './hep-lab-space.mts'
+import { applyWorkspaceLock, readWorkspaceLock } from './workspace-lock.mts'
 
 type RepoConfig = Repo
-type Config = { repositories: Record<string, RepoConfig> }
+type Config = { directory_layout_version?: number; repositories: Record<string, RepoConfig> }
 type Repository = { key: string, name: string, path: string, url: string, internal_url?: string, ref: string | null, remote?: string, configuredCommit?: string }
 type RepositoryChange = { status: string, path: string }
 type RepositoryState = Repository & { branch: string | null, commit: string | null, dirty: boolean, changes: RepositoryChange[], upstreamCommit?: string | null, ahead?: number, behind?: number, error?: string }
 type Progress = (message: string) => void
+type ConfirmedPull = Pick<RepositoryState, 'path' | 'branch' | 'commit' | 'url' | 'remote'> & { target_commit: string }
 const gitTimeoutMs = 120_000
 
 const commandGit = (path: string, args: string[], timeout = gitTimeoutMs) => execFileSync(
@@ -35,15 +37,15 @@ function readConfig(root: string): Config {
 }
 
 function rootRepository(root: string): Repository {
-  let ref: string | null = null
-  try { ref = commandGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']) || null } catch {}
+  const ref = readWorkspaceLock(root)?.repositories?.workspace?.ref ?? 'main'
   return { key: 'workspace', name: 'hep-lab', path: root, url: commandGit(root, ['remote', 'get-url', 'origin']), ref }
 }
 
 function childRepositories(root: string, config: Config): Repository[] {
-  return Object.entries(names).map(([key, name]) => {
+  const paths = repositoryPathsFor(root, config)
+  return Object.entries(paths).map(([key, path]) => {
     const item = config.repositories[key]
-    return { key, name, path: join(root, repositoryPaths[key as keyof typeof repositoryPaths]), url: item.url, internal_url: item.internal_url, ref: item.ref ?? 'main', configuredCommit: item.commit }
+    return { key, name: path.split('/').at(-1)!, path: join(root, path), url: item.url, internal_url: item.internal_url, ref: item.ref ?? 'main', configuredCommit: item.commit }
   })
 }
 
@@ -82,13 +84,20 @@ export function listRepositories(root: string, untrackedFiles: 'all' | 'normal' 
   return repositories(resolve(root)).map(repository => inspect(repository, untrackedFiles))
 }
 
-function fetchSource(repository: Repository, sources: ReturnType<typeof sourceRemotes>, ref: string, progress?: Progress) {
+function fetchSource(repository: Repository, sources: ReturnType<typeof sourceRemotes>, ref: string, progress?: Progress, preview = false) {
   let lastError: unknown
   for (const [index, source] of sources.entries()) {
     progress?.(`正在获取来源 ${index + 1}/${sources.length}，单次超时 ${gitTimeoutMs / 1000} 秒`)
     try {
-      commandGit(repository.path, ['fetch', '--prune', source.remote ?? source.url, ref])
-      return source
+      const endpoint = source.remote ?? source.url
+      const [target, reference] = commandGit(repository.path, ['ls-remote', '--exit-code', '--refs', '--', endpoint, ref]).split(/\s+/)
+      if (reference !== ref || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(target)) throw Error('远端分支身份不匹配')
+      const flags = preview ? ['--no-write-fetch-head', '--refmap='] : []
+      commandGit(repository.path, ['fetch', '--no-tags', '--no-recurse-submodules', ...flags, '--', endpoint, preview ? target : ref])
+      if (!preview && commandGit(repository.path, ['rev-parse', '--verify', 'FETCH_HEAD']) !== target) {
+        throw Error('远端分支在获取时发生变化，请重新预览')
+      }
+      return { ...source, target }
     } catch (error) { lastError = error }
   }
   throw lastError
@@ -129,48 +138,78 @@ function fetchDirtyRepository(repository: Repository, state: RepositoryState, fe
   }
 }
 
-function fastForwardRepository(repository: Repository, state: RepositoryState, sources: ReturnType<typeof sourceRemotes>, fetchRef: string, progress?: Progress) {
+function loadSyncContract(): typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/repository-fast-forward.ts') {
+  return createRequire(import.meta.url)('../harness-engineering-platform/packages/host/hep-context/contracts/repository-fast-forward.ts')
+}
+
+function unchangedPullState(repository: Repository, original: RepositoryState) {
+  const current = inspect(repository)
+  loadSyncContract().requireUnchangedWorktree(original, current)
+  return current
+}
+
+function fastForwardRepository(repository: Repository, state: RepositoryState, sources: ReturnType<typeof sourceRemotes>,
+  fetchRef: string, dryRun: boolean, progress?: Progress, confirmed?: ConfirmedPull) {
+  let change: { target_commit: string; paths: string[]; conflicts: string[] } | undefined
   try {
-    configureCommitIdentity(repository.path)
-    const fetched = fetchSource(repository, sources, fetchRef, progress)
-    // 已连通来源发生分歧时直接报告，不通过切换镜像掩盖非快进冲突。
-    progress?.('已获取远端提交，正在核对并尝试快进')
-    const fetchedCommit = commandGit(repository.path, ['rev-parse', '--verify', 'FETCH_HEAD'])
-    const beforeMerge = inspect(repository)
-    if (beforeMerge.error || beforeMerge.branch !== state.branch || beforeMerge.commit !== state.commit || beforeMerge.dirty) {
-      throw Error('远端获取期间当前分支、提交或工作树发生变化，请重新拉取')
+    const { acquireRepositoryUpdateLock, fastForwardArguments, requireRepositoryTracking, compareRepositoryRevisions, requireSafeRepositoryUpdate } = loadSyncContract()
+    const git = (args: string[]) => commandGitRaw(repository.path, args)
+    requireRepositoryTracking(git, state.branch!, sources)
+    const fetched = fetchSource(repository, sources, fetchRef, progress, dryRun)
+    const fetchedCommit = fetched.target
+    if (confirmed && (confirmed.target_commit !== fetchedCommit || confirmed.remote !== (fetched.remote ?? undefined)
+      || confirmed.url !== fetched.url)) throw Error('预览后远端来源或目标提交已变化，请重新预览')
+    const before = state.commit!
+    const comparison = compareRepositoryRevisions(git, before, fetchedCommit)
+    const { paths } = comparison
+    change = { target_commit: fetchedCommit, paths, conflicts: comparison.ignoredConflicts }
+    requireSafeRepositoryUpdate(comparison)
+    const source = { remote: fetched.remote ?? undefined, url: fetched.url, ...change }
+    if (comparison.relation === 'current' || comparison.relation === 'ahead') {
+      const current = dryRun ? state : unchangedPullState(repository, state)
+      return { ...current, ...source, paths: [], action: 'already-current',
+        message: `已包含远端提交 ${fetchedCommit}，保留本地提交 ${current.commit}`, ok: true }
     }
-    commandGit(repository.path, ['merge', '--ff-only', fetchedCommit])
-    const next = inspect(repository)
-    const source = { ...next, url: fetched.url, remote: fetched.remote ?? undefined, target_commit: fetchedCommit }
-    if (next.branch !== state.branch || !next.commit) throw Error('拉取后当前分支或提交无法核对')
-    if (next.commit === fetchedCommit) return { ...source, action: 'pulled', message: `已同步到 ${fetched.remote ?? fetched.url} 的 ${next.commit}`, ok: true }
-    if (next.commit !== state.commit) throw Error(`拉取后提交校验失败：期望 ${fetchedCommit}，实际 ${next.commit}`)
-    commandGit(repository.path, ['merge-base', '--is-ancestor', fetchedCommit, next.commit])
-    return { ...source, action: 'already-current', message: `已包含远端提交 ${fetchedCommit}，保留本地提交 ${next.commit}`, ok: true }
+    const destination = fetched.remote ?? fetched.url
+    if (dryRun) return { ...state, ...source, paths, action: 'would-pull', message: `将快进到 ${destination}/${repository.ref}`, ok: true }
+    progress?.('已获取远端提交，正在核对并尝试快进')
+    const release = acquireRepositoryUpdateLock(git)
+    try {
+      const beforeMerge = unchangedPullState(repository, state)
+      requireRepositoryTracking(git, beforeMerge.branch!, sourceRemotes(repository.path, repository))
+      if (paths.length) requireSafeRepositoryUpdate(compareRepositoryRevisions(git, before, fetchedCommit))
+      commandGit(repository.path, fastForwardArguments(fetchedCommit))
+      const next = inspect(repository)
+      if (next.branch !== state.branch || next.commit !== fetchedCommit) throw Error(`拉取后提交校验失败：期望 ${fetchedCommit}，实际 ${next.commit}`)
+      return { ...next, ...source, paths, action: 'pulled', message: `已同步到 ${destination} 的 ${next.commit}`, ok: true }
+    } finally { release() }
   } catch (error) {
     const next = inspect(repository)
-    return { ...next, action: 'error', message: (error as Error).message, ok: false }
+    return { ...next, ...change, action: 'error', message: (error as Error).message, ok: false }
   }
 }
 
-function pullOne(repository: Repository, dryRun: boolean, progress?: Progress, expectedBranch?: string) {
+function pullOne(repository: Repository, dryRun: boolean, progress?: Progress, expectedBranch?: string,
+  confirmation?: Map<string, ConfirmedPull>) {
   const state = inspect(repository)
   if (state.error) return { ...state, action: 'error', message: state.error, ok: false }
+  const confirmed = confirmation?.get(repository.key)
+  if (confirmation && !confirmed) return { ...state, action: 'skip', message: '预览中没有待同步的提交', ok: true }
+  if (confirmed && (state.path !== confirmed.path || state.branch !== confirmed.branch || state.commit !== confirmed.commit
+    || state.dirty || repository.ref !== confirmed.branch)) {
+    return { ...state, action: 'error', message: '预览后工作树、分支或当前提交已变化，请重新预览', ok: false }
+  }
   if (expectedBranch && state.branch !== expectedBranch) {
     return { ...state, action: 'error', message: `当前分支为 ${state.branch ?? 'detached HEAD'}，目标为 ${expectedBranch}，工作树未变更`, ok: false }
   }
-  const fetchRef = expectedBranch ? `refs/heads/${expectedBranch}` : (repository.ref ?? 'main')
+  if (!state.branch || !repository.ref) return { ...state, action: 'skip', message: '保留固定提交，需先切换到跟踪分支', ok: true, warning: true }
+  if (state.branch !== repository.ref) return { ...state, action: 'skip', message: `当前分支为 ${state.branch}，目标为 ${repository.ref}，未切换分支`, ok: true, warning: true }
+  const fetchRef = 'refs/heads/' + repository.ref
   if (state.dirty) return fetchDirtyRepository(repository, state, fetchRef, dryRun, progress)
-  if (!repository.ref) return { ...state, action: 'skip', message: '未配置更新分支，保留当前提交', ok: true, warning: true }
-  if (state.branch && state.branch !== repository.ref) return { ...state, action: 'skip', message: `当前分支为 ${state.branch}，目标为 ${repository.ref}，未切换分支`, ok: true, warning: true }
-  const sources = sourceRemotes(repository.path, repository)
-  const preferred = sources[0]
-  if (dryRun) return { ...state, url: preferred.url, remote: preferred.remote ?? undefined, action: 'would-pull', message: `将快进到 ${preferred.remote ?? preferred.url}/${repository.ref}`, ok: true }
-  return fastForwardRepository(repository, state, sources, fetchRef, progress)
+  return fastForwardRepository(repository, state, sourceRemotes(repository.path, repository), fetchRef, dryRun, progress, confirmed)
 }
 
-export function pullRepositories(root: string, dryRun = false, progress?: Progress, branch?: string) {
+export function pullRepositories(root: string, dryRun = false, progress?: Progress, branch?: string, confirmation?: Map<string, ConfirmedPull>) {
   const resolvedRoot = resolve(root)
   if (branch !== undefined) {
     let literalBranch: string | undefined
@@ -182,7 +221,7 @@ export function pullRepositories(root: string, dryRun = false, progress?: Progre
     const prefix = `[${index + 1}/${first.length}] ${repository.name}`
     const notify = progress && ((message: string) => progress(`${prefix} ${message}`))
     notify?.(dryRun ? '正在预览拉取' : '正在检查拉取条件')
-    const result = pullOne(branch ? { ...repository, ref: branch } : repository, dryRun, notify, branch)
+    const result = pullOne(branch ? { ...repository, ref: branch } : repository, dryRun, notify, branch, confirmation)
     notify?.('warning' in result && result.warning ? '完成，详情见结果中的提醒' : result.ok ? '完成' : '失败，详情见命令结果')
     return result
   }
@@ -192,6 +231,23 @@ export function pullRepositories(root: string, dryRun = false, progress?: Progre
   if (rootResult.ok) next = repositories(resolvedRoot)
   const results = [rootResult, ...next.slice(1).map((repository, index) => pull(repository, index + 1))]
   return { ok: results.every(result => result.ok), results }
+}
+
+function readPullPreview(path: string) {
+  const parsed = JSON.parse(readFileSync(path, 'utf8'))
+  if (parsed?.ok !== true || !Array.isArray(parsed.results)) throw Error('需要通过的拉取预览 JSON')
+  const rows = new Map<string, ConfirmedPull>()
+  const keys = new Set(['workspace', ...Object.keys(names)])
+  const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
+  for (const item of parsed.results) {
+    if (!item || !keys.delete(item.key)) throw Error('拉取预览的仓库无效或重复')
+    if (item.action !== 'would-pull') continue
+    if (typeof item.path !== 'string' || typeof item.branch !== 'string' || typeof item.url !== 'string'
+      || !commit.test(item.commit ?? '') || !commit.test(item.target_commit ?? '')) throw Error('拉取预览缺少来源、分支或提交')
+    rows.set(item.key, item)
+  }
+  if (keys.size) throw Error('拉取预览缺少五仓结果')
+  return rows
 }
 
 function printState(state: RepositoryState) {
@@ -234,31 +290,47 @@ function showStatus(root: string, json = false, check = false, ref?: string) {
   if (result.some(state => state.error)) process.exitCode = 1
 }
 
-function main() {
-  const { values, positionals } = parseArgs({
+function parseRepositoryArgs() {
+  return parseArgs({
     allowPositionals: true,
-    options: { root: { type: 'string' }, ref: { type: 'string' }, json: { type: 'boolean' }, check: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } },
+    options: { root: { type: 'string' }, ref: { type: 'string' }, json: { type: 'boolean' }, check: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
+      'from-preview': { type: 'string' }, help: { type: 'boolean' } },
   })
+}
+
+type RepositoryOptions = ReturnType<typeof parseRepositoryArgs>['values']
+
+function statusCommand(root: string, options: RepositoryOptions) {
+  if (options['from-preview'] !== undefined) throw Error('--from-preview 适用于 pull')
+  if (options.ref !== undefined) {
+    if (!options.check) throw Error('状态检查指定 --ref 时须同时使用 --check')
+    const branch = commandGit(root, ['check-ref-format', '--branch', options.ref])
+    if (branch !== options.ref) throw Error('请提供完整的分支名称')
+  }
+  showStatus(root, options.json, options.check, options.ref)
+}
+
+function pullCommand(root: string, options: RepositoryOptions) {
+  if (options.check) throw Error('--check 适用于 status 和 show')
+  if (options['from-preview'] !== undefined && options['dry-run']) throw Error('--from-preview 和 --dry-run 须择一使用')
+  const confirmation = options['from-preview'] === undefined ? undefined : readPullPreview(options['from-preview'])
+  const result = pullRepositories(root, options['dry-run'], message => console.error(`hep-lab pull ${message}`), options.ref, confirmation)
+  if (options.json) console.log(JSON.stringify(result, null, 2))
+  else result.results.forEach(item => console.log(`${item.name}: ${item.message}`))
+  if (!result.ok) process.exitCode = 1
+}
+
+function main() {
+  const { values, positionals } = parseRepositoryArgs()
   const command = positionals[0] ?? 'status'
   if (values.help || command === 'help') {
-    console.log('hep-lab-repos status|show [--root PATH] [--json] [--check [--ref BRANCH]]\nhep-lab-repos pull [--root PATH] [--ref BRANCH] [--json] [--dry-run]')
+    console.log('hep-lab-repos status|show [--root PATH] [--json] [--check [--ref BRANCH]]\nhep-lab-repos pull [--root PATH] [--ref BRANCH] [--json] [--dry-run | --from-preview FILE]')
     return
   }
   if (positionals.length > 1 || !['status', 'show', 'pull'].includes(command)) throw Error('未知命令，使用 status、show 或 pull')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
-  if (command !== 'pull') {
-    if (values.ref !== undefined) {
-      if (!values.check) throw Error('状态检查指定 --ref 时须同时使用 --check')
-      const branch = commandGit(root, ['check-ref-format', '--branch', values.ref])
-      if (branch !== values.ref) throw Error('请提供完整的分支名称')
-    }
-    return showStatus(root, values.json, values.check, values.ref)
-  }
-  if (values.check) throw Error('--check 适用于 status 和 show')
-  const result = pullRepositories(root, values['dry-run'], message => console.error(`hep-lab pull ${message}`), values.ref)
-  if (values.json) console.log(JSON.stringify(result, null, 2))
-  else result.results.forEach(item => console.log(`${item.name}: ${item.message}`))
-  if (!result.ok) process.exitCode = 1
+  if (command === 'pull') pullCommand(root, values)
+  else statusCommand(root, values)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

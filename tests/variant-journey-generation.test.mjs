@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
+import { journeyAgentId } from './journey-contract.mts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { generateLowComputeVariant } from './variant-journey-generation.mts'
 
-const agent = 'security-operations-expert-mock'
+const agent = journeyAgentId
 const fixedCommit = 'a'.repeat(40)
 const fixedSource = `business:${agent}@${fixedCommit}`
 const variantSource = `business:${agent}/variants/VAR-0123456789abcdef0123@${'b'.repeat(40)}`

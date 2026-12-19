@@ -13,11 +13,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { listRepositories } from '../tools/hep-lab-repos.mts'
+import { repositoryPathsFor, repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { privateAccountEnvironment } from './account-home.mts'
-import { mcpInstallationHost, runMcpAcceptance } from './mcp.mts'
+import { runMcpAcceptance } from './mcp.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { checkpointEvidence, readConfigurationHandoff } from './journey-checks.mts'
-import { assertOfflineInstallCapacity, OfflineInstallCapacityError } from './operation-capacity.mts'
+import { assertOfflineInstallCapacity, dockerInstallStorage, offlineInstallMeasurement, OfflineInstallCapacityError } from './operation-capacity.mts'
 import { beginOperation, reconcileOperations } from '../tools/operation-registry.mts'
 import { postgresAuditEntry, postgresCoreEntry, postgresStoreEntry } from './deploy-tool-path.mts'
 import { managedModelCredential } from '../harness-engineering-platform/packages/host/hep-context/contracts/model-credential.ts'
@@ -133,9 +134,10 @@ export function readComponentResume(workspace: string, file: string, hostArch = 
   const original = source.installation
   const target = original.journey01Details['installation-handoff']
   const directory = dirname(source.installationEvidence)
+  const release = selectRelease(workspace, original.release.archive, hostArch)
   const home = join(directory, 'home'), installation = join(home, 'hep-lab')
   const program = join(installation, 'harness-engineering-platform')
-  const data = join(installation, 'manager-workspace/harness-engineering-platform-data')
+  const data = join(installation, repositoryPathsForLayout(release.snapshot.directoryLayoutVersion).data)
   const manager = join(installation, 'platform-manager-dsh-home')
   const paths = { home, installation, program, data, manager }
   assert.ok(original.paths?.evidence === directory && Object.entries(paths).every(([key, value]) =>
@@ -144,7 +146,6 @@ export function readComponentResume(workspace: string, file: string, hostArch = 
     && original.install?.installationRoot === installation && original.install?.prefix === program
     && original.install?.dataRoot === data && target.program === program && target.data === data,
   '复用组件更新需要原 01 私有安装目录和回执')
-  const release = selectRelease(workspace, original.release.archive, hostArch)
   const repositoryKeys = ['workspace', 'platform', 'data', 'platform_manager_dsh_home', 'business_agents']
   assert.ok(original.release.explicit === true && release.manifest.id === source.releaseId
     && release.artifact.sha256 === source.archiveSha256 && release.snapshot.environment === source.environment
@@ -254,7 +255,8 @@ export async function inspectZip(archive: string, target: string, signal = new A
     'install/offline/standard-node/node_modules/', 'install/repositories/', 'install/images/', 'install/host-resources/']) {
     assert.ok(hasPrefix(prefix), 'ZIP 缺少离线资源：' + prefix)
   }
-  const installed = [...files].filter(([path]) => !path.startsWith('install/') || path.startsWith('install/offline/'))
+  const installed = [...files].filter(([path]) => !path.startsWith('install/') || path.startsWith('install/offline/')
+    || path.startsWith('install/repositories/') || path === manifest.image?.archive)
   const preconfigured = environments.some(path => /^HEP_DATABASE_URL_FILE=/m.test(metadata.get(path)?.toString() ?? ''))
     || hasPrefix(bundlePaths.data + '/.hep/state/postgres/')
   writeFileSync(target, raw, { mode: 0o600, flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW })
@@ -264,11 +266,12 @@ export async function inspectZip(archive: string, target: string, signal = new A
 }
 
 export async function main(argv = process.argv.slice(2)) {
-  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'journey-install': { type: 'boolean' }, basic: { type: 'boolean' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'resume-components': { type: 'string' }, 'component-asset-plan': { type: 'string' }, 'scratch-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
+  const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'journey-install': { type: 'boolean' }, basic: { type: 'boolean' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'resume-components': { type: 'string' }, 'component-asset-plan': { type: 'string' }, 'scratch-root': { type: 'string' }, 'docker-image-store': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
   if (values.help) {
     console.log('node tests/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--journey-install --match-environment <环境>] [--timeout-ms 1800000]\n默认取 .hep/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--journey-install --basic 仅做离线安装、登录和隔离交接。--journey-install 对显式批次的本次私有安装注入平台进程与 PostgreSQL 故障，验证恢复与数据保留。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用 DeepSeek Flash 1017 会话，推理关闭。默认不调用模型、不配置自启动、不管理既有平台。没有合适发布返回 blocked/退出2。')
     console.log('--resume-components <01通过报告> 同时需要 --business-component ZIP 与 --data-component ZIP。接续原私有隔离平台，逐一更新并回退，保留平台和 PostgreSQL；独立记录本次命令与原安装证据。')
     console.log('--component-asset-plan JSON 用于接续组件验收，在实际装载及回退时核对同批标记资产。')
+    console.log('Docker 镜像存储位于独立目录时，用 --docker-image-store <本机绝对路径> 指定容量检查位置。')
     return
   }
   const basic = values.basic === true
@@ -312,7 +315,9 @@ export async function main(argv = process.argv.slice(2)) {
   const onInterrupt = () => interrupt('SIGINT'), onTerminate = () => interrupt('SIGTERM')
   process.on('SIGINT', onInterrupt); process.on('SIGTERM', onTerminate)
   const home = resumed?.paths.home ?? join(evidence, 'home'), installation = join(home, 'hep-lab')
-  const program = join(installation, 'harness-engineering-platform'), data = join(installation, 'manager-workspace/harness-engineering-platform-data')
+  const program = join(installation, 'harness-engineering-platform')
+  let data = resumed?.paths.data ?? join(installation, repositoryPathsForLayout(undefined).data)
+  const managerWorkspace = join(installation, 'manager-workspace')
   const manager = join(installation, 'platform-manager-dsh-home')
   for (const path of [home, join(home, '.config'), join(home, '.cache'), join(home, '.local/share'), join(home, '.runtime'), join(evidence, 'commands')]) mkdirSync(path, { recursive: true, mode: 0o700 })
   // 从白名单构造；不把调用者的管理 HOME、Python/Node 模块路径、代理及 systemd 用户总线带入目标。
@@ -507,7 +512,7 @@ export async function main(argv = process.argv.slice(2)) {
     const stage = `${component}独立更新`
     const updateEnvironment = accountEnvironment
     assert.ok(updateEnvironment, '组件更新缺少本次私有账户的暂存')
-    const roots = [program, manager, data, join(dirname(data), 'business-agents')]
+    const roots = [program, manager, data, join(managerWorkspace, 'business-agents')]
     const heads = () => Promise.all(roots.map(async (path, index) =>
       (await command(`component-${component}-git-${index}`, 'git', ['-C', path, 'rev-parse', 'HEAD'])).stdout.trim()))
     const componentIndex = component === 'business-agents' ? 3 : 2
@@ -812,10 +817,14 @@ export async function main(argv = process.argv.slice(2)) {
       }
     }
     const release = selectRelease(root, values.release)
+    data = join(installation, repositoryPathsForLayout(release.snapshot.directoryLayoutVersion).data)
+    report.paths.data = data
+    environment.HARNESS_ASSET_ROOT = data
     if (values['match-environment'] && (!values.release || release.snapshot.environment !== values['match-environment'])) {
       throw blocked('验收环境须与显式选择的发布批次一致')
     }
-    report.release = { path: release.directory, archive: release.archive, id: release.manifest.id, finishedAt: release.manifest.finishedAt, repositories: release.manifest.repositories, explicit: Boolean(values.release) }
+    report.release = { path: release.directory, archive: release.archive, id: release.manifest.id, finishedAt: release.manifest.finishedAt,
+      repositories: release.manifest.repositories, directoryLayoutVersion: release.snapshot.directoryLayoutVersion, explicit: Boolean(values.release) }
     report.current_repositories = listRepositories(root).map(item => ({ key: item.key, path: item.path, commit: item.commit, dirty: item.dirty, error: item.error }))
     for (const current of report.current_repositories) {
       const bundled = release.manifest.repositories?.[current.key]
@@ -847,16 +856,8 @@ export async function main(argv = process.argv.slice(2)) {
       persist()
     }
     const { temporary, accountEnvironment: privateEnvironment } = prepareTemporary(release.archive, checksum)
-    try {
-      report.capacity = assertOfflineInstallCapacity(report.zip, { scratch: temporary, installation: home })
-    } catch (error) {
-      if (error instanceof OfflineInstallCapacityError) {
-        report.capacity = { measurement: 'zip-payload-estimate', volumes: error.budgets }
-        throw blocked(error.message)
-      }
-      throw error
-    }
     packageManifest = read(manifestPath)
+    check('ZIP 内目录布局与候选配置快照一致', (packageManifest.workspace?.directoryLayoutVersion ?? 2) === (release.snapshot.directoryLayoutVersion ?? 2))
     if (values['journey-install'] && (report.zip.preconfigured_database !== false || !packageManifest.postgres?.id)) {
       throw blocked('阶段 01 需要随包 PostgreSQL 镜像和全新的私有数据库配置，安装包不得引用现有数据库')
     }
@@ -879,6 +880,16 @@ export async function main(argv = process.argv.slice(2)) {
       await command('compose-ready', 'docker', ['compose', 'version'])
       dockerReady = true
     } catch (error) { throw blocked(`私有安装验收需要既有 Docker 与 Compose；不改宿主环境。${(error as Error).message}`) }
+    const images = [packageManifest.image, packageManifest.browserTools, packageManifest.postgres].filter(Boolean)
+    const docker = await dockerInstallStorage(release.archive, images, command, values['docker-image-store'])
+    report.dockerStorage = docker ?? null
+    try {
+      report.capacity = assertOfflineInstallCapacity(report.zip, { scratch: temporary, installation: home, docker })
+    } catch (error) {
+      if (!(error instanceof OfflineInstallCapacityError)) throw error
+      report.capacity = { measurement: offlineInstallMeasurement, volumes: error.budgets }
+      throw blocked(error.message)
+    }
     const collector = await collectImageEvents()
     imageEvents = collector
     check('安装前已启动连续Docker镜像事件采集', collector.ready)
@@ -887,10 +898,10 @@ export async function main(argv = process.argv.slice(2)) {
       try { gatewayHost = dockerBridgeAddress() }
       catch { throw blocked('本机 Docker bridge 缺少可绑定的 IPv4 网关，无法验证后续托管实例') }
     }
-    const host = gatewayHost ?? (values.mcp ? mcpInstallationHost() : '127.0.0.1')
+    const host = gatewayHost ?? (values.mcp ? dockerBridgeAddress() : '127.0.0.1')
     const port = await freePort(gatewayHost), gatewayPort = await freePort(gatewayHost)
     report.ports = { platform: port, gateway: gatewayPort, host }
-    const sitesEntry = packageManifest.files.find((item: any) => item.path === 'manager-workspace/harness-engineering-platform-data/config/sites.json')
+    const sitesEntry = packageManifest.files.find((item: any) => item.path === `${bundlePaths.data}/config/sites.json`)
     check('包内包含实际平台站点配置', sitesEntry)
     const hostPython = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
     const installEnvironment = hostPython && isAbsolute(hostPython) ? { ...privateEnvironment, HEP_PYTHON: hostPython } : privateEnvironment
@@ -903,7 +914,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (values['journey-install'] || values['data-component'] || values['business-component']) {
       const boot = join(program, '.hep/state/applied-platform.json')
       check('规范安装目录包含已准备的核心启动绑定', report.install.installationRoot === installation
-        && existsSync(boot) && read(boot).dataRoot === data && read(boot).managerWorkspaceRoot === dirname(data))
+        && existsSync(boot) && read(boot).dataRoot === data && read(boot).managerWorkspaceRoot === managerWorkspace)
     }
     check('安装器路径迁移无旧引用', report.install.oldReferences?.length === 0, report.install.oldReferences)
     if (gatewayHost) {
@@ -922,7 +933,7 @@ export async function main(argv = process.argv.slice(2)) {
     check('私有HOME未产生自启动单元', !existsSync(units) || !readdirSync(units).some(unit =>
       unit === 'harness-engineering-platform.service' || /^hep-platform-.*\.service$/.test(unit)))
     if (values['journey-install']) {
-      const binding = managedModelCredential(join(root, 'harness-engineering-platform'), join(root, bundlePaths.data))
+      const binding = managedModelCredential(join(root, 'harness-engineering-platform'), join(root, repositoryPathsFor(root).data))
       if (binding?.provider === 'deepseek-official') {
         const credential = join(data, '.hep/state/credentials/journey-deepseek.llm-api-key')
         writeFileSync(credential, binding.read() + '\n', { mode: 0o600, flag: 'wx' })

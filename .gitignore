@@ -1,5 +1,8 @@
 /harness-engineering-platform/
 /manager-workspace/harness-engineering-platform-data/
+/harness-engineering-platform-data/
+/dsh-platform-plugins/
+/manager-workspace/dsh-business-plugins/
 /platform-manager-dsh-home/
 /manager-workspace/business-agents/
 /.tmp/

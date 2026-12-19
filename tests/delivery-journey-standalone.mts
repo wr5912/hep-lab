@@ -28,7 +28,7 @@ import { isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/h
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { resolveRegressionCredential } from './regression-private-workspace.mts'
 import { idleWatch, readStatus } from './journey-status.mts'
-import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
+import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts, installedRepositoryLayout } from './journey-layout.mts'
 import { inspectWebDirectoryRuntime } from './journey-web-directory.mts'
 
 const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
@@ -551,7 +551,7 @@ async function verifyReinstallPair(current: StandaloneEdition, previous: Standal
     && current.source.data === previous.source.data && current.source.arch === previous.source.arch
     && current.medium.archiveSha256 !== previous.medium.archiveSha256 && isDeepStrictEqual(current.medium.image, previous.medium.image),
   '独立回退需要同批固定程序、同架构镜像、两个不同版本的已核对离线包')
-  const repository = join(dirname(current.source.data), 'business-agents')
+  const repository = installedRepositoryLayout(dirname(current.source.program)).business
   assert.equal(realpathSync(repository), repository, '独立回退须在同批业务仓核对 Git 历史')
   try { await run('git', ['merge-base', '--is-ancestor', previousSource.tag, currentSource.tag], { cwd: repository, timeout: 8_000 }) }
   catch { throw new Error('独立回退包的版本不是当前交付版本的祖先') }
