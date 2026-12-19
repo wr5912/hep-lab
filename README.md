@@ -155,7 +155,7 @@ mkdir -p .hep/evidence
 
 平台程序的统一子命令可从同一入口透传：`./tools/hep-lab platform test env-check`、`./tools/hep-lab platform platform status`、`./tools/hep-lab platform deploy --help`。工作区控制仍由本仓 `tools/hep-lab*` 负责，平台仓只维护平台和部署实现。
 
-`./tools/hep-lab lock --sources-only` 更新五个工作树的来源提交。环境、镜像和配置记录随对应的打包批次更新。
+`./tools/hep-lab lock --sources-only` 按当前来源清单更新各工作树的来源提交。七仓布局同时更新插件来源锁中的路径、URL 和提交。环境、镜像和配置记录随对应的打包批次更新。
 
 `./tools/hep-lab gc` 预览逾期发布制品和测试回执，每个环境保留最近三份已完成发布、锁定和 Run 引用。显式传 `--apply` 执行文件回收，并在 `.hep/state/gc-runs/` 留下文件回执。
 
@@ -165,7 +165,7 @@ mkdir -p .hep/evidence
 
 `tools/hep-lab package --release-candidate --environment <环境> --resilience-report <通过的报告.json>` 从与目标环境工作区锁一致的干净五仓构建正式候选。候选记录实际五仓提交、配置、业务资产合同和 Runtime 身份，附同批五仓实体目录扫描、逐仓 `C-SSOT-06` 和数据仓 `C-LFX-01` 原件。实体目录或任一仓的目录门禁失败时停止打包。`C-LFX-01` 失败的候选保留原件供诊断。
 
-启用两个插件来源仓的正式候选还须提供 `--plugin-publications <发布原件目录>`。在 `.hep/sources.json` 登记两个插件仓的 URL、受保护分支与 `pluginPublicationTrust`，其中 `platform` 和 `business` 各自登记 `review`、`publish` 两个独立的 Ed25519 公钥。`.hep/workspace.lock.yaml` 的 `pluginSources.published` 固定选装包的 `name`、`version` 和 `sha256`，并覆盖选装包之间的依赖。
+启用两个插件来源仓的正式候选还须提供 `--plugin-publications <发布原件目录>`。在 `.hep/sources.json` 登记两个插件仓的 URL、受保护分支与 `pluginPublicationTrust`，其中 `platform` 和 `business` 各自登记 `review`、`publish` 两个独立的 Ed25519 公钥。首次生成七仓锁时，在 `.hep/workspace.lock.yaml` 的 `pluginSources` 中填写 `platform.scope`、`business.scope` 和 `publicPlatformPackages`。`pluginSources.published` 固定选装包的 `name`、`version` 和 `sha256`，并覆盖选装包之间的依赖。
 
 `pluginSources.consumers` 用 `platform`、`management` 和 `business:<agent-id>` 登记各目标直接选装的包名，打包按冻结依赖图补齐依赖。平台和管理 Profile 仅能选平台域的包，业务可选业务域的包及 `publicPlatformPackages` 中的公开平台包。安装清单保存其对应的公开包范围，安装和启动时核对。平台安装件携带原归档，安装后按摘要保存在数据根的 `.hep/state/artifacts/`。独立包仅携带目标声明及其依赖，签发回读两份 ZIP 内的安装清单和实际归档。
 

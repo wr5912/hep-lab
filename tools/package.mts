@@ -465,11 +465,32 @@ function saveLock(root: string, lock: object, dryRun?: boolean) {
   }
 }
 
-function lockFromSources(root: string) {
-  const existing = readWorkspaceLock(root)
-  if (existing?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep/workspace.lock.yaml')
+type PluginSourcePolicy = { platform?: { scope?: string }; business?: { scope?: string }; publicPlatformPackages?: string[] }
+
+function workspaceSourceFields(root: string, pluginPolicy?: PluginSourcePolicy) {
   const repositories = repositorySnapshot(root)
-  return { ...existing, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD' }
+  const { paths, version: directoryLayoutVersion } = repositoryLayoutFor(root)
+  const fields = { repositories, directoryLayoutVersion, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD' }
+  if (!paths.platform_plugins) return fields
+
+  const platformScope = pluginPolicy?.platform?.scope, businessScope = pluginPolicy?.business?.scope
+  if (typeof platformScope !== 'string' || !platformScope || typeof businessScope !== 'string' || !businessScope
+    || platformScope === businessScope || !Array.isArray(pluginPolicy?.publicPlatformPackages)) {
+    throw Error('七仓锁需要登记两个独立的插件包命名空间与公共平台包范围')
+  }
+  const pin = (key: string, scope: string) => {
+    const { path, url: origin, commit } = repositories[key]
+    return { path, origin, commit, scope }
+  }
+  return { ...fields, pluginSources: { ...pluginPolicy,
+    platform: pin('platform_plugins', platformScope), business: pin('business_plugins', businessScope) } }
+}
+
+function lockFromSources(root: string) {
+  const previous = readWorkspaceLock(root)
+  if (previous?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep/workspace.lock.yaml')
+  const { pluginSources, ...existing } = previous
+  return { ...existing, ...workspaceSourceFields(root, pluginSources) }
 }
 
 function validateSourceLockCommand(command: string, count: number, values: {
@@ -505,10 +526,8 @@ async function packageOrLock(root: string, command: string, kind: string, enviro
   const plan = frozen ? await candidatePlan(root, environment, frozen.repositories, frozen.lock, kind === 'all') : await platformPlan(root, environment, command === 'package' ? kind : undefined)
   if (values['journey-standalone'] && plan.agent?.mode !== 'offline') throw Error('旅程独立包需要 deployment.yaml 中的离线目标环境')
   if (command === 'lock') {
-    const repositories = repositorySnapshot(root)
     const { pluginSources } = readWorkspaceLock(root) ?? {}
-    const lock = { schemaVersion: 1, repositories, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD',
-      ...(pluginSources && { pluginSources }), ...plan }
+    const lock = { schemaVersion: 1, ...plan, ...workspaceSourceFields(root, pluginSources) }
     // 绝对资源路径属于本地计划，不写进可移植的来源锁。
     delete lock.platform; delete lock.agent
     saveLock(root, lock, values['dry-run'])

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import test from 'node:test'
-import { names, repositoryPaths, gitCommandArgs } from '../tools/hep-lab-space.mts'
+import { names, repositoryPaths, repositoryPathsForLayout, gitCommandArgs } from '../tools/hep-lab-space.mts'
 import { listRepositories, pullRepositories } from '../tools/hep-lab-repos.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
@@ -33,13 +33,15 @@ test('下载代理经统一环境入口覆盖 GitHub SSH 下载，保持远端�
   assert.deepEqual(gitCommandArgs(undefined, ['fetch'], {}), ['-c', 'core.hooksPath=/dev/null', 'fetch'])
 })
 
-function fixture(t) {
+function fixture(t, plugins = false) {
   const temp = temporaryDirectory(t, 'hep-repos-test-')
   const sourceRoot = join(temp, 'sources'), rootSource = join(sourceRoot, 'hep-lab')
   mkdirSync(sourceRoot)
 
+  const paths = plugins ? repositoryPathsForLayout(3, true) : repositoryPaths
   const repositorySources = {}
-  for (const [key, name] of Object.entries(names)) {
+  for (const [key, path] of Object.entries(paths)) {
+    const name = basename(path)
     const source = join(sourceRoot, name)
     setupGit(source)
     writeFileSync(join(source, 'README.md'), `${name}\n`)
@@ -50,18 +52,19 @@ function fixture(t) {
 
   setupGit(rootSource)
   mkdirSync(join(rootSource, '.hep'), { recursive: true })
-  writeFileSync(join(rootSource, '.gitignore'), `${Object.values(repositoryPaths).map(name => `/${name}/`).join('\n')}\n`)
+  writeFileSync(join(rootSource, '.gitignore'), `${Object.values(paths).map(name => `/${name}/`).join('\n')}\n`)
   writeFileSync(join(rootSource, 'AGENTS.md'), 'test context\n')
-  writeFileSync(join(rootSource, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', repositories: repositorySources, skills: [] }, null, 2) + '\n')
+  writeFileSync(join(rootSource, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink',
+    ...(plugins && { directory_layout_version: 3 }), repositories: repositorySources, skills: [] }, null, 2) + '\n')
   git(rootSource, 'add', '.')
   git(rootSource, 'commit', '-qm', 'initial')
 
   const root = join(temp, 'lab')
   execFileSync('git', ['clone', '-q', rootSource, root])
   mkdirSync(join(root, 'manager-workspace'))
-  for (const [key, path] of Object.entries(repositoryPaths)) execFileSync('git', ['clone', '-q', repositorySources[key].url, join(root, path)])
-  git(join(root, repositoryPaths.business_agents), 'remote', 'rename', 'origin', 'gitlab')
-  return { temp, root, sources: repositorySources }
+  for (const [key, path] of Object.entries(paths)) execFileSync('git', ['clone', '-q', repositorySources[key].url, join(root, path)])
+  git(join(root, paths.business_agents), 'remote', 'rename', 'origin', 'gitlab')
+  return { temp, root, paths, sources: repositorySources }
 }
 
 test('show 暴露控制仓和四个子仓的远程地址与当前提交', t => {
@@ -409,6 +412,75 @@ test('按预览同步时保留已变化的远端，重新确认后仅快进已�
   const moved = JSON.parse(confirmed.stdout).results.filter(item => item.action === 'pulled')
   assert.deepEqual(moved.map(item => item.name), [names.business_agents])
   assert.equal(commit(path), commit(source))
+})
+
+test('七仓确认只接收当前来源清单的完整预览，并快进两个插件仓各自的提交', t => {
+  const f = fixture(t, true)
+  const pluginKeys = ['platform_plugins', 'business_plugins']
+  const before = listRepositories(f.root).map(item => item.commit)
+  for (const key of pluginKeys) advance(f.sources[key].url, 'update.txt')
+  const cli = (...args) => spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'pull', '--root', f.root, '--json', ...args],
+    { encoding: 'utf8' })
+  const preview = cli('--dry-run')
+  assert.equal(preview.status, 0, preview.stderr)
+  const plan = JSON.parse(preview.stdout)
+  assert.equal(plan.results.length, 7)
+  assert.deepEqual(plan.results.filter(item => item.action === 'would-pull').map(item => item.key), pluginKeys)
+
+  const path = join(f.temp, 'preview.json')
+  const rows = plan.results
+  for (const invalid of [rows.slice(0, -1), [...rows.slice(0, -1), rows.at(-2)],
+    rows.map(row => row.key === 'business_plugins' ? { ...row, path: join(f.root, f.paths.platform_plugins) } : row)]) {
+    writeFileSync(path, JSON.stringify({ ...plan, results: invalid }))
+    const rejected = cli('--from-preview', path)
+    assert.equal(rejected.status, 1, rejected.stderr)
+    assert.deepEqual(listRepositories(f.root).map(item => item.commit), before)
+  }
+  writeFileSync(path, preview.stdout)
+  const confirmed = cli('--from-preview', path)
+  assert.equal(confirmed.status, 0, confirmed.stderr)
+  const result = JSON.parse(confirmed.stdout).results
+  assert.deepEqual(result.filter(item => item.action === 'pulled').map(item => item.key), pluginKeys)
+  assert.deepEqual(result.slice(0, 5).map(item => item.commit), before.slice(0, 5))
+  for (const key of pluginKeys) assert.equal(commit(join(f.root, f.paths[key])), commit(f.sources[key].url))
+})
+
+test('七仓来源锁在正常冻结及仅刷新来源时更新两套仓库引用', t => {
+  const f = fixture(t, true), path = join(f.root, '.hep/workspace.lock.yaml')
+  const pluginSources = {
+    platform: { scope: '@hep-platform' }, business: { scope: '@hep-business' },
+    consumers: { platform: ['@hep-platform/shared'], management: [] }, publicPlatformPackages: ['@hep-platform/shared'],
+    published: [{ name: '@hep-platform/shared', version: '1.0.0', sha256: 'f'.repeat(64), domain: 'platform' }],
+  }
+  const planPath = join(f.root, f.paths.platform, 'packages/tooling/hep-deploy/platform-support/dsh-deploy')
+  mkdirSync(join(planPath, '..'), { recursive: true })
+  writeFileSync(planPath, `#!${process.execPath}\nif (process.argv[2] !== 'release-plan') process.exit(1)\nconsole.log('{"environment":"lab","arch":"amd64"}')\n`, { mode: 0o700 })
+  writeFileSync(path, JSON.stringify({ schemaVersion: 1, pluginSources }))
+  const cli = (...args) => spawnSync(process.execPath, [resolve('tools/package.mts'), 'lock', '--root', f.root, ...args], { encoding: 'utf8' })
+  const check = lock => {
+    assert.equal(lock.directoryLayoutVersion, 3)
+    assert.equal(Object.keys(lock.repositories).length, 7)
+    for (const domain of ['platform', 'business']) {
+      const key = `${domain}_plugins`, info = lock.repositories[key]
+      assert.equal(info.commit, commit(join(f.root, f.paths[key])))
+      assert.deepEqual(lock.pluginSources[domain], { scope: pluginSources[domain].scope, commit: info.commit, origin: info.url, path: info.path })
+    }
+    assert.deepEqual(lock.pluginSources.consumers, pluginSources.consumers)
+    assert.deepEqual(lock.pluginSources.publicPlatformPackages, pluginSources.publicPlatformPackages)
+    assert.deepEqual(lock.pluginSources.published, pluginSources.published)
+  }
+  const frozen = cli('--environment', 'lab')
+  assert.equal(frozen.status, 0, frozen.stderr)
+  const original = readFileSync(path, 'utf8')
+  check(JSON.parse(original))
+  advance(join(f.root, f.paths.business_plugins), 'updated.txt')
+  const preview = cli('--sources-only', '--dry-run')
+  assert.equal(preview.status, 0, preview.stderr)
+  check(JSON.parse(preview.stdout))
+  assert.equal(readFileSync(path, 'utf8'), original)
+  const updated = cli('--sources-only')
+  assert.equal(updated.status, 0, updated.stderr)
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), JSON.parse(preview.stdout))
 })
 
 test('fetch 失败保留两名开发者的本地身份', t => {

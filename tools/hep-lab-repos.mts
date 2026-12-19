@@ -233,20 +233,22 @@ export function pullRepositories(root: string, dryRun = false, progress?: Progre
   return { ok: results.every(result => result.ok), results }
 }
 
-function readPullPreview(path: string) {
+function readPullPreview(root: string, path: string) {
   const parsed = JSON.parse(readFileSync(path, 'utf8'))
   if (parsed?.ok !== true || !Array.isArray(parsed.results)) throw Error('需要通过的拉取预览 JSON')
   const rows = new Map<string, ConfirmedPull>()
-  const keys = new Set(['workspace', ...Object.keys(names)])
+  const expected = new Map(repositories(root).map(repository => [repository.key, repository.path]))
   const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
   for (const item of parsed.results) {
-    if (!item || !keys.delete(item.key)) throw Error('拉取预览的仓库无效或重复')
+    if (!item || item.ok !== true || item.path !== expected.get(item.key) || !expected.delete(item.key)) {
+      throw Error('拉取预览的仓库或路径与当前来源清单不符')
+    }
     if (item.action !== 'would-pull') continue
-    if (typeof item.path !== 'string' || typeof item.branch !== 'string' || typeof item.url !== 'string'
+    if (typeof item.branch !== 'string' || typeof item.url !== 'string'
       || !commit.test(item.commit ?? '') || !commit.test(item.target_commit ?? '')) throw Error('拉取预览缺少来源、分支或提交')
     rows.set(item.key, item)
   }
-  if (keys.size) throw Error('拉取预览缺少五仓结果')
+  if (expected.size) throw Error(`拉取预览缺少来源仓结果：${[...expected.keys()].join('、')}`)
   return rows
 }
 
@@ -313,7 +315,7 @@ function statusCommand(root: string, options: RepositoryOptions) {
 function pullCommand(root: string, options: RepositoryOptions) {
   if (options.check) throw Error('--check 适用于 status 和 show')
   if (options['from-preview'] !== undefined && options['dry-run']) throw Error('--from-preview 和 --dry-run 须择一使用')
-  const confirmation = options['from-preview'] === undefined ? undefined : readPullPreview(options['from-preview'])
+  const confirmation = options['from-preview'] === undefined ? undefined : readPullPreview(root, options['from-preview'])
   const result = pullRepositories(root, options['dry-run'], message => console.error(`hep-lab pull ${message}`), options.ref, confirmation)
   if (options.json) console.log(JSON.stringify(result, null, 2))
   else result.results.forEach(item => console.log(`${item.name}: ${item.message}`))
