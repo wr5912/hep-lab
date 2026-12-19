@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { EventEmitter } from 'node:events'
@@ -8,6 +8,8 @@ import { PassThrough } from 'node:stream'
 import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
 import { doctor, initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls } from '../tools/hep-lab-space.mts'
+import { listRepositories } from '../tools/hep-lab-repos.mts'
+import { main as packageWorkspace } from '../tools/package.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -529,6 +531,83 @@ test('工作区标记由同步恢复，已有正文保持且链接拒绝', async
   assert.equal(lstatSync(marker).isSymbolicLink(), true)
 })
 
+test('七仓完整安装只核对随包恢复的五个工作树，并保留七仓来源锁', async t => {
+  const f = fixture(t)
+  git(f.root, 'init', '-b', 'main')
+  git(f.root, 'remote', 'add', 'origin', f.root)
+  const ignored = [...Object.values(repositoryPaths), names.data]
+  writeFileSync(join(f.root, '.gitignore'), ignored.map(path => `/${path}/\n`).join(''))
+  git(f.root, 'add', '.')
+  git(f.root, '-c', 'user.name=Context Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'workspace baseline')
+  await initialize(f.root)
+  renameSync(join(f.root, repositoryPaths.data), join(f.root, names.data))
+  writeDirectoryContract(f.root)
+
+  const repositories = f.config.repositories
+  const platformPlugins = { url: join(f.temp, 'dsh-platform-plugins'), commit: 'a'.repeat(40) }
+  const businessPlugins = { url: join(f.temp, 'dsh-business-plugins'), commit: 'b'.repeat(40) }
+  save(f.configPath, { ...f.config, directory_layout_version: 3,
+    repositories: { ...repositories, platform_plugins: platformPlugins, business_plugins: businessPlugins } })
+  const sourceLock = join(f.root, '.hep/workspace.lock.yaml')
+  save(sourceLock, { schemaVersion: 1, repositories: {
+    workspace: { commit: git(f.root, 'rev-parse', 'HEAD') }, ...repositories,
+    platform_plugins: platformPlugins, business_plugins: businessPlugins,
+  } })
+  const frozen = [readFileSync(f.configPath), readFileSync(sourceLock)]
+  assert.throws(() => verify(f.root), /仓库尚未准备：.*dsh-platform-plugins/)
+
+  const installation = join(f.root, names.platform, '.hep/state/installation.json')
+  mkdirSync(dirname(installation), { recursive: true })
+  const installed = {
+    schemaVersion: 1, package: { commit: repositories.platform.commit }, data: { commit: repositories.data.commit },
+    source: { programOrigin: repositories.platform.url, dataOrigin: repositories.data.url },
+    workspace: { directoryLayoutVersion: 3, repositories: [
+      { name: 'control', path: '.', commit: git(f.root, 'rev-parse', 'HEAD'), origin: f.root },
+      { name: 'manager-home', path: repositoryPaths.platform_manager_dsh_home, commit: repositories.platform_manager_dsh_home.commit, origin: repositories.platform_manager_dsh_home.url },
+      { name: 'business', path: repositoryPaths.business_agents, commit: repositories.business_agents.commit, origin: repositories.business_agents.url },
+    ] },
+  }
+  save(installation, installed)
+  const ready = verify(f.root)
+  assert.equal(ready.valid, true, JSON.stringify(ready.issues))
+  assert.deepEqual(Object.keys(ready.repositories).sort(), Object.keys(names).sort())
+  const states = listRepositories(f.root)
+  assert.equal(states.length, 5)
+  assert.ok(states.every(repo => repo.commit && !repo.error), JSON.stringify(states))
+  const diagnosis = await doctor(f.root)
+  assert.equal(diagnosis.valid, true, JSON.stringify(diagnosis.issues))
+  assert.equal(diagnosis.layout.ok, true)
+  const check = spawnSync(process.execPath, [resolve('tools/hep-lab-space.mts'), 'verify', '--fast', '--root', f.root],
+    { encoding: 'utf8', timeout: 15000 })
+  assert.equal(check.status, 0, check.stderr || check.stdout)
+  assert.equal(JSON.parse(check.stdout).valid, true)
+  sync(f.root)
+  await assert.rejects(packageWorkspace(['lock', '--sources-only', '--root', f.root]), /包含两个插件源仓/)
+  await assert.rejects(packageWorkspace(['package', '--release-candidate', '--environment', 'fixture', '--root', f.root]), /包含两个插件源仓/)
+  assert.deepEqual([readFileSync(f.configPath), readFileSync(sourceLock)], frozen)
+
+  save(installation, { workspace: { directoryLayoutVersion: 3 } })
+  assert.throws(() => verify(f.root), /完整安装清单/)
+  save(installation, { ...installed, workspace: { ...installed.workspace, directoryLayoutVersion: 2 } })
+  assert.throws(() => verify(f.root), /目录合同版本无效或不一致/)
+
+  save(f.configPath, f.config)
+  save(sourceLock, { schemaVersion: 1, repositories })
+  save(installation, installed)
+  const fiveSource = verify(f.root)
+  assert.equal(fiveSource.valid, true, JSON.stringify(fiveSource.issues))
+  assert.equal(fiveSource.repositories.data.path, names.data)
+})
+
+function writeDirectoryContract(root) {
+  for (const file of ['package.json', 'contracts/directory-layout.ts', 'resources/directory-layout.json', 'resources/plugin-catalog.json']) {
+    const source = `harness-engineering-platform/packages/host/hep-context/${file}`
+    const target = join(root, source)
+    mkdirSync(dirname(target), { recursive: true })
+    cpSync(new URL(`../${source}`, import.meta.url), target)
+  }
+}
+
 test('doctor 按五仓目录合同接受工作区测试与任务暂存，拒绝旧目录和链接', async t => {
   const f = fixture(t)
   git(f.root, 'init', '-b', 'main')
@@ -538,12 +617,7 @@ test('doctor 按五仓目录合同接受工作区测试与任务暂存，拒绝�
   git(f.root, 'add', '.')
   git(f.root, 'commit', '-qm', 'workspace baseline')
   await initialize(f.root)
-  for (const file of ['package.json', 'contracts/directory-layout.ts', 'resources/directory-layout.json', 'resources/plugin-catalog.json']) {
-    const source = `harness-engineering-platform/packages/host/hep-context/${file}`
-    const target = join(f.root, source)
-    mkdirSync(dirname(target), { recursive: true })
-    cpSync(new URL(`../${source}`, import.meta.url), target)
-  }
+  writeDirectoryContract(f.root)
   mkdirSync(join(f.root, 'tests'))
   const manager = join(f.root, 'manager-workspace')
   const temporary = join(manager, '.tmp')

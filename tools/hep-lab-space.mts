@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, mkdirSync, mkdtempSync, writeFileSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -15,6 +16,7 @@ const managerWorkspaceMarker = '.manager-workspace'
 const managerWorkspaceMarkerContent = '平台管理助手业务工作区：harness-engineering-platform-data 与 business-agents。\n'
 export const repositoryPaths = { ...names, data: `${managerWorkspaceName}/${names.data}`, business_agents: `${managerWorkspaceName}/${names.business_agents}` }
 const pluginRepositoryPaths = { platform_plugins: 'dsh-platform-plugins', business_plugins: 'manager-workspace/dsh-business-plugins' }
+const require = createRequire(import.meta.url)
 const version = '1.0.0'
 export type Repo = { url: string, internal_url?: string, ref?: string, commit?: string }
 type Skill = { name: string, repository: 'workspace' | 'platform', path: string, scope: string }
@@ -32,11 +34,15 @@ export function repositoryLayoutFor(root: string, config?: Pick<Config, 'directo
   const source = config ?? (exists(file) && json(file))
   const version = source ? source.directory_layout_version : undefined
   const platform = source?.repositories?.platform_plugins, business = source?.repositories?.business_plugins
-  if (platform !== undefined || business !== undefined) {
-    if (!platform?.url || !business?.url) throw Error('两个插件仓需要在分离布局中一并登记来源')
-    return { version, paths: repositoryPathsForLayout(version, true) }
+  const pluginSourcesDeclared = platform !== undefined || business !== undefined
+  if (pluginSourcesDeclared && (!platform?.url || !business?.url)) throw Error('两个插件仓需要在分离布局中一并登记来源')
+  const site = resolve(root)
+  const installation = join(site, repositoryPaths.platform, '.hep/state/installation.json')
+  if (exists(installation)) {
+    const layout = layoutContract(site).workspaceDirectoryLayout(site)
+    return { version: layout.version, paths: repositoryPathsForLayout(layout.version, layout.plugins), pluginSourcesDeclared }
   }
-  return { version, paths: repositoryPathsForLayout(version) }
+  return { version, paths: repositoryPathsForLayout(version, pluginSourcesDeclared), pluginSourcesDeclared }
 }
 
 export function repositoryPathsForLayout(version: unknown, plugins = false): typeof repositoryPaths & Partial<typeof pluginRepositoryPaths> {
@@ -49,13 +55,13 @@ export function repositoryPathsForLayout(version: unknown, plugins = false): typ
   return repositoryPaths
 }
 
-async function layoutContract(root: string) {
+function layoutContract(root: string) {
   const program = join(root, repositoryPaths.platform)
   const entry = join(program, 'packages/host/hep-context/contracts/directory-layout.ts')
   if (!lstatSync(entry, { throwIfNoEntry: false })?.isFile() || realpathSync(entry) !== entry) {
     throw Error(`五仓目录合同未就位：${entry}`)
   }
-  return await import(pathToFileURL(entry).href) as typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts')
+  return require(entry) as typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts')
 }
 const publicGitText = (text: string) => text.replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, '$1[redacted]@')
   .replace(/\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+/g, '[redacted]')
@@ -527,7 +533,7 @@ export async function doctor(root: string, environment?: string) {
   catch (error) { issues.push((error as Error).message) }
   let layout
   try {
-    layout = (await layoutContract(root)).inspectLayout(root)
+    layout = layoutContract(root).inspectLayout(root)
     issues.push(...layout.issues.map(issue => `${issue.path}：${issue.message}`))
   } catch (error) { issues.push((error as Error).message) }
   let storage
@@ -648,7 +654,7 @@ async function runWorkspaceCommand(command: string, { values, positionals }: Ret
 
 async function verifyActiveLayout(root: string) {
   const result = verify(root)
-  const layout = (await layoutContract(root)).inspectLayout(root)
+  const layout = layoutContract(root).inspectLayout(root)
   const plugins = layout.ok ? await verifyWorkspacePluginSources(root) : undefined
   return { ...result, layout, ...(plugins && { plugin_sources: plugins }), valid: layout.ok && result.valid }
 }

@@ -178,9 +178,17 @@ function candidateLock(root: string, repositories: ReturnType<typeof repositoryS
   return lock
 }
 
+function releaseSourceLayout(root: string) {
+  const layout = repositoryLayoutFor(root)
+  if (layout.pluginSourcesDeclared && !layout.paths.platform_plugins) {
+    throw Error('七仓来源锁和正式候选须在包含两个插件源仓的研发工作区生成')
+  }
+  return layout
+}
+
 async function freezeCandidateSources(root: string, publicationInput?: string) {
+  const declared = releaseSourceLayout(root)
   const repositories = repositorySnapshot(root, true)
-  const declared = repositoryLayoutFor(root)
   const directoryLayoutVersion = declared.version
   const paths = candidateRepositoryPaths(repositories, directoryLayoutVersion, Boolean(declared.paths.platform_plugins))
   const lock = candidateLock(root, repositories)
@@ -468,8 +476,8 @@ function saveLock(root: string, lock: object, dryRun?: boolean) {
 type PluginSourcePolicy = { platform?: { scope?: string }; business?: { scope?: string }; publicPlatformPackages?: string[] }
 
 function workspaceSourceFields(root: string, pluginPolicy?: PluginSourcePolicy) {
+  const { paths, version: directoryLayoutVersion } = releaseSourceLayout(root)
   const repositories = repositorySnapshot(root)
-  const { paths, version: directoryLayoutVersion } = repositoryLayoutFor(root)
   const fields = { repositories, directoryLayoutVersion, assetContract: assetContractLock(root, repositories), controlCommit: 'base; release snapshot records exact HEAD' }
   if (!paths.platform_plugins) return fields
 
