@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false })
@@ -39,37 +39,6 @@ export function writePersistentOutput(root: string, output: string, content: str
     if (createOnly) linkSync(staged, file)
     else renameSync(staged, file)
   } finally { rmSync(scratch, { recursive: true, force: true }) }
-}
-
-function processPaths(pid: string, paths: string[]) {
-  const proc = join('/proc', pid)
-  try {
-    if (stat(proc)?.uid !== process.getuid?.()) return
-    const names = ['cwd', ...readdirSync(join(proc, 'fd')).map(fd => `fd/${fd}`)]
-    if (pid !== String(process.pid)) names.push('exe') // 迁移命令可由旧工具链自身启动。
-    for (const name of names) {
-      try { paths.push(readlinkSync(join(proc, name))) } catch { /* 进程或文件已关闭 */ }
-    }
-  } catch { /* 进程已退出或不可读 */ }
-}
-
-// Docker 已停止的容器仍需要原来的绑定源才能再次启动。
-export function occupiedPaths(): string[] {
-  const paths: string[] = []
-  if (existsSync('/proc/self/mountinfo')) {
-    for (const line of readFileSync('/proc/self/mountinfo', 'utf8').trim().split('\n')) {
-      paths.push(line.split(' ')[4].replace(/\\([0-7]{3})/g, (_, n) => String.fromCharCode(parseInt(n, 8))))
-    }
-    for (const pid of readdirSync('/proc')) if (/^\d+$/.test(pid)) processPaths(pid, paths)
-  }
-  const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-  try {
-    const ids = docker('ps', '-aq')
-    if (ids) paths.push(...docker('inspect', '--format', '{{range .Mounts}}{{println .Source}}{{end}}', ...ids.split('\n')).split('\n').filter(Boolean))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw Error('无法核实 Docker 挂载，跳过清理或迁移')
-  }
-  return paths
 }
 
 export async function autoClean(root: string) {

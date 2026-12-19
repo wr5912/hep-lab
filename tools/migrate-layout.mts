@@ -4,19 +4,16 @@ import {
   closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync,
   readdirSync, realpathSync, writeFileSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, relative } from 'node:path'
-import { directory, occupiedPaths } from './storage.mts'
+import { dirname, join } from 'node:path'
+import { inspectStorageOccupancy } from '../harness-engineering-platform/packages/host/hep-context/contracts/temporary-gc.ts'
+import { repositoryPathsFor } from './hep-lab-space.mts'
+import { directory } from './storage.mts'
 
 const collections = ['operations', 'releases', 'evidence', 'state'] as const
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false })
 type Identity = { dev: number; ino: number; mtimeMs: number }
 type Move = { from: string; to: string; identity: Identity }
 type Retained = { path: string; reason: string }
-
-function within(path: string, parent: string) {
-  const rest = relative(parent, path)
-  return rest !== '..' && !rest.startsWith('../') && !isAbsolute(rest)
-}
 
 function nearestDirectory(path: string): string {
   while (!existsSync(path)) path = dirname(path)
@@ -75,13 +72,13 @@ function pickMoves(root: string, retained: Retained[], blockers: string[]) {
   add('hep-lab.yaml', '.hep/state/hep-lab.yaml', true)
   add('.hep-lab/workspace.lock.previous.yaml', '.hep/workspace.lock.previous.yaml')
   add('.local/toolchain', '.hep/toolchain')
-  const dataState = 'manager-workspace/harness-engineering-platform-data/.hep/state'
+  const paths = repositoryPathsFor(root)
+  const dataState = join(paths.data, '.hep/state')
   for (const name of ['document-operations', 'variant-generations']) add(`${dataState}/${name}`, `${dataState}/artifacts/${name}`)
   for (const [repo, name] of [
-    ['', 'default'], ['harness-engineering-platform', 'platform'],
-    ['harness-engineering-platform/packages/tooling/hep-deploy/platform-support/mcp/lfx', 'lfx'],
-    ['platform-manager-dsh-home', 'home'], ['manager-workspace/harness-engineering-platform-data', 'data'],
-    ['manager-workspace/business-agents', 'business'],
+    ['', 'default'], [paths.platform, 'platform'],
+    [join(paths.platform, 'packages/tooling/hep-deploy/platform-support/mcp/lfx'), 'lfx'],
+    [paths.platform_manager_dsh_home, 'home'], [paths.data, 'data'], [paths.business_agents, 'business'],
   ]) add(join(repo, '.pytest_cache'), `.tmp/cache/pytest/${name}`)
   for (const [name, known] of [
     ['.hep-lab', [...collections, 'manifest.json', 'workspace.lock.previous.yaml']],
@@ -93,22 +90,20 @@ function pickMoves(root: string, retained: Retained[], blockers: string[]) {
   return moves
 }
 
-function physicalPaths(path: string) {
-  const original = path.replace(/ \(deleted\)$/u, '')
-  try { return [original, realpathSync(original)] }
-  catch (error) {
-    if (['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) return [original]
-    throw error
-  }
+type InspectOccupancy = (root: string) => (path: string) => boolean
+
+function inspectMigrationOccupancy(root: string) {
+  // 目录在同盘改名，允许迁移命令自身继续使用原先启动的解释器。
+  return inspectStorageOccupancy(root, 'workspace', { skipOwnExecutable: true, allowMissingDocker: true })
 }
 
-function preflight(root: string, occupied: () => string[]) {
+function preflight(root: string, inspect: InspectOccupancy) {
   const retained: Retained[] = [], blockers: string[] = []
   const moves = pickMoves(root, retained, blockers)
   if (moves.length) {
     try {
-      const paths = occupied().filter(isAbsolute).flatMap(physicalPaths)
-      const active = moves.filter(({ from }) => paths.some(path => within(path, join(root, from))))
+      const occupied = inspect(root)
+      const active = moves.filter(({ from }) => occupied(join(root, from)))
       blockers.push(...active.map(({ from }) => `有进程或挂载占用：${from}`))
     } catch (error) { blockers.push((error as Error).message) }
   }
@@ -159,11 +154,11 @@ function applyPlan(root: string, receipts: string, plan: ReturnType<typeof prefl
 }
 
 /** 历史回执引用原目录。迁移只通过同盘改名移动通过预检的条目。 */
-export function migrateLayout(root: string, apply = false, occupied = occupiedPaths) {
+export function migrateLayout(root: string, apply = false, inspect = inspectMigrationOccupancy) {
   root = realpathSync(root)
   if (!stat(join(directory(root, '.hep'), 'sources.json'))?.isFile() ||
       !stat(join(directory(root, 'tools'), 'hep-lab'))?.isFile()) throw Error('需要在 hep-lab 控制仓根目录迁移')
-  const preview = preflight(root, occupied)
+  const preview = preflight(root, inspect)
   if (!apply || !preview.valid || !preview.moves.length) return { apply, ...preview }
 
   const receipts = directory(root, '.hep/state/migrations', true)
@@ -173,7 +168,7 @@ export function migrateLayout(root: string, apply = false, occupied = occupiedPa
     if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.() || info.mode & 0o077) throw Error('迁移锁文件属性不符')
     const result = spawnSync('flock', ['-n', '-x', '3'], { stdio: ['ignore', 'ignore', 'pipe', lock], timeout: 5000 })
     if (result.status !== 0) throw Error('无法取得目录迁移锁')
-    const plan = preflight(root, occupied)
+    const plan = preflight(root, inspect)
     return plan.valid && plan.moves.length ? applyPlan(root, receipts, plan) : { apply, ...plan }
   } finally { closeSync(lock) }
 }

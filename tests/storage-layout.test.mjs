@@ -5,6 +5,9 @@ import test from 'node:test'
 import { migrateLayout } from '../tools/migrate-layout.mts'
 import { testScratch } from '../tools/storage.mts'
 
+const idle = () => () => false
+const occupiedBy = file => directory => file.startsWith(directory + '/')
+
 function fixture(t) {
   const root = testScratch()
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -31,7 +34,7 @@ test('目录迁移预检只读，同盘迁移保留文件身份并留存完整�
   put('.hep-lab/releases/frozen/release.manifest.yaml', '{}')
   put('.hep-lab/operations/registry/operation.json', '{}')
   const unknown = put('.hep-lab/state/unknown/runtime.json')
-  const preview = migrateLayout(root, false, () => [])
+  const preview = migrateLayout(root, false, idle)
   assert.equal(preview.valid, true)
   assert.deepEqual(preview.moves.map(item => item.to), [
     '.hep/operations/legacy-output', '.hep/toolchain', '.tmp/cache/pytest/default',
@@ -42,7 +45,7 @@ test('目录迁移预检只读，同盘迁移保留文件身份并留存完整�
   assert.equal(existsSync(join(root, '.tmp')), false)
   assert.equal(existsSync(join(root, '.hep/state')), false)
 
-  const result = migrateLayout(root, true, () => [])
+  const result = migrateLayout(root, true, idle)
   assert.equal(result.valid, true)
   assert.ok(result.receipt.startsWith(join(root, '.hep/state/migrations/')))
   assert.equal(statSync(result.receipt).mode & 0o777, 0o600)
@@ -53,7 +56,7 @@ test('目录迁移预检只读，同盘迁移保留文件身份并留存完整�
   assert.equal(existsSync(source), false)
   assert.ok(existsSync(unknown))
   assert.equal(existsSync(join(root, '.hep/state/unknown')), false)
-  assert.deepEqual(migrateLayout(root, true, () => []).moves, [])
+  assert.deepEqual(migrateLayout(root, true, idle).moves, [])
   assert.equal(readFileSync(join(root, 'manager-workspace/.local/tasks/task/out/a.txt'), 'utf8'), 'task')
   assert.equal(readFileSync(join(root, '.hep/workspace.lock.yaml'), 'utf8'), '{"schemaVersion":1}')
 })
@@ -64,7 +67,7 @@ test('目录迁移列出占用、目标冲突和 Git worktree，源和既有目�
   const conflicting = put('.hep-lab/evidence/conflict/source.txt')
   const target = put('.hep/evidence/conflict/target.txt')
   put('.hep-lab/operations/linked/tree/.git', 'gitdir: /registration')
-  const result = migrateLayout(root, true, () => [source])
+  const result = migrateLayout(root, true, () => occupiedBy(source))
   assert.equal(result.valid, false)
   assert.match(result.blockers.join('\n'), /目标已存在.*\.hep\/evidence\/conflict/)
   assert.match(result.blockers.join('\n'), /git worktree move.*\.hep-lab\/operations\/linked/)
@@ -79,7 +82,7 @@ test('目录迁移保留现行投影，拒绝通过旧目录或目标链接写�
   const current = put('.hep/state/manifest.json', 'current')
   const output = put('.hep-lab/evidence/raw.txt')
   symlinkSync(dirname(current), join(root, '.hep/evidence'), 'dir')
-  const result = migrateLayout(root, true, () => [])
+  const result = migrateLayout(root, true, idle)
   assert.equal(result.valid, false)
   assert.match(result.blockers.join('\n'), /目录不能是链接或文件.*\.hep\/evidence/)
   assert.deepEqual(result.retained.map(item => item.path), ['.hep-lab/manifest.json'])
@@ -92,7 +95,7 @@ test('目录迁移取得锁后重新检查新占用并保留源文件', t => {
   const { root, put } = fixture(t)
   const source = put('.hep-lab/evidence/pending/report.txt')
   let scans = 0
-  const result = migrateLayout(root, true, () => ++scans === 1 ? [] : [source])
+  const result = migrateLayout(root, true, () => ++scans === 1 ? () => false : occupiedBy(source))
   assert.equal(scans, 2)
   assert.equal(result.valid, false)
   assert.match(result.blockers.join('\n'), /有进程或挂载占用.*\.hep-lab\/evidence\/pending/)
@@ -107,7 +110,7 @@ test('数据仓文档和变体回执迁入文件制品目录时保留原身份',
   const paths = ['document-operations/old/operation.json', 'variant-generations/request.json']
   const records = paths.map(path => put(`${state}/${path}`, path))
   const before = records.map(path => statSync(path).ino)
-  const result = migrateLayout(root, true, () => [])
+  const result = migrateLayout(root, true, idle)
   assert.equal(result.valid, true)
   assert.deepEqual(result.moves.map(move => move.to), [`${state}/artifacts/document-operations`, `${state}/artifacts/variant-generations`])
   for (const [index, path] of paths.entries()) {
@@ -116,4 +119,23 @@ test('数据仓文档和变体回执迁入文件制品目录时保留原身份',
     assert.equal(readFileSync(moved, 'utf8'), path)
     assert.equal(statSync(moved).ino, before[index])
   }
+})
+
+test('分离布局在当前数据根迁移历史回执和测试缓存', t => {
+  const { root, put } = fixture(t)
+  put('.hep/sources.json', '{"directory_layout_version":3,"repositories":{}}')
+  const data = 'harness-engineering-platform-data'
+  const oldRoot = join(root, 'manager-workspace', data)
+  const record = put(`${data}/.hep/state/variant-generations/request.json`, 'variant')
+  const cache = put(`${data}/.pytest_cache/cache`, 'cache')
+  const inode = statSync(record).ino
+  const preview = migrateLayout(root, false, idle)
+  assert.equal(preview.valid, true)
+  assert.deepEqual(preview.moves.map(move => move.from), [`${data}/.hep/state/variant-generations`, `${data}/.pytest_cache`])
+  assert.ok(existsSync(record) && existsSync(cache))
+  const result = migrateLayout(root, true, idle)
+  assert.equal(result.valid, true)
+  assert.equal(statSync(join(root, data, '.hep/state/artifacts/variant-generations/request.json')).ino, inode)
+  assert.equal(readFileSync(join(root, '.tmp/cache/pytest/data/cache'), 'utf8'), 'cache')
+  assert.equal(existsSync(oldRoot), false)
 })
