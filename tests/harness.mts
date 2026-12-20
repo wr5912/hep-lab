@@ -5,12 +5,12 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, re
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { deployToolRoot } from './deploy-tool-path.mts'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
 import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
 import { setEnvironment } from '../harness-engineering-platform/packages/host/hep-context/contracts/environment.ts'
 import { corePostgresImage, corePostgresPaths, corePostgresResources, initializeCorePostgres, purgeCorePostgres } from '../harness-engineering-platform/packages/tooling/hep-deploy/postgres-core.mts'
-import { activateInstanceDatabase, importInstances, planInstanceImport } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/store/instances.mts'
-import { readInstanceRegistration } from '../harness-engineering-platform/packages/host/hep-persistence-postgres/contracts/instance-registration.ts'
+import { loadProgramInstanceBackend, readInstanceRegistration } from '../harness-engineering-platform/packages/host/hep-persistence-postgres/contracts/instance-registration.ts'
 import { prepareResilienceProgram } from '../harness-engineering-platform/tests/support/resilience-program.mts'
 import { inspectImage, inspectImageArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/image.mts'
 import { sha256File } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
@@ -450,7 +450,7 @@ try {
     assert.equal(selected.Architecture, arch); assert.equal(selected.Os, 'linux')
     report.selected_image = { tag: values.image || expected.tag, id: selected.Id, fingerprint, platform: 'linux/' + arch }
     save()
-    prepareResilienceProgram(privateProgram, program)
+    prepareResilienceProgram(privateProgram, program, { workspaceDependencies: true })
     await configure()
     await configureDatabase()
     const existing = await command('docker', ['ps', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}'])
