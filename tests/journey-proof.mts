@@ -6,7 +6,8 @@ import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { checkpointEvidence } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-contract.mts'
 import { proofPath } from './journey-stage.mts'
-import { assertJourneyLayout } from './journey-layout.mts'
+import { assertJourneyLayout, verifyJourneyPluginRelease } from './journey-layout.mts'
+import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 import { verifyWebDirectoryEvidence, type WebScope } from './journey-web-directory.mts'
 
 function verifyFrozenCompositionDirectories(installed: any, directoryLayout: any, repositoryPath: string) {
@@ -35,7 +36,8 @@ function verifyWebDirectoryOwners(directoryLayout: any, value: unknown, scope: W
 }
 
 /** 执行结束和签发时都从阶段原件回读关键业务身份，清理安装副本后仍能复验。 */
-export function verifyCoreProof(directory: string, phases: any[], release: any, workspaceId: string, { verifyFrozenOwners = false } = {}) {
+export function verifyCoreProof(directory: string, phases: any[], release: any, workspaceId: string,
+  { verifyFrozenOwners = false, pluginMedia }: { verifyFrozenOwners?: boolean; pluginMedia?: PluginReleaseMedia } = {}) {
   const [installed, config, hosted, edit, baseline, feedback, candidate, regression, variant, delivery, restart, switched] =
     journeyContract.map(({ id }, index) => {
       const entry = phases[index]
@@ -47,7 +49,8 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
       return record
     })
   const media = release.standalone
-  const { program, data } = installed.journey01Details?.['installation-handoff'] ?? {}
+  const { program, data, pluginRelease } = installed.journey01Details?.['installation-handoff'] ?? {}
+  verifyJourneyPluginRelease(pluginRelease, pluginMedia, '旅程 01 安装交接')
   const standaloneRoot = delivery.installation?.target
   assert.ok(typeof program === 'string' && isAbsolute(program) && typeof standaloneRoot === 'string' && isAbsolute(standaloneRoot),
     '目录校验须绑定同批五仓安装和独立安装的实体根')

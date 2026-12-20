@@ -9,7 +9,8 @@ import { proofPath } from '../tests/journey-stage.mts'
 import { selectRelease } from '../tests/deploy.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, verifyJourneyChainHandoff } from '../tests/journey-checks.mts'
 import { journeyAgentId, journeyContract, journeyContractVersion } from '../tests/journey-contract.mts'
-import { directoryContractSha256 } from '../tests/journey-layout.mts'
+import { directoryContractSha256, verifyJourneyInstallationSources } from '../tests/journey-layout.mts'
+import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, verifyBuildCheck } from './package.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleReport, verifySourceDirectoryReport, verifyWorkspaceDirectoryReport,
   workspaceDirectoryReport } from './release-directory-evidence.mts'
@@ -108,6 +109,7 @@ export function readReleaseCandidate(root: string, directory: string) {
   assert.equal(dirname(release.archive), join(directory, 'platform-bundle'), '平台 ZIP 须位于候选的 platform-bundle 目录')
   assert.equal(release.artifact.path, relative(directory, release.archive), '候选清单的平台 ZIP 路径无效')
   const paths = candidateRepositoryPaths(manifest.repositories ?? {}, snapshot.directoryLayoutVersion, snapshot.pluginSourceRepositories === true)
+  assert.ok(paths.platform_plugins || snapshot.pluginPublications === undefined, '只有七仓候选可携带插件发布快照')
   const commits = Object.fromEntries(Object.keys(paths).map(key => [key, manifest.repositories[key]?.commit]))
   assert.ok(Object.values(commits).every(value => typeof value === 'string' && commitPattern.test(value)), '候选仓库提交无效')
   assert.equal(manifest.resilience?.status, 'verified', '候选缺少已验证的程序 resilience 回执')
@@ -203,7 +205,7 @@ async function verifyCandidatePluginPublications(root: string, directory: string
   return binding
 }
 
-function readJourneyReport(reportPath: string, candidate: ReturnType<typeof readReleaseCandidate>) {
+function readJourneyReport(reportPath: string, candidate: ReturnType<typeof readReleaseCandidate>, pluginMedia?: PluginReleaseMedia) {
   const { release, manifest, manifestBytes, snapshot, commits } = candidate
   assert.match(reportPath, /\.json$/i, '须传入 journeys 的 JSON 报告路径')
   const reportBytes = readReport(reportPath)
@@ -228,7 +230,7 @@ function readJourneyReport(reportPath: string, candidate: ReturnType<typeof read
   const testedArch = report.environment?.arch === 'x64' ? 'amd64' : report.environment?.arch
   assert.equal(testedArch, snapshot.arch, '验收目标架构与候选不符')
   assert.ok(typeof report.online?.workspace === 'string' && report.online.workspace, '验收报告缺少实际隔离工作区')
-  assert.deepEqual(report.online.revisions, commits, '实际验收环境仓库提交与候选不符')
+  verifyJourneyInstallationSources(report.online, commits, pluginMedia)
   return { report, reportBytes, finished, manifestSha256, archiveSha256 }
 }
 
@@ -337,7 +339,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks)
   const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks)
   const reportPath = resolve(root, options.report)
-  const journey = readJourneyReport(reportPath, candidate)
+  const journey = readJourneyReport(reportPath, candidate, pluginPublications)
   const { report, reportBytes, finished, manifestSha256, archiveSha256 } = journey
 
   const evidenceDirectory = join(reportPath.replace(/\.json$/i, '.logs'), report.runId)
@@ -362,7 +364,8 @@ export async function acceptRelease(options: { root: string; release: string; re
     evidence.push([file, sha256])
     fileIdentities.push([path, identity])
   }
-  verifyCoreProof(evidenceDirectory, report.journeyChain, report.batch.release, report.online.workspace, { verifyFrozenOwners: true })
+  verifyCoreProof(evidenceDirectory, report.journeyChain, report.batch.release, report.online.workspace,
+    { verifyFrozenOwners: true, pluginMedia: pluginPublications })
   const standalone = report.batch.release.standalone
   fileIdentities.push(...await verifyStandaloneFiles(directory, manifest, standalone))
   const sidecar = `${release.archive}.sha256`

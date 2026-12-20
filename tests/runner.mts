@@ -20,7 +20,7 @@ import { readOperationsHandoff, operationsJourneyCheckpoints } from './operation
 import { readEvolutionHandoff, evolutionJourneyCheckpoints } from './evolution-journey-handoff.mts'
 import { journeyContract as coreJourneys, journeyContractVersion as currentVersion } from './journey-contract.mts'
 import { verifyCoreProof } from './journey-proof.mts'
-import { installedRepositoryLayout } from './journey-layout.mts'
+import { installedRepositoryLayout, readJourneyPluginRelease, verifyJourneyInstallationSources } from './journey-layout.mts'
 import { executeStage, persist } from './journey-stage.mts'
 import { openJourneyProgress } from './journey-progress.mts'
 import type { ChainPhase } from './journey-chain-resume.mts'
@@ -642,6 +642,12 @@ async function journeyEnvironment(root: string, target: JourneyTarget) {
       HARNESS_BUSINESS_AGENTS_ROOT: business, HARNESS_MANAGER_WORKSPACE_ROOT: managerWorkspace, HARNESS_MANAGER_DSH_HOME: manager } }
 }
 
+async function finalJourneyEnvironment(root: string, target: JourneyTarget) {
+  const { env, ...online } = await journeyEnvironment(root, target)
+  const pluginRelease = readJourneyPluginRelease(online.program, online.data)
+  return { ...online, ...(pluginRelease && { pluginRelease }) }
+}
+
 function checkedBundleIdentity(evidenceDir: string, batch: { id: string; archiveSha256: string }) {
   const installed = JSON.parse(readFileSync(join(evidenceDir, 'offline-install/result.json'), 'utf8'))
   const checksum = installed.checks?.find((check: any) => check.name === 'ZIP摘要同时匹配发布清单和随包sha256')
@@ -1010,12 +1016,13 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     const expectedEnvironment = options.environment ?? candidate?.environment ?? (options.chain ? release.snapshot.environment : 'lab')
     if (typeof expectedEnvironment !== 'string' || !expectedEnvironment || release.snapshot.environment !== expectedEnvironment) throw new Error('验收环境与所选发布批次不符')
     if (!/^[a-f0-9]{64}$/.test(release.artifact.sha256)) throw new Error('验收发布缺少 ZIP 摘要')
-    const standalone = options.chain ? await (await import('./journey-media.mts')).journeyMedia(root, release, options.standaloneArchive) : undefined
+    const { standalone, pluginMedia } = options.chain
+      ? await (await import('./journey-media.mts')).journeyMedia(root, release, options.standaloneArchive) : {}
     if (onlyInstall) {
       const missing = [release.archive, release.archive + '.sha256', release.installer].filter(path => !statSync(path, { throwIfNoEntry: false })?.isFile())
       if (missing.length) throw new Error(`候选批次缺少安装所需文件：${missing.map(path => relative(root, path)).join('、')}`)
     }
-    return { release: { standalone, id: release.manifest.id, arch: release.snapshot.arch, environment: release.snapshot.environment,
+    return { ...(pluginMedia && { pluginMedia }), release: { standalone, id: release.manifest.id, arch: release.snapshot.arch, environment: release.snapshot.environment,
       directoryLayoutVersion: release.snapshot.directoryLayoutVersion, image: release.manifest.image, archiveSha256: release.artifact.sha256,
       manifestSha256: sha256(join(release.directory, 'release.manifest.yaml')), repositories: release.manifest.repositories } }
   }).catch(error => ({ error: (error as Error).message })) : undefined
@@ -1059,7 +1066,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     results.push({ suite: handoffSpec.suite, state: result.step.state, steps: [result.step] })
     if (result.checkpoints) observedByJourney[handoffJourney] = result.checkpoints
   }
-  let online: Omit<Awaited<ReturnType<typeof journeyEnvironment>>, 'env'> | undefined
+  let online: Awaited<ReturnType<typeof finalJourneyEnvironment>> | undefined
   let chainIdentityError: string | undefined
   const finalized = chain?.state === 'pass' && existsSync(finalizationPath)
     ? JSON.parse(readFileSync(checkpointEvidence(evidenceDir, 'runtime-finalization.json'), 'utf8')) : undefined
@@ -1068,14 +1075,12 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     if (chain.state === 'pass') {
       try {
         const target = chain.installation?.installation.journey01Details['installation-handoff']
-        const { env, ...actual } = finalized?.online ?? await journeyEnvironment(root, { ...target, workspace: chain.installation!.workspaceId })
+        const actual = finalized?.online ?? await finalJourneyEnvironment(root, { ...target, workspace: chain.installation!.workspaceId })
         if (actual.workspace !== chain.installation!.workspaceId) throw Error('终验工作区与隔离安装不符')
         const expected = Object.fromEntries(Object.entries(release!.repositories).map(([key, value]) => [key, value.commit]))
-        if (Object.keys(actual.revisions).length !== Object.keys(expected).length
-          || Object.entries(actual.revisions).some(([key, commit]) => expected[key] !== commit)) {
-          throw new Error('实际隔离平台的五仓提交与发布候选不符')
-        }
-        verifyCoreProof(evidenceDir, chain.phases, release, actual.workspace)
+        const pluginMedia = batch && 'release' in batch ? batch.pluginMedia : undefined
+        verifyJourneyInstallationSources(actual, expected, pluginMedia)
+        verifyCoreProof(evidenceDir, chain.phases, release, actual.workspace, { pluginMedia })
         online = actual
       } catch (error) {
         chainIdentityError = (error as Error).message
@@ -1240,7 +1245,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
       ...(handoffJourney === '08' && options.resumeRegression ? { resumeRegression: resolve(root, options.resumeRegression) } : {}),
       ...(scratchRoot ? { scratchRoot } : {}) },
     environment,
-    ...(exactBatch ? { batch, online } : {}),
+    ...(exactBatch ? { batch: release ? { release } : batch, online } : {}),
     ...(chain ? { journeyChain: chain.phases } : {}),
     ...(mcpAddressRestore ? { mcpAddressRestore } : {}),
     cleanup: { policy: 'driver-owned', note: '真实驱动经产品入口清理自己的实例并记录 HOME、会话与未清理对象，远端安装保留。超时终止步骤进程组及继承该步骤标识的本 UID 本地进程；容器、远端和主动清空环境的服务由驱动按回执清理。' },

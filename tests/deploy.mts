@@ -18,6 +18,7 @@ import { privateAccountEnvironment } from './account-home.mts'
 import { runMcpAcceptance } from './mcp.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { checkpointEvidence, readConfigurationHandoff } from './journey-checks.mts'
+import { readJourneyPluginRelease, verifyJourneyPluginRelease } from './journey-layout.mts'
 import { assertOfflineInstallCapacity, dockerInstallStorage, offlineInstallMeasurement, OfflineInstallCapacityError } from './operation-capacity.mts'
 import { beginOperation, reconcileOperations } from '../tools/operation-registry.mts'
 import { postgresAuditEntry, postgresCoreEntry, postgresStoreEntry } from './deploy-tool-path.mts'
@@ -797,8 +798,10 @@ export async function main(argv = process.argv.slice(2)) {
       check('交接核对安装身份与当前工作区', (basic || journey01.length === 2 && journey01.every(item => item.state === 'pass'))
         && result.root === data && result.workspace?.id === workspaceId && active.database?.state === 'ready'
         && active.programRoot === program && active.dataRoot === data && (active.publicUrl || active.url) === base!.href)
+      const pluginRelease = readJourneyPluginRelease(program, data)
+      verifyJourneyPluginRelease(pluginRelease, packageManifest.pluginMedia)
       return { workspaceId, program, data, base: base!.href, businessOrigin: businessOrigin?.origin, postgresProject: ownedPostgres.project, pid: active.pid,
-        sessionId: report.session_id, releaseId: report.release.id, archiveSha256: report.checks
+        ...(pluginRelease && { pluginRelease }), sessionId: report.session_id, releaseId: report.release.id, archiveSha256: report.checks
           .find((check: {name: string}) => check.name === 'ZIP摘要同时匹配发布清单和随包sha256')?.detail?.sha256 }
     })
   }

@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { basename, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { repositoryPaths } from '../tools/hep-lab-space.mts'
 import { contract, workspaceDirectoryLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
+import { pluginArchiveName, verifyPluginObject, type PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
+import { readRetainedPluginRelease, selectPluginReleaseMedia } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
 
 const contractPath = 'packages/host/hep-context/resources/directory-layout.json'
 const sourceProgram = fileURLToPath(new URL('../harness-engineering-platform/', import.meta.url))
@@ -15,6 +18,26 @@ type Mount = { Type: string; Source: string; Destination: string; RW: boolean }
 export function installedRepositoryLayout(root: string) {
   const { repositories } = workspaceDirectoryLayout(root)
   return { data: join(root, repositories.data), business: join(root, repositories.business) }
+}
+
+export function readJourneyPluginRelease(program: string, data: string) {
+  const installed = readRetainedPluginRelease(program, data)
+  if (!installed) return undefined
+  for (const item of installed.media.packages) {
+    verifyPluginObject(join(installed.archives, pluginArchiveName(item.sha256)), item)
+  }
+  return installed.media
+}
+
+export function verifyJourneyPluginRelease(actual: unknown, binding?: PluginReleaseMedia, location = '实际安装') {
+  assert.deepEqual(actual, binding && selectPluginReleaseMedia(binding), `${location}的插件发布制品与候选不符`)
+}
+
+export function verifyJourneyInstallationSources(actual: { revisions: unknown; pluginRelease?: unknown },
+  commits: Readonly<Record<string, string>>, binding?: PluginReleaseMedia) {
+  const installed = ['workspace', ...Object.keys(repositoryPaths)].map(key => [key, commits[key]])
+  assert.deepEqual(actual.revisions, Object.fromEntries(installed), '实际验收环境仓库提交与候选不符')
+  verifyJourneyPluginRelease(actual.pluginRelease, binding)
 }
 
 export function directoryContractSha256(program = sourceProgram) {
