@@ -14,6 +14,7 @@ import { configureBusinessDefault, configureImageAndAssistant, deepSeekFlash1017
 import { prepareMockConnectivity, probeInstanceSession, verifyRuntimeProjection } from './instance-journey-native.mts'
 import { isolateOptionalNotifications } from './instance-journey.mts'
 import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'
+import { journeyBusinessPluginMedia, observeHostedJourneyPlugins } from './journey-plugin-runtime.mts'
 import { inspectWebDirectoryRuntime } from './journey-web-directory.mts'
 import { hashMcpConfiguration } from './journey-mcp-addresses.mts'
 import { authorJourneyEvaluation } from './harness-journey-cases.mts'
@@ -57,7 +58,17 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
   const client = await openPrivatePlatform(target.base, data, workspaceId)
   const { platform } = client
   const source = release.standalone.sourceId, working = 'business:' + agent
-  const businessOrigin = handoff.installation.journey01Details['installation-handoff'].businessOrigin
+  const installationHandoff = handoff.installation.journey01Details['installation-handoff']
+  const { businessOrigin } = installationHandoff
+  const pluginMedia = journeyBusinessPluginMedia(installationHandoff.pluginRelease)
+  const mountsFor = ({ containerId, imageId }: { containerId: string; imageId: string }) => {
+    assert.match(containerId, /^[a-f0-9]{64}$/)
+    const actual = JSON.parse(execFileSync('docker', ['container', 'inspect', '--format',
+      '{"id":{{json .Id}},"image":{{json .Image}},"mounts":{{json .Mounts}}}', containerId],
+      { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] }))
+    assert.ok(actual.id === containerId && actual.image === imageId, '实际托管容器使用了不同的标准 Runtime 镜像')
+    return actual.mounts
+  }
   const name = (part: string) => 'zz-test-' + part + '-' + runId.slice(0, 10)
   const turn = async (instance: { name: string; source: string }, codeOnly = false) => {
     const pending = path('native')
@@ -95,18 +106,18 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
         const directoryLayout = await inspectJourneyLayout(program, installation, 'workspace')
         persist(path('installed-directory-layout'), directoryLayout)
         assertJourneyLayout(directoryLayout, installation, 'workspace')
-        const inspectWeb = (instance: typeof hosted, workspaceWritable: boolean) => {
-          assert.match(instance.containerId, /^[a-f0-9]{64}$/)
-          const mounts = JSON.parse(execFileSync('docker', ['container', 'inspect', '--format', '{{json .Mounts}}', instance.containerId],
-            { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] }))
+        const inspectWeb = async (instance: typeof hosted, workspaceWritable: boolean) => {
+          const mounts = mountsFor(instance)
           const root = join(data, '.hep/state/instances', instance.name)
           const home = join(root, 'dsh-home'), projectWorkspace = join(root, 'project-workspace')
           const directoryMounts = verifyJourneyMounts(mounts, home, projectWorkspace, { workspaceWritable })
           const directoryRuntime = inspectWebDirectoryRuntime({ root: installation, layout: 'workspace', containerId: instance.containerId,
             home, projectWorkspace, mounts, workspaceWritable })
-          return { ...instance, directoryMounts, directoryRuntime }
+          const actual = pluginMedia && (await platform('instances/detail', { name: instance.name })).instance
+          const pluginRuntime = actual && observeHostedJourneyPlugins(data, { ...instance, agentId: agent, mounts }, actual.asset_status, pluginMedia)
+          return { ...instance, directoryMounts, directoryRuntime, pluginRuntime }
         }
-        return { ...inspectWeb(hosted, true), turn: task, directoryLayout, readonlyWeb: inspectWeb(readonly, false) }
+        return { ...await inspectWeb(hosted, true), turn: task, directoryLayout, readonlyWeb: await inspectWeb(readonly, false) }
       }
       case '04': {
         const request = { name: name('edit'), source: working }
@@ -151,6 +162,9 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
         const { instance } = await platform('instances/detail', { name: hosted.name })
         assert.ok(instance.source_id === source && instance.state === 'running' && instance.image_id === imageId
           && instance.asset_status.loaded.container_id === hosted.containerId && instance.asset_status.loaded.digest === hosted.digest)
+        const hostedPluginRuntime = pluginMedia && observeHostedJourneyPlugins(data,
+          { ...hosted, agentId: agent, mounts: mountsFor(hosted) }, instance.asset_status, pluginMedia)
+        assert.deepEqual(hostedPluginRuntime, hosted.pluginRuntime, '交付时的托管运行插件与旅程 03 的装载证据不同')
         progress('核对已备独立包、标准镜像原件与托管版本')
         const shared = platformRuntimeArchive(data, { id: imageId, fingerprint: release.image.fingerprint, arch })
         assert.equal(shared.sha256, release.standalone.runtimeSha256)
@@ -166,8 +180,9 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
         assert.equal(medium.installerSha256, release.standalone.installerSha256)
         await verifyStandaloneProgram(program, medium)
         const result = await runStandaloneDelivery({ program, data, sourceId: source, arch }, medium, exportSha256,
-          (file, data) => persist(join(directory, file), data), progress, { directory, idle: timeoutMs })
-        return { source, hosted: hosted.containerId, image: medium.image, arch, installerSha256: medium.installerSha256, ...result }
+          (file, data) => persist(join(directory, file), data), progress, { directory, idle: timeoutMs, pluginMedia })
+        assert.deepEqual(result.runtime.pluginRuntime?.packages, hostedPluginRuntime?.packages, '托管与独立实际安装文件或插件摘要不同')
+        return { source, hosted: hosted.containerId, hostedPluginRuntime, image: medium.image, arch, installerSha256: medium.installerSha256, ...result }
       }
       case '11':
       case '12': {

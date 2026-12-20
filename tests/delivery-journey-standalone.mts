@@ -30,6 +30,8 @@ import { resolveRegressionCredential } from './regression-private-workspace.mts'
 import { idleWatch, readStatus } from './journey-status.mts'
 import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts, installedRepositoryLayout } from './journey-layout.mts'
 import { inspectWebDirectoryRuntime } from './journey-web-directory.mts'
+import { observeStandaloneJourneyPlugins } from './journey-plugin-runtime.mts'
+import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 
 const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 const run = promisify(execFile)
@@ -263,7 +265,7 @@ function isolatedStandalone(scratch: string, progress: Progress, homeDirectory: 
       throw new Error(`${label}失败${exit}${detail ? `。${detail}` : ''}`)
     } finally { clearInterval(tick) }
   }
-  const docker = (args: string[]) => command('核对独立 Docker 运行状态', '/usr/bin/docker', args, 15_000)
+  const docker = (args: string[], timeout = 15_000) => command('核对独立 Docker 运行状态', '/usr/bin/docker', args, timeout)
   const containers = async (service = false) => (await docker(['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`,
     ...(service ? ['--filter', 'label=com.docker.compose.service=dsh'] : [])])).split(/\s+/).filter(Boolean)
   const networks = () => docker(['network', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`])
@@ -289,9 +291,11 @@ function isolatedStandalone(scratch: string, progress: Progress, homeDirectory: 
 }
 
 type StandaloneLaunch = ReturnType<typeof isolatedStandalone>
+type BasicJourney = { directory: string; idle: number; pluginMedia?: PluginReleaseMedia }
 
 async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, medium: Medium, sourceId: string,
-  exportSha256: string, mcp: ReturnType<typeof standaloneMockMcp>, workspaceWritable = true) {
+  exportSha256: string, mcp: ReturnType<typeof standaloneMockMcp>, { workspaceWritable = true, pluginMedia }:
+    { workspaceWritable?: boolean; pluginMedia?: PluginReleaseMedia } = {}) {
   const { target, owner, project, containers, docker, runtimeHome } = launch
   const installed = read(join(target, 'state/instance.json'))
   assert.ok(installed.root === target && installed.owner === owner && installed.project === project && installed.harness === join(target, 'harness')
@@ -309,7 +313,8 @@ async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, med
     medium.image.fingerprint, '实际运行的独立镜像指纹不同')
   const manifest = join(target, 'manifest.json')
   assert.equal(sha256File(manifest), medium.manifestSha256, '独立安装后的清单与介质不同')
-  assert.equal(harnessDigest(join(target, 'harness'), read(manifest).source.files), medium.harnessSha256, '独立容器绑定的 Harness 资产与离线介质不同')
+  const installedManifest = read(manifest)
+  assert.equal(harnessDigest(join(target, 'harness'), installedManifest.source.files), medium.harnessSha256, '独立容器绑定的 Harness 资产与离线介质不同')
   const initialized = read(join(runtimeHome, 'standalone/initialized.json'))
   assert.ok(initialized.agentId === agentId && initialized.experimentId === sourceId && initialized.sourceDigest === exportSha256,
     '独立运行 HOME 的已装载来源或摘要与交付冻结项不同')
@@ -320,9 +325,11 @@ async function observeStandaloneRuntime(launch: StandaloneLaunch, path: URL, med
   await page.body?.cancel()
   const directoryMounts = launch.homeDirectory === 'harness/dsh-home'
     ? verifyJourneyMounts(info.mounts, runtimeHome, join(target, 'project-workspace'), { workspaceWritable }) : undefined
+  const pluginRuntime = await observeStandaloneJourneyPlugins(target, { agentId, containerId: info.id, imageId: info.image, mounts: info.mounts },
+    installed.pluginProfile, installedManifest, pluginMedia, docker)
   return { id: info.id as string, image: info.image as string, fingerprint: medium.image.fingerprint, entry: path.href,
     harnessSha256: medium.harnessSha256, exportSha256, sourceId, initializedAt: initialized.initializedAt,
-    mcpToken: configured.mcp.sharedToken as string, ...(directoryMounts ? { directoryMounts } : {}) }
+    mcpToken: configured.mcp.sharedToken as string, pluginRuntime, ...(directoryMounts ? { directoryMounts } : {}) }
 }
 
 async function startReadonlyStandalone(launch: StandaloneLaunch) {
@@ -407,7 +414,7 @@ async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, 
 }
 
 async function runStandaloneInstall({ source, medium, exportSha256 }: StandaloneEdition, save: Save, progress: Progress,
-  reuse?: { port: number; retainHome: true; keepRunning?: boolean; temporaryRoot?: string }, basic?: { directory: string; idle: number }) {
+  reuse?: { port: number; retainHome: true; keepRunning?: boolean; temporaryRoot?: string }, basic?: BasicJourney) {
   assert.equal(medium.arch, source.arch, '独立介质架构与安装来源不一致')
   const explicit = reuse?.temporaryRoot
   if (explicit) {
@@ -441,7 +448,7 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
       '独立 ZIP 或安装器在核对后发生变化')
     await command('用随包安装器离线安装独立智能体', '/bin/bash', [medium.installer, '--archive', medium.archive, '--prefix', target,
       '--host', '127.0.0.1', '--port', String(port)], 1_200_000)
-    const { mcpToken: _initialToken, ...installed } = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp)
+    const { mcpToken: _initialToken, ...installed } = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp, basic)
     assert.ok(Object.entries(medium.programFiles).every(([name, sha256]) => sha256File(join(target, name)) === sha256),
       '独立安装后的运行文件与同批介质不同')
     const archive = join(target, 'images/dsh-runtime.tar')
@@ -453,7 +460,7 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
     save('standalone-install.json', { archiveSha256: medium.archiveSha256, installerSha256: medium.installerSha256,
       target, project, source: source.sourceId, mode: 'offline', ...installed })
     if (source.computeRoute !== 'code-only') await configureStandaloneModel(launch, source.program, source.data)
-    const { mcpToken, ...runtime } = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp)
+    const { mcpToken, ...runtime } = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp, basic)
     const directoryLayout = basic || medium.homeDirectory === 'harness/dsh-home'
       ? await inspectJourneyLayout(source.program, target, 'standalone') : undefined
     if (directoryLayout) {
@@ -478,7 +485,8 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
       })
       const original = directoryIdentities()
       await startReadonlyStandalone(launch)
-      const readonly = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp, false)
+      const readonly = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp,
+        { workspaceWritable: false, pluginMedia: basic.pluginMedia })
       assert.notEqual(readonly.id, runtime.id, '独立只读 Web 未创建新容器')
       assert.deepEqual(directoryIdentities(), original, '独立只读 Web 更换了原有 HOME 或工作区')
       assert.ok(readonly.directoryMounts, '缺少独立只读 Web 的目录挂载')
@@ -488,7 +496,7 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
         projectWorkspace, containerId: readonly.id, mounts: readonly.directoryMounts, workspaceWritable: false })
       assert.deepEqual(readonlyRuntime.registration, directoryRuntime.registration, '独立只读 Web 未复用原暂存登记')
       readonlyWeb = { id: readonly.id, sourceId: readonly.sourceId, image: readonly.image, directoryLayout: readonlyLayout,
-        directoryMounts: readonly.directoryMounts, directoryRuntime: readonlyRuntime }
+        directoryMounts: readonly.directoryMounts, directoryRuntime: readonlyRuntime, pluginRuntime: readonly.pluginRuntime }
       save('standalone-readonly-directory.json', readonlyWeb)
     }
     return { installation: { target, project, mode: 'offline' as const, archiveSha256: medium.archiveSha256, homeDirectory: medium.homeDirectory },
@@ -516,7 +524,7 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
   }
 }
 
-export function runStandaloneDelivery(source: Source, medium: Medium, exportSha256: string, save: Save, progress: Progress, basic?: { directory: string; idle: number }) {
+export function runStandaloneDelivery(source: Source, medium: Medium, exportSha256: string, save: Save, progress: Progress, basic?: BasicJourney) {
   return runStandaloneInstall({ source, medium, exportSha256 }, save, progress, undefined, basic)
 }
 

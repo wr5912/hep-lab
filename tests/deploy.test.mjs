@@ -183,7 +183,9 @@ async function inspectFixture(t, changes = {}) {
   if (changes.forward) paths.set(launcher, 'exec "$PROGRAM_ROOT/apps/cli/hep" "$@"')
   for (const [path, content] of Object.entries(changes.contents ?? {})) paths.set(path, content)
   const manifest = JSON.stringify({ schemaVersion: changes.schemaVersion ?? 1,
-    files: [...paths.keys()].filter(path => path !== changes.unlisted).map(path => ({ path })),
+    files: [...paths].filter(([path]) => path !== changes.unlisted).map(([path, bytes]) => ({
+      path, type: 'file', bytes: Buffer.byteLength(bytes), sha256: createHash('sha256').update(bytes).digest('hex'),
+    })),
     ...(changes.image && { image: changes.image }),
     package: { arch: 'amd64', ...(changes.cli && { cliLayout: changes.cli }),
       ...(changes.deployLayout !== undefined && { deployLayout: changes.deployLayout }) } }, null, 2) + '\n'
@@ -198,22 +200,24 @@ async function inspectFixture(t, changes = {}) {
   const result = await inspectZip(archive, target)
   assert.equal(readFileSync(target, 'utf8'), manifest)
   assert.equal(statSync(target).mode & 0o777, 0o600)
-  return result
+  return { ...result, manifestBytes: Buffer.byteLength(manifest) }
 }
 
 test('ZIP 检查接受解压根五仓相对布局及集中安装材料', async t => {
   const result = await inspectFixture(t)
   assert.equal(result.package.arch, 'amd64')
   assert.equal(result.manifest_files, 16)
-  assert.equal(result.installed_bytes, 91)
+  assert.equal(result.installed_bytes, 91 + result.manifestBytes)
+  assert.equal(result.installed_entries, 14)
   assert.equal(result.image, null)
   assert.equal(result.preconfigured_database, false)
 })
 
 test('ZIP 容量预算包含随工作区保留的 Runtime 归档', async t => {
-  const image = { id: 'sha256:' + 'a'.repeat(64), archive: 'install/images/runtime.tar' }
+  const image = { id: 'sha256:' + 'a'.repeat(64), arch: 'amd64', fingerprint: 'sha256:' + 'b'.repeat(64), archive: 'install/images/runtime.tar' }
   const result = await inspectFixture(t, { image })
-  assert.equal(result.installed_bytes, 98)
+  assert.equal(result.installed_bytes, 98 + result.manifestBytes)
+  assert.equal(result.installed_entries, 15)
   assert.deepEqual(result.image, image)
 })
 

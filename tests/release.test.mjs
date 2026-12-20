@@ -15,6 +15,7 @@ import { directoryContractSha256, readJourneyPluginRelease } from './journey-lay
 import { verifyJourneyPluginArchives } from './journey-media.mts'
 import { selectRelease } from './deploy.mts'
 import { verifyCoreProof } from './journey-proof.mts'
+import { journeyBusinessPluginMedia } from './journey-plugin-runtime.mts'
 import { publicationFixture } from './plugin-publication-fixture.mjs'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { retainPluginReleaseMedia, stagePluginReleaseMedia } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
@@ -341,6 +342,12 @@ test('七仓签发核对五个安装工作树、双仓留存制品和审批原�
   delete f.report.online.revisions.platform_plugins
   bindSameBatch(f, results => { delete results['01'].pluginRelease })
   await assert.rejects(f.run(true), /旅程 01 安装交接的插件发布制品与候选不符/)
+  bindSameBatch(f, results => { delete results['03'].pluginRuntime })
+  await assert.rejects(f.run(true), /托管运行插件/)
+  bindSameBatch(f, results => { results['10'].runtime.pluginRuntime.packages[0].sha256 = digest('other artifact') })
+  await assert.rejects(f.run(true), /独立运行插件.*发布制品/)
+  bindSameBatch(f, results => { results['10'].runtime.pluginRuntime.packages[0].tree = 'sha256:' + digest('different extracted contents') })
+  await assert.rejects(f.run(true), /托管与独立.*实际安装文件/)
   bindSameBatch(f)
   const accepted = await f.run()
   assert.deepEqual(accepted.accepted.pluginPublications, binding)
@@ -496,6 +503,18 @@ function bindSameBatch(f, alter = () => {}) {
       business: { replyVerified: true, result: mock } },
     '11': { ...instance(source, 'restarted'), session: { ...reply } },
     '12': { ...instance(next, 'switched'), previous: source },
+  }
+  const pluginMedia = journeyBusinessPluginMedia(f.installedPluginRelease)
+  if (pluginMedia) {
+    const packages = pluginMedia.packages.map(({ name, version, sha256 }) => ({ name, version, sha256, tree: 'sha256:' + digest(name) }))
+    const observation = (containerId, generation) => ({ containerId, imageId: image.id, generation, packages: structuredClone(packages) })
+    const hosted = results['03'], delivery = results['10']
+    const hostedGeneration = digest('hosted generation'), standaloneGeneration = digest('standalone generation')
+    hosted.pluginRuntime = observation(hosted.containerId, hostedGeneration)
+    hosted.readonlyWeb.pluginRuntime = observation(hosted.readonlyWeb.containerId, hostedGeneration)
+    delivery.hostedPluginRuntime = structuredClone(hosted.pluginRuntime)
+    delivery.runtime.pluginRuntime = observation(delivery.runtime.id, standaloneGeneration)
+    delivery.readonlyWeb.pluginRuntime = observation(delivery.readonlyWeb.id, standaloneGeneration)
   }
   alter(results)
   const originalSha256 = 'e'.repeat(64), mockSha256 = 'd'.repeat(64)

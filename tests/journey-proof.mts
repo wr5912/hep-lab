@@ -7,6 +7,7 @@ import { checkpointEvidence } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-contract.mts'
 import { proofPath } from './journey-stage.mts'
 import { assertJourneyLayout, verifyJourneyPluginRelease } from './journey-layout.mts'
+import { journeyBusinessPluginMedia, verifyJourneyPluginRuntime } from './journey-plugin-runtime.mts'
 import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 import { verifyWebDirectoryEvidence, type WebScope } from './journey-web-directory.mts'
 
@@ -35,6 +36,22 @@ function verifyWebDirectoryOwners(directoryLayout: any, value: unknown, scope: W
   return receipt
 }
 
+function verifyRuntimePlugins(hosted: any, delivery: any, imageId: string, binding?: PluginReleaseMedia) {
+  const media = journeyBusinessPluginMedia(binding)
+  if (!media) return
+  const current = verifyJourneyPluginRuntime(hosted.pluginRuntime, media, { containerId: hosted.containerId, imageId }, '托管运行插件')
+  const readonlyHosted = verifyJourneyPluginRuntime(hosted.readonlyWeb?.pluginRuntime, media,
+    { containerId: hosted.readonlyWeb?.containerId, imageId }, '托管只读运行插件')
+  assert.deepEqual(delivery.hostedPluginRuntime, current, '交付时的托管运行插件与旅程 03 的装载证据不同')
+  const standalone = verifyJourneyPluginRuntime(delivery.runtime?.pluginRuntime, media,
+    { containerId: delivery.runtime?.id, imageId }, '独立运行插件')
+  const readonlyStandalone = verifyJourneyPluginRuntime(delivery.readonlyWeb?.pluginRuntime, media,
+    { containerId: delivery.readonlyWeb?.id, imageId }, '独立只读运行插件')
+  for (const receipt of [readonlyHosted, standalone, readonlyStandalone]) {
+    assert.deepEqual(receipt.packages, current.packages, '托管与独立实际安装文件或插件摘要不同')
+  }
+}
+
 /** 执行结束和签发时都从阶段原件回读关键业务身份，清理安装副本后仍能复验。 */
 export function verifyCoreProof(directory: string, phases: any[], release: any, workspaceId: string,
   { verifyFrozenOwners = false, pluginMedia }: { verifyFrozenOwners?: boolean; pluginMedia?: PluginReleaseMedia } = {}) {
@@ -51,6 +68,7 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
   const media = release.standalone
   const { program, data, pluginRelease } = installed.journey01Details?.['installation-handoff'] ?? {}
   verifyJourneyPluginRelease(pluginRelease, pluginMedia, '旅程 01 安装交接')
+  verifyRuntimePlugins(hosted, delivery, release.image.id, pluginMedia)
   const standaloneRoot = delivery.installation?.target
   assert.ok(typeof program === 'string' && isAbsolute(program) && typeof standaloneRoot === 'string' && isAbsolute(standaloneRoot),
     '目录校验须绑定同批五仓安装和独立安装的实体根')
