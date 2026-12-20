@@ -9,7 +9,8 @@ import type { Point } from '../harness-engineering-platform/scripts/check/types.
 import { repositoryPathsFor } from './hep-lab-space.mts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const entry = '.hep/hooks/hep-check'
+const repositoryEntry = '.hep/hooks/hep-check'
+const workspaceChecker = join(root, 'harness-engineering-platform/scripts/check/runner.mts')
 const registry = '.hep/checks.json'
 type Report = { root: string; ok: boolean; checker?: unknown; error?: string }
 
@@ -29,10 +30,13 @@ function registration(path: string, role: CheckRole, staged: boolean) {
   verifyRegistry(role, registryIds(bytes))
 }
 
-function executeCheck(path: string, args: string[], json: boolean, point: Point, expected: string[]): Report {
+function executeCheck(path: string, role: CheckRole, args: string[], json: boolean, point: Point, expected: string[]): Report {
   const version = args.includes('--version')
+  const useWorkspaceChecker = role === 'platformPlugins' || role === 'businessPlugins'
+  const entry = useWorkspaceChecker ? workspaceChecker : join(path, repositoryEntry)
+  const [executable, ...prefix] = useWorkspaceChecker ? [process.execPath, entry, '--root', path] : [entry]
   const command = json || version ? args : [...args, '--json']
-  const result = spawnSync(join(path, entry), command, { cwd: path, encoding: 'utf8',
+  const result = spawnSync(executable!, [...prefix, ...command], { cwd: path, encoding: 'utf8',
     stdio: ['inherit', version ? 'inherit' : 'pipe', 'inherit'], maxBuffer: 32 * 1024 * 1024 })
   if (result.error) throw Error(`无法执行 ${entry}：${result.error.message}`)
   if (version) return { root: path, ok: result.status === 0 }
@@ -62,7 +66,7 @@ function checkRepositories(paths: Partial<Record<CheckRole, string>>, names: Che
         skipped.push(name)
         continue
       }
-      repositories.push(executeCheck(path, args, json, point, expected))
+      repositories.push(executeCheck(path, name, args, json, point, expected))
     } catch (error) {
       const message = (error as Error).message
       console.error(`${path}  ERROR  ${message}`)

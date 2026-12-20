@@ -24,9 +24,17 @@ function workspace(t, plugins = false) {
     platform_plugins: paths.platformPlugins, business_plugins: paths.businessPlugins })} }`)
   for (const [name, directory] of Object.entries(paths)) {
     const meta = join(root, directory, '.hep'), hooks = join(meta, 'hooks')
-    mkdirSync(hooks, { recursive: true })
+    mkdirSync(meta, { recursive: true })
     execFileSync('git', ['-C', join(root, directory), 'init', '-q'])
     writeFileSync(join(meta, 'checks.json'), JSON.stringify({ checks: requiredChecks[name] }))
+    if (name === 'platformPlugins' || name === 'businessPlugins') {
+      const local = ['state', 'cache', 'toolchain', 'operations', 'evidence', 'releases']
+      writeFileSync(join(root, directory, '.gitignore'), ['node_modules/', '/.tmp/', ...local.map(name => '/.hep/' + name + '/'), ''].join('\n'))
+      writeFileSync(join(meta, 'check-exemptions.yaml'), '[]\n')
+      execFileSync('git', ['-C', join(root, directory), 'add', '--', '.gitignore', '.hep/checks.json', '.hep/check-exemptions.yaml'])
+      continue
+    }
+    mkdirSync(hooks)
     writeFileSync(join(hooks, 'hep-check'), `#!${process.execPath}\n` + `
 const args = process.argv.slice(2), name = ${JSON.stringify(name)};
 if (args.includes('--repo')) process.exit(2);
@@ -66,12 +74,20 @@ test('缺少仓库入口时保留错误和其他仓的检查结果', t => {
   assert.equal(data.ok, true)
 })
 
-test('七仓清单的独立插件仓参与检查，缺根或借用登记不能通过', t => {
+test('七仓插件仓使用共同检查入口，缺根或借用登记不能通过', t => {
   const { root, check } = workspace(t, true)
-  const selected = check('--repo', 'platformPlugins', '--repo', 'businessPlugins')
-  assert.equal(selected.status, 0, selected.stderr)
-  assert.deepEqual(JSON.parse(selected.stdout).repositories.map(repo => repo.root),
+  const selected = check('--repo', 'platformPlugins', '--repo', 'businessPlugins', '--id', 'C-SSOT-06', '--strict')
+  assert.equal(selected.status, 0, selected.stderr + selected.stdout)
+  const [platform, business] = JSON.parse(selected.stdout).repositories
+  assert.deepEqual([platform.root, business.root],
     [join(root, 'dsh-platform-plugins'), join(root, 'manager-workspace/dsh-business-plugins')])
+  for (const report of [platform, business]) {
+    assert.deepEqual(report.checks.map(({ id, status }) => [id, status]), [['C-SSOT-06', 'pass']])
+  }
+  writeFileSync(join(business.root, '.gitignore'), '')
+  const failed = check('--repo', 'businessPlugins', '--id', 'C-SSOT-06', '--strict')
+  assert.equal(failed.status, 1)
+  assert.ok(JSON.parse(failed.stdout).repositories[0].checks[0].findings.some(item => item.path === '.gitignore'))
   writeFileSync(join(root, 'dsh-platform-plugins/.hep/checks.json'), JSON.stringify({ checks: requiredChecks.business }))
   rmSync(join(root, 'manager-workspace/dsh-business-plugins'), { recursive: true })
   const invalid = check('--repo', 'platformPlugins', '--repo', 'businessPlugins')
