@@ -45,7 +45,7 @@ async function mountPresets(t, agentId, isolateProvider = true) {
     const path = join(root, `preset-${index}.yml`)
     writeFileSync(path, JSON.stringify(resolvePresetModules(parseEntryYaml(input), resolveNative)))
     include.config.path = path
-    if (!isolateProvider && config.id === agentId) delete include.isolate?.policyDispatchAdmission
+    if (!isolateProvider && config.id === agentId) delete include.isolate?.assetDiscoveryAdmission
   }
   assert.ok(entries.length > 1, '应装载主 Preset 与其子角色')
   const configPath = join(root, 'cordis.yml')
@@ -84,5 +84,5 @@ for (const id of agentIds) {
 test('主 Preset 的业务服务泄漏到根级时，DSH 拒绝装载', async t => {
   const id = agentIds[0]
   const { ctx } = await mountPresets(t, id, false)
-  assert.match((await ctx.agentPresets.resolve(id)).broken ?? '', /Preset services require isolate realms: policyDispatchAdmission/u)
+  assert.match((await ctx.agentPresets.resolve(id)).broken ?? '', /Preset services require isolate realms: assetDiscoveryAdmission/u)
 })
