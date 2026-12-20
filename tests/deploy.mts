@@ -25,6 +25,7 @@ import { postgresAuditEntry, postgresCoreEntry, postgresStoreEntry } from './dep
 import { managedModelCredential } from '../harness-engineering-platform/packages/host/hep-context/contracts/model-credential.ts'
 import { writeWorkspaceFile } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { bundlePaths, cliApplicationEntries, cliDataImport, deployToolDirectory, deployToolDirectoryForManifest, legacyDeployToolDirectory, platformLifecycleEntry } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
+import { installationPayload } from '../harness-engineering-platform/packages/tooling/hep-deploy/installation-preflight.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
@@ -256,13 +257,12 @@ export async function inspectZip(archive: string, target: string, signal = new A
     'install/offline/standard-node/node_modules/', 'install/repositories/', 'install/images/', 'install/host-resources/']) {
     assert.ok(hasPrefix(prefix), 'ZIP 缺少离线资源：' + prefix)
   }
-  const installed = [...files].filter(([path]) => !path.startsWith('install/') || path.startsWith('install/offline/')
-    || path.startsWith('install/repositories/') || path === manifest.image?.archive)
+  const installed = [...installationPayload(manifest)].map(({ path }) => files.get(path)!)
   const preconfigured = environments.some(path => /^HEP_DATABASE_URL_FILE=/m.test(metadata.get(path)?.toString() ?? ''))
     || hasPrefix(bundlePaths.data + '/.hep/state/postgres/')
   writeFileSync(target, raw, { mode: 0o600, flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW })
   return { zip_entries: names.size, manifest_files: expected.size, uncompressed_bytes: uncompressedBytes,
-    installed_entries: installed.length, installed_bytes: installed.reduce((sum, [, size]) => sum + size, 0),
+    installed_entries: installed.length, installed_bytes: installed.reduce((sum, size) => sum + size, 0),
     package: manifest.package, image: manifest.image ?? null, preconfigured_database: preconfigured }
 }
 
