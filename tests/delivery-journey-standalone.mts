@@ -618,7 +618,8 @@ export async function runStandaloneRollback(current: StandaloneEdition, previous
   confirmStandaloneGenerations(initial, [restored, redeployed], keepFinalRunning ? redeployed : undefined)
   assert.ok(![restored, redeployed].some(item => item.home.inode === initial.home.inode)
     && isDeepStrictEqual(initial.home, retainedHome(initial.installation)), '独立回退更改了原生初始 HOME')
-  const proof = { initial, previous: { sourceId: previous.source.sourceId, qualification }, restored, redeployed, deployment: 'same-address-reinstall' as const }
+  const proof = { state: 'pass' as const, initial, previous: { sourceId: previous.source.sourceId, qualification },
+    restored, redeployed, deployment: 'same-address-reinstall' as const }
   save('standalone-rollback-observed.json', proof)
   return proof
 }

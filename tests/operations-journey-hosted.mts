@@ -9,11 +9,13 @@ import { isDeepStrictEqual, parseArgs, promisify } from 'node:util'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
 import { readGatewayProjection } from '../harness-engineering-platform/packages/host/hep-instances/contracts/route-projection.ts'
 import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
+import { isCodeOnlyModelBinding, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
 import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { publicOutput } from '../tools/package.mts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { openPrivatePlatform } from './configuration.mts'
 import { readDeliveryHandoff } from './delivery-journey-handoff.mts'
+import { fixedDeliverySource } from './delivery-journey-hosted.mts'
 import { checkpointEvidence } from './journey-checks.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { observeOperationsTrace, readOperationsHandoff } from './operations-journey-handoff.mts'
@@ -72,7 +74,14 @@ export function readHostedLifecycleSource(handoff: Handoff, path: string) {
   const operationType = requested.operation as 'create' | 'restart'
   assert.match(name, /^zz-test-10-[a-z0-9-]+$/, '运维演练只允许本轮创建的 zz-test-10- 实例')
   assert.equal(source, handoff.selection.version.sourceId)
-  assert.match(source, /^business:security-operations-expert@[a-f0-9]{40}$/)
+  const { variantId, tag } = fixedDeliverySource(source)
+  const codeOnly = handoff.selection.computeRoute === 'code-only'
+  assert.equal(Boolean(variantId), codeOnly, '固定变体与正式运维模型类型不一致')
+  if (codeOnly) {
+    assert.ok(isCodeOnlyModelBinding(runtime.model) && business?.invocation === 'none' && business.modelCalls === 0
+      && /^[a-f0-9]{64}$/.test(business.modelReceiptSha256) && /^[a-f0-9]{64}$/.test(business.workflowReceiptSha256),
+    '低算力托管重部署缺少本机主模型或零模型调用回执')
+  } else assert.ok(!isCodeOnlyModelRoute(runtime.model), '普通托管交付的模型与运维范围不一致')
   assert.equal(image, handoff.selection.image)
   assert.equal(workspaceId, handoff.workspaceId)
   assert.match(containerId, /^[a-f0-9]{64}$/)
@@ -84,7 +93,7 @@ export function readHostedLifecycleSource(handoff: Handoff, path: string) {
     && Number.isSafeInteger(requested.port) && requested.port >= 1024 && requested.port <= 65535
     && (runtime.port === undefined || runtime.port === requested.port) && operation.name === name
     && operation.operation_id === requested.operation_id && operation.operation === operationType && operation.ok === true
-    && planned.name === name && planned.source === source && (planned.sourceRef ?? `git:${source.split('@')[1]}`) === handoff.selection.version.sourceRef
+    && planned.name === name && planned.source === source && (planned.sourceRef ?? `git:${tag}`) === handoff.selection.version.sourceRef
     && planned.image === image && planned.imageFingerprint === handoff.selection.imageFingerprint
     && planned.evaluatedSourceDigest === handoff.selection.version.candidateSha256,
   '托管业务回执与同次创建或重启、实际容器或正式评测版本不符')
@@ -117,6 +126,9 @@ export async function runHostedLifecycle(options: { handoff: Handoff, businessPa
   assert.ok(!enableFeedback || execute && recreate && 'delivery' in handoff && !resumeRecreate, '反馈模式须在正式 10 后实际停止并同名重建')
   const binding = readHostedLifecycleSource(handoff, businessPath)
   const { name, source, image, workspaceId, model, sessionId, requestId, loadedDigest, port } = binding
+  const traceBusiness = { agentId: journeyAgentId, sessionId, requestId,
+    deliveredAt: ('delivery' in handoff ? handoff.hostedBusiness?.deliveredAt : undefined) ?? Date.now(),
+    model: { provider: model.provider, name: model.model } }
   function platformBinding() {
     if ('delivery' in handoff) return handoff.platform
     const harness = handoff.source.source.source.source.source
@@ -199,8 +211,7 @@ export async function runHostedLifecycle(options: { handoff: Handoff, businessPa
       const rows = await readNativeEvents(entry, sessionId)
       assert.ok(rows, `${label} 未取得原生会话事件`)
       if (!originalEvents) {
-        originalEvents = observeOperationsTrace(rows, { agentId: row.agent_id, sessionId, requestId,
-          deliveredAt: Date.now(), model: { provider: model.provider, name: model.model } }).events
+        originalEvents = observeOperationsTrace(rows, traceBusiness).events
         save('hosted-original-trace.json', originalEvents)
       }
       const retained = new Map(rows.map(event => [event.seq, event]))
@@ -312,8 +323,7 @@ export async function runHostedLifecycle(options: { handoff: Handoff, businessPa
     const events = recorded('hosted-original-trace.json')
     assert.ok(initial.trace?.sessionId === sessionId && initial.trace.requestId === requestId
       && initial.trace.sha256 === sha256(JSON.stringify(events)), '删除前的原生业务 Trace 摘要与交接不一致')
-    observeOperationsTrace(events, { agentId: 'security-operations-expert', sessionId, requestId,
-      model: { provider: model.provider, name: model.model }, deliveredAt: Date.now() })
+    observeOperationsTrace(events, traceBusiness)
     originalEvents = events
     save('hosted-original-trace.json', events)
     for (const target of previous.operations) {

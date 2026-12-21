@@ -7,6 +7,7 @@ import { observeOperationsTrace, operationsEntry, operationsFeedbackInput, opera
 import { journeyContract } from './journey-deep.mts'
 import { readNativeEvents } from './operations-journey.mts'
 import { readHostedLifecycleSource, recreatedHostedAsset, runHostedLifecycle } from './operations-journey-hosted.mts'
+import { readStandaloneLifecycleEvidence, readStandaloneLifecycleSource } from './operations-journey-standalone.mts'
 import { readComponentAssetPlan } from './operations-journey-component-observer.mts'
 import { testScratch } from '../tools/storage.mts'
 
@@ -20,6 +21,110 @@ const source = { ...identity, sha256: 'b'.repeat(64), hostedBusiness, delivery, 
 const entry = 'http://127.0.0.1:47949/agents/zz-test-agent/instances/zz-test-instance/'
 const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const mock = { code: 200, simulated: true, sideEffect: false, data: { assetId: 9106, hostname: 'mock-app' } }
+const codeOnlyModel = { provider: 'harness-code-only', model: 'workflow-v1', reasoningEffort: 'off' }
+
+function localTurn(seq, time, requestId, turnNumber, { header = true, graphOverrides = {}, reply } = {}) {
+  const callId = `${requestId}-workflow`
+  const childCallId = `${requestId}-ledger`
+  const graph = { execution_id: `${requestId}-execution`, session_id: hostedBusiness.sessionId, tool_call_id: callId,
+    role: 'target', complete: true, status: 'completed', execution_mode: 'code-only', model_attempts: [],
+    trace: [{ node: tool, call_id: childCallId, status: 'completed', arguments: { assetId: 9106 }, result: mock }],
+    ...graphOverrides }
+  const localMessage = (step, content = []) => ({ turn: turnNumber, step, message: { role: 'assistant',
+    id: `${requestId}-${step}`, source: { kind: 'model', ...codeOnlyModel }, content } })
+  return [
+    ['turn/start', { turn: turnNumber }],
+    ['user/message', { source: { kind: 'user', rpcId: requestId } }],
+    ['step/start', { turn: turnNumber, step: 1 }],
+    ...(header ? [['request/header', { header: { config: codeOnlyModel } }]] : []),
+    ['assistant/message', localMessage(1)],
+    ['tool/call', { name: 'zz_test_asset', callId }],
+    ['tool/result', { message: { toolCallId: callId }, meta: { graph_execution: graph } }],
+    ['step/end', { turn: turnNumber, step: 1 }],
+    ['step/start', { turn: turnNumber, step: 2 }],
+    ['assistant/message', localMessage(2, [{ type: 'text', text: reply ?? '模拟服务资产详情 ' + JSON.stringify(mock) }])],
+    ['step/end', { turn: turnNumber, step: 2 }],
+    ['turn/end', { turn: turnNumber, reason: { kind: 'completed' } }],
+  ].map(([type, data], index) => ({ type, data, seq: seq + index, time: time + index }))
+}
+
+test('低算力运维回查保留两轮原生边界，并按图内只读调用复算零模型用量', () => {
+  const business = { ...hostedBusiness, model: { provider: codeOnlyModel.provider, name: codeOnlyModel.model } }
+  const prior = localTurn(0, 300, business.requestId, 1)
+  const second = localTurn(prior.length, 1100, 'operations-local', 2, { header: false })
+  const events = [...prior, ...second]
+  const observed = observeOperationsTrace(events, business)
+  assert.equal(observed.delivered.callId, 'delivery-request-ledger')
+  assert.equal(observed.current.callId, 'operations-local-ledger')
+  assert.deepEqual(observed.events, events)
+  assert.deepEqual(observeOperationsTrace(observed.events, business).current, observed.current)
+})
+
+test('低算力回查拒绝会话错绑、隐藏模型用量、原生缺页及错误可见结果', () => {
+  const business = { ...hostedBusiness, model: { provider: codeOnlyModel.provider, name: codeOnlyModel.model } }
+  const earlier = localTurn(0, 300, business.requestId, 1)
+  const later = options => localTurn(earlier.length, 1100, 'operations-local', 2, options)
+  assert.throws(() => observeOperationsTrace([...earlier, ...later({ graphOverrides: { session_id: 'wrong-session' } })], business), /原生 Trace/)
+  assert.equal(observeOperationsTrace([...earlier, ...later({ reply: '模拟服务资产详情 9106 other-host' })], business).current, undefined)
+  assert.throws(() => observeOperationsTrace([...earlier, ...later().slice(1)], business), /原生 Trace/)
+  const valid = [...earlier, ...later()]
+  const hidden = [
+    { type: 'compaction/start', data: { compactionId: 'hidden' } },
+    { type: 'compaction/summary', data: { compactionId: 'hidden', provider: 'external', model: 'fixture',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } } },
+    { type: 'compaction/end', data: { compactionId: 'hidden' } },
+  ].map((event, index) => ({ ...event, seq: valid.length + index, time: 1300 + index }))
+  assert.throws(() => observeOperationsTrace([...valid, ...hidden], business), /原生 Trace/)
+})
+
+test('独立运维绑定正式低算力回退原件，并从完整原生事件复核交付轮次', t => {
+  const directory = testScratch()
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const sourceId = `business:security-operations-expert/variants/VAR-ops@${'a'.repeat(40)}`
+  const runtime = { id: 'b'.repeat(64), sourceId, image: `sha256:${'c'.repeat(64)}`, harnessSha256: 'd'.repeat(64) }
+  const installation = { archiveSha256: 'e'.repeat(64) }
+  const business = { ...hostedBusiness, agentId: 'security-operations-expert',
+    model: { provider: codeOnlyModel.provider, name: codeOnlyModel.model } }
+  const redeployed = { runtime, installation, business: { sessionId: business.sessionId, requestId: business.requestId, replyVerified: true } }
+  const observation = { state: 'pass', deployment: 'same-address-reinstall', redeployed }
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+  const write = (name, value) => {
+    const bytes = JSON.stringify(value)
+    writeFileSync(join(directory, name), bytes)
+    return hash(bytes)
+  }
+  const path = join(directory, 'standalone-rollback-observed.json')
+  const handoff = { ...identity, sha256: 'f'.repeat(64), selection: { version: { sourceId }, computeRoute: 'code-only' },
+    standaloneBusiness: business, delivery: { standalone: { runtimeId: runtime.id, image: runtime.image,
+      harnessSha256: runtime.harnessSha256, archiveSha256: installation.archiveSha256 } },
+    standaloneRecoverySha256: write('standalone-rollback-observed.json', observation) }
+  assert.deepEqual(readStandaloneLifecycleSource(path, handoff), { installation, runtime })
+  const oldShape = { deployment: observation.deployment, redeployed }
+  const oldDigest = write('standalone-rollback-observed.json', oldShape)
+  assert.throws(() => readStandaloneLifecycleSource(path, handoff), /摘要不同/)
+  assert.deepEqual(readStandaloneLifecycleSource(path, { ...handoff, standaloneRecoverySha256: oldDigest }), { installation, runtime })
+  assert.throws(() => readStandaloneLifecycleSource(path, { ...handoff, standaloneRecoverySha256: oldDigest,
+    standaloneBusiness: { ...business, sessionId: 'session-another' } }), /原始业务轮次/)
+
+  const events = localTurn(0, 100, business.requestId, 1)
+  const traceSha256 = hash(JSON.stringify(events))
+  const homeIdentity = 'fixture-home'
+  const containers = { initial: runtime.id, started: '1'.repeat(64), restarted: '2'.repeat(64), recreated: '3'.repeat(64) }
+  const evidenceSha256 = { 'native-trace.json': write('native-trace.json', events),
+    'stop.json': write('stop.json', { running: false, homeIdentity }),
+    'cleanup.json': write('cleanup.json', { containerRemoved: true, networkRemoved: true, homeIdentity }) }
+  for (const [stage, key] of [['initial', 'initial'], ['start', 'started'], ['restart', 'restarted'], ['recreate', 'recreated']]) {
+    const name = `${stage}.json`
+    evidenceSha256[name] = write(name, { stage, containerId: containers[key], image: runtime.image, traceSha256, homeIdentity })
+  }
+  const result = { state: 'pass', sourceReportSha256: handoff.sha256, releaseId: handoff.releaseId, workspaceId: handoff.workspaceId,
+    containers, homeIdentity, traceSha256, sessionId: business.sessionId, requestId: business.requestId, evidenceSha256 }
+  const qualification = join(directory, 'result.json')
+  write('result.json', result)
+  assert.equal(readStandaloneLifecycleEvidence(qualification, handoff).runtimeId, containers.recreated)
+  write('result.json', { ...result, requestId: 'other-request' })
+  assert.throws(() => readStandaloneLifecycleEvidence(qualification, handoff), /不能接续本次交付/)
+})
 
 test('组件更新封存与本次在线核验对应的原生会话文件，并核对原安装基线', t => {
   const directory = testScratch()
@@ -300,6 +405,24 @@ test('托管生命周期只接受上游同次固定业务回执及保留的创�
   assert.throws(() => readHostedLifecycleSource({ ...formal, delivery: { hosted: { ...formal.delivery.hosted, runtimeId: 'other' } } }, business), /正式 10 最终托管重部署/)
   put('hosted-operation', { ...restarted, port: 19777 })
   assert.throws(() => readHostedLifecycleSource(formal, business), /正式 10 最终托管重部署/)
+
+  const variant = `business:security-operations-expert/variants/VAR-ops@${id}`
+  const variantEntry = `http://127.0.0.1:47949/agents/security-operations-expert/instances/${name}/`
+  const variantBusiness = { ...completed, source: variant, business: { ...completed.business, sourceId: variant, gatewayUrl: variantEntry,
+    invocation: 'none', modelCalls: 0, modelReceiptSha256: '1'.repeat(64), workflowReceiptSha256: '2'.repeat(64) } }
+  const variantOperation = { ...restarted, source: variant, model: codeOnlyModel }
+  const variantRuntime = { ...files['hosted-runtime'], source: variant, entry: variantEntry, model: codeOnlyModel }
+  const variantFormal = { ...formal, selection: { ...formal.selection, computeRoute: 'code-only',
+      version: { ...formal.selection.version, sourceId: variant } },
+    hostedBusiness: { ...formal.hostedBusiness, entry: variantEntry,
+      original: { hosted: put('hosted-business', variantBusiness), operation: put('hosted-operation', variantOperation) } } }
+  put('hosted-runtime', variantRuntime)
+  put('hosted-preview', { ...files['hosted-preview'], source: variant, sourceDigest: evaluated })
+  assert.deepEqual(readHostedLifecycleSource(variantFormal, business).model, codeOnlyModel)
+  const remote = { provider: 'remote-provider', model: 'remote-model', reasoningEffort: 'off' }
+  put('hosted-operation', { ...variantOperation, model: remote })
+  put('hosted-runtime', { ...variantRuntime, model: remote })
+  assert.throws(() => readHostedLifecycleSource(variantFormal, business), /零模型调用回执/)
 })
 
 test('反馈模式只允许接续正式 10 的受控同名重建', async () => {

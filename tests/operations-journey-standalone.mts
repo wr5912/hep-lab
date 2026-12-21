@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { harnessDigest } from '../harness-engineering-platform/packages/tooling/hep-deploy/agent/layout.mts'
 import { publicOutput } from '../tools/package.mts'
@@ -16,23 +16,45 @@ import { observeOperationsTrace, readOperationsHandoff } from './operations-jour
 
 const exec = promisify(execFile)
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
+type Handoff = ReturnType<typeof readOperationsHandoff>
 
-export function readStandaloneLifecycleEvidence(file: string, handoff: ReturnType<typeof readOperationsHandoff>) {
+export function readStandaloneLifecycleSource(file: string, handoff: Handoff) {
+  assert.equal(checkpointEvidence(dirname(file), basename(file)), file)
+  const bytes = readFileSync(file)
+  const { standalone: finalized } = handoff.delivery
+  const { standaloneRecoverySha256: expectedSha, standaloneBusiness } = handoff
+  const codeOnly = handoff.selection.computeRoute === 'code-only'
+  const sameReceipt = /^[a-f0-9]{64}$/.test(expectedSha ?? '') && sha256(bytes) === expectedSha
+  if (codeOnly || expectedSha !== undefined) assert.ok(sameReceipt, '独立回退原件与正式 10 的摘要不同')
+  const observation = JSON.parse(bytes.toString('utf8'))
+  const { installation, runtime, business } = observation.redeployed ?? {}
+  const completed = observation.state === 'pass'
+    || (observation.state === undefined && codeOnly && sameReceipt && observation.deployment === 'same-address-reinstall')
+  assert.ok(completed && runtime?.id === finalized.runtimeId && runtime.image === finalized.image
+    && runtime.sourceId === handoff.selection.version.sourceId && runtime.harnessSha256 === finalized.harnessSha256
+    && installation?.archiveSha256 === finalized.archiveSha256 && business?.replyVerified === true
+    && business.sessionId === standaloneBusiness.sessionId && business.requestId === standaloneBusiness.requestId,
+  '独立运维只允许 10 交接的私有安装、运行代次及原始业务轮次')
+  return { installation, runtime }
+}
+
+export function readStandaloneLifecycleEvidence(file: string, handoff: Handoff) {
   const directory = dirname(file)
   assert.equal(checkpointEvidence(directory, 'result.json'), file)
   const bytes = readFileSync(file)
   const result = JSON.parse(bytes.toString('utf8'))
   const { standalone } = handoff.delivery
+  const business = handoff.standaloneBusiness
   assert.ok(result.state === 'pass' && result.sourceReportSha256 === handoff.sha256 && result.releaseId === handoff.releaseId
-    && result.workspaceId === handoff.workspaceId && result.containers?.initial === standalone.runtimeId,
+    && result.workspaceId === handoff.workspaceId && result.containers?.initial === standalone.runtimeId
+    && result.sessionId === business.sessionId && result.requestId === business.requestId,
   '独立运维回执不能接续本次交付')
   const read = (name: string) => {
     const raw = readFileSync(checkpointEvidence(directory, name))
     assert.equal(sha256(raw), result.evidenceSha256?.[name], '独立运维原始回执摘要改变')
     return JSON.parse(raw.toString('utf8'))
   }
-  const trace = observeOperationsTrace(read('native-trace.json'), { agentId: 'security-operations-expert', sessionId: result.sessionId,
-    requestId: result.requestId, deliveredAt: handoff.hostedBusiness?.deliveredAt ?? 0, model: { provider: 'deepseek-official', name: 'deepseek-flash' } })
+  const trace = observeOperationsTrace(read('native-trace.json'), business)
   assert.ok(trace.delivered.requestId === result.requestId && sha256(JSON.stringify(trace.events)) === result.traceSha256)
   for (const [stage, runtime] of [['initial', 'initial'], ['start', 'started'], ['restart', 'restarted'], ['recreate', 'recreated']]) {
     const value = read(`${stage}.json`)
@@ -54,14 +76,12 @@ async function main() {
   const { values } = parseArgs({ options: { handoff: { type: 'string' }, observation: { type: 'string' }, output: { type: 'string' } } })
   assert.ok(values.handoff && values.observation && values.output, '需要 --handoff <10> --observation <独立回退原件> --output')
   const handoff = readOperationsHandoff(process.cwd(), values.handoff)
-  const observation = JSON.parse(readFileSync(resolve(values.observation), 'utf8'))
-  const { installation, runtime, business } = observation.redeployed
+  const { installation, runtime } = readStandaloneLifecycleSource(resolve(values.observation), handoff)
+  const business = handoff.standaloneBusiness
   const target = installation.target
   const recorded = standaloneJourneyOperation(target)
   const finalized = handoff.delivery.standalone
-  assert.ok(observation.state === 'pass' && runtime.id === finalized.runtimeId && runtime.image === finalized.image
-    && runtime.harnessSha256 === finalized.harnessSha256 && installation.archiveSha256 === finalized.archiveSha256 && business.replyVerified
-    && recorded && requireOperationScratch(process.cwd(), recorded.operationId, 'installation') === recorded.scratch
+  assert.ok(recorded && requireOperationScratch(process.cwd(), recorded.operationId, 'installation') === recorded.scratch
     && realpathSync(target) === target, '独立运维只允许 10 交接的私有安装与运行代次')
   const entry = new URL(runtime.entry)
   assert.ok(entry.protocol === 'http:' && entry.hostname === '127.0.0.1' && Number(entry.port) >= 1024 && entry.port !== '18120'
@@ -113,9 +133,7 @@ async function main() {
         && harnessDigest(harness.Source) === finalized.harnessSha256, '实际独立 Harness 与交付摘要不同')
       const events = await readNativeEvents(entry, business.sessionId)
       assert.ok(events, '独立实例原会话无法回读')
-      const trace = observeOperationsTrace(events, { agentId: 'security-operations-expert', sessionId: business.sessionId,
-        requestId: business.requestId, deliveredAt: handoff.hostedBusiness?.deliveredAt ?? Date.now(),
-        model: { provider: business.model.provider, name: business.model.model } })
+      const trace = observeOperationsTrace(events, business)
       if (original) assert.deepEqual(trace.events, original.events, '独立运行生命周期改变了已交付的原生会话')
       const result = { stage, containerId: container.id, image: container.image, traceSha256: sha256(JSON.stringify(trace.events)), homeIdentity }
       save(`${stage}.json`, result)

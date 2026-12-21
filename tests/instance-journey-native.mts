@@ -223,10 +223,11 @@ export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: a
   const calls = turn.filter(row => row.type === 'tool/call')
   assert.equal(calls.length, 1, '低算力业务轮次应仅派发一次工作流')
   const callId = calls[0].data?.callId
-  const receipts = turn.filter(row => row.type === 'tool/result' && row.data?.message?.toolCallId === callId)
+  const receipts = turn.filter(row => row.type === 'tool/result')
   const receipt = receipts[0]
   const graph = receipt?.data?.meta?.graph_execution
-  assert.ok(callId && receipts.length === 1 && !receipt.data.message.isError && graph?.session_id === sessionId
+  assert.ok(callId && receipts.length === 1 && receipt.seq > calls[0].seq
+    && receipt.data?.message?.toolCallId === callId && !receipt.data.message.isError && graph?.session_id === sessionId
     && graph.tool_call_id === callId && graph.role === 'target' && graph.complete === true && graph.status === 'completed'
     && graph.execution_mode === 'code-only' && Array.isArray(graph.model_attempts) && graph.model_attempts.length === 0
     && Array.isArray(graph.trace), '低算力业务轮次缺少本地完成与零模型调用回执')
@@ -243,6 +244,10 @@ export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: a
   return { modelCalls: 0, localHeaderCount: headers.length, workflowReceiptSha256: createHash('sha256').update(JSON.stringify(graph)).digest('hex'),
     modelReceiptSha256: createHash('sha256').update(JSON.stringify(trace)).digest('hex'),
     tool: { name: action.node as string, callId: action.call_id as string, arguments: toolArguments, resultSequence: receipt.seq, ...observation } }
+}
+
+export function codeOnlyAssetReplyMatches(reply: string, asset: typeof mockAsset) {
+  return reply.startsWith('模拟服务资产详情 ') && reply.includes(String(asset.assetId)) && reply.includes(asset.hostname)
 }
 
 /** 通过业务网关验收原生会话的运行路由、工具目录与固定 Mock 回执。 */
@@ -422,7 +427,7 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
       const proof = confirmCodeOnlyAssetTurn(turn, sessionId, rows)
       const reply = turn.filter(row => row.type === 'assistant/message').slice(-1).flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
         .filter(part => part.type === 'text').map(part => part.text).join('\n')
-      assert.ok(reply.includes(String(proof.tool.assetId)) && reply.includes(proof.tool.hostname) && reply.startsWith('模拟服务资产详情 '), '低算力业务答复未回读本次 Mock 结果')
+      assert.ok(codeOnlyAssetReplyMatches(reply, proof.tool), '低算力业务答复未回读本次 Mock 结果')
       verifyReply?.(reply)
       await verifyMcpUnchanged()
       const result = { ...identity, ...outcome, calls: [{ name: proof.tool.name, callId: proof.tool.callId }],

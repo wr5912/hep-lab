@@ -4,12 +4,15 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
+import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
 import { selectRelease } from './deploy.mts'
 import { operationsContinuationProofs, readOperationsContinuation } from './operations-journey-evidence.mts'
 import { deliveryJourneyCheckpoints, readDeliveryHandoff } from './delivery-journey-handoff.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, scopedDriverCheckpoints, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { journeyAgentId, journeyContract } from './journey-deep.mts'
 import { componentAssetStages, componentExtensionPlugin, readComponentAssetPlan } from './operations-journey-component-observer.mts'
+import { codeOnlyAssetReplyMatches, confirmCodeOnlyAssetTurn } from './instance-journey-native.mts'
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const mockServer = 'ai-soc-master'
@@ -70,20 +73,30 @@ export function readOperationsHandoff(root: string, file: string) {
   const harness = regression.source.source.source
   const { data, program } = harness.source.instance
   const { installation, installationEvidence } = harness.source.source.source
-  const capabilities = JSON.parse(evidence.get('delivery/model-and-mcp.json')!.toString('utf8')).hosted
-  const redeployment = JSON.parse(evidence.get('delivery/rollback-and-handoff.json')!.toString('utf8')).hosted.redeployed
+  const capabilities = JSON.parse(evidence.get('delivery/model-and-mcp.json')!.toString('utf8'))
+  const rollback = JSON.parse(evidence.get('delivery/rollback-and-handoff.json')!.toString('utf8'))
+  const redeployment = rollback.hosted.redeployed
   const redeployed = redeployment.business
-  const agentId = source.selection.version.sourceId.split('@')[0].slice('business:'.length)
-  const hostedBusiness = (agentId === journeyAgentId || agentId.startsWith('zz-test-'))
-    && capabilities.mcp.server === mockServer && [mockTool, mockName].includes(capabilities.mcp.tool) && capabilities.mcp.readOnly === true
-    && typeof report.finishedAt === 'string' && Number.isFinite(Date.parse(report.finishedAt))
+  const { id: agentId } = businessIdentity(source.selection.version.sourceId)
+  const codeOnly = source.selection.computeRoute === 'code-only'
+  const deliveredAt = typeof report.finishedAt === 'string' ? Date.parse(report.finishedAt) : NaN
+  assert.ok(Number.isFinite(deliveredAt), '旅程 10 缺少有效的交付完成时间')
+  const model = (receipt: any) => codeOnly ? { provider: CODE_ONLY_PROVIDER, name: CODE_ONLY_MODEL }
+    : { provider: receipt.model.provider as string, name: receipt.model.name as string }
+  const readOnlyMock = (receipt: any) => receipt.mcp.server === mockServer
+    && [mockTool, mockName].includes(receipt.mcp.tool) && receipt.mcp.readOnly === true
+  const hostedBusiness = (agentId === journeyAgentId || agentId.startsWith('zz-test-')) && readOnlyMock(capabilities.hosted)
     ? { agentId, sessionId: redeployed.sessionId as string, requestId: redeployed.requestId as string,
-      model: { provider: capabilities.model.provider as string, name: capabilities.model.name as string }, deliveredAt: Date.parse(report.finishedAt),
+      model: model(capabilities.hosted), deliveredAt,
       entry: redeployment.gatewayUrl as string | undefined,
       original: redeployment.original as { hosted: string, operation: string } | undefined }
     : undefined
+  const standalone = rollback.standalone.redeployed.business
+  const standaloneBusiness = { agentId, sessionId: standalone.sessionId as string, requestId: standalone.requestId as string,
+    model: model(capabilities.standalone), deliveredAt }
   return { path, runId, releaseId, archiveSha256, workspaceId, environment, sha256: reportSha256,
-    selection: source.selection, delivery, hostedBusiness, platform: { base: harness.development.environment.base, data, program,
+    selection: source.selection, delivery, hostedBusiness, standaloneBusiness, standaloneRecoverySha256: rollback.observations?.standalone as string | undefined,
+    platform: { base: harness.development.environment.base, data, program,
       mcpRevision: harness.development.environment.mcpRevision },
     installBatch: { archive: installation.release.archive as string, arch: installation.arch as string,
       evidence: installationEvidence, root: installation.paths.installation as string,
@@ -360,6 +373,8 @@ export function componentUpdateReceipt(observation?: ReturnType<typeof readCompo
 
 type Business = NonNullable<OperationsHandoff['hostedBusiness']>
 type NativeEvent = { type: string, seq: number, time: number, data?: any }
+type TraceObservation = { requestId: string; beginSequence: number; endSequence: number; startedAt: number; completedAt: number;
+  callId: string; inheritedHeaderSequence?: number; modelCalls?: 0; modelReceiptSha256?: string; workflowReceiptSha256?: string }
 
 function mockReceipt(value: unknown): boolean {
   if (typeof value === 'string') {
@@ -372,20 +387,38 @@ function mockReceipt(value: unknown): boolean {
     && data?.assetId === 9106 && data?.hostname === 'mock-app') || Object.values(object).some(mockReceipt)
 }
 
+function inspectCodeOnlyOperationsTurn(body: NativeEvent[], sessionId: string, events: NativeEvent[]) {
+  try {
+    const { tool, modelReceiptSha256, workflowReceiptSha256 } = confirmCodeOnlyAssetTurn(body, sessionId, events)
+    const reply = body.findLast(event => event.type === 'assistant/message' && event.seq > tool.resultSequence)
+    const content = reply?.data?.message?.content ?? reply?.data?.content
+    if (!Array.isArray(content) || reply?.data?.interrupted) return
+    const text = content.filter(part => part?.type === 'text').map(part => part.text).join('\n')
+    if (codeOnlyAssetReplyMatches(text, tool)) return { callId: tool.callId, modelCalls: 0 as const, modelReceiptSha256, workflowReceiptSha256 }
+  } catch { /* 未取得完整的本地图、模型用量及真实工具回执。 */ }
+}
+
 /** 回查固定只读任务的原生轮次，要求交付后有独立的成功请求。 */
 export function observeOperationsTrace(events: NativeEvent[], business: Business, options: { feedbackReadback?: true } = {}) {
   if (!Array.isArray(events) || !events.length || events.some((event, index) => !event || typeof event.type !== 'string'
     || !Number.isSafeInteger(event.seq) || !Number.isFinite(event.time) || index > 0 && event.seq <= events[index - 1].seq)) {
     throw new Error('旅程 11 原生 Trace 缺失或事件顺序异常')
   }
+  const codeOnly = isCodeOnlyModelRoute({ provider: business.model.provider, model: business.model.name })
   const requested = (event: NativeEvent) => event.type === 'user/message' && typeof event.data?.source?.rpcId === 'string'
   const modelMatches = (config: { provider?: string, model?: string } | undefined) =>
     config?.provider === business.model.provider && config?.model === business.model.name
-  const inspect = (begin: NativeEvent, reference?: { reasoningEffort?: string }) => {
+  const inspect = (begin: NativeEvent, reference?: { reasoningEffort?: string }): TraceObservation | undefined => {
     const end = events.find(event => event.seq > begin.seq && event.type === 'turn/end')
     if (end?.data?.reason?.kind !== 'completed' || end.time < begin.time) return undefined
     const body = events.filter(event => event.seq > begin.seq && event.seq < end.seq)
     if (body.some(requested)) return undefined
+    const span = { requestId: begin.data.source.rpcId as string, beginSequence: begin.seq, endSequence: end.seq,
+      startedAt: begin.time, completedAt: end.time }
+    if (codeOnly) {
+      const local = inspectCodeOnlyOperationsTurn(body, business.sessionId, events)
+      return local && { ...span, ...local }
+    }
     const headers = body.filter(event => event.type === 'request/header')
     // DSH 只在首次调用、请求配置变化或新请求序列时追加请求头。同一会话的其余请求沿用最新快照。
     const inherited = reference && !headers.length
@@ -430,16 +463,16 @@ export function observeOperationsTrace(events: NativeEvent[], business: Business
       .flatMap(event => event.data?.message?.content ?? event.data?.content ?? [])
       .filter(item => item.type === 'text').map(item => item.text).join('\n')
     if (!reply.includes('9106') || !reply.includes('mock-app') || !/模拟|mock/i.test(reply.replace(/mock-app/g, ''))) return undefined
-    return { requestId: begin.data.source.rpcId as string, beginSequence: begin.seq, endSequence: end.seq,
-      startedAt: begin.time, completedAt: end.time, callId: call.callId as string,
+    return { ...span, callId: call.callId as string,
       ...(inherited ? { inheritedHeaderSequence: inherited.seq } : {}) }
   }
   const anchor = events.filter(event => requested(event) && event.data.source.rpcId === business.requestId)
   const delivered = anchor.length === 1 ? inspect(anchor[0]) : undefined
   if (!delivered || delivered.completedAt > business.deliveredAt) throw new Error('原生 Trace 与旅程 10 交付请求或已核对的只读 Mock 结果不一致')
-  const verifiedHeader = events.findLast(event => event.type === 'request/header' && event.seq > delivered.beginSequence && event.seq < delivered.endSequence)!
+  const verifiedHeader = events.findLast(event => event.type === 'request/header' && event.seq > delivered.beginSequence && event.seq < delivered.endSequence)
   const current = events.filter(event => requested(event) && event.time > business.deliveredAt && event.seq > delivered.endSequence)
-    .map(begin => inspect(begin, verifiedHeader.data.header.config)).find(turn => turn && turn.requestId !== delivered.requestId && turn.callId !== delivered.callId)
+    .map(begin => inspect(begin, verifiedHeader?.data.header.config)).find(turn => turn && turn.requestId !== delivered.requestId && turn.callId !== delivered.callId)
+  if (codeOnly) return { delivered, current, events }
   const priorContext = current?.inheritedHeaderSequence === undefined ? undefined
     : events.findLast(event => event.seq < current.beginSequence && event.type === 'request/context')
   const involved = events.filter(event => event.seq >= delivered.beginSequence && event.seq <= delivered.endSequence
@@ -457,7 +490,6 @@ export function operationsEntry(value: string, source: Pick<OperationsHandoff, '
     && entry.pathname === `/agents/${source.hostedBusiness.agentId}/instances/${source.delivery.hosted.instanceId}/`) return entry
 }
 
-type TraceObservation = NonNullable<ReturnType<typeof observeOperationsTrace>['current']>
 type FeedbackBinding = { sourceDigest: string, runtimeGeneration: string }
 type FeedbackScope = Pick<OperationsHandoff, 'hostedBusiness' | 'delivery' | 'selection'>
 
