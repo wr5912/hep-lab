@@ -576,7 +576,7 @@ function printUsage(suiteNames: Iterable<string>) {
   console.log('08 独立复核　使用 07 冻结的程序，在隔离工作区用 tests/regression-independent-journey.mts prepare-assets 准备用例，再分别执行基线、候选和留出。')
   console.log('08 汇总验收　在同一个 --handoff 上加 --regression-proof <复核证据索引JSON>，回读实际评测和复核结论。')
   console.log('单独验收 09：test journeys --journey 09 --handoff <08通过报告JSON> [--variant-evidence <同批生成、装载和 Run 索引JSON>]，回查固定低算力变体和等效性证据。')
-  console.log('单独验收 10：test journeys --journey 10 --handoff <08或09通过报告JSON> [--standalone-archive <离线ZIP>] [--delivery-recovery-evidence <回退证据索引JSON>]，核对同一冻结版本的托管与独立交付。')
+  console.log('单独验收 10：test journeys --journey 10 --handoff <08或09通过报告JSON> [--standalone-archive <离线ZIP>] [--rollback-archive <08父版离线ZIP>] [--delivery-recovery-evidence <回退证据索引JSON>]，核对同一冻结版本的托管与独立交付。')
   console.log('单独验收 11：test journeys --journey 11 --handoff <10通过报告JSON> [--component-update-evidence <同批离线更新 result.json>] [--operations-evidence <运维证据索引JSON>]，接续经过交付验收的托管与独立实例。')
   console.log('单独验收 12：test journeys --journey 12 --handoff <11通过报告JSON> [--iteration-evidence <演进证据索引JSON>]，核对反馈采纳、全量回归、重新交付及回退。')
 }
@@ -586,6 +586,7 @@ function parseWorkspaceArgs() {
     apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, root: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
     report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' }, journey: { type: 'string' }, 'journey-target': { type: 'string' }, handoff: { type: 'string' },
     chain: { type: 'boolean' }, restart: { type: 'boolean' }, 'scratch-root': { type: 'string' }, 'feedback-review': { type: 'string' }, holdout: { type: 'string' }, 'standalone-archive': { type: 'string' },
+    'rollback-archive': { type: 'string' },
     'assistant-behavior-report': { type: 'string' }, 'candidate-program-root': { type: 'string' }, 'resume-diagnosis': { type: 'string' },
     'regression-proof': { type: 'string' }, 'resume-regression': { type: 'string' }, 'variant-evidence': { type: 'string' },
     'component-update-evidence': { type: 'string' }, 'delivery-recovery-evidence': { type: 'string' }, 'operations-evidence': { type: 'string' },
@@ -609,6 +610,7 @@ async function runWorkspaceTests({ values, positionals }: ReturnType<typeof pars
     regressionProof: values['regression-proof'],
     resumeRegression: values['resume-regression'],
     variantEvidence: values['variant-evidence'],
+    rollbackArchive: values['rollback-archive'],
     componentUpdateEvidence: values['component-update-evidence'],
     deliveryRecoveryEvidence: values['delivery-recovery-evidence'],
     operationsEvidence: values['operations-evidence'],
@@ -623,7 +625,7 @@ function assertWorkspaceFlags(values: ReturnType<typeof parseWorkspaceArgs>['val
   const journeyFlags = {
     journey: '', 'scratch-root': ' --journey 01 或 --chain', handoff: ' --journey 02 至 12',
     'assistant-behavior-report': ' --journey 07', 'candidate-program-root': ' --journey 07',
-    'resume-diagnosis': '', 'resume-regression': '', 'regression-proof': '', 'variant-evidence': '', 'standalone-archive': '',
+    'resume-diagnosis': '', 'resume-regression': '', 'regression-proof': '', 'variant-evidence': '', 'standalone-archive': '', 'rollback-archive': ' --journey 10',
     'component-update-evidence': ' --journey 11 或 --chain', 'operations-evidence': ' --journey 11 或 --chain',
     'delivery-recovery-evidence': ' --journey 10 或 --chain', 'iteration-evidence': ' --journey 12 或 --chain',
   } as const

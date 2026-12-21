@@ -149,10 +149,7 @@ export async function switchHostedDeliveryVersions(handoff: ReturnType<typeof re
   assert.ok(initial.source === handoff.selection.version.sourceId && initial.business.replyVerified && initial.workspaceId === handoff.workspaceId)
   const { selection, workspaceId } = handoff
   const harness = handoff.source.source.source.source.source
-  const { data } = harness.source.instance
-  const base = new URL(harness.development.environment.base)
-  assert.ok(base.hostname === dockerBridgeAddress() && base.port !== '18120')
-  const { platform } = await openPrivatePlatform(base, data, workspaceId)
+  const { data, program } = harness.source.instance
   const releasedRevision = selection.version.sourceRef.slice(4)
   const selected = fixedDeliverySource(selection.version.sourceId)
   assert.ok(/^[0-9a-f]{40}$/.test(trialRevision) && trialRevision !== releasedRevision, '试用版本须为不同的固定 Git 提交')
@@ -162,6 +159,9 @@ export async function switchHostedDeliveryVersions(handoff: ReturnType<typeof re
   assert.equal(trialIdentity.tag, trialRevision, '变体回退目标须是 08 已评测的固定父版')
   const history = selected.variantId ? [trialRevision, releasedRevision] : [releasedRevision, trialRevision]
   execFileSync('git', ['merge-base', '--is-ancestor', ...history], { cwd: installedRepositoryLayout(dirname(program)).business, timeout: 8000, stdio: 'ignore' })
+  const base = new URL(harness.development.environment.base)
+  assert.ok(base.hostname === dockerBridgeAddress() && base.port !== '18120')
+  const { platform } = await openPrivatePlatform(base, data, workspaceId)
   const name = initial.business.instance
   assert.match(name, /^zz-test-10-[a-z0-9-]+$/)
   const home = join(data, '.hep/state/instances', name, 'dsh-home')
@@ -182,6 +182,7 @@ export async function switchHostedDeliveryVersions(handoff: ReturnType<typeof re
     const previous = active
     const observation = await runHostedDelivery(handoff, (file, value) => save(stage, file, value), progress,
       { source, restart: { name, source: active.source, port: instance.port, containerId: active.containerId },
+        qualifyPredecessor: Boolean(selected.variantId && stage === 'rollback'),
         ...(source === trial && options.probe ? { probe: options.probe } : {}) })
     active = observation
     assert.equal(active.business.gatewayUrl, initial.business.gatewayUrl, '切换改变了业务入口')

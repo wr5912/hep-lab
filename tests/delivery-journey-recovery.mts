@@ -2,13 +2,16 @@ import assert from 'node:assert/strict'
 import { installedRepositoryLayout } from './journey-layout.mts'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
+import { buildStandaloneMedia, inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
 import type { readDeliveryHandoff } from './delivery-journey-handoff.mts'
-import { verifyInitialStandaloneObservation } from './delivery-journey-standalone.mts'
+import { codeOnlyVariantModel } from './instance-journey-native.mts'
+import { runHostedDelivery, switchHostedDeliveryVersions } from './delivery-journey-hosted.mts'
+import { runStandaloneRollback, verifyInitialStandaloneObservation, writeStandaloneAcceptanceSeed } from './delivery-journey-standalone.mts'
 import { deepSeekFlash1017 } from './configuration-settings.mts'
+import { testScratch } from '../tools/storage.mts'
 
 type Handoff = ReturnType<typeof readDeliveryHandoff>
 type Version = Handoff['selection']['version']
@@ -66,7 +69,7 @@ async function readHosted(directory: string, version: Version, source: Handoff, 
   const observed = receipt(join(directory, 'hosted-business.json'))
   const action = receipt(join(directory, 'hosted-operation.json'))
   const raw = observed.value
-  const { name, operation, operation_id } = action.value
+  const { name, operation, operation_id, model } = action.value
   assert.ok(instanceId.test(name) && ['create', 'restart'].includes(operation) && raw.business?.instance === name
     && raw.source === version.sourceId && raw.workspaceId === source.workspaceId && raw.image === source.selection.image
     && raw.sourceDigest === `sha256:${version.candidateSha256}` && /^sha256:[a-f0-9]{64}$/.test(raw.loadedDigest)
@@ -75,10 +78,12 @@ async function readHosted(directory: string, version: Version, source: Handoff, 
   assert.ok(persisted.operation_id === operation_id && persisted.state === 'responded' && persisted.result?.ok === true
     && persisted.result?.requested_source_id === version.sourceId, '托管交付缺少平台原生命周期执行回执')
   const { gatewayUrl, mcpRevision, runtimeProjectionRevision } = raw.business
-  const target = { image: raw.image, imageFingerprint: source.selection.imageFingerprint, dependenciesSha256: dependencySha256,
-    configurationSha256: sha(JSON.stringify({ gatewayUrl, mcpRevision, runtimeProjectionRevision, model: deepSeekFlash1017 })) }
-  const runtime = { id: raw.containerId, state: 'running', target, version, loadedDigest: raw.loadedDigest }
   const codeOnly = source.selection.computeRoute === 'code-only' && source.selection.version.sourceId === version.sourceId
+  if (codeOnly) codeOnlyVariantModel({ model_bindings: { main: model } })
+  else assert.deepEqual(model, deepSeekFlash1017, '托管操作回执的模型与正式交付配置不同')
+  const target = { image: raw.image, imageFingerprint: source.selection.imageFingerprint, dependenciesSha256: dependencySha256,
+    configurationSha256: sha(JSON.stringify({ gatewayUrl, mcpRevision, runtimeProjectionRevision, model })) }
+  const runtime = { id: raw.containerId, state: 'running', target, version, loadedDigest: raw.loadedDigest }
   return { instanceId: name, runtime, ...observeBusiness(raw.business, runtime.id, 'hosted', codeOnly), gatewayUrl,
     original: { hosted: observed.sha256, operation: action.sha256 } }
 }
@@ -93,10 +98,21 @@ function readStandalone(raw: any, version: Version, medium: Medium, codeOnly = f
     installation: { state: 'installed', offline: true, package: packageIdentity(medium) } }
 }
 
-type ResumeInput = { evidence: string, handoff: Handoff, medium: Medium, program: string, data: string,
+type DeliveryInput = { handoff: Handoff, medium: Medium, program: string, data: string,
   exportSha256: string, platform: Call, save: (file: string, value: unknown) => void }
+type ResumeInput = DeliveryInput & { evidence: string }
+type ParentRecoveryScope = { hostedInitial: string; hostedRecovery: string; standaloneRecovery: string }
 
-async function verifiedParentMedium(input: ResumeInput, parent: Version, archive: string) {
+function rollbackParent({ handoff }: DeliveryInput) {
+  const { rollbackVersion: parent, version } = handoff.selection
+  assert.ok(handoff.journey === '09' && handoff.selection.computeRoute === 'code-only' && parent,
+    '低算力回退需要 09 通过报告和 08 固定父版')
+  assert.deepEqual(parent, handoff.source.parent.version, '预定回退目标与正式 08 父版不一致')
+  assert.equal(parent.programCommit, version.programCommit, '托管与独立回退须使用同批固定程序')
+  return parent
+}
+
+async function verifiedParentMedium(input: DeliveryInput, parent: Version, archive?: string, out?: string) {
   const { program, data, medium, platform } = input
   const sourceCommit = parent.sourceRef.slice(4)
   const detail = await platform('agents/business/detail', { source: parent.sourceId })
@@ -108,24 +124,68 @@ async function verifiedParentMedium(input: ResumeInput, parent: Version, archive
     '--source', parent.sourceId, '--arch', arch, '--mode', 'offline',
   ], { cwd: program, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
   assert.equal(preview.experimentId, parent.sourceId)
-  const frozen = await verifyStandaloneExportSource({ programRoot: program, assetRoot: data, agentId: detail.id, experimentId: parent.sourceId,
-    arch, mode: 'offline' }, { sourceCommit, candidateSha256: parent.candidateSha256 }, preview)
+  const source = { programRoot: program, assetRoot: data, agentId: detail.id, experimentId: parent.sourceId, arch, mode: 'offline' as const }
+  const frozen = await verifyStandaloneExportSource(source, { sourceCommit, candidateSha256: parent.candidateSha256 }, preview)
+  if (!archive) {
+    assert.ok(out && preview.resourceReady === true && preview.issues?.length === 0, '08 固定父版的独立离线资源未就绪')
+    mkdirSync(out, { mode: 0o700 })
+    const scratch = testScratch()
+    try {
+      const seed = await writeStandaloneAcceptanceSeed({ program, data, sourceId: parent.sourceId, arch }, join(scratch, 'seed.json'))
+      const generated = await buildStandaloneMedia({ ...source, out, seedFile: seed.path, expectedCandidateSha256: frozen.exportSha256, image: preview.image })
+      input.save('rollback-parent-export.json', { ...generated, seedSha256: seed.sha256 })
+      archive = generated.archive
+    } finally { rmSync(scratch, { recursive: true, force: true }) }
+  }
   const previous = await inspectStandaloneMedia(archive, { agentId: detail.id, sourceId: parent.sourceId, sourceCommit,
     candidateSha256: frozen.exportSha256, arch, image: medium.image }, preview)
   await verifyStandaloneProgram(program, previous)
-  return previous
+  return { source: { program, data, sourceId: parent.sourceId, arch }, medium: previous, exportSha256: frozen.exportSha256 }
 }
 
-async function resumeParentDelivery(input: ResumeInput, scope: any) {
+function recoveryEvidenceDirectory(directory: string) {
+  mkdirSync(directory, { mode: 0o700 })
+  return (file: string, value: unknown) => writeFileSync(join(directory, file),
+    JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+}
+
+export async function runParentDeliveryRecovery(input: DeliveryInput, output: string, progress: (message: string) => void, parentArchive?: string) {
+  const { handoff, medium, program, data, exportSha256 } = input
+  const parent = rollbackParent(input)
+  progress('核对同批固定父版的独立介质')
+  const previous = await verifiedParentMedium(input, parent, parentArchive, join(output, 'rollback-parent-media'))
+  const scope = { hostedInitial: join(output, 'hosted-initial'), hostedRecovery: join(output, 'hosted-recovery'),
+    standaloneRecovery: join(output, 'standalone-recovery') }
+  const saveHosted = recoveryEvidenceDirectory(scope.hostedInitial)
+  const saveRecovery = recoveryEvidenceDirectory(scope.hostedRecovery)
+  const saveStages = { rollback: recoveryEvidenceDirectory(join(scope.hostedRecovery, 'rollback')),
+    redeploy: recoveryEvidenceDirectory(join(scope.hostedRecovery, 'redeploy')) }
+  const saveStandalone = recoveryEvidenceDirectory(scope.standaloneRecovery)
+  input.save('delivery-recovery-input.json', { ...scope, parentArchive: previous.medium.archive })
+  const hosted = await runHostedDelivery(handoff, saveHosted, progress)
+  const sequence = await switchHostedDeliveryVersions(handoff, hosted, parent.sourceRef.slice(4),
+    (stage, file, value) => {
+      assert.ok(stage === 'rollback' || stage === 'redeploy', '低算力托管回退阶段无效')
+      saveStages[stage](file, value)
+    }, progress)
+  saveRecovery('hosted-recovery-observed.json', sequence)
+  const qualification = receipt(join(scope.hostedRecovery, 'rollback', 'hosted-business.json'))
+  await runStandaloneRollback({
+    source: { program, data, sourceId: handoff.selection.version.sourceId, arch: medium.arch, computeRoute: 'code-only' },
+    medium, exportSha256,
+  }, { ...previous, qualification: { path: qualification.path, sha256: qualification.sha256,
+    workspaceId: handoff.workspaceId, sourceSha256: parent.candidateSha256 } }, saveStandalone, progress, { keepFinalRunning: true })
+  await resumeParentDelivery(input, scope, previous.medium)
+}
+
+async function resumeParentDelivery(input: DeliveryInput, scope: ParentRecoveryScope, previous: Medium) {
   const { handoff, medium, platform } = input
-  assert.ok(handoff.journey === '09' && typeof scope.parentArchive === 'string', '低算力回退须提供 08 固定父版的离线 ZIP')
-  const { version, rollbackVersion: parent, image } = handoff.selection
-  assert.deepEqual(parent, handoff.source.parent.version, '预定回退目标与正式 08 父版不一致')
-  const previous = await verifiedParentMedium(input, parent!, scope.parentArchive)
+  const parent = rollbackParent(input)
+  const { version, image } = handoff.selection
   const rootFs = execFileSync('docker', ['image', 'inspect', '--format', '{{json .RootFS.Layers}}', image], { encoding: 'utf8', timeout: 15_000 })
   assert.ok(JSON.parse(rootFs)?.length > 0, '托管运行镜像缺少本地层回执')
   const hosted = await readHosted(scope.hostedInitial, version, handoff, platform, sha(rootFs))
-  const restoredHosted = await readHosted(join(scope.hostedRecovery, 'rollback'), parent!, handoff, platform, sha(rootFs))
+  const restoredHosted = await readHosted(join(scope.hostedRecovery, 'rollback'), parent, handoff, platform, sha(rootFs))
   const redeployedHosted = await readHosted(join(scope.hostedRecovery, 'redeploy'), version, handoff, platform, sha(rootFs))
   const sequence = receipt(join(scope.hostedRecovery, 'hosted-recovery-observed.json'))
   const hostedChain = [restoredHosted, redeployedHosted]
@@ -138,12 +198,14 @@ async function resumeParentDelivery(input: ResumeInput, scope: any) {
     && finalHosted.asset_status?.loaded?.container_id === redeployedHosted.runtime.id, '托管实例最终未装载冻结变体')
   const observation = receipt(join(scope.standaloneRecovery, 'standalone-rollback-observed.json'))
   const raw = observation.value
-  assert.ok(raw.deployment === 'same-address-reinstall' && raw.previous?.sourceId === parent!.sourceId
+  assert.ok(raw.deployment === 'same-address-reinstall' && raw.previous?.sourceId === parent.sourceId
     && raw.previous.qualification?.state === 'pass'
+    && raw.previous.qualification.workspaceId === handoff.workspaceId
+    && raw.previous.qualification.sourceSha256 === parent.candidateSha256
     && new Set([raw.initial, raw.restored, raw.redeployed].map(item => item.runtime.entry)).size === 1,
   '独立回退没有绑定同一入口、已复核父版和实际离线装配')
   const standalone = readStandalone(raw.initial, version, medium, true)
-  const restoredStandalone = readStandalone(raw.restored, parent!, previous)
+  const restoredStandalone = readStandalone(raw.restored, parent, previous)
   const redeployedStandalone = readStandalone(raw.redeployed, version, medium, true)
   assert.equal(execFileSync('docker', ['container', 'inspect', '--format', '{{.State.Running}} {{.Image}}', redeployedStandalone.runtime.id],
     { encoding: 'utf8', timeout: 15_000 }).trim(), `true ${medium.image.id}`, '独立实例最终未装载冻结变体')
@@ -167,7 +229,11 @@ export async function resumeDelivery(input: ResumeInput) {
   const scope = receipt(input.evidence).value
   const { selection } = handoff
   const { version } = selection
-  if (selection.computeRoute === 'code-only') return resumeParentDelivery(input, scope)
+  if (selection.computeRoute === 'code-only') {
+    assert.ok(typeof scope.parentArchive === 'string' && scope.parentArchive, '低算力回退须提供 08 固定父版的离线 ZIP')
+    const { medium: previous } = await verifiedParentMedium(input, rollbackParent(input), scope.parentArchive)
+    return resumeParentDelivery(input, scope, previous)
+  }
   const candidates = receipt(join(scope.standaloneRecovery, 'successor-medium-verified.json'))
   const source = candidates.value.source
   const commit = source.split('@')[1]
@@ -220,7 +286,7 @@ export async function resumeDelivery(input: ResumeInput) {
   })
 }
 
-function writeDeliveryProofs({ handoff, medium, save }: ResumeInput, hosted: Awaited<ReturnType<typeof readHosted>>,
+function writeDeliveryProofs({ handoff, medium, save }: DeliveryInput, hosted: Awaited<ReturnType<typeof readHosted>>,
   standalone: ReturnType<typeof readStandalone>, hostedRedeployed: Awaited<ReturnType<typeof readHosted>>,
   standaloneRedeployed: ReturnType<typeof readStandalone>, recovery: Record<string, unknown>) {
   const { selection, releaseId, archiveSha256, workspaceId, sha256: sourceReportSha256, runId } = handoff

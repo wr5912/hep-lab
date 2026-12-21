@@ -704,9 +704,9 @@ type HandoffJourney = keyof typeof handoffJourneys
 type ScopedHandoff = ReturnType<(typeof handoffJourneys)[HandoffJourney]['read']>
 
 async function runHandoffDriver(root: string, evidenceDir: string, journey: HandoffJourney, handoff: ScopedHandoff,
-  options: { agent?: string, feedbackReview?: string, holdout?: string, standaloneArchive?: string, deliveryRecoveryEvidence?: string, assistantBehaviorReport?: string,
+  options: { agent?: string, feedbackReview?: string, holdout?: string, standaloneArchive?: string, rollbackArchive?: string, deliveryRecoveryEvidence?: string, assistantBehaviorReport?: string,
     candidateProgramRoot?: string, resumeDiagnosis?: string, resumeRegression?: string, regressionProof?: string, variantEvidence?: string, componentUpdateEvidence?: string, operationsEvidence?: string, iterationEvidence?: string, timeoutMs?: number, onProgress?: TestProgress }): Promise<{ step: StepResult; checkpoints?: CheckpointReceipt[] }> {
-  const { agent, feedbackReview, holdout, standaloneArchive, deliveryRecoveryEvidence, assistantBehaviorReport, candidateProgramRoot, resumeDiagnosis, resumeRegression, regressionProof, variantEvidence, componentUpdateEvidence, operationsEvidence, iterationEvidence, timeoutMs, onProgress } = options
+  const { agent, feedbackReview, holdout, standaloneArchive, rollbackArchive, deliveryRecoveryEvidence, assistantBehaviorReport, candidateProgramRoot, resumeDiagnosis, resumeRegression, regressionProof, variantEvidence, componentUpdateEvidence, operationsEvidence, iterationEvidence, timeoutMs, onProgress } = options
   const { driver, name, output, label, previous, read, checkpoints: validate } = handoffJourneys[journey]
   if (!existsSync(join(root, driver))) return { step: blockedStep(name, `缺少旅程 ${journey} ${label}验收驱动 ${driver}`) }
   const defaultTimeout = journey === '07' && candidateProgramRoot ? 4_800_000 : 1_800_000
@@ -714,6 +714,7 @@ async function runHandoffDriver(root: string, evidenceDir: string, journey: Hand
     ...(agent ? ['--agent', agent] : []), ...(feedbackReview ? ['--feedback-review', resolve(root, feedbackReview)] : []),
     ...(holdout ? ['--holdout', resolve(root, holdout)] : []),
     ...(standaloneArchive ? ['--standalone-archive', resolve(root, standaloneArchive)] : []),
+    ...(rollbackArchive ? ['--rollback-archive', resolve(root, rollbackArchive)] : []),
     ...(deliveryRecoveryEvidence ? ['--delivery-recovery-evidence', resolve(root, deliveryRecoveryEvidence)] : []),
     ...(assistantBehaviorReport ? ['--assistant-behavior-report', resolve(root, assistantBehaviorReport)] : []),
     ...(candidateProgramRoot ? ['--candidate-program-root', resolve(root, candidateProgramRoot)] : []),
@@ -839,7 +840,7 @@ export async function runJourneyChain(
   return { journeys, results, phases, installation, state: stop?.state ?? 'pass' as const }
 }
 
-type TestOptions = { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string, runtimeImage?: string, journey?: string, journeyTarget?: string, handoff?: string, chain?: boolean, restart?: boolean, scratchRoot?: string, feedbackReview?: string, holdout?: string, standaloneArchive?: string, deliveryRecoveryEvidence?: string, assistantBehaviorReport?: string, candidateProgramRoot?: string, resumeDiagnosis?: string, resumeRegression?: string, regressionProof?: string, variantEvidence?: string, componentUpdateEvidence?: string, operationsEvidence?: string, iterationEvidence?: string, onProgress?: TestProgress }
+type TestOptions = { root?: string, suite: SuiteName, report?: string, timeoutMs?: number, environment?: string, agent?: string, release?: string, runtimeImage?: string, journey?: string, journeyTarget?: string, handoff?: string, chain?: boolean, restart?: boolean, scratchRoot?: string, feedbackReview?: string, holdout?: string, standaloneArchive?: string, rollbackArchive?: string, deliveryRecoveryEvidence?: string, assistantBehaviorReport?: string, candidateProgramRoot?: string, resumeDiagnosis?: string, resumeRegression?: string, regressionProof?: string, variantEvidence?: string, componentUpdateEvidence?: string, operationsEvidence?: string, iterationEvidence?: string, onProgress?: TestProgress }
 
 export async function runTests(options: TestOptions, prepareCandidate?: InstallCandidatePreparer) {
   if (options.restart && !options.chain) throw Error('--restart 仅用于 test journeys --chain')
@@ -857,7 +858,7 @@ export async function runTests(options: TestOptions, prepareCandidate?: InstallC
   persistentOutput(root, report)
   const jsonPath = /\.json$/i.test(report) ? report : report + '.json'
   for (const option of ['feedbackReview', 'holdout', 'assistantBehaviorReport', 'candidateProgramRoot', 'resumeDiagnosis', 'resumeRegression',
-    'regressionProof', 'variantEvidence', 'deliveryRecoveryEvidence', 'componentUpdateEvidence', 'operationsEvidence', 'iterationEvidence'] as const) {
+    'regressionProof', 'variantEvidence', 'rollbackArchive', 'deliveryRecoveryEvidence', 'componentUpdateEvidence', 'operationsEvidence', 'iterationEvidence'] as const) {
     if (options[option] !== undefined) throw Error(`${option} 仅用于单项深度诊断`)
   }
   const progress = openJourneyProgress(root, jsonPath.replace(/\.json$/i, '.logs'), options.restart === true)
@@ -894,6 +895,10 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   }
   if (options.standaloneArchive !== undefined && !options.chain && handoffJourney !== '10') {
     throw new Error('--standalone-archive 仅用于 test journeys --journey 10 或 --chain')
+  }
+  if (options.rollbackArchive !== undefined && (options.suite !== 'journeys' || handoffJourney !== '10'
+    || !options.rollbackArchive || options.deliveryRecoveryEvidence !== undefined)) {
+    throw new Error('--rollback-archive 用于 test journeys --journey 10 执行低算力变体回退')
   }
   if (options.deliveryRecoveryEvidence !== undefined && (!options.chain && handoffJourney !== '10' || !options.standaloneArchive)) {
     throw new Error('--delivery-recovery-evidence 需要 test journeys --journey 10 和 --standalone-archive')

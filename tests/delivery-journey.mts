@@ -13,8 +13,8 @@ import { publicOutput } from '../tools/package.mts'
 import { openPrivatePlatform } from './configuration.mts'
 import { buildStandaloneMedia, inspectStandaloneMedia, verifyStandaloneExportSource, verifyStandaloneProgram } from './delivery-journey-artifact.mts'
 import { readDeliveryHandoff } from './delivery-journey-handoff.mts'
-import { fixedDeliverySource, runHostedDelivery } from './delivery-journey-hosted.mts'
-import { resumeDelivery } from './delivery-journey-recovery.mts'
+import { fixedDeliverySource } from './delivery-journey-hosted.mts'
+import { resumeDelivery, runParentDeliveryRecovery } from './delivery-journey-recovery.mts'
 import { runStandaloneDelivery, writeStandaloneAcceptanceSeed } from './delivery-journey-standalone.mts'
 import { testScratch } from '../tools/storage.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
@@ -25,12 +25,17 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 async function main() {
   const { values } = parseArgs({ options: {
     handoff: { type: 'string' }, output: { type: 'string' }, 'standalone-archive': { type: 'string' }, 'delivery-recovery-evidence': { type: 'string' },
+    'rollback-archive': { type: 'string' },
   } })
   assert.ok(values.handoff && values.output, '10 需要 --handoff 与 --output')
   assert.ok(!values['delivery-recovery-evidence'] || values['standalone-archive'], '回退证据需要同时核对交付版本的原始 --standalone-archive')
   const handoff = readDeliveryHandoff(root, values.handoff)
   const { runId, releaseId, archiveSha256, workspaceId, sha256, journey, selection } = handoff
   const source = fixedDeliverySource(selection.version.sourceId)
+  if (values['rollback-archive'] !== undefined) {
+    assert.ok(values['rollback-archive'] && selection.computeRoute === 'code-only' && !values['delivery-recovery-evidence'],
+      '--rollback-archive 须用于执行低算力变体的父版回退')
+  }
   assert.equal(selection.version.sourceRef, `git:${source.tag}`, '交付来源不是同次评测固定的 Git 提交')
   const regression = handoff.source.source
   const harness = regression.source.source.source
@@ -151,11 +156,11 @@ async function main() {
   save('delivery-candidate.json', { ...binding, standalone: { state: 'media-verified', destination: standaloneTarget, ...medium, programMatch } })
   evidence.push('delivery-candidate.json')
   observed.push({ id: 'release-identity', state: 'pass', evidence: [...evidence] })
+  const delivery = { handoff, medium, program, data, exportSha256: exportSource.exportSha256, platform, save }
   if (values['delivery-recovery-evidence']) {
     console.error('阶段：rollback-and-handoff')
     try {
-      await resumeDelivery({ evidence: resolve(root, values['delivery-recovery-evidence']), handoff, medium, program, data,
-        exportSha256: exportSource.exportSha256, platform, save })
+      await resumeDelivery({ ...delivery, evidence: resolve(root, values['delivery-recovery-evidence']) })
     } catch (error) {
       stop(publicOutput((error as Error).message).split('\n', 1)[0], evidence, 'rollback-and-handoff', 'fail')
     }
@@ -163,15 +168,13 @@ async function main() {
   }
   if (source.variantId) {
     try {
-      assert.ok(selection.computeRoute === 'code-only' && selection.rollbackVersion, '低算力交付缺少 09 认证或 08 已核对父版')
-      console.error('阶段：hosted-delivery')
-      const hosted = await runHostedDelivery(handoff, save, message => console.error(message))
-      assert.equal(hosted.source, selection.version.sourceId)
-      observed.push({ id: 'hosted-delivery', state: 'pass', evidence: [...evidence, 'hosted-runtime.json', 'hosted-business.json'] })
+      await runParentDeliveryRecovery(delivery, output, message => console.error(message),
+        values['rollback-archive'] && resolve(root, values['rollback-archive']))
     } catch (error) {
-      stop(publicOutput((error as Error).message).split('\n', 1)[0], evidence, 'hosted-delivery', 'fail')
-      return
+      const message = publicOutput((error as Error).message).split('\n', 1)[0]
+      stop(message, evidence, 'rollback-and-handoff', /空间不足/.test(message) ? 'blocked' : 'fail')
     }
+    return
   }
   try {
     const local = await runStandaloneDelivery({ program, data, sourceId: selection.version.sourceId, arch, computeRoute: selection.computeRoute },
@@ -182,8 +185,7 @@ async function main() {
     stop(publicOutput((error as Error).message).split('\n', 1)[0], evidence, 'standalone-offline', 'fail')
     return
   }
-  stop(source.variantId ? '已核对低算力变体的托管和独立运行。待核对两种部署都能回退到 08 固定父版，再恢复该变体。'
-    : '独立离线安装与业务会话已核对，待关联同版本托管回执并完成两种部署的回退和再次交付。', undefined, 'rollback-and-handoff')
+  stop('独立离线安装与业务会话已核对，待关联同版本托管回执并完成两种部署的回退和再次交付。', undefined, 'rollback-and-handoff')
 }
 
 main().catch(error => {

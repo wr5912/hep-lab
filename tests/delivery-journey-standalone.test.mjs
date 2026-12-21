@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,6 +9,9 @@ import test from 'node:test'
 import { confirmStandaloneTurn, runStandaloneRollback, standaloneJourneyOperation, standaloneMockMcp, verifyInitialStandaloneObservation,
   verifyStandalonePredecessor } from './delivery-journey-standalone.mts'
 import { buildStandaloneMedia } from './delivery-journey-artifact.mts'
+import { switchHostedDeliveryVersions } from './delivery-journey-hosted.mts'
+import { runParentDeliveryRecovery } from './delivery-journey-recovery.mts'
+import { installedRepositoryLayout } from './journey-layout.mts'
 import { testScratch } from '../tools/storage.mts'
 
 const endpoint = 'http://172.17.0.1:18087/mcp/'
@@ -136,6 +140,45 @@ test('相同介质或跨工作区的旧版本在使用任何产品入口之前�
   await assert.rejects(runStandaloneRollback(current, previous, assert.fail, assert.fail), /两个不同版本/)
   await assert.rejects(runStandaloneRollback(current, { source: { ...previous.source, data: '/other' },
     medium: { ...medium, archiveSha256: 'd'.repeat(64) } }, assert.fail, assert.fail), /同批固定程序/)
+})
+
+test('低算力托管回退在交接指定工作区的业务仓核对父版 Git 谱系', async t => {
+  const root = testScratch()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { business, data } = installedRepositoryLayout(root)
+  const program = join(root, 'harness-engineering-platform')
+  mkdirSync(business, { recursive: true })
+  const git = (...args) => execFileSync('git', args, { cwd: business, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  git('init', '-q')
+  const commit = name => {
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '--allow-empty', '-qm', name)
+    return git('rev-parse', 'HEAD')
+  }
+  const base = commit('共同前驱')
+  const variant = commit('固定变体')
+  git('switch', '--detach', base)
+  const unrelated = commit('同仓但非父版')
+  const version = { sourceRef: `git:${variant}`, sourceId: `business:security-operations-expert/variants/VAR-delivery@${variant}` }
+  const rollbackVersion = { sourceId: `business:security-operations-expert@${unrelated}` }
+  const privateWorkspace = { source: { instance: { data, program } } }
+  const handoff = { workspaceId: 'isolated-delivery', selection: { version, rollbackVersion },
+    source: { source: { source: { source: { source: privateWorkspace } } } } }
+  const initial = { workspaceId: handoff.workspaceId, source: version.sourceId, business: { replyVerified: true } }
+  await assert.rejects(switchHostedDeliveryVersions(handoff, initial, unrelated, assert.fail, assert.fail),
+    { status: 1, message: /git merge-base --is-ancestor/ })
+})
+
+test('低算力回退拒绝普通交接及与 08 不同的程序提交，不创建回退记录', async t => {
+  const scratch = testScratch()
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  const output = join(scratch, 'delivery')
+  const handoff = { journey: '08', selection: { computeRoute: 'code-only' } }
+  await assert.rejects(runParentDeliveryRecovery({ handoff }, output, assert.fail), /需要 09 通过报告/)
+  const parent = { programCommit: 'a'.repeat(40) }
+  const differentProgram = { journey: '09', source: { parent: { version: parent } },
+    selection: { computeRoute: 'code-only', rollbackVersion: parent, version: { programCommit: 'b'.repeat(40) } } }
+  await assert.rejects(runParentDeliveryRecovery({ handoff: differentProgram }, output, assert.fail), /同批固定程序/)
+  assert.equal(existsSync(output), false)
 })
 
 test('从首次正式离线验收复用原入口，必须同时核对原生业务和清理回执', t => {
