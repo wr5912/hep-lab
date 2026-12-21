@@ -5,43 +5,41 @@
       "path": ".",
       "url": "https://github.com/wr5912/hep-lab.git",
       "ref": "main",
-      "commit": "e1621d470b3bb1c6d37491cbeeb854ae3cb55a18"
+      "commit": "d0c657cad6b341104638520d068c88dc51311ea7"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "main",
-      "commit": "b1d44709b6bd8c12b8d067b4b0f590a53f71601d"
+      "commit": "884392d79f79d773650b8c80c6663878d3a8d8e3"
     },
     "data": {
       "path": "manager-workspace/harness-engineering-platform-data",
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "main",
-      "commit": "f460559f24c0d3d06163d0f4b7fde3c4626e2810"
+      "commit": "a9aeba9aebbd8639d91294b52cffdfbf72b0d83f"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "main",
-      "commit": "aa01763307893b794c2a69af085e9a03c3b55361"
+      "commit": "d650655186695b3400d9e24705f6308f82a7a8f5"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "main",
-      "commit": "23d2c15f58e2f52d66e02bbe867b1e8611abe0f2"
+      "commit": "e18047979dc7301aa82a1f928ea922a083a2b60c"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
   "environment": "acceptance-amd64",
   "arch": "amd64",
-  "warnings": [
-    "镜像构建指纹不符：标签 org.harness-engineering-platform.dsh.image-build-fingerprint，期望 sha256:ec7a6abab2ba0cc0013bea3a8011871dc36c68b2c3cb8f073e41c5313cfc9705，实际 sha256:04af1c3a278cbe7455c940c3d30e617c0f5cef3f6dc187f0b1869512d27273d3"
-  ],
+  "warnings": [],
   "image": {
-    "id": "sha256:25e728e33db0b82c0dcd0e4bcf39c27977f36d9fe72da33a9457ad354136d2fb",
-    "tag": "hep_standard_image:ddac96760-amd64-04af1c3a278c",
-    "fingerprint": "sha256:04af1c3a278cbe7455c940c3d30e617c0f5cef3f6dc187f0b1869512d27273d3",
+    "id": "sha256:3f564c031e3074e9bd5a6aec72b6f206562aa86ecc4c235b94992d1e0fec2757",
+    "tag": "hep_standard_image:ddac96760-amd64-ec7a6abab2ba",
+    "fingerprint": "sha256:ec7a6abab2ba0cc0013bea3a8011871dc36c68b2c3cb8f073e41c5313cfc9705",
     "arch": "amd64"
   },
   "runtime": {
@@ -60,7 +58,7 @@
       {
         "name": "businessAccess",
         "ref": "data:config/business-access.json",
-        "sha256": "0c0ef74e1ffa3d78375d04c36920e3c28a64c13b7996406c9128a34530d31113"
+        "sha256": "96b8e83a221f3eef03988a604afa05a8965c860317797854d8d237fe384989c7"
       },
       {
         "name": "repositories",
@@ -70,7 +68,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "f478f6fe8808faf6a09e869d5626b39099b12725c94472ac5abb63e9ebffc87c"
+        "sha256": "bcacd8de71fa21d06786531ffb4812edc5449437bcd0b42aac08545a4b070a24"
       }
     ]
   }
