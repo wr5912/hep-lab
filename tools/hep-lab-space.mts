@@ -483,9 +483,14 @@ export function verify(root: string) {
   if (state.manifest_changed) warnings.push('来源记录需要同步；继续使用当前工作区来源')
   return { command: 'verify', valid: issues.length === 0, issues, warnings, manager_workspace_root: join(root, managerWorkspaceName), repositories: actual, skills: [...new Set(state.desired.skills.map(item => item.name))] }
 }
+function inventoryRepositoryPaths(root: string) {
+  try { return Object.values(layoutContract(root).workspaceDirectoryLayout(root).repositories) }
+  catch { return Object.values(repositoryPathsFor(root)) }
+}
+
 function managerInventory(root: string) {
   const workspace = join(root, managerWorkspaceName)
-  const paths = Object.values(repositoryPathsFor(root)).filter(path => dirname(path) === managerWorkspaceName)
+  const paths = inventoryRepositoryPaths(root).filter(path => dirname(path) === managerWorkspaceName)
   const baseline = {
     [managerWorkspaceMarker]: 'file',
     ...Object.fromEntries(paths.map(path => [path.slice(managerWorkspaceName.length + 1), 'directory'])),

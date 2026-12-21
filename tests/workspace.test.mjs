@@ -600,7 +600,8 @@ test('七仓完整安装只核对随包恢复的五个工作树，并保留七�
 })
 
 function writeDirectoryContract(root) {
-  for (const file of ['package.json', 'contracts/directory-layout.ts', 'resources/directory-layout.json', 'resources/plugin-catalog.json']) {
+  for (const file of ['package.json', 'contracts/directory-layout.ts', 'contracts/business-plugin-source.ts',
+    'contracts/paths.ts', 'contracts/strict-json.ts', 'resources/directory-layout.json', 'resources/plugin-catalog.json']) {
     const source = `harness-engineering-platform/packages/host/hep-context/${file}`
     const target = join(root, source)
     mkdirSync(dirname(target), { recursive: true })

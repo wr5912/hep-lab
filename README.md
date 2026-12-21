@@ -128,6 +128,13 @@ tools/hep-lab-repos pull --from-preview .tmp/work/repository-pull-preview.json
 
 `--from-preview` 仅快进预览中列出的待同步仓库，逐仓复核当前提交、远端来源和目标提交。生成预览时指定了 `--ref`，同步时使用同一个分支参数。
 
+已登记业务插件源码仓时，可使用本机 Git 凭据单独预览和同步。
+
+```sh
+tools/hep-lab-repos pull --business-plugins --dry-run --json > .tmp/work/business-plugins-preview.json
+tools/hep-lab-repos pull --business-plugins --from-preview .tmp/work/business-plugins-preview.json
+```
+
 `.hep/state/manifest.json` 记录来源提交、工作树状态和 Skill 包摘要，`.hep/state/hep-lab.yaml` 供平台入口读取当前工作区信息。首次同步可按旧登记和内容摘要退役曾分发的副本，发现现场改动时保留并报告路径。指定 `--root <目录>` 可核对另一套五仓工作区。
 
 

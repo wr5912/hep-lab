@@ -9,7 +9,8 @@ import { applyWorkspaceLock, readWorkspaceLock } from './workspace-lock.mts'
 
 type RepoConfig = Repo
 type Config = { directory_layout_version?: number; repositories: Record<string, RepoConfig> }
-type Repository = { key: string, name: string, path: string, url: string, internal_url?: string, ref: string | null, remote?: string, configuredCommit?: string }
+type Repository = { key: string, name: string, path: string, url: string, internal_url?: string, ref: string | null, remote?: string,
+  configuredCommit?: string, attachedBusinessPlugin?: boolean }
 type RepositoryChange = { status: string, path: string }
 type RepositoryState = Repository & { branch: string | null, commit: string | null, dirty: boolean, changes: RepositoryChange[], upstreamCommit?: string | null, ahead?: number, behind?: number, error?: string }
 type Progress = (message: string) => void
@@ -52,6 +53,23 @@ function childRepositories(root: string, config: Config): Repository[] {
 function repositories(root: string): Repository[] {
   const config = readConfig(root)
   return [rootRepository(root), ...childRepositories(root, config)]
+}
+
+function attachedPluginRepository(root: string): Repository {
+  const { businessPluginRepositoryId, declaredBusinessPluginSource } = createRequire(import.meta.url)(
+    '../harness-engineering-platform/packages/host/hep-context/contracts/business-plugin-source.ts',
+  ) as typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/business-plugin-source.ts')
+  const binding = declaredBusinessPluginSource(join(root, repositoryPathsFor(root).data), root)
+  if (!binding) throw Error('业务插件源码仓库尚未接入')
+  return { key: 'business_plugins', name: businessPluginRepositoryId, path: binding.target, url: binding.url,
+    ref: binding.baseBranch, attachedBusinessPlugin: true }
+}
+
+function verifyAttachedPluginRevision(git: (args: string[]) => string, commit: string) {
+  const { verifyBusinessPluginTree } = createRequire(import.meta.url)(
+    '../harness-engineering-platform/packages/host/hep-assets/contracts/business-plugin-checkout.ts',
+  ) as typeof import('../harness-engineering-platform/packages/host/hep-assets/contracts/business-plugin-checkout.ts')
+  verifyBusinessPluginTree(git(['ls-tree', '-rz', '--full-tree', commit]), file => git(['show', `${commit}:${file}`]))
 }
 
 function matchingRemote(repository: Repository) {
@@ -157,6 +175,7 @@ function fastForwardRepository(repository: Repository, state: RepositoryState, s
     const fetchedCommit = fetched.target
     if (confirmed && (confirmed.target_commit !== fetchedCommit || confirmed.remote !== (fetched.remote ?? undefined)
       || confirmed.url !== fetched.url)) throw Error('预览后远端来源或目标提交已变化，请重新预览')
+    if (repository.attachedBusinessPlugin) verifyAttachedPluginRevision(git, fetchedCommit)
     const before = state.commit!
     const comparison = compareRepositoryRevisions(git, before, fetchedCommit)
     const { paths } = comparison
@@ -231,11 +250,11 @@ export function pullRepositories(root: string, dryRun = false, progress?: Progre
   return { ok: results.every(result => result.ok), results }
 }
 
-function readPullPreview(root: string, path: string) {
+function readPullPreview(root: string, path: string, selected = repositories(root)) {
   const parsed = JSON.parse(readFileSync(path, 'utf8'))
   if (parsed?.ok !== true || !Array.isArray(parsed.results)) throw Error('需要通过的拉取预览 JSON')
   const rows = new Map<string, ConfirmedPull>()
-  const expected = new Map(repositories(root).map(repository => [repository.key, repository.path]))
+  const expected = new Map(selected.map(repository => [repository.key, repository.path]))
   const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
   for (const item of parsed.results) {
     if (!item || item.ok !== true || item.path !== expected.get(item.key) || !expected.delete(item.key)) {
@@ -282,8 +301,8 @@ function reportDelivery(result: RepositoryState[], json = false, ref?: string) {
   if (checked.some(state => state.checkIssues.length)) process.exitCode = 1
 }
 
-function showStatus(root: string, json = false, check = false, ref?: string) {
-  const result = listRepositories(root)
+function showStatus(root: string, json = false, check = false, ref?: string, businessPlugins = false) {
+  const result = businessPlugins ? [inspect(attachedPluginRepository(root))] : listRepositories(root)
   if (check) return reportDelivery(result, json, ref)
   if (json) console.log(JSON.stringify(result, null, 2))
   else result.forEach(printState)
@@ -294,7 +313,7 @@ function parseRepositoryArgs() {
   return parseArgs({
     allowPositionals: true,
     options: { root: { type: 'string' }, ref: { type: 'string' }, json: { type: 'boolean' }, check: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
-      'from-preview': { type: 'string' }, help: { type: 'boolean' } },
+      'from-preview': { type: 'string' }, 'business-plugins': { type: 'boolean' }, help: { type: 'boolean' } },
   })
 }
 
@@ -307,14 +326,24 @@ function statusCommand(root: string, options: RepositoryOptions) {
     const branch = commandGit(root, ['check-ref-format', '--branch', options.ref])
     if (branch !== options.ref) throw Error('请提供完整的分支名称')
   }
-  showStatus(root, options.json, options.check, options.ref)
+  showStatus(root, options.json, options.check, options.ref, options['business-plugins'])
+}
+
+function pullBusinessPlugins(root: string, options: RepositoryOptions) {
+  if (!options['dry-run'] && !options['from-preview']) throw Error('业务插件仓同步须先预览，再用 --from-preview 确认')
+  if (options.ref !== undefined) throw Error('业务插件仓同步使用接入时登记的远端基线分支')
+  const repository = attachedPluginRepository(root)
+  const confirmation = options['from-preview'] === undefined ? undefined : readPullPreview(root, options['from-preview'], [repository])
+  const result = pullOne(repository, Boolean(options['dry-run']), undefined, undefined, confirmation)
+  return { ok: result.ok, results: [result] }
 }
 
 function pullCommand(root: string, options: RepositoryOptions) {
   if (options.check) throw Error('--check 适用于 status 和 show')
   if (options['from-preview'] !== undefined && options['dry-run']) throw Error('--from-preview 和 --dry-run 须择一使用')
-  const confirmation = options['from-preview'] === undefined ? undefined : readPullPreview(root, options['from-preview'])
-  const result = pullRepositories(root, options['dry-run'], message => console.error(`hep-lab pull ${message}`), options.ref, confirmation)
+  const confirmation = options['business-plugins'] || options['from-preview'] === undefined ? undefined : readPullPreview(root, options['from-preview'])
+  const result = options['business-plugins'] ? pullBusinessPlugins(root, options)
+    : pullRepositories(root, options['dry-run'], message => console.error(`hep-lab pull ${message}`), options.ref, confirmation)
   if (options.json) console.log(JSON.stringify(result, null, 2))
   else result.results.forEach(item => console.log(`${item.name}: ${item.message}`))
   if (!result.ok) process.exitCode = 1
@@ -324,7 +353,7 @@ function main() {
   const { values, positionals } = parseRepositoryArgs()
   const command = positionals[0] ?? 'status'
   if (values.help || command === 'help') {
-    console.log('hep-lab-repos status|show [--root PATH] [--json] [--check [--ref BRANCH]]\nhep-lab-repos pull [--root PATH] [--ref BRANCH] [--json] [--dry-run | --from-preview FILE]')
+    console.log('hep-lab-repos status|show [--root PATH] [--business-plugins] [--json] [--check [--ref BRANCH]]\nhep-lab-repos pull [--root PATH] [--business-plugins | --ref BRANCH] [--json] [--dry-run | --from-preview FILE]')
     return
   }
   if (positionals.length > 1 || !['status', 'show', 'pull'].includes(command)) throw Error('未知命令，使用 status、show 或 pull')

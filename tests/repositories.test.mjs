@@ -403,6 +403,54 @@ test('分支无上游、上游指向陌生来源或个人分支时均保留本�
   assert.equal(commit(path), before)
 })
 
+test('按需接入的业务插件仓只按显式预览同步，拒绝平台命名空间和远端漂移', t => {
+  const f = fixture(t)
+  const source = join(f.temp, 'business-plugin-origin'), relative = 'manager-workspace/dsh-business-plugins'
+  const plugins = join(f.root, relative), pkg = 'packages/ops/fixture'
+  setupGit(source)
+  mkdirSync(join(source, pkg), { recursive: true })
+  writeFileSync(join(source, 'pnpm-workspace.yaml'), 'packages: [packages/*/*]\n')
+  writeFileSync(join(source, 'pnpm-lock.yaml'), JSON.stringify({ importers: { [pkg]: {} } }))
+  writeFileSync(join(source, pkg, 'index.mjs'), 'export const fixture = true\n')
+  const writeManifest = (scope, version) => {
+    writeFileSync(join(source, pkg, 'package.json'), JSON.stringify({ name: scope + '/fixture', version, exports: './index.mjs' }))
+    git(source, 'add', '.')
+    git(source, 'commit', '-qm', version)
+  }
+  writeManifest('@hep-business', '1.0.0')
+  const initial = commit(source)
+  git(f.root, 'clone', '-q', source, plugins)
+  const data = join(f.root, repositoryPaths.data), business = join(f.root, repositoryPaths.business_agents)
+  mkdirSync(join(data, 'config'))
+  writeFileSync(join(data, 'config/repositories.json'), JSON.stringify({ schemaVersion: 1, repositories: [
+    { id: 'dsh-business-plugins', url: source, path: '../dsh-business-plugins', ref: 'main', base_ref: 'main', base_commit: initial },
+  ] }))
+  const command = (...args) => spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'pull', '--root', f.root,
+    '--json', '--business-plugins', ...args], { encoding: 'utf8' })
+  assert.match(command().stderr, /先预览/)
+  assert.equal(listRepositories(f.root).length, 5)
+  const other = [commit(f.root), commit(data), commit(business)]
+  writeManifest('@hep-platform', '1.0.1')
+  assert.match(JSON.parse(command('--dry-run').stdout).results[0].message, /业务插件包名称或依赖锁无效/)
+  assert.equal(commit(plugins), initial)
+  writeManifest('@hep-business', '1.0.2')
+  const plan = join(f.temp, 'plugin-preview.json')
+  const preview = () => {
+    const result = command('--dry-run')
+    assert.equal(result.status, 0, result.stderr + result.stdout)
+    assert.deepEqual(JSON.parse(result.stdout).results.map(row => [row.key, row.action]), [['business_plugins', 'would-pull']])
+    writeFileSync(plan, result.stdout)
+  }
+  preview()
+  writeManifest('@hep-business', '1.0.3')
+  assert.match(JSON.parse(command('--from-preview', plan).stdout).results[0].message, /预览后远端来源或目标提交已变化/)
+  assert.equal(commit(plugins), initial)
+  preview()
+  assert.equal(command('--from-preview', plan).status, 0)
+  assert.equal(commit(plugins), commit(source))
+  assert.deepEqual([commit(f.root), commit(data), commit(business)], other)
+})
+
 test('按预览同步时保留已变化的远端，重新确认后仅快进已确认的仓库', t => {
   const f = fixture(t)
   const path = join(f.root, repositoryPaths.business_agents), source = f.sources.business_agents.url
