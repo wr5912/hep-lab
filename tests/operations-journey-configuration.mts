@@ -8,16 +8,19 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelBinding } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
 import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { withHttpClient } from '../harness-engineering-platform/packages/host/hep-mcp/src/client-http.ts'
 import { publicOutput } from '../tools/package.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { openPrivatePlatform } from './configuration.mts'
 import { deepSeekFlash1017 } from './configuration-settings.mts'
-import { waitForMockAssetTool } from './instance-journey-native.mts'
+import { codeOnlyAssetReplyMatches, confirmCodeOnlyAssetTurn, readCodeOnlyAssetTrace, waitForMockAssetTool } from './instance-journey-native.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { journeyMockUrl } from './journey-mcp-addresses.mts'
+import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
 import type { readOperationsHandoff } from './operations-journey-handoff.mts'
+import { readNativeEvents } from './operations-journey-native.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
@@ -28,6 +31,7 @@ const args = { assetId: 9106 }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const revisionPattern = /^[a-f0-9]{64}$/
 const modelRoute = (route: any) => ({ provider: route?.provider, model: route?.model, reasoningEffort: route?.reasoningEffort })
+const codeOnlyModel = { provider: CODE_ONLY_PROVIDER, model: CODE_ONLY_MODEL, reasoningEffort: 'off' } as const
 const credentials = new Set(['auth', 'authType', 'authHeader', 'apiKey', 'loginUrl', 'loginUsername', 'loginPassword', 'loginTokenPath'])
 type Phase = 'A' | 'B'
 type Action = { phase: Phase; outcome: 'received' | 'returned'; at: number }
@@ -54,11 +58,14 @@ export function sourceForSwitch(configuration: Configuration, expected: URL) {
   return configuration.value.servers.indexOf(selected[0])
 }
 
-type OperationsSource = Pick<ReturnType<typeof readOperationsHandoff>, 'sha256' | 'delivery' | 'workspaceId'>
+type OperationsSource = Pick<ReturnType<typeof readOperationsHandoff>, 'sha256' | 'delivery' | 'workspaceId' | 'selection'>
+type BusinessModel = typeof deepSeekFlash1017 | typeof codeOnlyModel
+const businessModel = (source: OperationsSource): BusinessModel =>
+  source.selection.computeRoute === 'code-only' ? codeOnlyModel : deepSeekFlash1017
 
-function receiptBytes(file: string) {
+function receiptBytes(file: string, maxBytes = 65_536) {
   const stat = lstatSync(file)
-  assert.ok(stat.isFile() && stat.size < 65_536 && realpathSync(file) === file, '配置验收回执须为普通文件')
+  assert.ok(stat.isFile() && stat.size < maxBytes && realpathSync(file) === file, '配置验收回执须为规定大小的原始文件')
   return readFileSync(file)
 }
 
@@ -66,9 +73,9 @@ function receiptBytes(file: string) {
 export function readOperationsConfigurationEvidence(directory: string, source: OperationsSource) {
   const path = resolve(directory)
   const files: Record<string, string> = {}
-  const read = (name: string) => {
+  const read = (name: string, maxBytes?: number) => {
     const file = join(path, name)
-    const bytes = receiptBytes(file)
+    const bytes = receiptBytes(file, maxBytes)
     files[name] = createHash('sha256').update(bytes).digest('hex')
     return JSON.parse(bytes.toString('utf8'))
   }
@@ -91,14 +98,25 @@ export function readOperationsConfigurationEvidence(directory: string, source: O
     && new Set([original, changes[0].next, changes[1].next]).size === 3, '配置演练缺少两次实际修订变化')
   assert.ok(Array.isArray(ledger) && isDeepStrictEqual(ledger.map(item => item.phase + '/' + item.outcome),
     ['A/received', 'A/returned', 'A/received', 'A/returned', 'B/received', 'B/returned', 'B/received', 'B/returned'])
+    && ledger.every((item, index) => Number.isFinite(item.at) && (!index || item.at >= ledger[index - 1].at))
+    && changes.every(change => Number.isFinite(change.at)) && changes[0].at <= ledger[0].at
     && changes[1].at >= ledger[2].at && changes[1].at <= ledger[3].at, '配置变化与原在途请求未对齐')
+  const model = businessModel(source)
+  const snapshots = new Map<string, NativeConfigurationEvent[]>()
   assert.ok(Array.isArray(turns) && turns.length === 4
     && turns.every((turn, index) => {
       const request = read('native-request-' + (index + 1) + '.json')
-      return request.sessionId === turn.sessionId && request.requestId === turn.requestId && request.expectedObsoleteReply === (index === 1)
-        && typeof turn.callId === 'string' && revisionPattern.test(turn.traceSha256) && turn.staleRejected === (index === 1)
-        && (index !== 1 || turn.rejection === 'source-changed')
-        && isDeepStrictEqual(turn.model, deepSeekFlash1017)
+      const obsolete = index === 1
+      assert.ok(request.sessionId === turn.sessionId && request.requestId === turn.requestId && request.expectedObsoleteReply === obsolete
+        && isDeepStrictEqual(request.model, model), '配置演练的原生请求与交付模型不符')
+      const rows = read('native-events-' + (index + 1) + '.json', 16 * 1024 * 1024)
+      const observed = configurationTurn(rows, request.sessionId, request.requestId, model, obsolete)
+      const earlier = snapshots.get(request.sessionId)
+      assert.ok(!earlier || rows.length > earlier.length && isDeepStrictEqual(rows.slice(0, earlier.length), earlier),
+        '同一会话的原生事件缺少前一轮回执')
+      snapshots.set(request.sessionId, rows)
+      return observed && isDeepStrictEqual(turn, observed) && observed.startedAt <= ledger[2 * index].at
+        && observed.finishedAt >= ledger[2 * index + 1].at
     }) && turns[0].sessionId === turns[1].sessionId && turns[0].sessionId === turns[2].sessionId && turns[0].sessionId !== turns[3].sessionId
     && new Set(turns.map(turn => turn.requestId)).size === 4 && new Set(turns.map(turn => turn.callId)).size === 4, '原生业务会话或在途的配置证据不完整')
   return { workspaceId: source.workspaceId, sourceReportSha256: source.sha256, delivery: source.delivery,
@@ -224,37 +242,85 @@ async function native(entry: URL, method: string, request: unknown, rpcId = rand
   return envelope.result.value
 }
 
-async function observeTurn(entry: URL, sessionId: string, requestId: string, stale: boolean) {
-  const { readNativeEvents } = await import('./operations-journey.mts')
+type NativeConfigurationEvent = { type: string; seq: number; time: number; data?: any }
+
+function latestReply(turn: NativeConfigurationEvent[], after: number) {
+  const answer = turn.findLast(row => row.type === 'assistant/message' && row.seq > after)
+  const content = answer?.data?.message?.content ?? answer?.data?.content ?? []
+  assert.ok(Array.isArray(content) && !answer?.data?.interrupted, '配置演练缺少完整的原生答复')
+  return content.filter(part => part?.type === 'text').map(part => part.text).join('\n')
+}
+
+function requireStaleResult(value: any) {
+  assert.ok(value && !receipt({ ...value, isError: false }) && JSON.stringify(value).includes('目标已变化或已停用'),
+    '原在途请求没有留下明确的来源变更拒绝回执')
+}
+
+function observeCodeOnly(turn: NativeConfigurationEvent[], sessionId: string, rows: NativeConfigurationEvent[], stale: boolean) {
+  if (!stale) {
+    const proof = confirmCodeOnlyAssetTurn(turn, sessionId, rows)
+    assert.ok(codeOnlyAssetReplyMatches(latestReply(turn, proof.tool.resultSequence), proof.tool), '低算力业务答复未回读本次 Mock 结果')
+    return { callId: proof.tool.callId, modelCalls: proof.modelCalls, modelReceiptSha256: proof.modelReceiptSha256,
+      workflowReceiptSha256: proof.workflowReceiptSha256 }
+  }
+  const { action, receipt, usage } = readCodeOnlyAssetTrace(turn, sessionId, rows, 'failed')
+  const failure = receipt.data.meta.graph_execution.failure_context
+  assert.ok(failure?.kind === 'tool' && failure.operation === nativeTool && failure.phase === 'response'
+    && failure.tool_calls_started === 1, '低算力工作流未记录在途工具响应失败')
+  requireStaleResult(action.result)
+  const reply = latestReply(turn, receipt.seq)
+  assert.ok(reply.includes('工具调用失败') && !reply.includes('mock-app'), '低算力答复未说明当前工具结果已拒绝')
+  return { callId: action.call_id as string, modelCalls: usage.modelCalls, modelReceiptSha256: usage.modelReceiptSha256,
+    workflowReceiptSha256: usage.workflowReceiptSha256 }
+}
+
+function observeRemoteModel(turn: NativeConfigurationEvent[], rows: NativeConfigurationEvent[], begin: NativeConfigurationEvent,
+  model: BusinessModel, stale: boolean) {
+  const configs = turn.filter(row => row.type === 'request/header').map(row => row.data?.header?.config)
+  if (!configs.length) configs.push(rows.findLast(row => row.type === 'request/header' && row.seq < begin.seq)?.data?.header?.config)
+  assert.ok(configs.every(config => isDeepStrictEqual(modelRoute(config), model)), '配置切换过程中业务模型偏离交付绑定')
+  const calls = turn.filter(row => row.type === 'tool/call'), results = turn.filter(row => row.type === 'tool/result')
+  assert.ok(calls.length === 1 && results.length === 1 && calls[0].data?.name === nativeTool
+    && typeof calls[0].data.callId === 'string' && results[0].seq > calls[0].seq
+    && results[0].data?.message?.toolCallId === calls[0].data.callId, '原生调用和回执未形成一次可核对的闭环')
+  const call = calls[0].data
+  assert.deepEqual(typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments, args)
+  const message = results[0].data.message
+  if (stale) {
+    assert.equal(message.isError, true, '原在途请求没有拒绝过期结果')
+    requireStaleResult(message)
+  } else {
+    assert.ok(receipt(message), '当前来源未返回固定只读资产')
+    const reply = latestReply(turn, results[0].seq)
+    assert.ok(reply.includes('9106') && reply.includes('mock-app'), '最终答复未回读固定资产结果')
+  }
+  return { callId: call.callId as string }
+}
+
+function configurationTurn(rows: NativeConfigurationEvent[], sessionId: string, requestId: string, model: BusinessModel, stale: boolean) {
+  assert.ok(Array.isArray(rows) && rows.every((row, index) => row && typeof row.type === 'string'
+    && Number.isSafeInteger(row.seq) && (!index || row.seq > rows[index - 1].seq)), '配置演练的原生事件缺失或顺序异常')
+  const requests = rows.filter(row => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
+  assert.ok(requests.length <= 1, '原生请求编号重复')
+  const begin = requests[0]
+  const end = begin && rows.find(row => row.type === 'turn/end' && row.seq > begin.seq)
+  if (!end) return
+  const turn = rows.filter(row => row.seq > begin.seq && row.seq < end.seq)
+  assert.ok(end.data?.reason?.kind === 'completed' && Number.isFinite(begin.time) && Number.isFinite(end.time) && end.time >= begin.time
+    && !turn.some(row => row.type === 'user/message' && row.data?.source?.rpcId), '配置演练缺少同一原生请求的完整轮次')
+  const proof = isCodeOnlyModelBinding(model) ? observeCodeOnly(turn, sessionId, rows, stale) : observeRemoteModel(turn, rows, begin, model, stale)
+  return { sessionId, requestId, ...proof, model, staleRejected: stale,
+    ...(stale ? { rejection: 'source-changed' } : {}), startedAt: begin.time, finishedAt: end.time, traceSha256: digest(rows) }
+}
+
+async function observeTurn(entry: URL, sessionId: string, requestId: string, model: BusinessModel, stale: boolean) {
   const signal = AbortSignal.timeout(150_000)
   while (!signal.aborted) {
     const rows = await readNativeEvents(entry, sessionId)
     assert.ok(rows, '验收会话无法读取原生轨迹')
-    const begin = rows.find(row => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
-    const end = begin && rows.find(row => row.type === 'turn/end' && row.seq > begin.seq)
-    if (!end) { await delay(800, undefined, { signal }); continue }
-    const turn = rows.filter(row => row.seq > begin.seq && row.seq < end.seq)
-    const configs = turn.filter(row => row.type === 'request/header').map(row => row.data?.header?.config)
-    if (!configs.length) configs.push(rows.findLast(row => row.type === 'request/header' && row.seq < begin.seq)?.data?.header?.config)
-    assert.ok(configs.every(config => isDeepStrictEqual(modelRoute(config), deepSeekFlash1017)), '配置切换过程中业务模型偏离 DeepSeek Flash 1017/off')
-    const calls = turn.filter(row => row.type === 'tool/call'), results = turn.filter(row => row.type === 'tool/result')
-    assert.ok(end.data?.reason?.kind === 'completed' && calls.length === 1 && results.length === 1 && calls[0].data?.name === nativeTool
-      && typeof calls[0].data.callId === 'string' && results[0].data?.message?.toolCallId === calls[0].data.callId, '原生调用和回执未形成一次可核对的闭环')
-    const call = calls[0].data
-    assert.deepEqual(typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments, args)
-    const message = results[0].data.message
-    if (stale) {
-      assert.ok(message.isError === true && !receipt({ ...message, isError: false })
-        && message.content?.some((part: any) => typeof part?.text === 'string' && part.text.includes('目标已变化或已停用')),
-      '原在途请求没有留下明确的来源变更拒绝回执')
-    } else {
-      assert.ok(receipt(message), '当前来源未返回固定只读资产')
-      const answer = turn.filter(row => row.type === 'assistant/message' && row.seq > results[0].seq)
-        .flatMap(row => row.data?.message?.content ?? row.data?.content ?? []).filter(item => item.type === 'text').map(item => item.text).join('\n')
-      assert.ok(answer.includes('9106') && answer.includes('mock-app'), '最终答复未回读固定资产结果')
-    }
-    return { sessionId, requestId, callId: call.callId, model: deepSeekFlash1017, staleRejected: stale,
-      ...(stale ? { rejection: 'source-changed' } : {}), traceSha256: digest([begin, ...turn, end]) }
+    const proof = configurationTurn(rows, sessionId, requestId, model, stale)
+    if (proof) return { rows, proof }
+    await delay(800, undefined, { signal })
   }
   throw new Error('未取得原生请求的结束回执')
 }
@@ -266,6 +332,7 @@ async function main() {
   assert.ok(values.handoff && values.output, '需要 --handoff <10 通过报告> 和 --output <新目录>')
   const source = readOperationsHandoff(root, values.handoff)
   const model = values['model-evidence'] && readModelScopeEvidence(values['model-evidence'], source)
+  const instanceModel = businessModel(source)
   const { program, data, base: url } = source.platform
   const base = new URL(url), live = managedState(data, program)
   assert.ok(base.hostname === dockerBridgeAddress() && base.port !== '18120' && base.pathname === '/hep/'
@@ -278,7 +345,7 @@ async function main() {
   assert.ok(detail.state === 'running' && detail.source_id === source.selection.version.sourceId
     && detail.asset_status?.loaded?.container_id === source.delivery.hosted.runtimeId
     && detail.asset_status.loaded.digest === source.delivery.hosted.loadedDigest
-    && isDeepStrictEqual(modelRoute(detail.model_policy?.default), deepSeekFlash1017), '待测容器代次或模型与 10 准确交付不同')
+    && isDeepStrictEqual(modelRoute(detail.model_policy?.default), instanceModel), '待测容器代次或模型与 10 准确交付不同')
   const entry = operationsEntry((await platform('instances/url', { name })).url, source)
   assert.ok(entry && (entry.hostname === base.hostname || entry.hostname === '127.0.0.1'))
   const routeBefore = await platform('models/list')
@@ -337,11 +404,18 @@ async function main() {
   let turnNo = 0
   async function submit(sessionId: string, stale = false) {
     const requestId = randomUUID()
-    save('native-request-' + (++turnNo) + '.json', { sessionId, requestId, expectedObsoleteReply: stale, model: deepSeekFlash1017 })
+    const index = ++turnNo
+    save('native-request-' + index + '.json', { sessionId, requestId, expectedObsoleteReply: stale, model: instanceModel })
+    const text = isCodeOnlyModelBinding(instanceModel) ? mockAssetDetailPrompt
+      : `请发起一次新的本地只读 Mock 资产查询，使用 ${nativeTool} 和参数 {"assetId":9106}。成功后告诉我编号、主机名、模拟来源；失败请说明，勿重试或调用其它工具。`
     const accepted = await native(entry, 'session/prompt', { requestId, sessionId, mode: 'queue', content: [{ type: 'text',
-      text: `请发起一次新的本地只读 Mock 资产查询，使用 ${nativeTool} 和参数 {"assetId":9106}。成功后告诉我编号、主机名、模拟来源；失败请说明，勿重试或调用其它工具。` }] }, requestId)
+      text }] }, requestId)
     assert.equal(accepted.accepted, true)
-    return { requestId, wait: () => observeTurn(entry, sessionId, requestId, stale) }
+    return { requestId, async wait() {
+      const { rows, proof } = await observeTurn(entry, sessionId, requestId, instanceModel, stale)
+      save('native-events-' + index + '.json', rows)
+      return proof
+    } }
   }
   const turns = []
   let restored = false
@@ -370,7 +444,9 @@ async function main() {
     assert.equal(latest.business_model_revision, routeBefore.business_model_revision)
     const active = (await platform('instances/detail', { name })).instance
     assert.ok(active.state === 'running' && active.source_id === detail.source_id
-      && active.asset_status?.loaded?.container_id === source.delivery.hosted.runtimeId, 'MCP 变更期间交付实例发生了切换或重启')
+      && active.asset_status?.loaded?.container_id === source.delivery.hosted.runtimeId
+      && active.asset_status.loaded.digest === source.delivery.hosted.loadedDigest
+      && isDeepStrictEqual(modelRoute(active.model_policy?.default), instanceModel), 'MCP 变更期间交付实例的模型、已加载资产或运行代次发生变化')
     save('mcp-and-business-model.json', { ...binding, turns, changes, ledger: mirrors.observed })
   } finally {
     try {

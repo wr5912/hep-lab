@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { mcpRuntimeCatalogPath } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/runtime-catalog.ts'
-import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
+import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelBinding, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
 import { measureModelUsage } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
 import { waitForSessionTools } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/evaluation-wait.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
@@ -198,7 +198,7 @@ function modelRoute(config: any) {
 
 export function codeOnlyVariantModel(harness: { model_bindings?: { main?: unknown } } | undefined) {
   const selected = modelRoute(harness?.model_bindings?.main)
-  assert.ok(isCodeOnlyModelRoute(selected) && selected.reasoningEffort === 'off', '低算力变体须声明关闭推理的本机 main 路由')
+  assert.ok(isCodeOnlyModelBinding(selected), '低算力变体须声明关闭推理的本机 main 路由')
   return selected
 }
 
@@ -215,10 +215,10 @@ function mockResponse(value: any): typeof expected | undefined {
   }
 }
 
-/** 低算力的本地派发与远端模型用量分别核查，从原生图回执取得实际业务工具结果。 */
-export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: any[]) {
+/** 从原生图复核固定资产调用，并以完整会话重算模型用量。 */
+export function readCodeOnlyAssetTrace(turn: any[], sessionId: string, rows: any[], status: 'completed' | 'failed') {
   const headers = turn.filter(row => row.type === 'request/header').map(row => row.data?.header?.config)
-  assert.ok(headers.every(route => isCodeOnlyModelRoute(route) && route.reasoningEffort === 'off')
+  assert.ok(headers.every(isCodeOnlyModelBinding)
     && !turn.some(row => /^(?:request|model|llm)\/(?:error|failed)$/.test(row.type)), '低算力业务轮次出现外部模型路由或模型错误')
   const calls = turn.filter(row => row.type === 'tool/call')
   assert.equal(calls.length, 1, '低算力业务轮次应仅派发一次工作流')
@@ -227,23 +227,31 @@ export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: a
   const receipt = receipts[0]
   const graph = receipt?.data?.meta?.graph_execution
   assert.ok(callId && receipts.length === 1 && receipt.seq > calls[0].seq
-    && receipt.data?.message?.toolCallId === callId && !receipt.data.message.isError && graph?.session_id === sessionId
-    && graph.tool_call_id === callId && graph.role === 'target' && graph.complete === true && graph.status === 'completed'
+    && receipt.data?.message?.toolCallId === callId && graph?.session_id === sessionId
+    && graph.tool_call_id === callId && graph.role === 'target' && graph.complete === true && graph.status === status
     && graph.execution_mode === 'code-only' && Array.isArray(graph.model_attempts) && graph.model_attempts.length === 0
-    && Array.isArray(graph.trace), '低算力业务轮次缺少本地完成与零模型调用回执')
+    && Array.isArray(graph.trace), '低算力业务轮次缺少本地图与零模型调用回执')
   const actions = graph.trace.filter((item: any) => item?.call_id)
   const action = actions[0]
-  const observation = mockResponse(action?.result)
-  assert.ok(actions.length === 1 && action.node === toolName && action.status === 'completed'
-    && isDeepStrictEqual(action.arguments, toolArguments) && observation, '低算力工作流未实际取得指定的只读 Mock 响应')
+  assert.ok(actions.length === 1 && action.node === toolName && action.status === status
+    && typeof action.call_id === 'string' && isDeepStrictEqual(action.arguments, toolArguments), '低算力工作流未执行指定的只读 Mock 调用')
   const trace = rows.some(row => row.type === 'session') ? rows : [{ type: 'session', id: sessionId }, ...rows]
   const usage = measureModelUsage([{ path: 'evidence/target/trace.jsonl', rows: trace.map(event => ({ session_log: sessionId, event })) }],
     { localModelRoutes: [{ provider: CODE_ONLY_PROVIDER, model: CODE_ONLY_MODEL }] })
   assert.ok(usage.model_calls_complete && usage.token_usage_complete && usage.actual_model_calls === 0
     && usage.token_usage?.total_tokens === 0, '低算力原生轨迹无法证明零模型调用和零 Token')
-  return { modelCalls: 0, localHeaderCount: headers.length, workflowReceiptSha256: createHash('sha256').update(JSON.stringify(graph)).digest('hex'),
+  return { action, receipt, usage: { modelCalls: 0 as const, localHeaderCount: headers.length,
+    workflowReceiptSha256: createHash('sha256').update(JSON.stringify(graph)).digest('hex'),
     modelReceiptSha256: createHash('sha256').update(JSON.stringify(trace)).digest('hex'),
-    tool: { name: action.node as string, callId: action.call_id as string, arguments: toolArguments, resultSequence: receipt.seq, ...observation } }
+  } }
+}
+
+export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: any[]) {
+  const { action, receipt, usage } = readCodeOnlyAssetTrace(turn, sessionId, rows, 'completed')
+  const observation = mockResponse(action.result)
+  assert.ok(observation && !receipt.data.message.isError, '低算力工作流未实际取得指定的只读 Mock 响应')
+  return { ...usage, tool: { name: action.node as string, callId: action.call_id as string, arguments: toolArguments,
+    resultSequence: receipt.seq, ...observation } }
 }
 
 export function codeOnlyAssetReplyMatches(reply: string, asset: typeof mockAsset) {
