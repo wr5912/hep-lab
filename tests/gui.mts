@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -70,7 +71,7 @@ const child = spawn('docker', ['run', '--rm', '--pull', 'never', '-i', '--networ
   '--mount', `type=bind,src=${evidence},dst=/evidence`,
   '--entrypoint', 'node', image.id, ...(businessReport ? ['--input-type=module', '-e', businessReportSource()] : ['/opt/dsh/apps/web/hep-gui-acceptance.mjs'])], { stdio: ['pipe', 'pipe', 'pipe'] })
 const config = businessReport ? { base: businessReport.business_url, session_id: businessReport.session_id, run_id: businessReport.run_id,
-  artifact: businessReport.artifacts.find((item: any) => item.id === 'report') } : { base, account: read(join(data, '.hep/state/credentials/admin.json')),
+  artifact: businessReport.artifacts.find((item: any) => item.id === 'report') } : { base, account: readJourneyAccount(data),
   ...(homeOnly ? { homeOnly } : { agent: process.argv[2] || 'security-operations-expert' }),
   ...(instance ? { instance } : {}), ...(feedbackJourney ? { journey: feedbackJourney } : {}) }
 child.stdin.end(JSON.stringify(config))

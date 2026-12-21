@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -107,7 +108,7 @@ function preservedSession(home: string, sessionId: string) {
 
 try {
   const auth = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin,
-    'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(json(join(data, '.hep/state/credentials/admin.json'))), signal: AbortSignal.timeout(30_000) })
+    'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(readJourneyAccount(data)), signal: AbortSignal.timeout(30_000) })
   assert.equal(auth.status, 303, '真实平台认证')
   cookie = auth.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
   const repositories = await platform('assistant/repositories'), business = repositories.repositories.find((item: any) => item.id === 'business-agents' && item.available)

@@ -7,6 +7,7 @@ import { publishedAssetTool } from './baseline-journey-run.mts'
 import { journeyContract as core, journeyContractVersion as currentVersion } from './journey-contract.mts'
 import { journeyAgentId, journeyContract, journeyContractVersion, type JourneyId } from './journey-deep.mts'
 import { firstRequestHasTool } from './read-only-support.mts'
+import { initialAdministratorCheck, initialAdministrators } from './journey-account.mts'
 
 export const resultStates = ['pass', 'fail', 'blocked', 'inconclusive'] as const
 export type ResultState = typeof resultStates[number]
@@ -73,14 +74,21 @@ export function validateCheckpointReceipts(value: unknown, ids: readonly string[
 
 type CheckReport = {
   state?: string
-  checks?: Array<{ name: string, ok: boolean, detail?: { sha256?: string } }>
+  checks?: Array<{ name: string, ok: boolean, detail?: { sha256?: string; workspaceId?: string; accounts?: unknown } }>
 }
 type InstallationReport = CheckReport & {
   arch?: string
   release?: { id?: string }
   journey01?: CheckpointReceipt[]
+  journey01Details?: { database?: { workspaceId?: string } }
 }
 type InstallationBatch = { id: string; archiveSha256: string; arch: string }
+
+function verifiedInitialAdministrators(report: InstallationReport, workspaceId: unknown) {
+  const proof = report.checks?.find(check => check.name === initialAdministratorCheck && check.ok)?.detail
+  return typeof workspaceId === 'string' && workspaceId.length > 0 && proof?.workspaceId === workspaceId
+    && isDeepStrictEqual(proof.accounts, initialAdministrators)
+}
 
 export function installationCheckpoints(directory: string, batch: InstallationBatch) {
   const path = 'offline-install/result.json'
@@ -97,6 +105,10 @@ function installationProofs(report: InstallationReport, batch: InstallationBatch
   const checksum = checks.find(check => check.name === 'ZIP摘要同时匹配发布清单和随包sha256')
   if (!checksum && report.state !== 'pass') return []
   if (!checksum?.ok || checksum.detail?.sha256 !== batch.archiveSha256) throw new Error('安装回执的 ZIP 摘要与验收批次不符')
+  const database = report.journey01Details?.database
+  if (report.state === 'pass' && database && !verifiedInitialAdministrators(report, database.workspaceId)) {
+    throw new Error('旅程 01 缺少当前私有工作区的两位管理员初始化与登录证据')
+  }
   const recorded = (...names: string[]) => names.every(name => checks.some(check => check.name === name && check.ok))
   const passed = (id: string): CheckpointReceipt => ({ id, state: 'pass', evidence: [path] })
   const verified: CheckpointReceipt[] = []
@@ -203,9 +215,10 @@ export function readConfigurationHandoff(root: string, file: string, version = j
   const target = details.journey01Details?.['installation-handoff']
   const verified = installationProofs(details, release, directory, evidenceName)
   if (version === currentVersion && (!verified.some(item => item.id === 'artifact-install')
-    || !['首次启动状态属于本次安装且就绪', '首次启动私有安装密码认证', '首次启动默认管理员凭据', '首次启动真实清单RPC绑定私有数据根',
+    || !['首次启动状态属于本次安装且就绪', '首次启动私有安装密码认证', '首次启动真实清单RPC绑定私有数据根',
       '首次启动安装后正式verify取得真实在线身份', '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录']
       .every(name => details.checks.some((check: any) => check.name === name && check.ok))
+    || !verifiedInitialAdministrators(details, target?.workspaceId)
     || details.journey01Details?.database?.workspaceId !== target?.workspaceId)) throw Error('旅程 01 缺少离线安装、登录或实际运行身份')
   if (details.state !== 'pass' || !required.every(id => verified.some(item => item.id === id && item.state === 'pass'))
     || target?.releaseId !== release.id || target.archiveSha256 !== release.archiveSha256

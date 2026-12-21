@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import { installedRepositoryLayout } from './journey-layout.mts'
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -250,7 +251,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const groupReadTool = 'get_soc_asset_registration_children'
     const assetTemplate = masterCatalog.resourceTemplates?.resourceTemplates?.find((item: any) => item.name === groupReadTool)
     assert.ok(assetTemplate, '真实来源提供资产 Resource 模板')
-    const browserConfig = { base: base.href, account: read(join(context.data, '.hep/state/credentials/admin.json')), groupId, serverId: 'ai-soc-master', toolName: groupReadTool, resourceTemplate: assetTemplate.uriTemplate }
+    const browserConfig = { base: base.href, account: readJourneyAccount(context.data), groupId, serverId: 'ai-soc-master', toolName: groupReadTool, resourceTemplate: assetTemplate.uriTemplate }
     save('browser-config.llm-api-key', browserConfig)
     await context.command('mcp-save-group-browser', 'docker', ['run', '--rm', '--network', 'host', '--shm-size', '256m', '--workdir', '/opt/dsh/apps/web',
       '--user', `${process.getuid!()}:${process.getgid!()}`, '--env', 'HOME=/tmp',
@@ -440,7 +441,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     await context.command('mcp-platform-prefix-restart', join(context.program, 'packages/tooling/hep-deploy/platform-support/hep'), ['platform', 'restart', '--host', base.hostname, '--port', base.port, '--public-url', movedBase.href])
     check('平台地址切换保持业务配置原文', readFileSync(accessPath, 'utf8') === originalAccess)
     base = movedBase
-    const account = read(join(context.data, '.hep/state/credentials/admin.json'))
+    const account = readJourneyAccount(context.data)
     const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(account), signal: timed() })
     cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
     check('私有平台新前缀实际可登录', login.status === 303 && cookie.length > 0, { previous: previousBase.href, current: base.href })

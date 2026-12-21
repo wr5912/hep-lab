@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -83,7 +84,7 @@ async function configurePrivate() {
 }
 try {
   save(); report.original_default = read(registryFile).selected.id
-  const account = read(join(data, '.hep/state/credentials/admin.json')), login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin }, body: new URLSearchParams(account) })
+  const account = readJourneyAccount(data), login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin }, body: new URLSearchParams(account) })
   assert.equal(login.status, 303)
   cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; '); assert.ok(cookie)
   source = createEphemeralAgent(businessAgentsRoot(data), { pin: true })

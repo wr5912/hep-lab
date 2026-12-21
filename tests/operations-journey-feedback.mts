@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -190,7 +191,7 @@ async function runFeedback(handoff: Handoff, lifecycle: Lifecycle, output: strin
   } else {
     save('browser-runtime.json', browserRuntime)
     browser = await launchJourneyBrowser(browserDriver, browserDirectory, { base: base.href, workspaceId,
-      account: JSON.parse(readFileSync(checkpointEvidence(data, '.hep/state/credentials/admin.json'), 'utf8')),
+      account: readJourneyAccount(data),
       instance: delivery.hosted.instanceId, entry: entry.href, sourceId: selection.version.sourceId,
       sourceDigest: recreated.feedback.sourceDigest, loadedDigest: recreated.assets.loadedDigest, runtimeGeneration: recreated.feedback.runtimeGeneration,
       operations: { deliveryRunId: handoff.runId, lifecycleSha256: lifecycle.sha256, runtimeId: recreated.container.id,

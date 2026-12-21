@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -481,7 +482,7 @@ async function verifyRuntimeGui(target: any) {
   try {
     await command('docker', ['run', '--rm', '-i', '--network', 'host', '--shm-size', '256m', '--user', `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`, '--env', 'HOME=/tmp/chromium-home',
       '--mount', `type=bind,src=${driver},dst=/opt/dsh/apps/web/hep-runtime-image.mjs,readonly`, '--mount', `type=bind,src=${directory},dst=/evidence`,
-      '--entrypoint', 'node', target.id, '/opt/dsh/apps/web/hep-runtime-image.mjs'], { input: JSON.stringify({ base: base.href, account: read(join(data, '.hep/state/credentials/admin.json')), instance: runId, original, target, archive }) })
+      '--entrypoint', 'node', target.id, '/opt/dsh/apps/web/hep-runtime-image.mjs'], { input: JSON.stringify({ base: base.href, account: readJourneyAccount(data), instance: runId, original, target, archive }) })
     report.gui = read(join(directory, 'runtime-gui.json'))
     check('真实GUI Runtime管理与指定实例切换回退通过', report.gui.state === 'pass', { checks: report.gui.checks.length })
     check('GUI结束保持原默认', read(registryFile).selected?.id === original.id); defaultChanged = false
@@ -527,7 +528,7 @@ const other = join(directory, 'other-data-root'), otherRegistry = runtimeRegistr
 const metadataData = join(directory, 'metadata-data-root'), metadataRegistry = runtimeRegistry(metadataData)
 try {
   const auth = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(read(join(data, '.hep/state/credentials/admin.json'))), signal: AbortSignal.timeout(30_000) })
+    body: new URLSearchParams(readJourneyAccount(data)), signal: AbortSignal.timeout(30_000) })
   check('原生平台认证', auth.status === 303); cookie = auth.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
   report.protected_containers = {}
   for (const name of ['security-operations-expert-22', 'test01-1']) {

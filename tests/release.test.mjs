@@ -10,6 +10,7 @@ import { bindPluginConsumers, verifyPluginPublications } from '../tools/plugin-p
 import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { candidateDirectoryRulesFor, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
 import { journeyAgentId, journeyContract, journeyContractVersion } from './journey-contract.mts'
+import { initialAdministratorCheck, initialAdministrators } from './journey-account.mts'
 import { journeyHandoffFields } from './journey-checks.mts'
 import { directoryContractSha256, readJourneyPluginRelease } from './journey-layout.mts'
 import { verifyJourneyPluginArchives } from './journey-media.mts'
@@ -525,9 +526,9 @@ function bindSameBatch(f, alter = () => {}) {
       ...['ZIP内是完整本架构五仓平台与离线镜像', '正式外部安装器完整离线准备且未配置自启动',
         'Docker镜像事件连续采集完整结束', '完整连续采集期间未观察到包内镜像pull',
         '首次启动状态属于本次安装且就绪', '首次启动私有安装密码认证', '首次启动真实清单RPC绑定私有数据根',
-        '首次启动安装后正式verify取得真实在线身份', '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录',
-        '首次启动默认管理员凭据'].map(name => ({ name, ok: true,
+        '首次启动安装后正式verify取得真实在线身份', '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录'].map(name => ({ name, ok: true,
           ...(name === '首次启动安装后正式verify取得真实在线身份' ? { detail: results['01'].frozenSources } : {}) })),
+      { name: initialAdministratorCheck, ok: true, detail: { workspaceId, accounts: initialAdministrators } },
     ],
     journey01: ['installation-handoff'].map(id => ({ id, state: 'pass', evidence: ['result.json'] })),
     journey01Details: { database: { workspaceId },

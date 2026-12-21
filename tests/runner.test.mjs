@@ -9,6 +9,7 @@ import test from 'node:test'
 import { researchReceipts, runJourneyChain, runTests, summarizeJourneys } from './runner.mts'
 import { journeyContract, journeyContractVersion } from './journey-deep.mts'
 import { journeyContract as core, journeyContractVersion as current } from './journey-contract.mts'
+import { initialAdministratorCheck, initialAdministrators } from './journey-account.mts'
 import { openJourneyProgress } from './journey-progress.mts'
 import { harnessReloadCheckpoint, installationCheckpoints, instanceLifecycleCheckpoint, readInstanceHandoff, validateCheckpointReceipts } from './journey-checks.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
@@ -407,7 +408,8 @@ test('同候选续跑复用已验 01，从失败的 02 继续，重头跑保留�
     const child = file.replace(/\.json$/, '.logs/') + runId
     const state = id === '01' || id === '02' && passConfiguration ? 'pass' : 'fail'
     const proof = id === '01' ? 'offline-install/result.json' : 'example.json'
-    const value = id === '01' ? { state, arch: batch.arch, release: { id: batch.id }, checks: [...installationChecks(batch.archiveSha256), { name: '首次启动默认管理员凭据', ok: true }],
+    const value = id === '01' ? { state, arch: batch.arch, release: { id: batch.id }, checks: [...installationChecks(batch.archiveSha256),
+      { name: initialAdministratorCheck, ok: true, detail: { workspaceId, accounts: initialAdministrators } }],
       journey01: ['installation-handoff'].map(id => ({ id, state, evidence: ['result.json'] })),
       journey01Details: { database: { workspaceId }, 'installation-handoff': { releaseId: batch.id, archiveSha256: batch.archiveSha256, workspaceId } } } : { state }
     const proofBytes = JSON.stringify(value)

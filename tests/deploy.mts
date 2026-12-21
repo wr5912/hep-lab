@@ -15,6 +15,7 @@ import { managedState, ownsPort } from '../harness-engineering-platform/packages
 import { listRepositories } from '../tools/hep-lab-repos.mts'
 import { repositoryPathsFor, repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { privateAccountEnvironment } from './account-home.mts'
+import { initialAdministratorCheck, initialAdministrators, initializeJourneyAccounts, loginJourneyAccount, readJourneyAccount } from './journey-account.mts'
 import { runMcpAcceptance } from './mcp.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { checkpointEvidence, readConfigurationHandoff } from './journey-checks.mts'
@@ -447,10 +448,10 @@ export async function main(argv = process.argv.slice(2)) {
     return (server.address() as { port: number }).port
   }
   async function releasePorts() { await Promise.all(reserved.map(server => new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done())))); reserved = [] }
-  async function rpc(channel: string, method: string, payload: unknown) {
+  async function rpc(channel: string, method: string, payload: unknown, session = cookie) {
     assert.ok(base)
     const rpcId = randomUUID()
-    const response = await fetch(new URL(`${channel}/${method}`, base), { method: 'POST', headers: { origin: base.origin, cookie, 'content-type': 'application/json' },
+    const response = await fetch(new URL(`${channel}/${method}`, base), { method: 'POST', headers: { origin: base.origin, cookie: session, 'content-type': 'application/json' },
       body: JSON.stringify({ type: 'client-request', rpcId, method, payload }), signal: AbortSignal.any([AbortSignal.timeout(30_000), cancellation.signal]) })
     assert.equal(response.status, 200, `${method} HTTP状态`)
     const result: any = await response.json()
@@ -468,11 +469,8 @@ export async function main(argv = process.argv.slice(2)) {
       assert.ok(live && status.pid === live.pid && status.birth === live.birth && base.href === resumed.target.base
         && status.database?.state === 'ready', '复用平台入口或数据库未通过当前状态核对')
     }
-    const account = read(join(data, '.hep/state/credentials/admin.json'))
-    if (basic) check('首次启动默认管理员凭据', account.username === 'admin' && account.password === 'admin123')
-    const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: account.username, password: account.password }), signal: AbortSignal.any([AbortSignal.timeout(30_000), cancellation.signal]) })
-    cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
-    check(`${stage}私有安装密码认证`, login.status === 303 && cookie.length > 0)
+    cookie = await loginJourneyAccount(base, readJourneyAccount(data), cancellation.signal)
+    check(`${stage}私有安装密码认证`, cookie.length > 0)
     const inventory = await rpc('harness-platform', 'inventory', {})
     check(`${stage}真实清单RPC绑定私有数据根`, inventory.root === data && inventory.workspace?.root === data
       && (!resumed || inventory.workspace?.id === resumed.source.workspaceId), { root: inventory.root, workspace: inventory.workspace?.id })
@@ -497,6 +495,17 @@ export async function main(argv = process.argv.slice(2)) {
       check(`${stage}进程路径不依赖旧开发目录`, references.length === 0, references)
     }
     return status
+  }
+  async function verifyInitialAccounts(superadmin: Awaited<ReturnType<typeof initializeJourneyAccounts>>) {
+    assert.ok(base && superadmin)
+    const admin = await rpc('harness-platform', 'auth/current', {})
+    const session = await loginJourneyAccount(base, superadmin, cancellation.signal)
+    const reviewer = await rpc('harness-platform', 'auth/current', {}, session)
+    const accounts = [admin, reviewer].map(({ username, role }) => ({ username, role }))
+    const logout = await fetch(new URL('logout', base), { method: 'POST', redirect: 'manual', headers: { origin: base.origin, cookie: session },
+      signal: AbortSignal.any([AbortSignal.timeout(15_000), cancellation.signal]) })
+    check(initialAdministratorCheck, isDeepStrictEqual(accounts, initialAdministrators) && logout.status === 303,
+      { workspaceId: read(join(data, 'workspace.json')).id, accounts })
   }
   async function verifyRetention(stage: string) {
     const sessions = await native('session/list')
@@ -944,11 +953,15 @@ export async function main(argv = process.argv.slice(2)) {
           ['config', 'set', 'HEP_LLM_API_KEY_PROVIDER=deepseek-official', 'HEP_LLM_API_KEY_FILE=' + credential, '--json'])
       }
     }
+    const initializesAccounts = existsSync(join(program, deployToolDirectory, 'account-recovery.mts'))
+    if (basic && !initializesAccounts) throw blocked('阶段 01 需要含独立管理员初始化入口的平台 ZIP')
+    const initialSuperadmin = initializesAccounts ? await initializeJourneyAccounts(program, data, privateEnvironment, cancellation.signal) : undefined
     await releasePorts()
     const startArguments = ['--host', host, '--port', String(port)]
     started = true
     await cli('start', startArguments)
     await loginAndInventory('首次启动')
+    if (initialSuperadmin) await verifyInitialAccounts(initialSuperadmin)
     if (basic) {
       assert.ok(privatePostgres)
       const { project, volume, image, workspaceId } = privatePostgres

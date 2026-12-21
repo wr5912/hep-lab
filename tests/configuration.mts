@@ -15,6 +15,7 @@ import { publicOutput } from '../tools/package.mts'
 import { registerMcpTestGroup, verifyMcpTestGroup } from './configuration-mcp.mts'
 import { configureBusinessDefault, configureImageAndAssistant, configureRuntimeAccess, observeBusinessDefault } from './configuration-settings.mts'
 import { prepareMockConnectivity, verifyRuntimeProjection } from './instance-journey-native.mts'
+import { loginJourneyAccount, readJourneyAccount } from './journey-account.mts'
 import { checkEvaluationCaseBrowser } from './journey-browser.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { readConfigurationHandoff } from './journey-checks.mts'
@@ -227,12 +228,7 @@ export async function activateHandoff(handoff: ReturnType<typeof readConfigurati
 }
 
 export async function openPrivatePlatform(base: URL, data: string, workspaceId: string) {
-  const account = read(join(data, '.hep/state/credentials/admin.json'))
-  const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual',
-    headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ username: account.username, password: account.password }), signal: AbortSignal.timeout(30_000) })
-  const cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
-  assert.ok(login.status === 303 && cookie, '01 私有平台的管理员认证失败')
+  const cookie = await loginJourneyAccount(base, readJourneyAccount(data))
   const send = async (channel: string, method: string, payload: unknown, authenticated = true, signal?: AbortSignal) => {
     const rpcId = randomUUID()
     const response = await fetch(new URL(`${channel}/${method}`, base), { method: 'POST', redirect: 'manual',

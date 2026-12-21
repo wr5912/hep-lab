@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -117,7 +118,7 @@ async function main() {
     mkdirSync(browserEvidence, { mode: 0o700 })
     const run = await executeBaselineRun(platform, frozen, save, { onProgress: progress, downloadEvidence: downloadRunEvidence,
       submitInBrowser: async ({ request, preview, previewResult, requestSha256 }) => {
-        const account = JSON.parse(readFileSync(join(active.data, '.hep/state/credentials/admin.json'), 'utf8'))
+        const account = readJourneyAccount(active.data)
         const receipt = await launchJourneyBrowser(browserDriver, browserEvidence, {
           base: active.base.href, account, request, preview, previewResult, requestSha256,
         }, browserRuntime)

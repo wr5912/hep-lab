@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -34,7 +35,7 @@ const save = (name: string, value: unknown) => writeFileSync(join(directory, nam
 const report: any = { at: new Date().toISOString(), base: base.href, state: 'running', scope: '真实平台发现、调用、原运行与报告读回；本地固定 Mock 结果不代表外部业务系统效果', tools: [], drafts: [], gui: null }
 const configuration = readCompositionConfiguration(data, program)
 mkdirSync(directory, { recursive: true, mode: 0o700 })
-const account = read(join(data, '.hep/state/credentials/admin.json'))
+const account = readJourneyAccount(data)
 let cookie = ''
 async function request(path: string, payload: unknown) {
   const response = await fetch(new URL(path, base), { method: 'POST', headers: { origin: base.origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(timeout) })

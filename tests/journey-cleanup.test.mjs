@@ -57,7 +57,7 @@ function stub(f) {
       throw Error('未预期的 Docker 命令')
     },
     stop(item) { assert.equal(item.installation, f.installation); calls.push(['stop-platform']) },
-    occupied() { return [] },
+    occupied() { return false },
   }
   return { runtime, objects, calls, containers: { container, network, volume } }
 }
@@ -116,7 +116,7 @@ test('清理拒绝正式工作区、符号链接及串用资源', async t => {
 test('清理检查活动目录占用，保留可回查的失败记录', async t => {
   const f = fixture(t)
   const { runtime } = stub(f)
-  runtime.occupied = () => [join(f.home, 'running.file')]
+  runtime.occupied = path => path === f.home
   await assert.rejects(cleanupJourneyRuntime({ root: f.root, directory: f.directory, apply: true }, runtime), /仍被进程或挂载使用/)
   assert.ok(existsSync(f.home))
   assert.equal(JSON.parse(readFileSync(join(f.directory, journeyCleanupReceipt))).state, 'running')
@@ -147,7 +147,7 @@ test('阶段 10 续跑仅清理失败的独立安装，保留阶段 01 和操作
   const runtime = {
     docker(args) { assert.equal(args[1], 'ls'); return '' },
     stop() { assert.fail('不应停止阶段 01 平台') },
-    occupied() { return [] },
+    occupied() { return false },
   }
   const result = await cleanupJourneyRuntime({ root: f.root, directory: f.directory, apply: true, onlyFailedStandalone: true }, runtime)
   assert.deepEqual(result.removed, [{ kind: 'directory', path: standalone }])
@@ -180,7 +180,7 @@ test('阶段 10 按原回执回收已退出批次的独立容器和登记暂存'
       assert.fail('未预期的 Docker 命令')
     },
     stop() { assert.fail('不应停止阶段 01 平台') },
-    occupied() { return [] },
+    occupied() { return false },
   }
   const foreign = join(dirname(stage), randomUUID(), 'standalone-operation.json')
   persist(foreign, { operationId: allocated.operationId }, f.root)

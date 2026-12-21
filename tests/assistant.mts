@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -203,7 +204,7 @@ async function businessInspection() {
   check('模型回答引用原运行且未发生工具错误', report.answer.includes(runId) && report.tool_errors.length === 0, { run_id: runId, tool_errors: report.tool_errors })
 }
 try {
-  const account = read(join(data, '.hep/state/credentials/admin.json'))
+  const account = readJourneyAccount(data)
   const login = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual',
     headers: { origin: base.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(account), signal: AbortSignal.timeout(30_000) })
   check('真实平台认证', login.status === 303)

@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -59,7 +60,7 @@ export async function checkEvaluationCaseBrowser(target: { base: URL; program: s
     }
     mkdirSync(evidence, { mode: 0o700 })
     const runtime = await lockedBrowser(target.program, target.arch)
-    const account = JSON.parse(readFileSync(join(target.data, '.hep/state/credentials/admin.json'), 'utf8'))
+    const account = readJourneyAccount(target.data)
     const driver = fileURLToPath(new URL('./evaluation-case-browser-preflight.mjs', import.meta.url))
     const receipt = await launchJourneyBrowser(driver, evidence, { base: target.base.href, account,
       agentId: journeyAgentId, caseId: mockAssetFollowup.id }, runtime, 60_000)

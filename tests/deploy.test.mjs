@@ -204,20 +204,24 @@ async function inspectFixture(t, changes = {}) {
 }
 
 test('ZIP 检查接受解压根五仓相对布局及集中安装材料', async t => {
-  const result = await inspectFixture(t)
+  const hostResources = '已核验的宿主资源清单'
+  const result = await inspectFixture(t, { contents: { 'install/host-resources/manifest.json': hostResources } })
   assert.equal(result.package.arch, 'amd64')
   assert.equal(result.manifest_files, 16)
-  assert.equal(result.installed_bytes, 91 + result.manifestBytes)
-  assert.equal(result.installed_entries, 14)
+  assert.equal(result.installed_bytes, 91 + Buffer.byteLength(hostResources) + result.manifestBytes)
+  assert.equal(result.installed_entries, 15)
   assert.equal(result.image, null)
   assert.equal(result.preconfigured_database, false)
 })
 
 test('ZIP 容量预算包含随工作区保留的 Runtime 归档', async t => {
   const image = { id: 'sha256:' + 'a'.repeat(64), arch: 'amd64', fingerprint: 'sha256:' + 'b'.repeat(64), archive: 'install/images/runtime.tar' }
-  const result = await inspectFixture(t, { image })
-  assert.equal(result.installed_bytes, 98 + result.manifestBytes)
-  assert.equal(result.installed_entries, 15)
+  const runtime = '标准运行时原始归档'
+  const contents = { [image.archive]: runtime }
+  const baseline = await inspectFixture(t, { contents })
+  const result = await inspectFixture(t, { image, contents })
+  assert.equal(result.installed_bytes - result.manifestBytes, baseline.installed_bytes - baseline.manifestBytes + Buffer.byteLength(runtime))
+  assert.equal(result.installed_entries, baseline.installed_entries + 1)
   assert.deepEqual(result.image, image)
 })
 

@@ -4,9 +4,10 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { composeProcessEnvironment } from '../harness-engineering-platform/packages/host/hep-context/contracts/docker-process-environment.ts'
+import { inspectStorageOccupancy } from '../harness-engineering-platform/packages/host/hep-context/contracts/temporary-gc.ts'
 import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
 import { managedState } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
-import { occupiedPaths, persistentOutput } from '../tools/storage.mts'
+import { persistentOutput } from '../tools/storage.mts'
 import { repositoryPaths, repositoryPathsFor, repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { recoverOperationForReport } from '../tools/operation-registry.mts'
 import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
@@ -27,7 +28,7 @@ type Kind = 'container' | 'network' | 'volume'
 type Item = { kind: Kind; id: string; labels: Labels; binds?: { Type: string; Source: string }[]; endpoints?: Record<string, unknown>; created?: string; running?: boolean }
 type Owner = { key: string; value: string; root: string; prefix: string }
 type Options = { root: string; directory: string; apply?: boolean; onlyFailedInstall?: boolean; onlyFailedStandalone?: boolean; onProgress?: (message: string) => void }
-type Host = { docker(args: string[]): string; occupied(): string[]; stop(target: Install): void }
+type Host = { docker(args: string[]): string; occupied(path: string): boolean; stop(target: Install): void }
 type Install = { home: string; installation: string; data: string; program: string; workspaceId?: string; evidence: string; record?: any }
 
 const stat = (file: string) => lstatSync(file, { throwIfNoEntry: false })
@@ -116,7 +117,7 @@ const host: Host = {
       env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 45_000, maxBuffer: 8 * 1024 * 1024,
     })
   },
-  occupied: occupiedPaths,
+  occupied(path) { return inspectStorageOccupancy(path, 'workspace', { docker: host.docker })(path) },
   stop,
 }
 
@@ -190,8 +191,7 @@ async function restoreIfNeeded(root: string, directory: string, installation: In
 
 function removeDirectory(path: string, runtime: Host) {
   const before = ownedPath(path)
-  const occupied = runtime.occupied().filter(item => inside(path, item.replace(/ \(deleted\)$/, '')))
-  assert.ok(!occupied.length, `路径仍被进程或挂载使用，保留现场 ${path}`)
+  assert.ok(!runtime.occupied(path), `路径仍被进程或挂载使用，保留现场 ${path}`)
   const after = ownedPath(path)
   assert.ok(after.dev === before.dev && after.ino === before.ino, `待清理目录身份已变化 ${path}`)
   // rm 不跟随树内链接，根目录自身必须通过上面的实体路径检查。

@@ -1,3 +1,4 @@
+import { readJourneyAccount } from './journey-account.mts'
 import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -65,7 +66,7 @@ export async function main() {
   const directory = join(root, '.hep/evidence/mock', new Date().toISOString().replace(/[:.]/g, '-'))
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const report: any = { at: new Date().toISOString(), base, state: 'running', servers: [], failures: [] }
-  const account = read(join(data, '.hep/state/credentials/admin.json'))
+  const account = readJourneyAccount(data)
   const auth = await fetch(new URL('login', base), { method: 'POST', redirect: 'manual', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(account) })
   assert.equal(auth.status, 303, '真实平台登录')
   const cookie = auth.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
