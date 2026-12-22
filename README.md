@@ -31,19 +31,19 @@ hep-lab/
 ├── AGENTS.md
 ├── README.md
 ├── harness-engineering-platform/
+├── harness-engineering-platform-data/
 ├── platform-manager-dsh-home/
 └── manager-workspace/
-    ├── harness-engineering-platform-data/
     └── business-agents/
 ```
 
-管理助手从 `manager-workspace/` 开始工作；`HARNESS_ASSET_ROOT` 指向其中的数据仓库，业务仓库通过来源登记解析。管理 HOME 的研发覆盖文件是可选的；没有该本地文件时使用其版本化 `README.md` 作为仓库上下文。
+管理助手从 `manager-workspace/` 开始工作，业务仓库通过来源登记解析。`HARNESS_ASSET_ROOT` 指向工作区根部独立的数据仓库。管理 HOME 的研发覆盖文件是可选的，默认仓库上下文见其版本化的 `README.md`。
 
 ### 存储和清理
 
 - 控制仓和程序仓各自维护 `.agents/skills/` 下的研发 Skill。测试说明见 [tests/README.md](tests/README.md)。
 - `.hep/` 下的检查配置、钩子、计划、验证记录、`sources.json` 和 `workspace.lock.yaml` 由 Git 管理。忽略的 `state/` 保存运行配置、来源清单和清理回执，`toolchain/` 保存解释器和虚拟环境，`operations/` 保存注册工作树、运维文件及历史资料，`evidence/` 和 `releases/` 保存证据及交付物。
-- `.tmp/work/` 用于下载解压、克隆和隔离测试，正常结束时清理。pytest 缓存写入 `.tmp/cache/pytest/<范围>/`。空闲时根 `.tmp/` 可整体清空，下次使用会重建。执行中清空可能中断对应任务。独立的 `manager-workspace/.tmp/` 仍由管理任务治理。各子仓内部的原生状态沿用其所属仓库的路径。
+- `.tmp/work/` 用于下载解压、克隆和隔离测试。pytest 缓存写入 `.tmp/cache/pytest/<范围>/`。使用 `tools/hep-lab gc --tmp` 核对目录登记和占用情况，使用 `--apply` 清理符合条件的暂存。`manager-workspace/.tmp/` 由管理任务按归属和保留期管理。
 - 每个本地自然日首次运行 `workspace init`、`workspace sync`、`workspace test` 或 `package` 时，按最新修改时间回收超过 7 天的已知工作目录和超过 30 天的 pytest 缓存。自动清理跳过未知名称、链接、Git 工作树及发现占用的目录，回执在 `.hep/state/gc-runs/`。单独执行 `gc` 沿用发布和证据保留策略。
 
 ```sh
