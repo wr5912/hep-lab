@@ -10,6 +10,7 @@ import test from 'node:test'
 import { doctor, initialize, sync, plan, verify, status, boundaryIssues, names, repositoryPaths, originIdentity, sourceUrls, cloneUrls } from '../tools/hep-lab-space.mts'
 import { listRepositories } from '../tools/hep-lab-repos.mts'
 import { main as packageWorkspace } from '../tools/package.mts'
+import { writeWorkspaceFile } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -558,6 +559,7 @@ test('七仓完整安装只核对随包恢复的五个工作树，并保留七�
 
   const installation = join(f.root, names.platform, '.hep/state/installation.json')
   mkdirSync(dirname(installation), { recursive: true })
+  const replaceInstallation = value => writeWorkspaceFile(f.root, installation, JSON.stringify(value, null, 2) + '\n', 0o600)
   const installed = {
     schemaVersion: 1, package: { commit: repositories.platform.commit }, data: { commit: repositories.data.commit },
     source: { programOrigin: repositories.platform.url, dataOrigin: repositories.data.url },
@@ -567,7 +569,7 @@ test('七仓完整安装只核对随包恢复的五个工作树，并保留七�
       { name: 'business', path: repositoryPaths.business_agents, commit: repositories.business_agents.commit, origin: repositories.business_agents.url },
     ] },
   }
-  save(installation, installed)
+  replaceInstallation(installed)
   const ready = verify(f.root)
   assert.equal(ready.valid, true, JSON.stringify(ready.issues))
   assert.deepEqual(Object.keys(ready.repositories).sort(), Object.keys(names).sort())
@@ -586,26 +588,26 @@ test('七仓完整安装只核对随包恢复的五个工作树，并保留七�
   await assert.rejects(packageWorkspace(['package', '--release-candidate', '--environment', 'fixture', '--root', f.root]), /包含两个插件源仓/)
   assert.deepEqual([readFileSync(f.configPath), readFileSync(sourceLock)], frozen)
 
-  save(installation, { workspace: { directoryLayoutVersion: 3 } })
+  replaceInstallation({ workspace: { directoryLayoutVersion: 3 } })
   assert.throws(() => verify(f.root), /完整安装清单/)
-  save(installation, { ...installed, workspace: { ...installed.workspace, directoryLayoutVersion: 2 } })
+  replaceInstallation({ ...installed, workspace: { ...installed.workspace, directoryLayoutVersion: 2 } })
   assert.throws(() => verify(f.root), /目录合同版本无效或不一致/)
 
   save(f.configPath, f.config)
   save(sourceLock, { schemaVersion: 1, repositories })
-  save(installation, installed)
+  replaceInstallation(installed)
   const fiveSource = verify(f.root)
   assert.equal(fiveSource.valid, true, JSON.stringify(fiveSource.issues))
   assert.equal(fiveSource.repositories.data.path, names.data)
 })
 
 function writeDirectoryContract(root) {
-  for (const file of ['package.json', 'contracts/directory-layout.ts', 'contracts/business-plugin-source.ts',
-    'contracts/paths.ts', 'contracts/strict-json.ts', 'resources/directory-layout.json', 'resources/plugin-catalog.json']) {
-    const source = `harness-engineering-platform/packages/host/hep-context/${file}`
-    const target = join(root, source)
-    mkdirSync(dirname(target), { recursive: true })
-    cpSync(new URL(`../${source}`, import.meta.url), target)
+  const contextPackage = 'harness-engineering-platform/packages/host/hep-context'
+  const destination = join(root, contextPackage)
+  mkdirSync(destination, { recursive: true })
+  for (const entry of ['package.json', 'contracts', 'resources']) {
+    const source = new URL(`../${contextPackage}/${entry}`, import.meta.url)
+    cpSync(source, join(destination, entry), { recursive: true })
   }
 }
 
