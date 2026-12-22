@@ -302,7 +302,7 @@ async function bindPluginPublication(f) {
   originals.lock.publicPlatformPackages = [platform]
   originals.lock.consumers = { platform: [platform], management: [platform], [`business:${journeyAgentId}`]: [business] }
   const published = await verifyPluginPublications(root, evidence, originals.lock, originals.packages)
-  const binding = bindPluginConsumers(published.binding, originals.lock, originals.packages)
+  const binding = bindPluginConsumers(published, originals.lock, originals.packages)
   const snapshotPath = join(f.release, 'config.snapshot.json'), lockPath = join(f.release, 'workspace.lock.yaml')
   const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8')), locked = JSON.parse(readFileSync(lockPath, 'utf8'))
   snapshot.pluginPublications = binding

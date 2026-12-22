@@ -6,8 +6,8 @@ import test from 'node:test'
 import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from '../tools/plugin-publication.mts'
 import { pluginTestWorkspace, publicationFixture } from './plugin-publication-fixture.mjs'
 
-function fixture(t) {
-  const root = pluginTestWorkspace(t), materials = publicationFixture(root)
+function fixture(t, options) {
+  const root = pluginTestWorkspace(t), materials = publicationFixture(root, options)
   const verify = (evidence = materials.evidence) => verifyPluginPublications(root, evidence, materials.lock, materials.packages)
   return { ...materials, root, verify }
 }
@@ -105,20 +105,39 @@ test('锁定的插件必须属于权威来源和选装依赖闭包', async t => 
 
 test('逐目标核对原顺序和公开依赖，拒绝跨域选装', async t => {
   const f = fixture(t)
-  const { binding } = await f.verify()
+  const proof = await f.verify()
   const [platform, business] = f.lock.published.map(item => item.name)
   f.lock.publicPlatformPackages = [platform]
   f.lock.consumers = { platform: [platform], management: [platform], 'business:fixture': [business] }
-  const selection = bindPluginConsumers(binding, f.lock, f.packages)
+  const selection = bindPluginConsumers(proof, f.lock, f.packages)
   assert.deepEqual(selection.consumers['business:fixture'], { roots: [business], packages: [platform, business] })
   assert.deepEqual(selection.publicPlatformPackages, [platform])
   f.lock.consumers.management = [business]
-  assert.throws(() => bindPluginConsumers(binding, f.lock, f.packages), /超出 management 的发布范围/)
+  assert.throws(() => bindPluginConsumers(proof, f.lock, f.packages), /超出 management 的发布范围/)
   f.lock.consumers.management = [platform]
   f.lock.publicPlatformPackages = []
-  assert.throws(() => bindPluginConsumers(binding, f.lock, f.packages), /超出 business:fixture 的发布范围/)
+  assert.throws(() => bindPluginConsumers(proof, f.lock, f.packages), /超出 business:fixture 的发布范围/)
   f.lock.publicPlatformPackages = [business]
-  assert.throws(() => bindPluginConsumers(binding, f.lock, f.packages), /平台公开包范围须由平台插件仓/u)
+  assert.throws(() => bindPluginConsumers(proof, f.lock, f.packages), /平台公开包范围须由平台插件仓/u)
+})
+
+test('业务 Profile 安装直接选中的库，仅把声明原生 Bundle 的包加入装载顺序', async t => {
+  const f = fixture(t, { businessBundle: false })
+  const [platform, library] = f.lock.published.map(item => item.name)
+  f.lock.publicPlatformPackages = [platform]
+  f.lock.consumers = { platform: [platform], management: [], 'business:fixture': [library, platform], 'business:library': [library] }
+  const selection = bindPluginConsumers(await f.verify(), f.lock, f.packages)
+  assert.deepEqual(selection.consumers['business:fixture'], { roots: [platform], packages: [platform, library] })
+  assert.deepEqual(selection.consumers['business:library'], { roots: [], packages: [platform, library] })
+})
+
+test('宿主选装仅含库时在打包预检报告缺少原生 Bundle', async t => {
+  const f = fixture(t, { platformBundle: false })
+  const [library, business] = f.lock.published.map(item => item.name)
+  f.lock.publicPlatformPackages = [library]
+  f.lock.consumers = { platform: [library], management: [], 'business:fixture': [business] }
+  const proof = await f.verify()
+  assert.throws(() => bindPluginConsumers(proof, f.lock, f.packages), /宿主插件选装须包含原生 DSH Bundle：platform/)
 })
 
 function buildAndTestCommit(root, source, revision, git) {

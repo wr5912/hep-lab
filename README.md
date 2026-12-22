@@ -176,7 +176,7 @@ mkdir -p .hep/evidence
 
 启用两个插件来源仓的正式候选还须提供 `--plugin-publications <发布原件目录>`。在 `.hep/sources.json` 登记两个插件仓的 URL、受保护分支与 `pluginPublicationTrust`，其中 `platform` 和 `business` 各自登记 `review`、`publish` 两个独立的 Ed25519 公钥。首次生成七仓锁时，在 `.hep/workspace.lock.yaml` 的 `pluginSources` 中填写 `platform.scope`、`business.scope` 和 `publicPlatformPackages`。`pluginSources.published` 固定选装包的 `name`、`version` 和 `sha256`，并覆盖选装包之间的依赖。
 
-`pluginSources.consumers` 用 `platform`、`management` 和 `business:<agent-id>` 登记各目标直接选装的包名，打包按冻结依赖图补齐依赖。平台和管理 Profile 仅能选平台域的包，业务可选业务域的包及 `publicPlatformPackages` 中的公开平台包。安装清单保存其对应的公开包范围，安装和启动时核对。平台安装件携带原归档，安装后按摘要保存在数据根的 `.hep/state/artifacts/`。独立包仅携带目标声明及其依赖，签发回读两份 ZIP 内的安装清单和实际归档。
+`pluginSources.consumers` 用 `platform`、`management` 和 `business:<agent-id>` 登记各目标直接选装的包名，打包按冻结依赖图补齐依赖。直接选装且在已核验归档中声明 `dsh.bundle.patch` 的包按声明顺序加入原生 DSH Profile。直接选装的库及其他依赖一并离线安装。平台和管理 Profile 仅能选平台域的包，业务可选业务域的包及 `publicPlatformPackages` 中的公开平台包。安装清单保存其对应的公开包范围，安装和启动时核对。平台安装件携带原归档，安装后按摘要保存在数据根的 `.hep/state/artifacts/`。独立包仅携带目标声明及其依赖，签发回读两份 ZIP 内的安装清单和实际归档。
 
 发布原件目录提供 `plugin-publications.json`、按摘要命名的 `<sha256>.tgz` 和 `<sha256>.test-report`。索引的 `schemaVersion` 为 `1`，`packages` 的每项包含 `name` 和两个签名记录 `reviewedBuild`、`publication`。签名记录的 `payload` 是声明原始 JSON 的 Base64，`signature` 是对同一原始字节签名的 Base64。审批记录绑定受保护分支最终提交、通过测试的制品和报告摘要，发布记录绑定审批声明摘要及原制品摘要。打包保留原件，签发时重新核对签名和实际字节。[发布声明字段](tools/plugin-publication.mts)
 

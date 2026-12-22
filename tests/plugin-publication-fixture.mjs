@@ -8,17 +8,22 @@ const json = value => JSON.stringify(value, null, 2) + '\n'
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const writeProof = (path, value) => writeFileSync(path, value, { mode: 0o600 })
 
-function packageFixture(root, domain, name, version, dependencies) {
+function packageFixture(root, domain, name, version, dependencies, nativeBundle) {
   const stage = join(root, domain), archive = join(stage, 'package.tgz')
   mkdirSync(join(stage, 'package'), { recursive: true })
-  writeFileSync(join(stage, 'package/package.json'), json({ name, version, exports: './index.js', dependencies }))
+  const manifest = { name, version, exports: './index.js', dependencies }
+  if (nativeBundle) {
+    manifest.dsh = { bundle: { patch: './cordis.patch.yml' } }
+    writeFileSync(join(stage, 'package/cordis.patch.yml'), 'insert: []\n')
+  }
+  writeFileSync(join(stage, 'package/package.json'), json(manifest))
   writeFileSync(join(stage, 'package/index.js'), `export const domain = '${domain}'\n`)
   execFileSync('tar', ['-czf', archive, '-C', stage, 'package'])
   return archive
 }
 
 export function publicationFixture(root, { evidence = join(root, 'plugin-evidence'), platformCommit = 'a'.repeat(40),
-  businessCommit = 'b'.repeat(40), businessArtifact, businessRuntime = {} } = {}) {
+  businessCommit = 'b'.repeat(40), businessArtifact, businessRuntime = {}, businessBundle = true, platformBundle = true } = {}) {
   const configuration = { repositories: {}, pluginPublicationTrust: {} }
   const lock = { published: [] }, packages = [], proofs = []
   const indexPath = join(evidence, 'plugin-publications.json')
@@ -28,7 +33,8 @@ export function publicationFixture(root, { evidence = join(root, 'plugin-evidenc
     const supplied = domain === 'business' ? businessArtifact : undefined
     const sharedRuntime = domain === 'business' ? businessRuntime : {}
     const dependencies = domain === 'business' && !supplied ? { '@hep-platform/fixture': version, ...sharedRuntime } : {}
-    const archive = supplied?.path ?? packageFixture(root, domain, name, version, dependencies)
+    const nativeBundle = domain === 'business' ? businessBundle : platformBundle
+    const archive = supplied?.path ?? packageFixture(root, domain, name, version, dependencies, nativeBundle)
     const archiveSha256 = sha256(readFileSync(archive)), bytes = statSync(archive).size, published = join(evidence, `${archiveSha256}.tgz`)
     if (supplied) copyFileSync(archive, published)
     else renameSync(archive, published)

@@ -206,7 +206,7 @@ async function freezePluginPublication(root: string, input: string,
   assert.ok(sources, '七仓正式候选缺少插件仓冻结来源')
   const directory = resolve(root, input)
   const verified = await verifyPluginPublications(root, directory, lock, sources.packages)
-  const binding = bindPluginConsumers(verified.binding, lock, sources.packages)
+  const binding = bindPluginConsumers(verified, lock, sources.packages)
   return { directory, sources, verified, binding }
 }
 

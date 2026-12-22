@@ -27,7 +27,7 @@ const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex
 const reference = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim())
 const bytesOf = (stat: Stats) => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]
 
-type PublicationBinding = Awaited<ReturnType<typeof verifyPluginPublications>>['binding']
+type VerifiedPublication = Awaited<ReturnType<typeof verifyPluginPublications>>
 type PublicationPlan = { consumers?: unknown; publicPlatformPackages?: unknown }
 
 function consumerDependencies(target: string, roots: string[], packages: Map<string, SourcePackage>, allowed: (item: SourcePackage) => boolean) {
@@ -48,7 +48,8 @@ function consumerDependencies(target: string, roots: string[], packages: Map<str
   return [...selected]
 }
 
-export function bindPluginConsumers(binding: PublicationBinding, lock: PublicationPlan, source: SourcePackage[]) {
+export function bindPluginConsumers({ binding, nativeBundles }: Pick<VerifiedPublication, 'binding' | 'nativeBundles'>,
+  lock: PublicationPlan, source: SourcePackage[]) {
   assert.ok(lock.consumers && typeof lock.consumers === 'object' && !Array.isArray(lock.consumers), '七仓工作区锁缺少插件消费声明')
   assert.ok(Array.isArray(lock.publicPlatformPackages), '七仓工作区锁缺少平台公开包范围')
   const entries = Object.entries(lock.consumers).sort(([left], [right]) => left.localeCompare(right, 'en'))
@@ -60,14 +61,17 @@ export function bindPluginConsumers(binding: PublicationBinding, lock: Publicati
   assert.ok(publicPackages.size === lock.publicPlatformPackages.length
     && [...publicPackages].every(name => typeof name === 'string' && packages.get(name)?.domain === 'platform'),
   '平台公开包范围须由平台插件仓的唯一包名组成')
-  const consumers = Object.fromEntries(entries.map(([target, roots]) => {
+  const consumers = Object.fromEntries(entries.map(([target, selected]) => {
     const business = /^business:[a-z0-9][a-z0-9-]*$/u.test(target)
     assert.ok(business || target === 'platform' || target === 'management', `无效的插件消费目标：${target}`)
-    assert.ok(Array.isArray(roots) && roots.every(name => typeof name === 'string') && new Set(roots).size === roots.length,
+    assert.ok(Array.isArray(selected) && selected.every(name => typeof name === 'string') && new Set(selected).size === selected.length,
       `无效或重复的选装包声明：${target}`)
     const allowed = (item: SourcePackage) => names.has(item.name)
       && (business ? item.domain === 'business' || publicPackages.has(item.name) : item.domain === 'platform')
-    return [target, { roots, packages: consumerDependencies(target, roots, packages, allowed) }] as const
+    const installed = consumerDependencies(target, selected, packages, allowed)
+    const roots = selected.filter(name => nativeBundles.has(name))
+    assert.ok(business || !installed.length || roots.length, `宿主插件选装须包含原生 DSH Bundle：${target}`)
+    return [target, { roots, packages: installed }] as const
   }))
   assert.deepEqual(new Set(Object.values(consumers).flatMap(target => target.packages)), names, '工作区锁中的发布包须有对应消费目标')
   return { ...binding, consumers, publicPlatformPackages: binding.packages.filter(item => publicPackages.has(item.name)).map(item => item.name) }
@@ -208,8 +212,11 @@ async function verifyNpmArchive(path: string, pin: Pin, size: number, identities
     const manifest = JSON.parse(result.stdout)
     assert.ok(manifest?.name === pin.name && manifest.version === pin.version, `插件归档内的包名或版本与锁不符：${pin.name}`)
     archiveDependencies(manifest, source)
+    const bundle = manifest.dsh?.bundle
+    assert.ok(bundle === undefined || reference(bundle?.patch), `发布归档的原生 DSH Bundle 补丁声明无效：${pin.name}`)
     assert.deepEqual(bytesOf(physicalFile(path)), original, `插件归档核验期间发生变化：${pin.name}`)
     identities.push([path, original])
+    return bundle !== undefined
   } finally { closeSync(fd) }
 }
 
@@ -221,7 +228,7 @@ export async function verifyPluginPublications(root: string, directory: string, 
   const dir = resolve(directory), index = readFixedFile(join(dir, pluginPublicationIndex), identities)
   const data = JSON.parse(index.toString('utf8')) as { schemaVersion: number; packages: ReleaseEntry[] }
   assert.ok(data?.schemaVersion === 1 && Array.isArray(data.packages) && data.packages.length === pins.size, '插件发布原件集合与选装锁不一致')
-  const packages = []
+  const packages = [], nativeBundles = new Set<string>()
   for (const record of data.packages) {
     const pin = pins.get(record?.name)
     assert.ok(pin, `插件发布原件含未知或重复包：${record?.name ?? ''}`)
@@ -234,13 +241,14 @@ export async function verifyPluginPublications(root: string, directory: string, 
     assert.ok(publication.kind === 'hep-plugin-publication-v1' && publication.domain === pin.domain && publication.buildSha256 === buildSha256
       && publication.sha256 === build.sha256 && reference(publication.release), `发布件未提升已审已测的同一制品：${pin.name}`)
     const source = sources.get(pin.name)!
-    await verifyNpmArchive(join(dir, `${pin.sha256}.tgz`), pin, build.bytes, identities, source)
+    if (await verifyNpmArchive(join(dir, `${pin.sha256}.tgz`), pin, build.bytes, identities, source)) nativeBundles.add(pin.name)
     packages.push({ ...pin, commit: build.commit, origin: authority.origin, change: build.review.change, run: build.test.run,
       testReportSha256: build.test.reportSha256, buildSha256, publicationSha256, release: publication.release, bytes: build.bytes,
       reviewer: authority.review.fingerprint, publisher: authority.publish.fingerprint,
       ...(source.sharedRuntime && { sharedRuntime: source.sharedRuntime }) })
   }
-  return { binding: { schemaVersion: 1, indexSha256: digest(index), packages: packages.sort((a, b) => a.name.localeCompare(b.name)) }, identities }
+  return { binding: { schemaVersion: 1, indexSha256: digest(index), packages: packages.sort((a, b) => a.name.localeCompare(b.name)) },
+    identities, nativeBundles }
 }
 
 export function copyPluginPublicationEvidence(input: string, output: string, verified: Awaited<ReturnType<typeof verifyPluginPublications>>) {
