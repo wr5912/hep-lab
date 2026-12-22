@@ -74,9 +74,11 @@ function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
     ...(pluginSources && { pluginSources }) })
   write(join(release, 'workspace.lock.yaml'), lock)
   const reports = Object.fromEntries(candidateBuildChecks.map(id => {
+    const repository = id.startsWith('data-') ? 'data' : 'platform'
     const original = bytes({ schema_version: 1, ok: true, checker: { version: '1.0.3', nodeVersion: '24.13.0', platform: 'linux', arch: 'x64' },
-      repositories: [{ root: join(root, id.startsWith('data-') ? repositoryPaths.data : repositoryPaths.platform), point: 'B',
-        ok: true, grace: false, startedAt: at(4400), finishedAt: at(4000), source: { commit: id.startsWith('data-') ? revisions.data : revisions.platform, dirty: false, changedOnly: false },
+      repositories: [{ root: join(root, repositoryPaths[repository]), point: 'B',
+        ok: true, grace: false, startedAt: at(4400), finishedAt: at(4000), source: { commit: revisions[repository], dirty: false,
+          changedOnly: false, ...(plugins && { worktreeSha256: digest(repository) }) },
         checks: [{ id: id.replace(/^data-/, ''), mode: 'block', status: 'pass', findings: [], accepted: [] }] }] })
     write(join(release, 'evidence', `${id}.json`), original)
     return [id, digest(original)]
@@ -159,6 +161,26 @@ test('正式发布拒绝缺少同批原件索引的全绿汇总', async t => {
   assert.equal(existsSync(f.receiptPath), false)
 })
 
+test('七仓签发要求构建检查与目录检查对应同一份工作树', async t => {
+  const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
+  const label = 'data-C-DEP-07'
+  const path = join(f.release, 'evidence', `${label}.json`)
+  const report = JSON.parse(readFileSync(path))
+  const updateReport = () => {
+    const contents = bytes(report)
+    writeFileSync(path, contents)
+    f.manifest.buildCheckEvidence.reports[label] = digest(contents)
+    writeFileSync(f.manifestPath, bytes(f.manifest))
+  }
+  delete report.repositories[0].source.worktreeSha256
+  updateReport()
+  await assert.rejects(f.run(true), /data-C-DEP-07 缺少有效的工作树摘要/)
+  report.repositories[0].source.worktreeSha256 = digest('other data worktree')
+  updateReport()
+  await assert.rejects(f.run(true), /C-SSOT-06.data 的 data 工作树与本批其他检查不一致/)
+  assert.equal(existsSync(f.receiptPath), false)
+})
+
 test('正式发布要求构建检查原件与同一程序提交、锁和检查器版本一致', async t => {
   const f = fixture(t)
   const reportPath = join(f.release, 'evidence/C-CFG-03.json')
@@ -228,7 +250,7 @@ test('正式发布拒绝缺少五仓严格目录证据、借用检查结果或�
   await assert.rejects(f.run(true), /五仓实体目录报告缺失、合同摘要不符或存在违规路径/)
   restoreScan()
   const restoreWorktree = replace('C-LFX-01.data', report => { report.repositories[0].source.worktreeSha256 = 'f'.repeat(64) })
-  await assert.rejects(f.run(true), /C-LFX-01.data 的数据工作树与目录检查不一致/)
+  await assert.rejects(f.run(true), /C-LFX-01.data 的 data 工作树与本批其他检查不一致/)
   restoreWorktree()
   replace('C-LFX-01.data', report => {
     report.ok = report.repositories[0].ok = false

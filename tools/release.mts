@@ -12,8 +12,8 @@ import { journeyAgentId, journeyContract, journeyContractVersion } from '../test
 import { directoryContractSha256, verifyJourneyInstallationSources } from '../tests/journey-layout.mts'
 import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, verifyBuildCheck } from './package.mts'
-import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleReport, verifySourceDirectoryReport, verifyWorkspaceDirectoryReport,
-  workspaceDirectoryReport } from './release-directory-evidence.mts'
+import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleReport, recordCandidateWorktree, verifySourceDirectoryReport,
+  verifyWorkspaceDirectoryReport, workspaceDirectoryReport, type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, verifyPluginPublications } from './plugin-publication.mts'
 import { verifyPluginReleaseArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
 import { writePersistentOutput } from './storage.mts'
@@ -143,6 +143,7 @@ function verifyCandidateBuildChecks(directory: string, { manifest, commits, path
   if (manifest.kind === 'all') assert.deepEqual(locked.agentImage, manifest.agentImage, '候选工作区锁与清单的独立包 Runtime 镜像不一致')
 
   const identities: Array<[string, number[]]> = [[lockPath, lockIdentity]]
+  const worktrees = new Map<keyof CandidatePaths, string>()
   let checker: unknown
   for (const id of candidateBuildChecks) {
     assert.equal(binding.exitCodes[id], 0, `候选构建前检查 ${id} 退出码非零`)
@@ -152,10 +153,11 @@ function verifyCandidateBuildChecks(directory: string, { manifest, commits, path
     assert.equal(digest(report), binding.reports[id], `候选构建前检查 ${id} 原件摘要不一致`)
     const current = verifyBuildCheck(report, id, { workspaceRoot: binding.workspaceRoot, commits, paths,
       checkerVersion: binding.checkerVersion, createdAt: manifest.createdAt, finishedAt: Date.parse(manifest.finishedAt) })
-    if (checker) assert.deepEqual(current, checker, `候选构建前检查 ${id} 的检查器版本或环境不一致`)
-    else checker = current
+    if (checker) assert.deepEqual(current.checker, checker, `候选构建前检查 ${id} 的检查器版本或环境不一致`)
+    else checker = current.checker
+    if (current.worktreeSha256) recordCandidateWorktree(worktrees, current.repository, current.worktreeSha256, id)
   }
-  return { binding, identities, checker, locked }
+  return { binding, identities, checker, locked, worktrees }
 }
 
 function verifyCandidateDirectories(directory: string, { manifest, commits, paths, snapshot }: ReturnType<typeof readReleaseCandidate>,
@@ -181,14 +183,11 @@ function verifyCandidateDirectories(directory: string, { manifest, commits, path
   const scope = { workspaceRoot: binding.workspaceRoot, contractSha256, commits, paths, directoryLayoutVersion: snapshot.directoryLayoutVersion,
     checkerVersion: buildChecks.binding.checkerVersion, createdAt: manifest.createdAt, finishedAt: Date.parse(manifest.finishedAt) }
   const pluginSources = verifyWorkspaceDirectoryReport(raw(workspaceDirectoryReport), scope)
-  const worktrees = new Map<string, string>()
   for (const rule of rules) {
     const label = directoryRuleReport(rule)
     const result = verifySourceDirectoryReport(raw(label), rule, scope)
     assert.deepEqual(result.checker, buildChecks.checker, `${label} 的检查器版本或环境与构建前检查不同`)
-    if (worktrees.has(rule.repository)) assert.equal(result.worktreeSha256, worktrees.get(rule.repository),
-      `${label} 的${rule.repository === 'data' ? '数据' : '仓库'}工作树与目录检查不一致`)
-    worktrees.set(rule.repository, result.worktreeSha256)
+    recordCandidateWorktree(buildChecks.worktrees, rule.repository, result.worktreeSha256, label)
   }
   return { binding, pluginSources }
 }

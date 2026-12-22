@@ -234,7 +234,7 @@ test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台�
   write(join(assetRoot, '.gitignore'), '/.hep/state/\n/.tmp/\n')
   const candidateDrift = join(program, 'candidate-drift')
   const changedConfig = join(program, 'changed-config')
-  write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/block-directory-scan\n/block-lfx-check\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n')
+  write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/block-directory-scan\n/block-lfx-check\n/different-worktree\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n')
   plan.agentImage = { ...plan.image }
   write(join(program, 'plan.json'), JSON.stringify(plan))
   write(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0', hepHarnessAssetContract: '^2.0.0' }))
@@ -282,10 +282,12 @@ const program = new URL('../../', import.meta.url)
 appendFileSync(new URL('checks-run', program), id + '\\n')
 const ok = !(existsSync(new URL('block-check', program)) && id === 'C-CFG-03')
   && !(existsSync(new URL('block-lfx-check', program)) && id === 'C-LFX-01')
+const worktreeSha256 = (point === 'L' && root.endsWith('/harness-engineering-platform')
+  && existsSync(new URL('different-worktree', program)) ? 'f' : 'e').repeat(64)
 console.log(JSON.stringify({ schema_version: 1, ok,
   checker: { version: ${JSON.stringify(checkerVersion)}, nodeVersion: process.versions.node, platform: process.platform, arch: process.arch },
   repositories: [{ root, point, ok, grace: false, startedAt, finishedAt: new Date().toISOString(),
-    source: { commit, dirty: false, changedOnly: false, worktreeSha256: 'e'.repeat(64) },
+    source: { commit, dirty: false, changedOnly: false, worktreeSha256 },
     checks: [{ id, mode: 'block', status: ok ? 'pass' : 'fail', accepted: [], findings: ok ? [] : [{ message: 'blocked by fixture' }] }] }] }))
 if (!ok) process.exitCode = 1
 `)
@@ -462,6 +464,13 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(json(join(directoryBlocked, `evidence/${workspaceDirectoryReport}.json`)).ok, false)
   assert.equal(existsSync(join(directoryBlocked, 'logs/prepare.log')), false)
   rmSync(join(program, 'block-directory-scan'))
+  rmSync(join(program, 'checks-run'))
+  const inconsistentCandidate = join(root, '.hep/releases/official-worktree-mismatch')
+  write(join(program, 'different-worktree'), '')
+  await assert.rejects(main([...candidateArgs, '--output', inconsistentCandidate]), /C-SSOT-06.platform 的 platform 工作树与本批其他检查不一致/)
+  assert.equal(json(join(inconsistentCandidate, 'release.manifest.yaml')).status, 'failed')
+  assert.equal(existsSync(join(inconsistentCandidate, 'logs/prepare.log')), false)
+  rmSync(join(program, 'different-worktree'))
   rmSync(join(program, 'checks-run'))
   await main(candidateArgs)
   assert.deepEqual(readFileSync(join(program, 'checks-run'), 'utf8').trim().split('\n'),

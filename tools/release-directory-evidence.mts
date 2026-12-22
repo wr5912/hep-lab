@@ -46,6 +46,12 @@ export const candidateDirectoryRules = candidateDirectoryRulesFor(basePaths)
 export const directoryRuleReport = ({ id, repository }: DirectoryRule) => `${id}.${repository}`
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 
+export function recordCandidateWorktree(worktrees: Map<Repository, string>, repository: Repository, digest: string, label: string) {
+  const previous = worktrees.get(repository)
+  if (previous !== undefined) assert.equal(digest, previous, `${label} 的 ${repository} 工作树与本批其他检查不一致`)
+  worktrees.set(repository, digest)
+}
+
 export function verifySourceDirectoryReport(bytes: Buffer, rule: DirectoryRule, scope: SourceScope, keepFailure = false) {
   const label = directoryRuleReport(rule)
   const report = JSON.parse(bytes.toString('utf8'))
@@ -89,7 +95,7 @@ export function verifyWorkspaceDirectoryReport(bytes: Buffer, scope: SourceScope
 
 export async function captureCandidateDirectories(root: string, out: string,
   candidate: Pick<SourceScope, 'commits' | 'paths' | 'directoryLayoutVersion' | 'createdAt'>,
-  { runner, checkerVersion }: { runner: string; checkerVersion: string }) {
+  { runner, checkerVersion }: { runner: string; checkerVersion: string }, worktrees: Map<Repository, string>) {
   const { paths, commits, directoryLayoutVersion } = candidate
   const workspaceRoot = realpathSync(root)
   const platform = join(workspaceRoot, paths.platform)
@@ -118,6 +124,7 @@ export async function captureCandidateDirectories(root: string, out: string,
     if (result.error || !result.stdout?.length) throw Error(`${label} 缺少检查原件`, { cause: result.error })
     const checked = verifySourceDirectoryReport(result.stdout, rule, scope(), true)
     assert.equal(result.status, checked.ok ? 0 : 1, `${label} 的退出码与原始结果不符`)
+    recordCandidateWorktree(worktrees, rule.repository, checked.worktreeSha256, label)
     if (!checked.ok) console.error(`${label} 未通过，保留诊断候选和检查原件；正式签发须通过该检查`)
   }
   assert.equal(sha256(readFileSync(contractFile)), contractSha256, '采集期间五仓目录合同发生变化')

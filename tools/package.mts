@@ -10,7 +10,8 @@ import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { repositoryLayoutFor, repositoryPathsFor, verifyWorkspacePluginSources } from './hep-lab-space.mts'
 import { listRepositories } from './hep-lab-repos.mts'
 import { readWorkspaceLock } from './workspace-lock.mts'
-import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, type CandidatePaths } from './release-directory-evidence.mts'
+import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, recordCandidateWorktree,
+  type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from './plugin-publication.mts'
 import { journeyAgentId } from '../tests/journey-contract.mts'
 
@@ -250,7 +251,7 @@ type BuildScope = {
 
 function buildTarget(root: string, paths: CandidatePaths, label: CandidateBuildCheck) {
   const repository = label === 'data-C-DEP-07' ? 'data' : 'platform'
-  return { path: resolve(root, paths[repository]), id: label.replace(/^data-/, ''), repository }
+  return { path: resolve(root, paths[repository]), id: label.replace(/^data-/, ''), repository } as const
 }
 
 export function verifyBuildCheck(bytes: Buffer, label: CandidateBuildCheck, scope: BuildScope) {
@@ -268,6 +269,9 @@ export function verifyBuildCheck(bytes: Buffer, label: CandidateBuildCheck, scop
   assert.equal(repository?.source?.commit, scope.commits[key], `候选构建前检查 ${id} 的${key === 'data' ? '数据' : '程序'}提交与候选不一致`)
   assert.ok(repository?.source?.dirty === false && repository.source.changedOnly === false && repository.point === 'B'
     && !repository.skipped?.length && !repository.deferred?.length && repository.grace === false, `候选构建前检查 ${label} 须在干净${key === 'data' ? '数据' : '程序'}仓执行 B 点全量检查`)
+  const worktreeSha256: unknown = repository.source.worktreeSha256
+  assert.ok((!scope.paths.platform_plugins && worktreeSha256 === undefined)
+    || (typeof worktreeSha256 === 'string' && sha256Pattern.test(worktreeSha256)), `构建前检查 ${label} 缺少有效的工作树摘要`)
   const check = repository.checks?.[0]
   assert.ok(repository.ok === true && Array.isArray(repository.checks) && repository.checks.length === 1 && check?.id === id
     && check.mode === 'block' && check.status === 'pass' && Array.isArray(check.findings) && !check.findings.length
@@ -275,7 +279,7 @@ export function verifyBuildCheck(bytes: Buffer, label: CandidateBuildCheck, scop
     `候选构建前检查 ${label} 缺少通过原件`)
   const start = Date.parse(repository.startedAt), finish = Date.parse(repository.finishedAt)
   assert.ok(start >= Date.parse(createdAt) && finish >= start && finish <= finishedAt, `候选构建前检查 ${label} 的执行时间不在候选批次内`)
-  return checker
+  return { checker, repository: key, worktreeSha256 }
 }
 
 export function candidateChecker(program: string, platformCommit: string) {
@@ -293,6 +297,7 @@ function checkCandidateBuild(root: string, out: string, candidate: Pick<BuildSco
   { runner, checkerVersion }: ReturnType<typeof candidateChecker>) {
   const workspaceRoot = realpathSync(root)
   const exitCodes: Record<string, number> = {}
+  const worktrees = new Map<keyof CandidatePaths, string>()
   const reports = Object.fromEntries(candidateBuildChecks.map(label => {
     const { path, id } = buildTarget(workspaceRoot, candidate.paths, label)
     assert.equal(realpathSync(path), path, `构建检查 ${label} 需要实体仓库`)
@@ -301,10 +306,11 @@ function checkCandidateBuild(root: string, out: string, candidate: Pick<BuildSco
     if (result.stdout?.length) writeFileSync(report, result.stdout, { mode: 0o600, flag: 'wx' })
     if (result.status !== 0 || result.error || !result.stdout?.length) throw new Error(`正式候选构建前检查 ${id} 未通过，检查原件 ${report}`, { cause: result.error })
     exitCodes[label] = result.status
-    verifyBuildCheck(result.stdout, label, { ...candidate, workspaceRoot, checkerVersion, finishedAt: Date.now() })
+    const checked = verifyBuildCheck(result.stdout, label, { ...candidate, workspaceRoot, checkerVersion, finishedAt: Date.now() })
+    if (checked.worktreeSha256) recordCandidateWorktree(worktrees, checked.repository, checked.worktreeSha256, label)
     return [label, digest(result.stdout)]
   }))
-  return { checkerVersion, workspaceRoot, reports, exitCodes }
+  return { evidence: { checkerVersion, workspaceRoot, reports, exitCodes }, worktrees }
 }
 
 async function platformPlan(root: string, environment: string, kind?: string) {
@@ -742,8 +748,8 @@ async function captureSourceChecks(root: string, out: string, frozen: FrozenSour
   const checker = candidateChecker(join(root, paths.platform), repositories.platform.commit)
   const commits = Object.fromEntries(Object.entries(repositories).map(([id, repo]) => [id, repo.commit]))
   const candidate = { paths, commits, directoryLayoutVersion, createdAt }
-  const build = checkCandidateBuild(root, out, candidate, checker)
-  const directories = await captureCandidateDirectories(root, out, candidate, checker)
+  const { evidence: build, worktrees } = checkCandidateBuild(root, out, candidate, checker)
+  const directories = await captureCandidateDirectories(root, out, candidate, checker, worktrees)
   return { build, directories }
 }
 
