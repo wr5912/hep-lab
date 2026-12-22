@@ -160,7 +160,7 @@ mkdir -p .hep/evidence
 
 完整平台包和独立智能体包统一输出 ZIP64 与 `.zip.sha256`。将 ZIP 和同目录生成的 `install.sh` 放到目标机，执行 `./install.sh --archive <安装包.zip> --host <目标IPv4>`，离线解包、准备依赖并安装。完整平台固定安装在目标账户的 `~/hep-lab`，独立智能体固定安装在 `~/standalone/<agent_id>`；旧独立实例继续从原安装目录维护。入口使用支持 ZIP64 的 unzip 或 bsdtar 提取随包 Node，再由同一 Node.js 程序完成解包。独立包通过包内 `./dsh-dev` 运行，完整平台包另附 pnpm 和 Python。
 
-平台 ZIP 保留控制仓、程序仓、数据仓、管理仓和业务仓的相对目录。两个插件仓的发布包按安装清单装配，安装材料集中在 `install/`。手工解包后执行 `./install/install.sh [安装参数]`。已安装平台可使用 `packages/tooling/hep-deploy/platform-support/dsh-deploy update --component <仓库名> --bundle <更新包.zip>` 分别更新业务仓或数据仓。完整升级、旧目录迁移和单仓更新步骤见[离线一键打包与安装](harness-engineering-platform/docs/platform-design/23_离线一键打包与安装.md)。
+平台 ZIP 由安装清单登记随包仓库快照和插件发布包，安装材料集中在 `install/`。安装器根据介质的目录合同确定目标数据根。手工解包后执行 `./install/install.sh [安装参数]`。已安装平台可使用 `packages/tooling/hep-deploy/platform-support/dsh-deploy update --component <仓库名> --bundle <更新包.zip>` 分别更新业务仓或数据仓。完整升级、旧目录迁移和单仓更新步骤见[离线一键打包与安装](harness-engineering-platform/docs/platform-design/23_离线一键打包与安装.md)。
 
 平台程序的统一子命令可从同一入口透传：`./tools/hep-lab platform test env-check`、`./tools/hep-lab platform platform status`、`./tools/hep-lab platform deploy --help`。工作区控制仍由本仓 `tools/hep-lab*` 负责，平台仓只维护平台和部署实现。
 
