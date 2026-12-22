@@ -5,7 +5,7 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "ef1cbd0263c8959496686b25f16063fc44a87ea3"
+      "commit": "8fda930b3bb46ec367ebd7bddab469697c53a417"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -71,7 +71,7 @@
     "sha256": "cc8d65c69e780e32642e993a57d8532784b894adcce2d5f2ccf2e20617905735"
   },
   "config": {
-    "path": "manager-workspace/harness-engineering-platform-data/config/deployment.yaml",
+    "path": "harness-engineering-platform-data/config/deployment.yaml",
     "sha256": "1b3f72724e6c32f9eebca5e23d554be7c055bf80e63f457fc7f6f4f0918b1030",
     "references": [
       {
@@ -87,7 +87,7 @@
       {
         "name": "repositories",
         "ref": "data:config/repositories.json",
-        "sha256": "cc5e951d7712ed96337e7f18f6aeb2fc1321b900586652b7be9a3ffc252ce3e4"
+        "sha256": "9b53ee8ff9ae075e25d36ebc4a174630c8718c375d9e0939e31114b1c1e34b4f"
       },
       {
         "name": "managerProfile",
