@@ -5,7 +5,7 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "d4f8481e5087ed2de765f102fc0e4a7b42ed70fa"
+      "commit": "19a092a06984a40d3562aafddd1fad27aaf41955"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "fc81a3970c604d2b6f0b7947ccabfe3b0432748a"
+      "commit": "d9853cc3948e49d0a74d40cff6c8b552bbffbcf1"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",
@@ -41,7 +41,7 @@
       "path": "manager-workspace/dsh-business-plugins",
       "url": "git@github.com:wr5912/dsh-business-plugins.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "bab8ea44e4b93e77b4859d27a61626352c7d43dd"
+      "commit": "3754bcd5b7b3cc9ca7c6d0f1779353a5492992ce"
     }
   },
   "assetContract": {
@@ -107,7 +107,7 @@
     "business": {
       "path": "manager-workspace/dsh-business-plugins",
       "origin": "git@github.com:wr5912/dsh-business-plugins.git",
-      "commit": "bab8ea44e4b93e77b4859d27a61626352c7d43dd",
+      "commit": "3754bcd5b7b3cc9ca7c6d0f1779353a5492992ce",
       "scope": "@hep-business"
     },
     "publicPlatformPackages": [
