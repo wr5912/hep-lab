@@ -401,13 +401,13 @@ export function sync(root: string) {
     changes: state.changes, manager_workspace_root: join(root, managerWorkspaceName), repositories: state.desired.repositories,
     ...(checkPackage ? { business_check_package: checkPackage } : {}) }
 }
-async function cloneRepository(root: string, key: string, name: string, repo: Repo, path: string, index: number) {
+async function cloneRepository(root: string, key: string, name: string, repo: Repo, path: string, progress: string) {
   const temporary = join(directory(root, '.tmp/work', true), `clone-${key}-${randomUUID()}.tmp`)
   let lastError: unknown
   const urls = cloneUrls(repo)
   for (const [attempt, url] of urls.entries()) {
     try {
-      console.error(`hep-lab: [${index}/4] 克隆 ${name}（来源 ${attempt + 1}/${urls.length}）：${publicGitText(url)}`)
+      console.error(`hep-lab: [${progress}] 克隆 ${name}（来源 ${attempt + 1}/${urls.length}）：${publicGitText(url)}`)
       await gitTransfer(undefined, ['clone', '--no-checkout', '--', url, temporary])
       const target = repo.commit ?? `origin/${repo.ref ?? 'main'}`
       try { git(temporary, ['cat-file', '-e', `${target}^{commit}`]) } catch { console.error(`hep-lab: 补充获取 ${name} 目标提交 ${target}`); await gitTransfer(temporary, ['fetch', '--no-tags', 'origin', target]) }
@@ -416,7 +416,7 @@ async function cloneRepository(root: string, key: string, name: string, repo: Re
       registerMirrors(temporary, repo)
       mkdirSync(dirname(path), { recursive: true })
       renameSync(temporary, path)
-      console.error(`hep-lab: [${index}/4] 仓库已就绪 ${name}（${git(path, ['rev-parse', '--short', 'HEAD'])}）`)
+      console.error(`hep-lab: [${progress}] 仓库已就绪 ${name}（${git(path, ['rev-parse', '--short', 'HEAD'])}）`)
       lastError = undefined
       break
     } catch (error) {
@@ -445,13 +445,15 @@ export async function initialize(root: string, allowFloating = false) {
       sourceRemote(path, repo)
     }
   }
-  console.error(`hep-lab: 开始初始化工作区 ${root}，准备 ${Object.keys(paths).length} 个子仓库`)
+  const total = Object.keys(paths).length
+  console.error(`hep-lab: 开始初始化工作区 ${root}，准备 ${total} 个子仓库`)
   let index = 0
   for (const [key, name] of Object.entries(paths)) {
     const repo = config.repositories[key], path = join(root, name)
     index++
-    if (exists(path)) { registerMirrors(path, repo); console.error(`hep-lab: [${index}/4] 复用已有仓库 ${name}，保留当前工作树`); continue }
-    await cloneRepository(root, key, name, repo, path, index)
+    const progress = `${index}/${total}`
+    if (exists(path)) { registerMirrors(path, repo); console.error(`hep-lab: [${progress}] 复用已有仓库 ${name}，保留当前工作树`); continue }
+    await cloneRepository(root, key, name, repo, path, progress)
   }
   for (const path of [root, ...Object.values(paths).map(name => join(root, name))]) configureCheckHooks(path)
   console.error('hep-lab: 正在核对 Skill 来源与工作区上下文')
