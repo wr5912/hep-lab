@@ -9,6 +9,7 @@ import { assertLocked, candidateChecker, frozenSourceDigest, inspectPackageInput
 import { loadSources, repositoryPaths } from '../tools/hep-lab-space.mts'
 import { candidateDirectoryRules, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
+import { journeyAgentId } from './journey-contract.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
@@ -234,7 +235,8 @@ test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台�
   write(join(assetRoot, '.gitignore'), '/.hep/state/\n/.tmp/\n')
   const candidateDrift = join(program, 'candidate-drift')
   const changedConfig = join(program, 'changed-config')
-  write(join(program, '.gitignore'), '/prepared\n/candidate-drift\n/changed-config\n/block-check\n/block-directory-scan\n/block-lfx-check\n/different-worktree\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n')
+  const preparedPath = join(program, 'prepared'), offlineJourney = join(program, 'offline-journey')
+  write(join(program, '.gitignore'), '/prepared\n/offline-journey\n/candidate-drift\n/changed-config\n/block-check\n/block-directory-scan\n/block-lfx-check\n/different-worktree\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n')
   plan.agentImage = { ...plan.image }
   write(join(program, 'plan.json'), JSON.stringify(plan))
   write(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0', hepHarnessAssetContract: '^2.0.0' }))
@@ -245,6 +247,7 @@ import { join } from 'node:path'
 export function releasePlan(program, data, environment, { strictImage } = {}) {
   const plan = JSON.parse(readFileSync(join(program, 'plan.json'), 'utf8'))
   if (existsSync(join(program, 'changed-config'))) plan.config.sha256 = '5'.repeat(64)
+  if (existsSync(join(program, 'offline-journey'))) plan.agent.mode = 'offline'
   plan.agentImage = { ...plan.image }
   if (existsSync(join(program, 'changed-agent-image'))) plan.agentImage.id = 'sha256:' + '8'.repeat(64)
   if (existsSync(join(program, 'stale-image'))) {
@@ -254,6 +257,22 @@ export function releasePlan(program, data, environment, { strictImage } = {}) {
   return { ...plan, environment }
 }
 `)
+  write(join(program, 'packages/tooling/hep-deploy/agent/snapshot.mts'), `
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+export function inspectAgentSnapshot({ programRoot, assetRoot, agentId, experimentId }) {
+  assert.ok(existsSync(join(programRoot, 'prepared')), '离线种子读取前须准备业务构建产物')
+  return { candidate: assetRoot, git: { commit: experimentId.split('@')[1], dirty: false },
+    source: { preset_id: agentId, optional_env_names: [], patch: [] } }
+}
+`)
+  write(join(program, 'packages/host/hep-mcp/package.json'), '{"name":"@harness-engineering-platform/hep-mcp"}\n')
+  write(join(program, 'packages/host/hep-mcp/contracts/harness-connections.ts'),
+    "export const harnessMcpConnections = () => ({ servers: [{ id: 'fixture-secondary' }] })\n")
+  write(join(program, 'packages/runtime/hep-business-runtime/package.json'), '{"name":"@harness-engineering-platform/hep-business-runtime"}\n')
+  write(join(program, 'packages/runtime/hep-business-runtime/adapter/standalone/source.mts'),
+    'export const standalonePathsForSource = () => undefined\n')
   const checkerVersion = '1.1.0'
   write(join(program, 'packages/host/hep-context/package.json'), '{"name":"@harness-engineering-platform/hep-context"}\n')
   write(join(program, 'packages/host/hep-context/resources/directory-layout.json'), '{"schemaVersion":2}\n')
@@ -512,6 +531,45 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.ok(officialAgentArgs.includes('--current-runtime'))
   assert.equal(officialAgentArgs[officialAgentArgs.indexOf('--expected-image-id') + 1], plan.agentImage.id)
   assert.ok(json(join(candidate, 'agent-bundles/arguments.json')).includes(`business:alpha@${official.repositories.business_agents.commit}`))
+  await t.test('离线旅程在资源准备和来源复核成功后写入种子', async step => {
+    const bin = temporaryDirectory(step, 'hep-release-bridge-')
+    const address = '192.0.2.1'
+    const commands = {
+      docker: { Driver: 'bridge', Scope: 'local', IPAM: { Config: [{ Gateway: address }] } },
+      ip: [{ ifname: 'docker0', addr_info: [{ family: 'inet', local: address }] }],
+    }
+    for (const [name, response] of Object.entries(commands)) {
+      const file = join(bin, name)
+      write(file, `#!${process.execPath}\nconsole.log(${JSON.stringify(JSON.stringify(response))})\n`)
+      chmodSync(file, 0o755)
+    }
+    const previousPath = process.env.PATH
+    process.env.PATH = `${bin}:${previousPath}`
+    write(offlineJourney, '')
+    rmSync(preparedPath, { force: true })
+    try {
+      const journeyArgs = [...packageArgs, '--release-candidate', '--kind', 'all', '--agent', journeyAgentId,
+        '--journey-standalone', ...verifyArgs]
+      const ready = join(root, '.hep/releases/journey-offline')
+      await main([...journeyArgs, '--output', ready])
+      const seed = join(ready, 'evidence/standalone-journey-seed.json')
+      const argumentsUsed = json(join(ready, 'agent-bundles/arguments.json'))
+      assert.equal(argumentsUsed[argumentsUsed.indexOf('--seed-file') + 1], seed)
+      assert.equal(json(seed).mcp.servers[0].url, `http://${address}:18087/mcp/`)
+      assert.equal(json(join(ready, 'release.manifest.yaml')).status, 'completed')
+
+      const drift = join(root, '.hep/releases/journey-prepared-config-drift')
+      rmSync(preparedPath)
+      write(candidateDrift, '')
+      await assert.rejects(main([...journeyArgs, '--output', drift]), /打包输入与工作区锁不同：config/)
+      assert.equal(existsSync(preparedPath), true)
+      assert.equal(existsSync(join(drift, 'evidence/standalone-journey-seed.json')), false)
+      assert.equal(existsSync(join(drift, 'agent-bundles')), false)
+    } finally {
+      process.env.PATH = previousPath
+      for (const path of [offlineJourney, candidateDrift, changedConfig]) rmSync(path, { force: true })
+    }
+  })
   const configDrift = join(root, '.hep/releases/official-config-drift')
   write(candidateDrift, '')
   await assert.rejects(main([...candidateArgs, '--output', configDrift]), /打包输入与工作区锁不同：config/)

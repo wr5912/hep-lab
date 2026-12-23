@@ -607,10 +607,10 @@ async function initializePackageOutput(root: string, out: string, plan: any, com
   return { repositories, snapshot, configSnapshotSha256: digest(readFileSync(snapshotPath)) }
 }
 
-async function writeJourneySeed(root: string, plan: any, commit: string, seed: string) {
+async function writeJourneySeed(root: string, arch: 'amd64' | 'arm64', commit: string, seed: string) {
   const { writeStandaloneAcceptanceSeed } = await import('../tests/delivery-journey-standalone.mts')
   const program = join(root, 'harness-engineering-platform'), data = join(root, repositoryPathsFor(root).data)
-  await writeStandaloneAcceptanceSeed({ program, data, arch: plan.arch,
+  await writeStandaloneAcceptanceSeed({ program, data, arch,
     sourceId: `business:${journeyAgentId}@${commit}` }, seed)
 }
 
@@ -683,7 +683,7 @@ function bundleStepArgs(step: ReturnType<typeof commands>[number], build: Packag
   return frozen ? step.args : [...step.args, '--image-id', imageId]
 }
 
-async function buildRelease(build: PackageBuild, steps: ReturnType<typeof commands>, checkSource: () => void) {
+async function buildRelease(build: PackageBuild, steps: ReturnType<typeof commands>, checkSource: () => void, seed?: string) {
   const { root, out, manifest, snapshot, frozen } = build
   for (const step of steps) {
     checkSource()
@@ -698,8 +698,12 @@ async function buildRelease(build: PackageBuild, steps: ReturnType<typeof comman
     console.log(`正在打包 ${step.name}；日志 ${relative(root, join(out, 'logs', step.name + '.log'))}`)
     await runPackageCommand(root, args, { log: join(out, 'logs', step.name + '.log') })
     if (frozen) checkSource()
-    if (step.name === 'prepare') await recordPreparedRuntime(build)
-    else recordArtifacts(out, step.name, manifest.artifacts)
+    if (step.name !== 'prepare') {
+      recordArtifacts(out, step.name, manifest.artifacts)
+      continue
+    }
+    await recordPreparedRuntime(build)
+    if (seed) await writeJourneySeed(root, snapshot.arch, manifest.repositories.business_agents.commit, seed)
   }
 }
 
@@ -719,16 +723,15 @@ async function retainPluginPublication(root: string, out: string, frozen: Frozen
   assert.deepEqual(copied.binding, publication.verified.binding, '候选归档的插件发布原件与构建预检不符')
 }
 
-async function completePackage(build: PackageBuild, plan: any, steps: ReturnType<typeof commands>, checkSource: () => void, seed?: string) {
+async function completePackage(build: PackageBuild, steps: ReturnType<typeof commands>, checkSource: () => void, seed?: string) {
   const { root, out, environment, manifest, frozen } = build
-  const { repositories, createdAt } = manifest
+  const { createdAt } = manifest
   const manifestPath = join(out, 'release.manifest.yaml')
   save(manifestPath, manifest)
   try {
     if (frozen) await retainPluginPublication(root, out, frozen)
     const sourceChecks = frozen && await captureSourceChecks(root, out, frozen, createdAt)
-    if (seed) await writeJourneySeed(root, plan, repositories.business_agents.commit, seed)
-    await buildRelease(build, steps, checkSource)
+    await buildRelease(build, steps, checkSource, seed)
     await verifyPackageAtFinish(root, environment, manifest, checkSource, frozen)
     if (sourceChecks) {
       manifest.buildCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256,
@@ -777,7 +780,7 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
     repositories, resilience, warnings, configSnapshotSha256, image: plan.image, artifacts: [],
     ...(kind !== 'platform' ? { agentImage: snapshot.agentImage } : {}),
     ...(frozen ? { sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256) } : {}) }
-  await completePackage({ root, out, environment: values.environment, manifest, snapshot, frozen }, plan, steps, checkSource, seed)
+  await completePackage({ root, out, environment: values.environment, manifest, snapshot, frozen }, steps, checkSource, seed)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
