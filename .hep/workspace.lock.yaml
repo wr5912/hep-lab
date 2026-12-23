@@ -5,7 +5,7 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "dcdf785b0b978247e8c25532c904f6ac7b80159e"
+      "commit": "2b0cb24cf08a96a6aa142a8a693ec608e07252c3"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -92,7 +92,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "bd6036c27fb3a7206829e40dca1d16ec521adea18297445bb6bb84a791331c00"
+        "sha256": "6c752fad102e29f5eab6cb97377cc041652c2a4a1a6b19a6b06828e27af95589"
       }
     ]
   },
