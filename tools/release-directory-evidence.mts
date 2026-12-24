@@ -113,20 +113,29 @@ export async function captureCandidateDirectories(root: string, out: string,
     writeFileSync(join(out, 'evidence', `${label}.json`), bytes, { mode: 0o600, flag: 'wx' })
     return sha256(bytes)
   }
-  const verification = await verifyWorkspaceLayout(workspaceRoot, true)
-  assert.ok(verification.valid, verification.issues.join('\n'))
-  const frozenCheck = join(platform, 'packages/host/hep-mcp/contracts/lfx-frozen-assets.ts')
-  const { verifyFrozenLfxDirectories } = await import(pathToFileURL(frozenCheck).href)
-  const frozenLfxDirectories = requireFrozenLfxDirectoryList(verifyFrozenLfxDirectories(join(workspaceRoot, paths.data)))
-  const inspected = verification.layout
-  const prefix = paths.data + '/'
-  const actual = inspected.delegated.filter((row: { ownerId: string }) => row.ownerId === 'frozen-lfx-sources')
-    .map((row: { path: string }) => row.path).sort()
-  assert.deepEqual(actual, frozenLfxDirectories.map(path => prefix + path), '候选冻结组合登记与实体目录不一致')
-  const pluginSources = verification.plugin_sources
-  const scan = Buffer.from(JSON.stringify({ ...inspected, schemaVersion: 1, frozenLfxDirectories,
+  const { valid, layout, issues, checks, plugin_sources: pluginSources } = await verifyWorkspaceLayout(workspaceRoot, true)
+  let frozenLfxDirectories: string[] | undefined
+  let frozenFailure: Error | undefined
+  if (valid) {
+    try {
+      const frozenCheck = join(platform, 'packages/host/hep-mcp/contracts/lfx-frozen-assets.ts')
+      const { verifyFrozenLfxDirectories } = await import(pathToFileURL(frozenCheck).href)
+      frozenLfxDirectories = requireFrozenLfxDirectoryList(verifyFrozenLfxDirectories(join(workspaceRoot, paths.data)))
+      const actual = layout.delegated.filter((row: { ownerId: string }) => row.ownerId === 'frozen-lfx-sources')
+        .map((row: { path: string }) => row.path).sort()
+      assert.deepEqual(actual, frozenLfxDirectories.map(path => paths.data + '/' + path), '候选冻结组合登记与实体目录不一致')
+    } catch (error) {
+      frozenFailure = error instanceof Error ? error : new Error(String(error))
+    }
+  }
+  const results = checks.map(check => check.id === 'frozen-lfx-sources' && valid
+    ? { id: check.id, path: paths.data, status: frozenFailure ? 'failed' : 'passed', reason: frozenFailure?.message }
+    : check)
+  const scan = Buffer.from(JSON.stringify({ ...layout, ok: valid && !frozenFailure, schemaVersion: 1, frozenLfxDirectories,
+    checks: results, workspaceIssues: frozenFailure ? [...issues, frozenFailure.message] : issues,
     checkedAt: new Date().toISOString(), contractSha256, commits, directoryLayoutVersion, ...(pluginSources && { pluginSources }) }, null, 2) + '\n')
   const reports: Record<string, string> = { [workspaceDirectoryReport]: save(workspaceDirectoryReport, scan) }
+  if (frozenFailure) throw frozenFailure
   verifyWorkspaceDirectoryReport(scan, scope())
 
   for (const rule of candidateDirectoryRulesFor(paths)) {
