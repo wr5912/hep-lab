@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, matchesGlob, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { repositoryPaths } from '../tools/hep-lab-space.mts'
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import { sourceAssertionFindings } from '../harness-engineering-platform/scripts/check/source-assertions.mts'
 
 const testFile = /(?:^|\/)(?:test|test[-_][^/]*)\.(?:[cm]?[tj]sx?|py)$|\.(?:test|spec)\.[cm]?[tj]sx?$|_test\.py$/
@@ -36,7 +36,7 @@ function recentFixes(root: string, files: string[]) {
 }
 
 export function auditWorkspace(root: string, timings: Record<string, Timing> = {}) {
-  const repositories = Object.entries({ control: '.', ...repositoryPaths }).map(([repository, relative]) => {
+  const repositories = Object.entries({ control: '.', ...repositoryPathsFor(root) }).map(([repository, relative]) => {
     const directory = join(root, relative)
     const files = git(directory, ['ls-files', '-z', '--cached']).split('\0')
       .filter(path => testFile.test(path) && !excluded.test(path) && existsSync(join(directory, path)))

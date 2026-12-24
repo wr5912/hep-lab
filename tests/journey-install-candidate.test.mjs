@@ -66,7 +66,7 @@ function fixture(t) {
   return { root, options, pack, builds }
 }
 
-test('阶段 01 默认重建冻结在当前五仓的候选，显式复测核对其来源和制品', async t => {
+test('阶段 01 默认重建冻结在当前工作区的候选，显式复测核对其来源和制品', async t => {
   const { root, options, pack, builds } = fixture(t)
   const progress = []
   const onProgress = message => progress.push(message)
@@ -81,8 +81,8 @@ test('阶段 01 默认重建冻结在当前五仓的候选，显式复测核对�
   assert.equal(second.sourceSha256, first.sourceSha256)
   assert.equal(builds.length, 2)
   assert.deepEqual(progress.map(message => message.split(' ').slice(0, 3).join(' ')), [
-    '旅程 01 正在冻结五仓工作树', '旅程 01 正在构建',
-    '旅程 01 候选包已生成，正在核对', '旅程 01 已核对候选包及当前五仓来源',
+    '旅程 01 正在冻结各仓工作树', '旅程 01 正在构建',
+    '旅程 01 候选包已生成，正在核对', '旅程 01 已核对候选包及当前各仓来源',
   ])
   progress.length = 0
   const repeated = await prepareInstallCandidate(options('repeat', { release: second.release, onProgress }), pack)
@@ -130,7 +130,7 @@ exit 17
   assert.equal(statSync(log).mode & 0o777, 0o600)
 })
 
-test('五仓 HEAD 未变时，实际脏文件与未跟踪符号链接内容变动仍会拒绝旧候选', async t => {
+test('各仓 HEAD 未变时，实际脏文件与未跟踪符号链接内容变动仍会拒绝旧候选', async t => {
   const { root, options, pack } = fixture(t)
   const program = join(root, repositoryPaths.platform)
   const tracked = join(program, 'README.md')

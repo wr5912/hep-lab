@@ -126,7 +126,7 @@ function gcWorkspace(t, layout) {
   return { root, protectedEvidence, expiring, references }
 }
 
-test('五仓缺失或包含未登记目录时，GC 停在查询和写回执之前', async t => {
+test('旧布局缺失或包含未登记目录时，GC 停在查询和写回执之前', async t => {
   const { root, expiring, references } = gcWorkspace(t, 'current')
   const receipts = join(root, '.hep/state/gc-runs')
   writeFileSync(references, 'export async function postgresRunReferences() { throw Error("不应读取数据库") }\n')

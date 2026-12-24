@@ -210,7 +210,7 @@ setInterval(()=>{},1000);
   })
 })
 
-test('统一入口记录五仓快照，允许 dirty 与锁漂移并委托平台打包；失败留证且不回写资产仓', async t => {
+test('旧布局统一入口记录来源快照，允许 dirty 与锁漂移并委托平台打包；失败留证且不回写资产仓', async t => {
   const root = temporaryDirectory(t, 'hep-release-test-')
   const repositories = {}
   for (const [key, path] of Object.entries({ workspace: '.', ...repositoryPaths })) {
@@ -479,7 +479,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   rmSync(join(program, 'checks-run'))
   const directoryBlocked = join(root, '.hep/releases/official-directory-blocked')
   write(join(program, 'block-directory-scan'), '')
-  await assert.rejects(main([...candidateArgs, '--output', directoryBlocked]), /候选五仓实体目录报告缺失、合同摘要不符或存在违规路径/)
+  await assert.rejects(main([...candidateArgs, '--output', directoryBlocked]), /候选工作区实体目录报告缺失、合同摘要不符或存在违规路径/)
   assert.equal(json(join(directoryBlocked, `evidence/${workspaceDirectoryReport}.json`)).ok, false)
   assert.equal(existsSync(join(directoryBlocked, 'logs/prepare.log')), false)
   rmSync(join(program, 'block-directory-scan'))

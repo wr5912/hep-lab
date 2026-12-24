@@ -31,7 +31,7 @@
       "name": "hep-cross-repo-change",
       "repository": "workspace",
       "path": ".agents/skills/hep-cross-repo-change",
-      "scope": "四仓职责与跨仓实现交付"
+      "scope": "七仓职责与跨仓实现交付"
     },
     {
       "name": "hep-lab-space",
@@ -49,7 +49,7 @@
       "name": "hep-code-review",
       "repository": "workspace",
       "path": ".agents/skills/hep-code-review",
-      "scope": "五仓代码、实现方案及研发技能审查"
+      "scope": "七仓代码、实现方案、文档及研发技能审查"
     }
   ],
   "directory_layout_version": 3

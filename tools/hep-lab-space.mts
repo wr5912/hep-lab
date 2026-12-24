@@ -13,7 +13,7 @@ import { applyWorkspaceLock, readWorkspaceLock } from './workspace-lock.mts'
 export const names = { platform: 'harness-engineering-platform', data: 'harness-engineering-platform-data', platform_manager_dsh_home: 'platform-manager-dsh-home', business_agents: 'business-agents' }
 const managerWorkspaceName = 'manager-workspace'
 const managerWorkspaceMarker = '.manager-workspace'
-const managerWorkspaceMarkerContent = '平台管理助手业务工作区：harness-engineering-platform-data 与 business-agents。\n'
+const managerWorkspaceMarkerContent = '平台管理助手业务工作区。\n'
 export const repositoryPaths = { ...names, data: `${managerWorkspaceName}/${names.data}`, business_agents: `${managerWorkspaceName}/${names.business_agents}` }
 const pluginRepositoryPaths = { platform_plugins: 'dsh-platform-plugins', business_plugins: 'manager-workspace/dsh-business-plugins' }
 const require = createRequire(import.meta.url)
@@ -59,7 +59,7 @@ function layoutContract(root: string) {
   const program = join(root, repositoryPaths.platform)
   const entry = join(program, 'packages/host/hep-context/contracts/directory-layout.ts')
   if (!lstatSync(entry, { throwIfNoEntry: false })?.isFile() || realpathSync(entry) !== entry) {
-    throw Error(`五仓目录合同未就位：${entry}`)
+    throw Error(`工作区目录合同未就位：${entry}`)
   }
   return require(entry) as typeof import('../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts')
 }
@@ -314,13 +314,13 @@ function ensureManagerWorkspaceMarker(root: string) {
 export function boundaryIssues(root: string) {
   if (!exists(join(root, '.git'))) return []
   const issues: string[] = []
-  // 固定四仓的归属检查，只读取根仓索引，不扫描子仓内容。
+  // 仅检查根仓索引，子仓独立管理。
   const ignored = existsSync(join(root, '.gitignore')) ? readFileSync(join(root, '.gitignore'), 'utf8').split(/\r?\n/) : []
   const paths = Object.values(repositoryPathsFor(root))
   for (const name of paths) if (!ignored.includes(`/${name}/`)) issues.push(`根仓 .gitignore 缺少 /${name}/`)
   const indexed = git(root, ['ls-files', '--stage', '--', ...paths])
   if (indexed) issues.push(`根仓索引包含子仓文件或 gitlink，请在根仓移出索引并保留子仓工作树：\n${indexed}`)
-  if (existsSync(join(root, '.gitmodules'))) issues.push('四仓使用独立克隆，不需要根仓 .gitmodules')
+  if (existsSync(join(root, '.gitmodules'))) issues.push('子仓使用独立克隆，不需要根仓 .gitmodules')
   return issues
 }
 export function status(root: string) {

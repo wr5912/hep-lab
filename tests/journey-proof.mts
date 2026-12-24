@@ -71,7 +71,7 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
   verifyRuntimePlugins(hosted, delivery, release.image.id, pluginMedia)
   const standaloneRoot = delivery.installation?.target
   assert.ok(typeof program === 'string' && isAbsolute(program) && typeof standaloneRoot === 'string' && isAbsolute(standaloneRoot),
-    '目录校验须绑定同批五仓安装和独立安装的实体根')
+    '目录校验须绑定同批平台安装和独立安装的实体根')
   assertJourneyLayout(hosted.directoryLayout, dirname(program), 'workspace')
   assertJourneyLayout(delivery.directoryLayout, standaloneRoot, 'standalone')
   const dataPath = repositoryPathsForLayout(release.directoryLayoutVersion).data

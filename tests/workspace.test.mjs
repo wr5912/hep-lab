@@ -460,7 +460,7 @@ test('GitHub SSH 与 HTTPS 认作相同来源，其他仓库不混淆', () => {
   assert.equal(originIdentity('git@github.com:wr5912/hep-lab.git'), originIdentity('https://github.com/wr5912/hep-lab.git'))
   assert.notEqual(originIdentity('git@github.com:other/hep-lab.git'), originIdentity('https://github.com/wr5912/hep-lab.git'))
 })
-test('控制仓忽略独立四仓，拒绝 gitlink 和子仓文件入索引且不触碰子仓', async t => {
+test('控制仓忽略独立子仓，拒绝 gitlink 和子仓文件入索引且不触碰子仓', async t => {
   const f = fixture(t)
   git(f.root, 'init', '-b', 'main')
   assert.equal(boundaryIssues(f.root).length, 4)
@@ -611,7 +611,7 @@ function writeDirectoryContract(root) {
   }
 }
 
-test('doctor 按五仓目录合同接受工作区测试与任务暂存，拒绝旧目录和链接', async t => {
+test('doctor 按旧布局目录合同接受工作区测试与任务暂存，拒绝旧目录和链接', async t => {
   const f = fixture(t)
   git(f.root, 'init', '-b', 'main')
   git(f.root, 'config', 'user.name', 'Context Test')
@@ -683,8 +683,12 @@ test('平台 Bootstrap 从控制仓入口装载来源锁并接受已有控制工
     env: { ...process.env, HEP_LAB_CONTROL_REPOSITORY: source, HEP_LAB_CONTROL_REF: 'verification', HARNESS_ASSET_ROOT: '/unrelated' },
     encoding: 'utf8',
   })
-  const first = invoke()
+  git(source, 'branch', 'feat/integration')
+  assert.equal(invoke('--ref').status, 2)
+  const first = invoke('--ref', 'feat/integration')
   assert.equal(first.status, 0, first.stderr)
+  assert.equal(git(destination, 'branch', '--show-current'), 'feat/integration')
+  assert.equal(invoke('--reuse', '--ref', 'verification').status, 2)
   assert.deepEqual(first.stdout.trim().split('\n'), [destination, 'workspace init', 'unset'])
   assert.equal(invoke().status, 2)
   assert.equal(invoke('--reuse').status, 0)

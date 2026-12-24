@@ -9,8 +9,8 @@ export const journeyContract = [
     title: '平台装配与安装',
     suites: ['smoke', 'deploy', 'store', 'resilience'],
     checkpoints: [
-      { id: 'artifact-install', description: '用当前五仓源码冻结候选包，离线安装到目标账户的 ~/hep-lab，记录批次、安装包 SHA-256、目标架构和依赖身份。' },
-      { id: 'startup-and-access', description: '启动实际安装的平台，完成真实登录、数据读取和关键功能访问，核对进程所装载的五仓版本与安装包一致。' },
+      { id: 'artifact-install', description: '用当前各仓源码冻结候选包，离线安装到目标账户的 ~/hep-lab，记录批次、安装包 SHA-256、目标架构和依赖身份。' },
+      { id: 'startup-and-access', description: '启动实际安装的平台，完成真实登录、数据读取和关键功能访问，核对进程所装载的各组件版本与安装包一致。' },
       { id: 'process-recovery', description: '在同一安装环境中触发并恢复平台进程故障，复核登录、数据与关键功能恢复。' },
       { id: 'database-recovery', description: '在同一安装环境中触发并恢复数据库故障，复核原有数据和关键读写恢复。' },
       { id: 'installation-handoff', description: '将安装回执、实际运行身份和两类恢复回执关联到同一目标环境，交接给阶段 02。' },

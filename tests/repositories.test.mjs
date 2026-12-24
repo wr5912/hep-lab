@@ -67,7 +67,7 @@ function fixture(t, plugins = false) {
   return { temp, root, paths, sources: repositorySources }
 }
 
-test('show 暴露控制仓和四个子仓的远程地址与当前提交', t => {
+test('show 暴露控制仓和已登记子仓的远程地址与当前提交', t => {
   const f = fixture(t)
   const result = listRepositories(f.root)
   assert.equal(result.length, 5)
@@ -126,7 +126,7 @@ test('pull 只快进跟踪分支，保持锁定快照和未提交工作树', t =
   assert.equal(commit(join(f.root, repositoryPaths.business_agents)), commit(source))
 })
 
-test('pull --ref 核对并拉取五仓同名功能分支，保留已包含远端的本地提交', t => {
+test('pull --ref 核对并拉取旧布局同名功能分支，保留已包含远端的本地提交', t => {
   const f = fixture(t), branch = 'feat/PLATFORM-pull-branch'
   const targets = listRepositories(f.root)
   const pull = (...args) => spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'pull', '--root', f.root,
@@ -257,7 +257,7 @@ test('交付检查发现临时工作树推送后原工作树未同步，即使�
   assert.equal(unavailableState.remoteCommit, null)
   assert.match(unavailableState.checkIssues.join('\n'), /无法核验远端.*main/)
 })
-test('交付检查按显式功能分支核对五仓的实时远端提交', t => {
+test('交付检查按显式功能分支核对旧布局的实时远端提交', t => {
   const f = fixture(t)
   const branch = 'feat/PLATFORM-v44'
   const paths = listRepositories(f.root)

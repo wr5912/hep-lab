@@ -150,7 +150,7 @@ const proxyProbe = `console.log(JSON.stringify({node:process.env.HEP_NODE,python
 
 function repositories(f) {
   const repositories = {}
-  const paths = { platform: 'harness-engineering-platform', data: 'manager-workspace/harness-engineering-platform-data',
+  const paths = { platform: 'harness-engineering-platform', data: 'harness-engineering-platform-data',
     platform_manager_dsh_home: 'platform-manager-dsh-home', business_agents: 'manager-workspace/business-agents' }
   const git = (path, ...args) => {
     const result = spawnSync(systemCommand('git'), ['-c', 'core.hooksPath=/dev/null', '-C', path, ...args], {
@@ -170,13 +170,12 @@ function repositories(f) {
     if (key === 'platform') {
       mkdirSync(join(path, 'packages/tooling/hep-deploy/platform-support'), { recursive: true })
       for (const file of ['packages/tooling/hep-deploy/platform-support/runtime-env.sh', 'apps/cli/package.json',
-        'apps/cli/paths.mts', 'packages/host/hep-context/package.json', 'packages/host/hep-context/contracts/paths.ts',
-        'packages/host/hep-context/contracts/directory-layout.ts', 'packages/host/hep-context/contracts/temporary-gc.ts',
+        'apps/cli/paths.mts', 'packages/host/hep-context/package.json', 'packages/host/hep-context/contracts',
         'packages/host/hep-context/resources/directory-layout.json', 'packages/host/hep-context/resources/plugin-catalog.json',
         'packages/tooling/hep-deploy/layout/allocate-command-temporary.mts', 'packages/tooling/hep-deploy/layout/temporary-gc.mts']) {
         const target = join(path, file)
         mkdirSync(dirname(target), { recursive: true })
-        cpSync(join(root, 'harness-engineering-platform', file), target)
+        cpSync(join(root, 'harness-engineering-platform', file), target, { recursive: true })
       }
       cpSync(join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/bin'), join(path, 'packages/tooling/hep-deploy/platform-support/bin'), { recursive: true })
     }
@@ -187,7 +186,7 @@ function repositories(f) {
   mkdirSync(join(f.lab, '.hep'), { recursive: true })
   cpSync(join(root, '.gitignore'), join(f.lab, '.gitignore'))
   git(f.lab, 'init', '-b', 'main')
-  writeFileSync(join(f.lab, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', repositories, skills: [] }))
+  writeFileSync(join(f.lab, '.hep/sources.json'), JSON.stringify({ schema_version: 1, directory_layout_version: 3, repositories, skills: [] }))
   return { repositories, paths, git }
 }
 
@@ -538,7 +537,7 @@ test('系统 Python 缺 ensurepip 时测试入口下载完整 Python 并创建�
   assert.equal(existsSync(join(f.lab, 'harness-engineering-platform')), false)
 })
 
-test('无子仓时自动准备解释器并真实克隆四仓，加载真实程序环境和命令适配器后可离线重入和 verify', async t => {
+test('无子仓时自动准备解释器并真实克隆配置的子仓，加载真实程序环境和命令适配器后可离线重入和 verify', async t => {
   const f = fixture(t), server = await distribution(t, f), sources = repositories(f)
   for (const path of Object.values(sources.paths)) assert.equal(existsSync(join(f.lab, path)), false)
   const initialized = await run(t, f, 'exec ./tools/hep-lab workspace init')

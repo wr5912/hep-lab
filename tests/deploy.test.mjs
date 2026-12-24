@@ -108,7 +108,7 @@ function componentResumeFixture(t) {
   write(join(program, '.hep/state/installation.json'), manifest)
   write(join(evidence, 'bundle.manifest.json'), manifest)
   const originalFile = join(evidence, 'result.json'), commandLog = join(evidence, 'commands/001-offline-install.log')
-  const checks = ['ZIP内是完整本架构五仓平台与离线镜像', '正式外部安装器完整离线准备且未配置自启动',
+  const checks = ['平台 ZIP 包含目标架构的完整平台和离线镜像', '正式外部安装器完整离线准备且未配置自启动',
     'Docker镜像事件连续采集完整结束', '完整连续采集期间未观察到包内镜像pull', '首次启动状态属于本次安装且就绪',
     '首次启动私有安装密码认证', '首次启动真实清单RPC绑定私有数据根', '首次启动安装后正式verify取得真实在线身份',
     '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录',

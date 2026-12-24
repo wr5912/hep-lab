@@ -15,7 +15,7 @@ source ./tools/hep-env.sh --inherit
 
 从业务运行入口选择受控模型或 Provider，核对路由与实际回执。用受限身份提交产品支持的同类操作并查看拒绝。验证实例预览、配置下发、运行时装载和 ACK 的同一绑定摘要。对不兼容的匿名与认证配置验证拒绝，用本机 Mock 核对网关流式请求和文件入口。通过既有夹具分别验证本地风险、本地授权、HTTP 身份和 HTTP 风险提供方，在每种实现下核对生效配置和授权边界。
 
-节点回归分别检查身份、风险评估、访问授权三个包的 `local` 与 `http` 注册、按配置选用和卸载释放。 [身份](../../harness-engineering-platform/packages/provider/hep-identity-provider/tests/plugin.test.mjs) · [风险评估](../../harness-engineering-platform/packages/provider/hep-assessment-provider/tests/plugin.test.mjs) · [访问授权](../../harness-engineering-platform/packages/provider/hep-policy-provider/tests/plugin.test.mjs)
+节点回归分别检查身份、风险评估、访问授权三个包的 `local` 与 `http` 注册、按配置选用和卸载释放。 [身份](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/packages/provider/hep-identity-provider/tests/plugin.test.mjs) · [风险评估](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/packages/provider/hep-assessment-provider/tests/plugin.test.mjs) · [访问授权](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/packages/provider/hep-policy-provider/tests/plugin.test.mjs)
 
 ## 通过判据
 

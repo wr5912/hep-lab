@@ -6,7 +6,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { gcDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
-import { repositoryPaths } from './hep-lab-space.mts'
+import { repositoryPathsFor } from './hep-lab-space.mts'
 import { directory as storageDirectory } from './storage.mts'
 
 const batchName = /^hep-operation-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -275,7 +275,7 @@ function registeredWorktreeWithin(repo: string, path: string) {
 }
 
 export function gitGuard(root: string, path: string) {
-  for (const repo of [root, ...Object.values(repositoryPaths).map(source => join(root, source))]) {
+  for (const repo of [root, ...Object.values(repositoryPathsFor(root)).map(source => join(root, source))]) {
     if (!optionalStat(join(repo, '.git'))) continue
     if (isUnder(repo, path) && execFileSync('git', ['-C', repo, '--literal-pathspecs', 'ls-files', '-z', '--', relative(repo, path)],
       { encoding: 'utf8', timeout: 5000 })) throw Error('目录包含 Git 跟踪的文件')

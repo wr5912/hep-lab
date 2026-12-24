@@ -79,8 +79,8 @@ export function verifyWorkspaceDirectoryReport(bytes: Buffer, scope: SourceScope
   const report = JSON.parse(bytes.toString('utf8'))
   assert.ok(report.schemaVersion === 1 && report.layout === 'workspace' && report.root === scope.workspaceRoot && report.ok === true
     && report.contractSha256 === scope.contractSha256 && Array.isArray(report.issues) && report.issues.length === 0
-    && Array.isArray(report.delegated), '候选五仓实体目录报告缺失、合同摘要不符或存在违规路径')
-  assert.deepEqual(report.commits, scope.commits, '五仓实体目录报告的来源与候选不符')
+    && Array.isArray(report.delegated), '候选工作区实体目录报告缺失、合同摘要不符或存在违规路径')
+  assert.deepEqual(report.commits, scope.commits, '工作区实体目录报告的来源与候选不符')
   assert.equal(report.directoryLayoutVersion, scope.directoryLayoutVersion, '实体目录报告使用了不同版本的目录合同')
   if (scope.paths.platform_plugins) {
     const plugins = report.pluginSources
@@ -89,7 +89,7 @@ export function verifyWorkspaceDirectoryReport(bytes: Buffer, scope: SourceScope
     '七仓实体目录报告缺少两插件仓的包及来源原件')
   }
   const measured = Date.parse(report.checkedAt)
-  assert.ok(measured >= Date.parse(scope.createdAt) && measured <= scope.finishedAt, '五仓实体目录报告不在打包批次内')
+  assert.ok(measured >= Date.parse(scope.createdAt) && measured <= scope.finishedAt, '工作区实体目录报告不在打包批次内')
   return report.pluginSources as Awaited<ReturnType<typeof verifyWorkspacePluginSources>>
 }
 
@@ -127,6 +127,6 @@ export async function captureCandidateDirectories(root: string, out: string,
     recordCandidateWorktree(worktrees, rule.repository, checked.worktreeSha256, label)
     if (!checked.ok) console.error(`${label} 未通过，保留诊断候选和检查原件；正式签发须通过该检查`)
   }
-  assert.equal(sha256(readFileSync(contractFile)), contractSha256, '采集期间五仓目录合同发生变化')
+  assert.equal(sha256(readFileSync(contractFile)), contractSha256, '采集期间工作区目录合同发生变化')
   return { schemaVersion: 1, workspaceRoot, contractSha256, reports }
 }

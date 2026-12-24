@@ -4,7 +4,7 @@
 
 ## 从哪里进入
 
-已有完整五仓工作树和环境合同。准备仓库已登记的门禁测试样例。
+已有完整七仓工作树和环境合同。准备仓库已登记的门禁测试样例。
 
 ```bash
 source ./tools/hep-env.sh --inherit
@@ -15,7 +15,7 @@ source ./tools/hep-env.sh --inherit
 
 从工作区执行 `./tools/hep-lab check`，结合门禁样例验证违反约束时出现具体规则和位置。检查规则追踪公开 DSH API、依赖身份与升级预演，已知历史豁免按其理由和期限回查。对验收结论附相应证据层级。
 
-使用 `./tools/hep-lab check --id C-TS-01` 核对五仓语言约束。验证新增 Python、无后缀 Python 入口和已退役路径能触发规则。业务暂存校验使用当前 Node，在独立候选索引复验 `C-CON-05` 并核对实际索引的字节。[语言门禁用例](../../harness-engineering-platform/scripts/check/language-boundary.test.mts)
+使用 `./tools/hep-lab check --id C-TS-01` 按适用仓核对语言约束。验证新增 Python、无后缀 Python 入口和已退役路径能触发规则。业务暂存校验使用当前 Node，在独立候选索引复验 `C-CON-05` 并核对实际索引的字节。[语言门禁用例](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/scripts/check/language-boundary.test.mts)
 
 ## 通过判据
 

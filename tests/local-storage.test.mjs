@@ -7,7 +7,7 @@ import { localDirectoryInventory } from '../tools/local-storage.mts'
 import { repositoryPaths } from '../tools/hep-lab-space.mts'
 import { testScratch } from '../tools/storage.mts'
 
-test('盘点五仓本地目录，报告历史路径和链接，保持文件现场', t => {
+test('盘点旧布局本地目录，报告历史路径和链接，保持文件现场', t => {
   const root = testScratch()
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const path of ['.', ...Object.values(repositoryPaths)]) {
@@ -26,4 +26,31 @@ test('盘点五仓本地目录，报告历史路径和链接，保持文件现�
   const directories = inventory.find(item => item.repository === 'data').directories
   assert.ok(directories.some(item => item.name === '.local' && item.kind === 'legacy'))
   assert.ok(directories.some(item => item.name === '.tmp' && item.symlink))
+})
+
+test('七仓审计、目录盘点和清理保护使用同一来源集合', async t => {
+  const { auditWorkspace } = await import('./audit.mts')
+  const { gitGuard } = await import('../tools/operation-registry.mts')
+  const root = testScratch()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const paths = { control: '.', platform: 'harness-engineering-platform', data: 'harness-engineering-platform-data',
+    platform_manager_dsh_home: 'platform-manager-dsh-home', business_agents: 'manager-workspace/business-agents',
+    platform_plugins: 'dsh-platform-plugins', business_plugins: 'manager-workspace/dsh-business-plugins' }
+  for (const relative of Object.values(paths)) {
+    const repo = join(root, relative)
+    const git = (...args) => execFileSync('git', ['-C', repo, ...args])
+    mkdirSync(join(repo, '.hep'), { recursive: true })
+    git('init', '--quiet')
+    writeFileSync(join(repo, '.hep/checks.json'), '{}')
+    git('add', '.hep/checks.json')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', relative)
+  }
+  writeFileSync(join(root, '.hep/sources.json'), JSON.stringify({
+    directory_layout_version: 3, repositories: { platform_plugins: { url: 'platform' }, business_plugins: { url: 'business' } },
+  }))
+  assert.deepEqual(auditWorkspace(root).repositories.map(r => r.repository).sort(), Object.keys(paths).sort())
+  assert.deepEqual(localDirectoryInventory(root).map(r => r.path).sort(), Object.values(paths).map(p => join(root, p)).sort())
+  for (const path of [paths.data, paths.platform_plugins, paths.business_plugins]) {
+    assert.throws(() => gitGuard(root, join(root, path, '.hep')), /Git 跟踪/)
+  }
 })

@@ -218,7 +218,7 @@ test('正式发布要求构建检查原件与同一程序提交、锁和检查�
   assert.equal(existsSync(f.receiptPath), false)
 })
 
-test('正式发布拒绝缺少五仓严格目录证据、借用检查结果或冻结组合检查失败', async t => {
+test('正式发布拒绝缺少工作区严格目录证据、借用检查结果或冻结组合检查失败', async t => {
   const f = fixture(t)
   bindSameBatch(f)
   const binding = f.manifest.directoryCheckEvidence
@@ -247,7 +247,7 @@ test('正式发布拒绝缺少五仓严格目录证据、借用检查结果或�
   await assert.rejects(f.run(true), /platform_manager_dsh_home.*严格 L 点检查/)
   restoreRoot()
   const restoreScan = replace(workspaceDirectoryReport, report => { report.ok = false; report.issues = [{ path: '.local' }] })
-  await assert.rejects(f.run(true), /五仓实体目录报告缺失、合同摘要不符或存在违规路径/)
+  await assert.rejects(f.run(true), /工作区实体目录报告缺失、合同摘要不符或存在违规路径/)
   restoreScan()
   const restoreWorktree = replace('C-LFX-01.data', report => { report.repositories[0].source.worktreeSha256 = 'f'.repeat(64) })
   await assert.rejects(f.run(true), /C-LFX-01.data 的 data 工作树与本批其他检查不一致/)

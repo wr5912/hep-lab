@@ -195,7 +195,7 @@ export function readComponentUpdateEvidence(root: string, file: string, expected
     const revision = installBatch.repositories[key]?.commit
     return commitPattern.test(revision) && revision === release.manifest.repositories?.[key]?.commit
       && revision === report.release.repositories?.[key]?.commit && installedCheck(`ZIP内 ${key} 与选定发布批次匹配`)
-  }), '离线组件报告缺少与原发布一致的五仓基线')
+  }), '离线组件报告缺少与原发布一致的源码基线')
   const { installation, program, data, manager } = report.paths ?? {}
   const paths = repositoryPathsForLayout(release.snapshot.directoryLayoutVersion)
   requireEvidence(installation === (source ? installationReport.paths.installation : join(directory, 'home', 'hep-lab'))

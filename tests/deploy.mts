@@ -18,7 +18,7 @@ import { privateAccountEnvironment } from './account-home.mts'
 import { initialAdministratorCheck, initialAdministrators, initializeJourneyAccounts, loginJourneyAccount, readJourneyAccount } from './journey-account.mts'
 import { runMcpAcceptance } from './mcp.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
-import { checkpointEvidence, readConfigurationHandoff } from './journey-checks.mts'
+import { checkpointEvidence, platformArchiveCheck, readConfigurationHandoff } from './journey-checks.mts'
 import { readJourneyPluginRelease, verifyJourneyPluginRelease } from './journey-layout.mts'
 import { assertOfflineInstallCapacity, dockerInstallStorage, offlineInstallMeasurement, OfflineInstallCapacityError } from './operation-capacity.mts'
 import { beginOperation, reconcileOperations } from '../tools/operation-registry.mts'
@@ -154,7 +154,7 @@ export function readComponentResume(workspace: string, file: string, hostArch = 
     && release.artifact.sha256 === source.archiveSha256 && release.snapshot.environment === source.environment
     && original.arch === hostArch && original.release.path === release.directory && original.release.archive === release.archive
     && repositoryKeys.every(key => /^[a-f0-9]{40}$/.test(release.manifest.repositories?.[key]?.commit))
-    && isDeepStrictEqual(original.release.repositories, release.manifest.repositories), '原 01 安装发布或五仓身份已变化')
+    && isDeepStrictEqual(original.release.repositories, release.manifest.repositories), '原 01 安装发布或来源身份已变化')
   const { host, platform, gateway } = original.ports
   assert.ok(typeof host === 'string' && Number.isSafeInteger(platform) && Number.isSafeInteger(gateway)
     && platform >= 1024 && gateway >= 1024 && platform <= 65535 && gateway <= 65535
@@ -529,7 +529,7 @@ export async function main(argv = process.argv.slice(2)) {
     const initial = await heads()
     if (resumed) {
       const repositoryKeys = ['platform', 'platform_manager_dsh_home', 'data', 'business_agents']
-      check(`${stage}原 01 四仓提交一致`, initial.every((head, index) =>
+      check(`${stage}原 01 随包组件提交一致`, initial.every((head, index) =>
         head === resumed.release.manifest.repositories[repositoryKeys[index]]?.commit))
     }
     const before = parse((await cli('status', ['--json'])).stdout)
@@ -884,7 +884,7 @@ export async function main(argv = process.argv.slice(2)) {
         platform_manager_dsh_home: included('manager-home'), business_agents: included('business') }
       for (const [name, actual] of Object.entries(frozen)) check(`ZIP内 ${name} 与选定发布批次匹配`, Boolean(actual && actual === release.manifest.repositories?.[name]?.commit))
     }
-    check('ZIP内是完整本架构五仓平台与离线镜像', packageManifest.schemaVersion === 1 && packageManifest.package.arch === arch && packageManifest.workspace && packageManifest.image?.id && packageManifest.image?.archive)
+    check(platformArchiveCheck, packageManifest.schemaVersion === 1 && packageManifest.package.arch === arch && packageManifest.workspace && packageManifest.image?.id && packageManifest.image?.archive)
     report.package_source = { package: packageManifest.package, source: packageManifest.source, workspace: packageManifest.workspace, data: packageManifest.data }
     if (packageManifest.package.dirty) warn('包内程序快照记录dirty，保留其实际冻结来源；不将工作树差异变成安装拒绝')
     try {

@@ -15,7 +15,7 @@ source ./tools/hep-env.sh --inherit
 
 检查镜像构建及回读，安装专用实例验证实际依赖和挂载的 SDK 版本。旅程 02 或 11 需要时核对当前镜像正在被使用。通过登记入口比较托管与独立运行的适用标签。预览清理时核对默认镜像和当前实例引用的保护原因。
 
-用 `harness-engineering-platform/packages/tooling/hep-deploy/platform-support/hep deploy runtime-image-readiness --data-root <数据根>` 核对实际默认 Image ID。镜像缺失、Docker 无法访问及本机架构不符分别有明确回执，探针全程只读。测试见 [镜像预检回归](../../harness-engineering-platform/packages/tooling/hep-deploy/test/runtime-image.test.mjs)。
+用 `harness-engineering-platform/packages/tooling/hep-deploy/platform-support/hep deploy runtime-image-readiness --data-root <数据根>` 核对实际默认 Image ID。镜像缺失、Docker 无法访问及本机架构不符分别有明确回执，探针全程只读。测试见 [镜像预检回归](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/packages/tooling/hep-deploy/test/runtime-image.test.mjs)。
 
 ## 通过判据
 

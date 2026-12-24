@@ -51,7 +51,7 @@ export function readChainContinuation(root: string, file: string) {
 export function preserveChainAttempt(continuation: ReturnType<typeof readChainContinuation>, release: unknown,
   write: (destination: string, bytes: Buffer) => void) {
   if (!release || !isDeepStrictEqual(continuation.release, JSON.parse(JSON.stringify(release)))) {
-    throw new Error('续跑须使用原五仓、环境和介质摘要对应的候选批次')
+    throw new Error('续跑须使用原仓库集合、环境和介质摘要对应的候选批次')
   }
   const directory = join(continuation.directory, 'chain-attempts')
   mkdirSync(directory, { recursive: true, mode: 0o700 })

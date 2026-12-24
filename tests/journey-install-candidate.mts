@@ -95,7 +95,7 @@ async function inspectCandidate(root: string, location: string, environment: str
   const keys = Object.keys(source.heads)
   if (keys.length !== Object.keys(manifest.repositories ?? {}).length
       || keys.some(key => source.heads[key] !== manifest.repositories[key]?.commit)) {
-    throw new Error('阶段 01 候选批次与当前五仓提交不一致')
+    throw new Error('阶段 01 候选批次与当前各仓提交不一致')
   }
   const manifestPath = join(directory, 'release.manifest.yaml')
   const configPath = join(directory, 'config.snapshot.json')
@@ -152,13 +152,13 @@ export async function prepareInstallCandidate(options: CandidateOptions, runPack
   const deadline = AbortSignal.timeout(options.timeoutMs ?? 3_600_000)
   const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline
   const { onProgress } = options
-  onProgress?.('旅程 01 正在冻结五仓工作树')
+  onProgress?.('旅程 01 正在冻结各仓工作树')
   let source
   try { source = await sourceSnapshot(root, signal) }
-  catch (error) { throw fail('阶段 01 无法冻结当前五仓工作树：' + (error as Error).message, 'blocked') }
+  catch (error) { throw fail('阶段 01 无法冻结当前各仓工作树：' + (error as Error).message, 'blocked') }
   const matchesCurrent = async () => {
     if ((await sourceSnapshot(root, signal)).sourceSha256 !== source.sourceSha256) {
-      throw fail('阶段 01 候选准备期间五仓工作树发生变化，请重新构建', 'blocked')
+      throw fail('阶段 01 候选准备期间各仓工作树发生变化，请重新构建', 'blocked')
     }
   }
   if (options.release) {
@@ -175,7 +175,7 @@ export async function prepareInstallCandidate(options: CandidateOptions, runPack
         }
         await matchesCurrent()
         repositorySnapshot(root, true)
-        onProgress?.('旅程 01 已核对正式发布候选和当前五仓提交')
+        onProgress?.('旅程 01 已核对正式发布候选和当前各仓提交')
         return { release, environment, sourceSha256: frozen.manifest.sourceSha256 as string, reused: true }
       }
       const receiptPath = join(selected.directory, candidateReceipt)
@@ -186,7 +186,7 @@ export async function prepareInstallCandidate(options: CandidateOptions, runPack
       const { release, environment, receipt } = await inspectCandidate(root, options.release, options.environment, source, signal)
       if (JSON.stringify(previous) !== JSON.stringify(receipt)) throw new Error('阶段 01 指定候选的制品已变化，请重新构建')
       await matchesCurrent()
-      onProgress?.('旅程 01 已核对指定候选批次及当前五仓来源')
+      onProgress?.('旅程 01 已核对指定候选批次及当前各仓来源')
       return { release, environment, sourceSha256: source.sourceSha256, reused: true }
     } catch (error) { throw fail((error as Error).message, 'blocked') }
   }
@@ -202,7 +202,7 @@ export async function prepareInstallCandidate(options: CandidateOptions, runPack
   try {
     onProgress?.(`旅程 01 正在构建 ${environment} 候选包 ${candidateId}`)
     await runPackage({ root, environment, output, log: temporaryLog, signal, onProgress })
-    onProgress?.('旅程 01 候选包已生成，正在核对 ZIP 摘要和五仓来源')
+    onProgress?.('旅程 01 候选包已生成，正在核对 ZIP 摘要和各仓来源')
     const { release, receipt } = await inspectCandidate(root, output, environment, source, signal)
     await matchesCurrent()
     const path = join(release, candidateReceipt), temporary = path + '.tmp'
@@ -211,7 +211,7 @@ export async function prepareInstallCandidate(options: CandidateOptions, runPack
       writeFileSync(temporary, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
       renameSync(temporary, path)
     } finally { rmSync(temporary, { force: true }) }
-    onProgress?.('旅程 01 已核对候选包及当前五仓来源')
+    onProgress?.('旅程 01 已核对候选包及当前各仓来源')
     return { release, environment, sourceSha256: source.sourceSha256, reused: false }
   } catch (error) {
     failed = fail((error as Error).message, (error as { state?: string }).state === 'blocked' ? 'blocked' : 'fail',

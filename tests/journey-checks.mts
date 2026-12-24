@@ -9,6 +9,12 @@ import { journeyAgentId, journeyContract, journeyContractVersion, type JourneyId
 import { firstRequestHasTool } from './read-only-support.mts'
 import { initialAdministratorCheck, initialAdministrators } from './journey-account.mts'
 
+export const platformArchiveCheck = '平台 ZIP 包含目标架构的完整平台和离线镜像'
+// 旧批次用显示名称标识同一检查，读取原件时保持其身份。
+export function verifiedPlatformArchive(check: { name?: string; ok?: boolean }) {
+  return check.ok === true && (check.name === platformArchiveCheck || check.name === 'ZIP内是完整本架构五仓平台与离线镜像')
+}
+
 export const resultStates = ['pass', 'fail', 'blocked', 'inconclusive'] as const
 export type ResultState = typeof resultStates[number]
 export type CheckpointReceipt = { id: string, state: ResultState, evidence?: string[], reason?: string }
@@ -112,7 +118,7 @@ function installationProofs(report: InstallationReport, batch: InstallationBatch
   const recorded = (...names: string[]) => names.every(name => checks.some(check => check.name === name && check.ok))
   const passed = (id: string): CheckpointReceipt => ({ id, state: 'pass', evidence: [path] })
   const verified: CheckpointReceipt[] = []
-  if (recorded('ZIP内是完整本架构五仓平台与离线镜像', '正式外部安装器完整离线准备且未配置自启动',
+  if (checks.some(verifiedPlatformArchive) && recorded('正式外部安装器完整离线准备且未配置自启动',
     'Docker镜像事件连续采集完整结束', '完整连续采集期间未观察到包内镜像pull')) verified.push(passed('artifact-install'))
   if (recorded('首次启动状态属于本次安装且就绪', '首次启动私有安装密码认证', '首次启动真实清单RPC绑定私有数据根',
     '首次启动安装后正式verify取得真实在线身份', '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录',

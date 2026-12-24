@@ -17,7 +17,7 @@ source ./tools/hep-env.sh --inherit
 
 ## 通过判据
 
-业务客户端的工具清单与发布声明逐名相等。直接请求 `list_mcp_resources`、`list_mcp_resource_templates`、`read_mcp_resource` 和管理编排接口时明确拒绝，拒绝路径无上游调用。合法选中工具可执行，回执可追溯到固定版本。源码回归见 [H03 发布边界测试](../../harness-engineering-platform/packages/host/hep-mcp/tests/group-boundary.test.mjs)。
+业务客户端的工具清单与发布声明逐名相等。直接请求 `list_mcp_resources`、`list_mcp_resource_templates`、`read_mcp_resource` 和管理编排接口时明确拒绝，拒绝路径无上游调用。合法选中工具可执行，回执可追溯到固定版本。源码回归见 [H03 发布边界测试](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/packages/host/hep-mcp/tests/group-boundary.test.mjs)。
 
 ## 对应旅程检查点
 

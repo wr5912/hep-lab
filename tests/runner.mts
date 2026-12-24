@@ -12,7 +12,7 @@ import { publicOutput } from '../tools/package.mts'
 import { managerHome } from '../harness-engineering-platform/packages/host/hep-context/contracts/manager-home.ts'
 import { journeyAgentId, journeyContract as userJourneys, journeyContractVersion, type JourneyDefinition, type JourneyId } from './journey-deep.mts'
 import { baselineJourneyCheckpoints, checkpointEvidence, configurationCheckpoints, feedbackJourneyCheckpoints, harnessJourneyCheckpoints, harnessReloadCheckpoint, installationCheckpoints, instanceJourneyCheckpoints, instanceLifecycleCheckpoint, journeyHandoffFields, optimizationJourneyCheckpoints, readBaselineHandoff, readConfigurationHandoff, readFeedbackHandoff, readHarnessHandoff, readInstanceHandoff, readOptimizationHandoff, readPassedJourneyReport, resultStates,
-  validateCheckpointReceipts, verifyJourneyChainHandoff, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
+  validateCheckpointReceipts, verifiedPlatformArchive, verifyJourneyChainHandoff, type CheckpointReceipt, type ResultState } from './journey-checks.mts'
 import { readRegressionHandoff, regressionJourneyCheckpoints } from './regression-journey-handoff.mts'
 import { readVariantHandoff, variantJourneyCheckpoints } from './variant-journey-handoff.mts'
 import { readDeliveryHandoff, deliveryJourneyCheckpoints } from './delivery-journey-handoff.mts'
@@ -652,7 +652,7 @@ function checkedBundleIdentity(evidenceDir: string, batch: { id: string; archive
   const installed = JSON.parse(readFileSync(join(evidenceDir, 'offline-install/result.json'), 'utf8'))
   const checksum = installed.checks?.find((check: any) => check.name === 'ZIP摘要同时匹配发布清单和随包sha256')
   if (installed.release?.id !== batch.id || !checksum?.ok || checksum.detail?.sha256 !== batch.archiveSha256
-    || !installed.checks?.some((check: any) => check.name === 'ZIP内是完整本架构五仓平台与离线镜像' && check.ok)) {
+    || !installed.checks?.some(verifiedPlatformArchive)) {
     throw new Error('同批平台 ZIP 尚缺经过校验的来源与摘要回执')
   }
   return JSON.parse(readFileSync(join(evidenceDir, 'offline-install/bundle.manifest.json'), 'utf8'))

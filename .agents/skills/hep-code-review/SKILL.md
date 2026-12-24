@@ -1,21 +1,25 @@
 ---
 name: hep-code-review
-description: 审查 hep-lab 的代码变更、实现方案和研发 Skill。核对简洁性、已有实现复用、测试价值、基础能力与项目原则。管理助手和业务运行 Skill 的审查使用 reviewing-agent-skills，研发 Skill 归属调整使用 hep-skill-governance。
+description: 审查 hep-lab 的代码变更、实现方案、项目文档和研发 Skill。核对简洁性、已有实现复用、测试价值、基础能力与项目原则。管理助手和业务运行 Skill 的审查使用 reviewing-agent-skills，研发 Skill 归属调整使用 hep-skill-governance。
 ---
 
 # hep-lab 研发审查
 
+按控制仓 `REVIEW.md` 评审。涉及业务智能体工程时，查阅管理 HOME 的 `docs/harness-research/agent-review.md`，管理助手可读取 `agent-review` 主题。
+
 先确定审查范围、目标仓库、来源提交和工作树状态。运行 `tools/hep-lab check --changed`，读取受影响仓的 `AGENTS.md` 和真实入口。审查已有提交时用 `git show` 核对指定版本及父提交，可在隔离副本复现必要的检查。保留机器结果，查明实际入口、调用者、失败与恢复路径。
 
-业务 Harness 的 MCP 命名属于专项审查。明确将命名、接线或解耦纳入检查范围后，在目标业务仓根执行 `node tools/check-harness-mcp.mts`，仅审一个智能体时加 `--agent <agent-id>`。专项内将分组名越界判为阻断，分别记录服务登记 ID、工具命名空间、完整工具名及裸操作名的引用位置，并记录来源、范围和退出状态。
+业务 Harness 的 MCP 命名属于专项审查。明确将命名、接线或解耦纳入检查范围后，先确认目标业务仓是否提供 `tools/check-harness-mcp.mts`。入口可用时从该仓根执行 `node tools/check-harness-mcp.mts`，仅审一个智能体时加 `--agent <agent-id>`。入口缺失时记录专项受阻和手工核验范围。专项内将分组名越界判为阻断，分别记录服务登记 ID、工具命名空间、完整工具名及裸操作名的引用位置，并记录来源、范围和退出状态。
 
 | 维度 | 核对问题 |
 | --- | --- |
 | A 简洁 | 哪些状态、参数和分支没有当前消费者？深层嵌套、过长函数、布尔参数、字符串拼配置是否遮挡了真实行为？给出保留现有合同的直接改法。 |
-| B 复用 | 优先在所属仓查已有公开入口。对照[已有方案清单](references/existing-solutions.md)，列出实际可用实现与改用代价。 |
+| B 复用 | 优先在所属仓查已有公开入口。从清单、包导出和真实调用方核实复用方案与代价。 |
 | C 测试 | 把关键分支改错，现有测试是否会失败？核对真实内部链、套件可达性、耗时和只在外部边界使用的固定 Mock。 |
 | D 基础能力 | 核对实际使用的路径、配置、存储、来源锁、脱敏、测试夹具和后台任务入口。优先验证锁定版 DSH 的原生能力及公开 API。 |
 | E 项目原则 | 核对根因、唯一可编辑来源、当前用户授权、已有数据和失败恢复。以目标仓的规则和当前代码为准。 |
+
+对文档逐项确认读者和用途。保留跨仓约束、操作前提、风险、回退和验收判据。实现细节优先引用类型、命令帮助或测试。删除前检索脚本、发布介质、Skill 与链接消费者，保留历史合同和原始回执。
 
 针对研发 Skill 的触发或资源依赖审查，读取[研发 Skill 专项](references/skill-review.md)。需要校准判断时对照[历史回放](references/replays.md)。
 
