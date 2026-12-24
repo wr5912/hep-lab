@@ -1,126 +1,108 @@
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { testScratch } from '../../tools/storage.mts'
 import { test } from 'node:test'
-import { journeyContract } from '../journey-contract.mts'
+import { journeyContract as release } from '../journey-contract.mts'
+import { journeyContract as diagnostics } from '../journey-deep.mts'
 import { suiteNames } from '../runner.mts'
+import { fingerprint, readBaseline } from './baseline.mts'
 
-const readText = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
-const inventory = JSON.parse(readText('./index.json'))
-const catalog = JSON.parse(readText('../../harness-engineering-platform/packages/host/hep-context/resources/plugin-catalog.json'))
-const featureReadme = readText('./README.md')
+const load = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
+const inventory = load('./index.json')
+const catalog = load('../../harness-engineering-platform/packages/host/hep-context/resources/plugin-catalog.json')
+const ids = (prefix, count) => Array.from({ length: count }, (_, i) => prefix + String(i + 1).padStart(2, '0'))
 
-const sorted = (values) => [...values].sort()
-const identifiers = (prefix, count) => Array.from(
-  { length: count }, (_, index) => prefix + String(index + 1).padStart(2, '0'),
-)
-const checkpointKey = (journey, checkpoint) => journey + '/' + checkpoint
-
-const expectedScenarioGroups = {
-  AS: 8, AU: 5, BC: 25, CT: 9, CV: 16, DB: 17, DE: 7, DL: 10,
-  EN: 40, FB: 18, IN: 9, MC: 9, MI: 9, NA: 9, TS: 8,
+function verifyFeatures(mapping) {
+  assert.equal(mapping.schemaVersion, 2)
+  assert.equal(mapping.architectureVersion, '4.4')
+  assert.equal(fingerprint(mapping), mapping.sourceProjectionSha256, '章节、编号、标题或原始关联发生变化，须核对架构原文')
+  assert.deepEqual(mapping.features.map(item => item.id), ids('BF', 32))
+  const active = new Set(catalog.nodes.map(node => node.id))
+  const retired = new Map(catalog.retiredNodes.map(node => [node.id, node.replacement]))
+  const covered = new Set()
+  for (const feature of mapping.features) {
+    assert.ok(suiteNames.includes(feature.suite), '未知套件 ' + feature.suite)
+    const plugins = [...feature.pluginIds, ...feature.additionalPluginIds]
+    assert.equal(new Set(plugins).size, plugins.length, feature.id)
+    for (const id of plugins) {
+      const current = retired.get(id) ?? id
+      assert.ok(active.has(current) && plugins.includes(current), '缺少现行插件 ' + id)
+      covered.add(id)
+    }
+  }
+  assert.deepEqual(covered, new Set([...active, ...retired.keys()]))
 }
 
-test('功能说明和目录覆盖 v4.4 的 BF01 到 BF32', () => {
-  assert.equal(inventory.schemaVersion, 1)
-  assert.equal(inventory.architectureVersion, '4.4')
-  assert.deepEqual(Object.keys(inventory.sourceDocuments), [
-    '21-validation-and-review.md', '22-feature-baseline.md',
-  ])
-  for (const digest of Object.values(inventory.sourceDocuments)) assert.match(digest, /^[a-f0-9]{64}$/)
-
-  const names = readdirSync(new URL('.', import.meta.url)).filter(name => name.startsWith('BF'))
-  const nodes = new Set(catalog.nodes.map(node => node.id))
-  const replacements = new Map(catalog.retiredNodes.map(({ id, replacement }) => [id, replacement]))
-  const coveredNodes = new Set()
-  const coveredRetirements = new Set()
-  assert.equal(nodes.size, 25)
-  assert.deepEqual(Object.fromEntries(replacements), { H21: 'H18', H22: 'H19', H23: 'H20' })
-  for (const [id, replacement] of replacements) {
-    assert.ok(!nodes.has(id) && nodes.has(replacement), id)
+function verifyScenarios(mapping) {
+  const expected = Object.entries(mapping.scenarioGroups).flatMap(([group, count]) => ids(group, count))
+  assert.equal(expected.length, 199)
+  assert.deepEqual(mapping.scenarios.map(item => item.id).sort(), expected.sort())
+  const original = new Set()
+  const extra = []
+  for (const { id, architectureScenarios, additionalScenarios } of mapping.features) {
+    assert.ok(architectureScenarios.length && new Set(architectureScenarios).size === architectureScenarios.length, id)
+    for (const scenario of architectureScenarios) original.add(scenario)
+    extra.push(...additionalScenarios)
   }
-  assert.deepEqual(inventory.features.map(feature => feature.id), identifiers('BF', 32))
-  assert.deepEqual(sorted(inventory.features.map(feature => feature.file)), sorted(names))
-  assert.ok(readText('../README.md').includes('(features/README.md)'))
+  assert.deepEqual([...original, ...extra].sort(), expected, '原始和补充关联必须完整且不重叠')
+}
 
-  for (const feature of inventory.features) {
-    assert.match(feature.file, new RegExp('^' + feature.id + '-[a-z-]+\\.md$'))
-    assert.ok(featureReadme.includes(`[${feature.title}](${feature.file})`), feature.id)
-    assert.ok(suiteNames.includes(feature.suite), feature.suite)
-    const doc = readText('./' + feature.file)
-    const pluginIds = [...feature.pluginIds, ...feature.additionalPluginIds]
-    assert.equal(new Set(pluginIds).size, pluginIds.length, feature.id)
-    for (const id of pluginIds) {
-      const replacement = replacements.get(id)
-      const active = replacement ?? id
-      assert.ok(nodes.has(active), id)
-      if (replacement) {
-        assert.ok(pluginIds.includes(replacement), id + ' → ' + replacement)
-        coveredRetirements.add(id)
-      }
-      assert.match(doc, new RegExp('\\b' + id + '\\b'))
-      coveredNodes.add(active)
-    }
-    assert.equal(doc.split('\n')[0], `# ${feature.id} ${feature.title}`)
-    for (const section of ['从哪里进入', '验证步骤', '通过判据', '对应旅程检查点', '限制与清理']) {
-      assert.ok(doc.includes('\n## ' + section + '\n'), feature.id + '/' + section)
-    }
-    assert.match(doc, new RegExp(`^\\./tools/hep-lab workspace test ${feature.suite} (?:.* )?--report `, 'm'))
-  }
-  assert.deepEqual(coveredNodes, nodes)
-  assert.deepEqual(coveredRetirements, new Set(replacements.keys()))
-})
-
-test('编号映射完整覆盖 199 个验收用例并保留原始与补充关联', () => {
-  assert.deepEqual(inventory.scenarioGroups, expectedScenarioGroups)
-  const expectedScenarios = Object.entries(expectedScenarioGroups).flatMap(([key, count]) => identifiers(key, count))
-  assert.deepEqual(sorted(inventory.scenarios.map(scenario => scenario.id)), sorted(expectedScenarios))
-
-  const originalScenarios = new Set()
-  const additionalScenarios = []
-  for (const scenario of inventory.scenarios) {
-    assert.ok(Number.isInteger(scenario.chapter21Line) && scenario.chapter21Line > 0, scenario.id)
-  }
-  for (const feature of inventory.features) {
-    const doc = readText('./' + feature.file)
-    assert.ok(feature.architectureScenarios.length, feature.id)
-    assert.equal(new Set(feature.architectureScenarios).size, feature.architectureScenarios.length, feature.id)
-    for (const code of feature.architectureScenarios) originalScenarios.add(code)
-    additionalScenarios.push(...feature.additionalScenarios)
-    for (const code of [...feature.architectureScenarios, ...feature.additionalScenarios]) {
-      assert.match(doc, new RegExp('\\b' + code + '\\b'))
-    }
-  }
-  assert.equal(originalScenarios.size, 146)
-  assert.equal(additionalScenarios.length, 53)
-  assert.deepEqual(sorted([...originalScenarios, ...additionalScenarios]), sorted(expectedScenarios))
-})
-
-test('用例和功能说明保留 58 项诊断检查与 12 个核心旅程的对应关系', () => {
-  assert.deepEqual(journeyContract.map(journey => journey.id), identifiers('', 12))
-  assert.ok(journeyContract.every(journey => journey.checkpoints.length === 1))
-  const journeyIds = new Set(journeyContract.map(journey => journey.id))
-  const seenCheckpoints = new Set()
-  const scenarioCheckpoints = new Map()
-  for (const scenario of inventory.scenarios) {
-    const keys = scenario.checkpointLinks.map(link => checkpointKey(link.journeyId, link.checkpointId))
-    assert.ok(keys.length, scenario.id)
-    assert.equal(new Set(keys).size, keys.length, scenario.id)
+function verifyDiagnostics(mapping) {
+  assert.deepEqual(release.map(journey => journey.id), ids('', 12))
+  assert.ok(release.every(journey => journey.checkpoints.length === 1))
+  assert.deepEqual(diagnostics.map(journey => journey.id), release.map(journey => journey.id))
+  const expected = new Set(diagnostics.flatMap(journey => journey.checkpoints.map(point => journey.id + '/' + point.id)))
+  const used = new Set()
+  for (const scenario of mapping.scenarios) {
+    const keys = scenario.checkpointLinks.map(link => link.journeyId + '/' + link.checkpointId)
+    assert.ok(keys.length && keys.length === new Set(keys).size, scenario.id)
     for (const key of keys) {
-      const [journeyId, id] = key.split('/')
-      assert.ok(journeyIds.has(journeyId) && /^[a-z][a-z0-9-]+$/.test(id), scenario.id + '/' + key)
-      seenCheckpoints.add(key)
+      assert.ok(expected.has(key), '无效诊断检查点 ' + key)
+      used.add(key)
     }
-    scenarioCheckpoints.set(scenario.id, keys)
   }
-  assert.equal(seenCheckpoints.size, 58)
+  assert.deepEqual(used, expected)
+}
 
-  for (const feature of inventory.features) {
-    const doc = readText('./' + feature.file)
-    const ids = [...feature.architectureScenarios, ...feature.additionalScenarios]
-    const expected = new Set(ids.flatMap(id => scenarioCheckpoints.get(id)))
-    const actual = [...doc.matchAll(/^- \*\*(\d{2})\*\* (.+)$/gm)].flatMap(row =>
-      [...row[2].matchAll(/`([a-z-]+)`/g)].map(item => checkpointKey(row[1], item[1])),
-    )
-    assert.deepEqual(sorted(actual), sorted(expected), feature.id)
+test('功能来源与归档版本、套件及现行插件一致', () => verifyFeatures(inventory))
+test('按章节标题编号定位全部用例，区分原文和补充关联', () => verifyScenarios(inventory))
+test('逐项解析深度诊断检查点，签发仍按独立主路径', () => verifyDiagnostics(inventory))
+
+test('拒绝摘要伪造、错置节点、失效入口和虚构检查点', () => {
+  const changed = mutate => {
+    const copy = structuredClone(inventory)
+    mutate(copy)
+    return copy
   }
+  assert.throws(() => verifyFeatures(changed(m => { m.sourceDocuments['21-validation-and-review.md'] = '0'.repeat(64) })), /原始关联/)
+  assert.throws(() => verifyFeatures(changed(m => { m.features[13].pluginIds[3] = 'H23' })), /原始关联/)
+  assert.throws(() => verifyFeatures(changed(m => { m.features[0].suite = 'unknown' })), /未知套件/)
+  assert.throws(() => verifyScenarios(changed(m => m.features[0].additionalScenarios.push('AS01'))), /不重叠/)
+  assert.throws(() => verifyDiagnostics(changed(m => { m.scenarios[0].checkpointLinks[0].checkpointId = 'unknown' })), /无效诊断/)
+})
+
+test('从原文清单核对版本和字节，按编号解析跨行移动的用例和连续插件范围', t => {
+  const root = testScratch()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const validation = '21-validation-and-review.md'
+  const definitions = '22-feature-baseline.md'
+  const cases = '| [[22-feature-baseline#BF01｜示例]] | [[21-validation-and-review#AS01]] |'
+  const features = '#### BF01｜示例\n| **BF01 示例** | [[06-plugin-catalog#H01]]—[[06-plugin-catalog#H03]] |'
+  function write(heading) {
+    const files = [[validation, cases + '\n' + heading], [definitions, features]].map(([path, content]) => {
+      writeFileSync(join(root, path), content)
+      return { path, sha256: createHash('sha256').update(content).digest('hex') }
+    })
+    writeFileSync(join(root, 'manifest.json'), JSON.stringify({ documentVersion: '4.4', acceptanceCases: 1, files }))
+    return readBaseline(root)
+  }
+  const original = write('### AS01')
+  assert.deepEqual(original.features, [{ id: 'BF01', title: '示例', pluginIds: ['H01', 'H02', 'H03'], architectureScenarios: ['AS01'] }])
+  const moved = write('\n\n### AS01')
+  assert.deepEqual(moved.scenarios, [{ id: 'AS01' }])
+  assert.notEqual(fingerprint(moved), fingerprint(original))
+  writeFileSync(join(root, definitions), features + ' ')
+  assert.throws(() => readBaseline(root), /与清单摘要不符/)
 })

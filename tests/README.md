@@ -6,17 +6,17 @@ source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace test core --report .hep/evidence/core.json
 ```
 
-命令使用工作区的 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM`、`HARNESS_PYTHON` 和 `PATH`。可用 `--timeout-ms N` 设置单步等待限制，`--agent ID` 为独立包套件指定业务智能体。使用 `test mock` 可在已配置本地 Mock 服务的隔离平台上验证真实 HTTP、MCP 工具和资源调用。
+## 按功能选测
 
-`workspace test python` 调度管理方法的[跨仓合同测试](test_method_contracts.py)及业务仓 Python 用例。`workspace test node` 调用业务仓的 `pnpm test`，覆盖报告构建工具和各智能体的行为回归。
+在[功能索引](features/index.json)按 BF 编号查 `suite`，执行 `./tools/hep-lab workspace test <suite> --report .hep/evidence/<批次>.json`。环境、依赖和测试文件由[测试驱动](runner.mts)解析。按用例编号定位第 21 章同名标题，如 `#AS01`。原文关联与项目补充关联分列。`checkpointLinks` 指向[深度诊断](journey-deep.mts)，签发使用[主路径](journey-contract.mts)。
 
-本机单元回归可运行 `./tools/hep-lab workspace test unit`，此入口和平台的类型检查、组合合同测试使用 Node 环境。`test node` 调度插件、Runtime、研发方法和原生 LFX 验收。H03 原生 LFX 用例由 Node 运行，使用已准备的锁定 LFX 解释器执行 Graph 和 Component。部署、研究和业务回归仍按实际依赖准备测试环境。
+`smoke` 离线核对已冻结的来源、套件、插件和检查点。来源变更时执行 `node tests/features/baseline.mts <v4.4资料目录>`，按清单重读两章，核对标题、用例和原始关联后再更新来源摘要。运行映射检查无法代替实际功能验证。
 
-隔离工作区、协议样本、组合 Loader 和报告 Loader 由程序仓的 `tests/support/` 提供。控制仓和数据仓的测试从选定的程序根装载这些文件。
+手工复核时保存同批源码、配置、运行身份与回执，分别标注静态、Mock、真实模型和外部业务结果。
 
-按功能定位回归入口和判据见 [32 组功能验证](features/README.md)。
-
-`core` 运行公共回归套件。`evaluation-feedback` 可单独验证原生反馈、证据范围、去重、人工确认和用例写入，指定隔离目标时还会在浏览器中验证「评测反馈」页签。端到端验收使用下列 12 个阶段和逐阶段完成条件。
+- 写入、升级、恢复只用隔离目标。先确认备份可恢复，记录切换前的对象、引用、配置与新增数据处理方式。重跑不能重复写入，拒绝后无部分写入。回退后验证原数据与关联仍可读。
+- 关联会话、工具调用、原 Run 与业务回读。验证跨账号、跨实例和过期授权被拒绝，丢失回执时先核对原操作。模型参与查实际请求，标明无模型执行。
+- 对照制品、实际镜像和加载版本，分别核验托管、独立、离线及重启后状态。恢复测试授权、地址和绑定，只清理本批资源。续跑材料标明用途与回收日期。
 
 ## 01–12 核心用户旅程
 
