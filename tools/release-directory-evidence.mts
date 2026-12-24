@@ -100,31 +100,24 @@ export function verifyWorkspaceDirectoryReport(bytes: Buffer, scope: SourceScope
   return report.pluginSources as Awaited<ReturnType<typeof verifyWorkspacePluginSources>>
 }
 
-export async function captureCandidateDirectories(root: string, out: string,
-  candidate: Pick<SourceScope, 'commits' | 'paths' | 'directoryLayoutVersion' | 'createdAt'>,
-  { runner, checkerVersion }: { runner: string; checkerVersion: string }, worktrees: Map<Repository, string>) {
-  const { paths, commits, directoryLayoutVersion } = candidate
-  const workspaceRoot = realpathSync(root)
-  const platform = join(workspaceRoot, paths.platform)
-  const contractFile = join(platform, 'packages/host/hep-context/resources/directory-layout.json')
-  const contractSha256 = sha256(readFileSync(contractFile))
-  const scope = () => ({ ...candidate, workspaceRoot, contractSha256, checkerVersion, finishedAt: Date.now() })
-  const save = (label: string, bytes: Buffer) => {
-    writeFileSync(join(out, 'evidence', `${label}.json`), bytes, { mode: 0o600, flag: 'wx' })
-    return sha256(bytes)
-  }
+async function verifyCandidateFrozenDirectories(root: string, paths: Pick<CandidatePaths, 'platform' | 'data'>,
+  delegated: readonly { ownerId: string; path: string }[]) {
+  const frozenCheck = join(root, paths.platform, 'packages/host/hep-mcp/contracts/lfx-frozen-assets.ts')
+  const { verifyFrozenLfxDirectories } = await import(pathToFileURL(frozenCheck).href)
+  const expected = requireFrozenLfxDirectoryList(verifyFrozenLfxDirectories(join(root, paths.data)))
+  const actual = delegated.filter(row => row.ownerId === 'frozen-lfx-sources').map(row => row.path).sort()
+  assert.deepEqual(actual, expected.map(path => paths.data + '/' + path), '候选冻结组合登记与实体目录不一致')
+  return expected
+}
+
+async function workspaceDirectoryScan({ workspaceRoot, paths, commits, directoryLayoutVersion, contractSha256 }:
+  Pick<SourceScope, 'workspaceRoot' | 'paths' | 'commits' | 'directoryLayoutVersion' | 'contractSha256'>) {
   const { valid, layout, issues, checks, plugin_sources: pluginSources } = await verifyWorkspaceLayout(workspaceRoot, true)
   let frozenLfxDirectories: string[] | undefined
   let frozenFailure: Error | undefined
   if (valid) {
-    try {
-      const frozenCheck = join(platform, 'packages/host/hep-mcp/contracts/lfx-frozen-assets.ts')
-      const { verifyFrozenLfxDirectories } = await import(pathToFileURL(frozenCheck).href)
-      frozenLfxDirectories = requireFrozenLfxDirectoryList(verifyFrozenLfxDirectories(join(workspaceRoot, paths.data)))
-      const actual = layout.delegated.filter((row: { ownerId: string }) => row.ownerId === 'frozen-lfx-sources')
-        .map((row: { path: string }) => row.path).sort()
-      assert.deepEqual(actual, frozenLfxDirectories.map(path => paths.data + '/' + path), '候选冻结组合登记与实体目录不一致')
-    } catch (error) {
+    try { frozenLfxDirectories = await verifyCandidateFrozenDirectories(workspaceRoot, paths, layout.delegated) }
+    catch (error) {
       frozenFailure = error instanceof Error ? error : new Error(String(error))
     }
   }
@@ -134,6 +127,22 @@ export async function captureCandidateDirectories(root: string, out: string,
   const scan = Buffer.from(JSON.stringify({ ...layout, ok: valid && !frozenFailure, schemaVersion: 1, frozenLfxDirectories,
     checks: results, workspaceIssues: frozenFailure ? [...issues, frozenFailure.message] : issues,
     checkedAt: new Date().toISOString(), contractSha256, commits, directoryLayoutVersion, ...(pluginSources && { pluginSources }) }, null, 2) + '\n')
+  return { scan, frozenLfxDirectories, frozenFailure }
+}
+
+export async function captureCandidateDirectories(root: string, out: string,
+  candidate: Pick<SourceScope, 'commits' | 'paths' | 'directoryLayoutVersion' | 'createdAt'>,
+  { runner, checkerVersion }: { runner: string; checkerVersion: string }, worktrees: Map<Repository, string>) {
+  const { paths } = candidate
+  const workspaceRoot = realpathSync(root)
+  const contractFile = join(workspaceRoot, paths.platform, 'packages/host/hep-context/resources/directory-layout.json')
+  const contractSha256 = sha256(readFileSync(contractFile))
+  const scope = () => ({ ...candidate, workspaceRoot, contractSha256, checkerVersion, finishedAt: Date.now() })
+  const save = (label: string, bytes: Buffer) => {
+    writeFileSync(join(out, 'evidence', `${label}.json`), bytes, { mode: 0o600, flag: 'wx' })
+    return sha256(bytes)
+  }
+  const { scan, frozenLfxDirectories, frozenFailure } = await workspaceDirectoryScan(scope())
   const reports: Record<string, string> = { [workspaceDirectoryReport]: save(workspaceDirectoryReport, scan) }
   if (frozenFailure) throw frozenFailure
   verifyWorkspaceDirectoryReport(scan, scope())
