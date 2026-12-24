@@ -620,7 +620,8 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   git(program, 'add', 'advance-head'); git(program, 'commit', '-qm', 'fixture advance switch')
   write(report, JSON.stringify({ ...evidence, commit: git(program, 'rev-parse', 'HEAD') }))
   const candidateHeadDrift = join(root, '.hep/releases/official-head-drift')
-  await assert.rejects(main([...candidateArgs, '--output', candidateHeadDrift]), /来源提交与工作区锁不同/)
+  await assert.rejects(main([...candidateArgs, '--output', candidateHeadDrift]),
+    /platform 当前提交 [a-f0-9]{40} 与来源锁 [a-f0-9]{40} 不一致/)
   await main(['lock', '--root', root, '--sources-only'])
   git(root, 'add', '.hep/workspace.lock.yaml'); git(root, 'commit', '-qm', 'locked fixture source')
   await assert.rejects(main([...candidateArgs, '--output', candidateHeadDrift]), /正式候选打包期间仓库来源提交发生变化/)
