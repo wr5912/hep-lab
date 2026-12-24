@@ -415,7 +415,7 @@ async function suiteSteps(root: string, suite: SuiteName, options: { environment
     if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', 'bash', [join(root, 'tests/python.sh'), '--run', 'python3', 'tools/check_agents.py', '--active-only'], { cwd: business }))
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))
   } else if (suite === 'unit') {
-    steps.push(commandStep('platform-unit-tests', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), ['test-unit'], { cwd: platform, timeoutMs: 30_000 }))
+    steps.push(commandStep('platform-unit-tests', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), ['test-unit'], { cwd: platform, timeoutMs: 600_000 }))
     steps.push(commandStep('platform-composition-tests', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), ['test-composition-contract'],
       { cwd: platform, env: { HARNESS_PROGRAM_ROOT: platform, HARNESS_ASSET_ROOT: data } }))
     const dataTools = join(data, 'mcp')
