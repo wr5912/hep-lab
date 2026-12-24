@@ -12,7 +12,7 @@ import { journeyAgentId, journeyContract, journeyContractVersion } from '../test
 import { directoryContractSha256, verifyJourneyInstallationSources } from '../tests/journey-layout.mts'
 import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, verifyBuildCheck } from './package.mts'
-import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleReport, recordCandidateWorktree, verifySourceDirectoryReport,
+import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleReport, recordCandidateWorktree, requireFrozenLfxDirectoryList, verifySourceDirectoryReport,
   verifyWorkspaceDirectoryReport, workspaceDirectoryReport, type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, verifyPluginPublications } from './plugin-publication.mts'
 import { verifyPluginReleaseArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
@@ -85,7 +85,7 @@ function existingReceipt(path: string, expected: Record<string, unknown>, verifi
   return actual
 }
 
-export function readReleaseCandidate(root: string, directory: string) {
+export function readReleaseCandidate(root: string, directory: string, { historical = false }: { historical?: boolean } = {}) {
   const manifestPath = join(directory, 'release.manifest.yaml')
   const snapshotPath = join(directory, 'config.snapshot.json')
   regularFile(manifestPath)
@@ -108,6 +108,10 @@ export function readReleaseCandidate(root: string, directory: string) {
   if (manifest.kind === 'all') assert.deepEqual(manifest.agentImage, snapshot.agentImage, '候选清单和配置快照的独立包 Runtime 镜像不一致')
   assert.equal(dirname(release.archive), join(directory, 'platform-bundle'), '平台 ZIP 须位于候选的 platform-bundle 目录')
   assert.equal(release.artifact.path, relative(directory, release.archive), '候选清单的平台 ZIP 路径无效')
+  if (!historical) {
+    assert.equal(snapshot.directoryLayoutVersion, 3, '当前签发要求七仓分离目录合同')
+    assert.equal(snapshot.pluginSourceRepositories, true, '当前签发要求七仓来源和两个插件仓发布原件')
+  }
   const paths = candidateRepositoryPaths(manifest.repositories ?? {}, snapshot.directoryLayoutVersion, snapshot.pluginSourceRepositories === true)
   assert.ok(paths.platform_plugins || snapshot.pluginPublications === undefined, '只有七仓候选可携带插件发布快照')
   const commits = Object.fromEntries(Object.keys(paths).map(key => [key, manifest.repositories[key]?.commit]))
@@ -161,14 +165,15 @@ function verifyCandidateBuildChecks(directory: string, { manifest, commits, path
 }
 
 function verifyCandidateDirectories(directory: string, { manifest, commits, paths, snapshot }: ReturnType<typeof readReleaseCandidate>,
-  buildChecks: ReturnType<typeof verifyCandidateBuildChecks>) {
+  buildChecks: ReturnType<typeof verifyCandidateBuildChecks>, historical?: boolean) {
   const binding = manifest.directoryCheckEvidence
   assert.ok(binding?.schemaVersion === 1 && binding.sourceSha256 === manifest.sourceSha256,
     '候选缺少绑定本批次的严格目录检查原件')
   assert.ok(typeof binding.workspaceRoot === 'string' && binding.workspaceRoot === resolve(binding.workspaceRoot),
     '候选严格目录检查缺少安装前的实体仓根')
   assert.equal(binding.workspaceRoot, buildChecks.binding.workspaceRoot, '目录与构建检查的实体仓根不一致')
-  const contractSha256 = directoryContractSha256()
+  const contractSha256 = historical ? binding.contractSha256 : directoryContractSha256()
+  assert.match(contractSha256, /^[a-f0-9]{64}$/, '候选目录合同摘要无效')
   assert.equal(binding.contractSha256, contractSha256, '候选严格目录检查的合同摘要与签发版本不符')
   const rules = candidateDirectoryRulesFor(paths)
   const required = [workspaceDirectoryReport, ...rules.map(directoryRuleReport)].sort()
@@ -182,14 +187,22 @@ function verifyCandidateDirectories(directory: string, { manifest, commits, path
   }
   const scope = { workspaceRoot: binding.workspaceRoot, contractSha256, commits, paths, directoryLayoutVersion: snapshot.directoryLayoutVersion,
     checkerVersion: buildChecks.binding.checkerVersion, createdAt: manifest.createdAt, finishedAt: Date.parse(manifest.finishedAt) }
-  const pluginSources = verifyWorkspaceDirectoryReport(raw(workspaceDirectoryReport), scope)
+  const workspaceReport = raw(workspaceDirectoryReport)
+  const pluginSources = verifyWorkspaceDirectoryReport(workspaceReport, scope)
+  const frozenLfxDirectories = historical ? undefined : requireFrozenLfxDirectoryList(binding.frozenLfxDirectories)
+  if (frozenLfxDirectories) {
+    const scan = JSON.parse(workspaceReport.toString('utf8'))
+    assert.deepEqual(requireFrozenLfxDirectoryList(scan.frozenLfxDirectories), frozenLfxDirectories, '实体目录原件与候选冻结编排范围不同')
+    const directories = scan.delegated.filter((row: any) => row?.ownerId === 'frozen-lfx-sources').map((row: any) => row.path).sort()
+    assert.deepEqual(directories, frozenLfxDirectories.map(path => `${paths.data}/${path}`), '候选扫描缺少对应的冻结组合目录')
+  }
   for (const rule of rules) {
     const label = directoryRuleReport(rule)
     const result = verifySourceDirectoryReport(raw(label), rule, scope)
     assert.deepEqual(result.checker, buildChecks.checker, `${label} 的检查器版本或环境与构建前检查不同`)
     recordCandidateWorktree(buildChecks.worktrees, rule.repository, result.worktreeSha256, label)
   }
-  return { binding, pluginSources }
+  return { binding, pluginSources, frozenLfxDirectories, contractSha256 }
 }
 
 async function verifyCandidatePluginPublications(root: string, directory: string, candidate: ReturnType<typeof readReleaseCandidate>,
@@ -328,14 +341,15 @@ function issueReceipt(root: string, directory: string, binding: Record<string, u
   return { receipt, dryRun: false, accepted }
 }
 
-export async function acceptRelease(options: { root: string; release: string; report: string; dryRun?: boolean; progress?: (message: string) => void }) {
+export async function acceptRelease(options: { root: string; release: string; report: string; dryRun?: boolean; historical?: boolean; progress?: (message: string) => void }) {
   options.progress?.('正在核对候选批次和完整旅程报告')
   const root = realpathSync(options.root)
   const directory = resolve(root, options.release)
-  const candidate = readReleaseCandidate(root, directory)
+  assert.ok(!options.historical || options.dryRun, '历史批次仅支持 --historical --dry-run 复核')
+  const candidate = readReleaseCandidate(root, directory, { historical: options.historical })
   const { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits } = candidate
   const buildChecks = verifyCandidateBuildChecks(directory, candidate)
-  const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks)
+  const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks, options.historical)
   const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks)
   const reportPath = resolve(root, options.report)
   const journey = readJourneyReport(reportPath, candidate, pluginPublications)
@@ -364,7 +378,8 @@ export async function acceptRelease(options: { root: string; release: string; re
     fileIdentities.push([path, identity])
   }
   verifyCoreProof(evidenceDirectory, report.journeyChain, report.batch.release, report.online.workspace,
-    { verifyFrozenOwners: true, pluginMedia: pluginPublications })
+    { verifyFrozenOwners: true, frozenLfxDirectories: directoryChecks.frozenLfxDirectories,
+      layoutSha256: directoryChecks.contractSha256, pluginMedia: pluginPublications })
   const standalone = report.batch.release.standalone
   fileIdentities.push(...await verifyStandaloneFiles(directory, manifest, standalone))
   const sidecar = `${release.archive}.sha256`
@@ -400,9 +415,9 @@ export async function acceptRelease(options: { root: string; release: string; re
 
 async function main() {
   const { values } = parseArgs({ options: { release: { type: 'string' }, report: { type: 'string' },
-    'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })
+    'dry-run': { type: 'boolean' }, historical: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })
   if (values.help) {
-    console.log('tools/hep-lab release --release <候选批次目录> --report <journeys报告.json> [--dry-run]')
+    console.log('tools/hep-lab release --release <候选批次目录> --report <journeys报告.json> [--dry-run [--historical]]')
     return
   }
   assert.ok(values.release && values.report, '须同时指定 --release 候选批次目录和 --report journeys 报告')
@@ -417,7 +432,8 @@ async function main() {
     if (stage && seconds >= 15) console.error(`hep-lab release ${stage}，已用时 ${seconds} 秒`)
   }, 15_000)
   try {
-    const result = await acceptRelease({ root: workspaceRoot, release: values.release, report: values.report, dryRun: values['dry-run'], progress })
+    const result = await acceptRelease({ root: workspaceRoot, release: values.release, report: values.report,
+      dryRun: values['dry-run'], historical: values.historical, progress })
     progress(result.dryRun ? '已完成发布预检' : '正式发布回执已就绪')
     console.log(JSON.stringify(result, null, 2))
   } finally { clearInterval(heartbeat) }

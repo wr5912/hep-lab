@@ -556,6 +556,10 @@ test('七仓完整安装只核对随包恢复的五个工作树，并保留七�
   } })
   const frozen = [readFileSync(f.configPath), readFileSync(sourceLock)]
   assert.throws(() => verify(f.root), /仓库尚未准备：.*dsh-platform-plugins/)
+  save(f.configPath, { ...f.config, directory_layout_version: 3 })
+  assert.throws(() => verify(f.root), /七仓研发工作区缺少来源：platform_plugins、business_plugins/)
+  await assert.rejects(packageWorkspace(['lock', '--sources-only', '--dry-run', '--root', f.root]), /七仓研发工作区缺少来源/)
+  writeFileSync(f.configPath, frozen[0])
 
   const installation = join(f.root, names.platform, '.hep/state/installation.json')
   mkdirSync(dirname(installation), { recursive: true })
@@ -628,7 +632,7 @@ test('doctor 按旧布局目录合同接受工作区测试与任务暂存，拒�
   mkdirSync(taskOutput, { recursive: true })
   writeFileSync(join(taskOutput, 'result.txt'), 'task data')
   const original = readFileSync(join(f.root, '.hep/state/manifest.json'))
-  const ready = await doctor(f.root)
+  const ready = await doctor(f.root, undefined, true)
   assert.equal(ready.valid, true, JSON.stringify(ready.issues))
   assert.equal(Object.keys(ready.repository_inventory).length, 5)
   assert.equal(ready.repository_inventory.workspace.branch, 'main')
@@ -640,7 +644,7 @@ test('doctor 按旧布局目录合同接受工作区测试与任务暂存，拒�
   assert.equal(git(f.root, 'check-ignore', 'manager-workspace/ignored.csv'), 'manager-workspace/ignored.csv')
   mkdirSync(join(manager, '.local/tasks'), { recursive: true })
   assert.equal(git(f.root, 'check-ignore', 'manager-workspace/.local'), 'manager-workspace/.local')
-  const result = await doctor(f.root)
+  const result = await doctor(f.root, undefined, true)
   assert.equal(result.valid, false)
   assert.ok(result.layout.issues.some(issue => issue.code === 'undeclared_directory' && issue.path === 'manager-workspace/.local'))
   assert.deepEqual(result.manager_workspace.unexpected.map(item => item.path).sort(), ['.local', 'ignored.csv'])
@@ -651,11 +655,34 @@ test('doctor 按旧布局目录合同接受工作区测试与任务暂存，拒�
   symlinkSync(f.temp, join(manager, '.local'))
   rmSync(temporary, { recursive: true })
   symlinkSync(f.temp, temporary)
-  const withLinks = await doctor(f.root)
+  const withLinks = await doctor(f.root, undefined, true)
   for (const path of ['.local', '.tmp']) {
     assert.ok(withLinks.layout.issues.some(issue => issue.path === `manager-workspace/${path}` && issue.code === 'invalid_directory_entry'))
   }
 })
+test('统一来源锁核对拒绝漏仓、错误路径、目录版本和来源', async t => {
+  const { workspaceLockIssues } = await import('../tools/workspace-lock.mts')
+  const version = 3, revision = 'a'.repeat(40)
+  const actual = {
+    data: { path: names.data, commit: revision, urls: ['https://example.invalid/data.git'] },
+    platform: { path: names.platform, commit: revision, urls: ['https://example.invalid/program.git'] },
+  }
+  const lock = { schemaVersion: 1, directoryLayoutVersion: version, repositories: {
+    data: { path: names.data, commit: revision, url: 'git@example.invalid:data.git' },
+    platform: { path: names.platform, commit: revision, url: 'https://example.invalid/program.git' },
+  } }
+  assert.deepEqual(workspaceLockIssues('.', version, actual, lock), [])
+  lock.directoryLayoutVersion = 2
+  lock.repositories.data.path = repositoryPaths.data
+  lock.repositories.data.url = 'https://example.invalid/other.git'
+  assert.deepEqual(workspaceLockIssues('.', version, actual, { ...lock, repositories: { data: lock.repositories.data } }), [
+    '来源锁的目录合同版本与工作区不符',
+    `来源锁的 data 路径不符，应为 ${names.data}`,
+    '来源锁的 data Git 来源与声明不符',
+    '来源锁缺少 platform 的完整提交',
+  ])
+})
+
 test('verify 在子仓 HEAD 与工作区锁不匹配时列出期望与实际提交', async t => {
   const f = fixture(t); (await initialize(f.root))
   const platform = join(f.root, repositoryPaths.platform)

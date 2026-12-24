@@ -12,6 +12,7 @@ import { runHostedDelivery, switchHostedDeliveryVersions } from './delivery-jour
 import { runStandaloneRollback, verifyInitialStandaloneObservation, writeStandaloneAcceptanceSeed } from './delivery-journey-standalone.mts'
 import { deepSeekFlash1017 } from './configuration-settings.mts'
 import { testScratch } from '../tools/storage.mts'
+import { isBusinessAncestor } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-git-history.ts'
 
 type Handoff = ReturnType<typeof readDeliveryHandoff>
 type Version = Handoff['selection']['version']
@@ -239,7 +240,7 @@ export async function resumeDelivery(input: ResumeInput) {
   const commit = source.split('@')[1]
   assert.ok(source.startsWith(version.sourceId.split('@')[0] + '@') && /^[a-f0-9]{40}$/.test(commit) && source !== version.sourceId)
   const repository = installedRepositoryLayout(dirname(input.program)).business
-  execFileSync('git', ['merge-base', '--is-ancestor', version.sourceRef.slice(4), commit], { cwd: repository, timeout: 8000 })
+  assert.ok(isBusinessAncestor(repository, version.sourceRef.slice(4), commit), '恢复后的交付版本须基于已验收版本')
   const detail = await platform('agents/business/detail', { source })
   assert.ok(detail.dirty === false && detail.commit === commit && detail.source_id === source
     && detail.digest === `sha256:${candidates.value.exported.sourceSha256}` && containerId.test(detail.digest.slice(7)))

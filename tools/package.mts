@@ -7,9 +7,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { repositoryLayoutFor, repositoryPathsFor, verifyWorkspacePluginSources } from './hep-lab-space.mts'
+import { loadSources, repositoryLayoutFor, repositoryPathsFor, sourceUrls, verifyWorkspacePluginSources } from './hep-lab-space.mts'
 import { listRepositories } from './hep-lab-repos.mts'
-import { readWorkspaceLock } from './workspace-lock.mts'
+import { readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, recordCandidateWorktree,
   type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from './plugin-publication.mts'
@@ -166,22 +166,17 @@ function candidateLock(root: string, repositories: ReturnType<typeof repositoryS
   if (readFileSync(join(root, '.hep/workspace.lock.yaml'), 'utf8').trim() !== git(root, ['show', `${repositories.workspace.commit}:.hep/workspace.lock.yaml`])) {
     throw Error('正式候选的工作区锁与控制仓提交不同')
   }
-  assert.deepEqual(Object.keys(lock.repositories ?? {}).sort(), Object.keys(repositories).sort(), '正式候选工作区锁的仓库集合与来源清单不符')
-  for (const [key, source] of Object.entries(repositories)) {
-    const pinned = lock.repositories?.[key]?.commit
-    if (!/^[0-9a-f]{40}$/.test(pinned ?? '')) throw Error(`正式候选的工作区锁缺少 ${key} 来源提交`)
-    if (source.commit === pinned) continue
-    if (key === 'workspace' && lock.controlCommit !== 'exact') {
-      try { git(root, ['merge-base', '--is-ancestor', pinned, source.commit]); continue } catch {}
-    }
-    throw Error(`正式候选的 ${key} 来源提交与工作区锁不同`)
-  }
+  const declared = loadSources(root).repositories
+  const actual = Object.fromEntries(Object.entries(repositories).map(([key, source]) =>
+    [key, { ...source, urls: key === 'workspace' ? [source.url] : sourceUrls(declared[key]) }]))
+  const issues = workspaceLockIssues(root, 3, actual, lock)
+  if (issues.length) throw Error(issues.join('\n'))
   return lock
 }
 
 function releaseSourceLayout(root: string) {
   const layout = repositoryLayoutFor(root)
-  if (layout.pluginSourcesDeclared && !layout.paths.platform_plugins) {
+  if (layout.installed || layout.version !== 3 || !layout.paths.platform_plugins || !layout.paths.business_plugins) {
     throw Error('七仓来源锁和正式候选须在包含两个插件源仓的研发工作区生成')
   }
   return layout
@@ -193,10 +188,8 @@ async function freezeCandidateSources(root: string, publicationInput?: string) {
   const directoryLayoutVersion = declared.version
   const paths = candidateRepositoryPaths(repositories, directoryLayoutVersion, Boolean(declared.paths.platform_plugins))
   const lock = candidateLock(root, repositories)
-  if (Boolean(paths.platform_plugins) !== Boolean(publicationInput)) {
-    throw Error(paths.platform_plugins ? '七仓正式候选需要 --plugin-publications <插件发布原件目录>' : '--plugin-publications 仅用于七仓正式候选')
-  }
-  const publication = publicationInput ? await freezePluginPublication(root, publicationInput, lock.pluginSources) : undefined
+  if (!publicationInput) throw Error('七仓正式候选需要 --plugin-publications <插件发布原件目录>')
+  const publication = await freezePluginPublication(root, publicationInput, lock.pluginSources)
   return { repositories, lock, paths, directoryLayoutVersion, publication }
 }
 

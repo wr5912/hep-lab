@@ -55,10 +55,10 @@ export async function inspectJourneyLayout(program: string, root: string, layout
   return { ...result, contractSha256 }
 }
 
-export function assertJourneyLayout(result: unknown, root: string, layout: Layout) {
+export function assertJourneyLayout(result: unknown, root: string, layout: Layout, expectedSha256 = directoryContractSha256()) {
   const report = result as (Inspection & { contractSha256: string }) | undefined
   assert.ok(report?.ok === true && report.layout === layout && report.root === resolve(root)
-    && report.contractSha256 === directoryContractSha256() && Array.isArray(report.issues) && report.issues.length === 0
+    && report.contractSha256 === expectedSha256 && Array.isArray(report.issues) && report.issues.length === 0
     && Array.isArray(report.delegated),
   `${layout} 目录校验缺失、安装根或合同摘要不符，或存在违规路径`)
 }

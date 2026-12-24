@@ -15,6 +15,7 @@ import { collectEntries, sha256File } from '../harness-engineering-platform/pack
 import { withHttpClient } from '../harness-engineering-platform/packages/host/hep-mcp/src/client-http.ts'
 import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
 import { harnessDigest } from '../harness-engineering-platform/packages/host/hep-assets/contracts/installed-harness-digest.ts'
+import { isBusinessAncestor } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-git-history.ts'
 import { deployToolRoot } from './deploy-tool-path.mts'
 import { publicOutput } from '../tools/package.mts'
 import { beginOperation, requireOperationScratch } from '../tools/operation-registry.mts'
@@ -561,8 +562,7 @@ async function verifyReinstallPair(current: StandaloneEdition, previous: Standal
   '独立回退需要同批固定程序、同架构镜像、两个不同版本的已核对离线包')
   const repository = installedRepositoryLayout(dirname(current.source.program)).business
   assert.equal(realpathSync(repository), repository, '独立回退须在同批业务仓核对 Git 历史')
-  try { await run('git', ['merge-base', '--is-ancestor', previousSource.tag, currentSource.tag], { cwd: repository, timeout: 8_000 }) }
-  catch { throw new Error('独立回退包的版本不是当前交付版本的祖先') }
+  assert.ok(isBusinessAncestor(repository, previousSource.tag, currentSource.tag), '独立回退包的版本关系不符')
 }
 
 function retainedHome({ target, homeDirectory }: { target: string; homeDirectory: Medium['homeDirectory'] }) {

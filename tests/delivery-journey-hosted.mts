@@ -7,6 +7,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { businessIdentity, businessSelector } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
+import { isBusinessAncestor } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-git-history.ts'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
 import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
@@ -157,8 +158,8 @@ export async function switchHostedDeliveryVersions(handoff: ReturnType<typeof re
   assert.ok(trial, '变体交付缺少 08 已验收父版')
   const trialIdentity = fixedDeliverySource(trial)
   assert.equal(trialIdentity.tag, trialRevision, '变体回退目标须是 08 已评测的固定父版')
-  const history = selected.variantId ? [trialRevision, releasedRevision] : [releasedRevision, trialRevision]
-  execFileSync('git', ['merge-base', '--is-ancestor', ...history], { cwd: installedRepositoryLayout(dirname(program)).business, timeout: 8000, stdio: 'ignore' })
+  const [ancestor, descendant] = selected.variantId ? [trialRevision, releasedRevision] : [releasedRevision, trialRevision]
+  assert.ok(isBusinessAncestor(installedRepositoryLayout(dirname(program)).business, ancestor, descendant), '托管回退版本关系不符')
   const base = new URL(harness.development.environment.base)
   assert.ok(base.hostname === dockerBridgeAddress() && base.port !== '18120')
   const { platform } = await openPrivatePlatform(base, data, workspaceId)

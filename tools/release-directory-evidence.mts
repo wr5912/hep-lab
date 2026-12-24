@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { repositoryPaths, repositoryPathsForLayout, verifyWorkspacePluginSources } from './hep-lab-space.mts'
+import { repositoryPaths, repositoryPathsForLayout, verifyWorkspaceLayout, type verifyWorkspacePluginSources } from './hep-lab-space.mts'
+import { lfxFrozenDirectory } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/lfx-python-path.ts'
 
 const basePaths = { workspace: '.', ...repositoryPaths }
 export type CandidatePaths = typeof basePaths & Partial<Record<'platform_plugins' | 'business_plugins', string>>
@@ -22,6 +23,12 @@ type SourceScope = {
 }
 
 export const workspaceDirectoryReport = 'workspace-directory-layout'
+
+export function requireFrozenLfxDirectoryList(value: unknown): string[] {
+  assert.ok(Array.isArray(value) && value.every(path => typeof path === 'string' && lfxFrozenDirectory.test(path))
+    && new Set(value).size === value.length, '候选缺少有效的冻结组合预期目录清单')
+  return [...value].sort()
+}
 export function candidateRepositoryPaths(repositories: Record<string, { path?: string }>, version: unknown, includesPluginSources = false): CandidatePaths {
   const paths = { workspace: '.', ...repositoryPathsForLayout(version, includesPluginSources) }
   assert.deepEqual(Object.keys(repositories).sort(), Object.keys(paths).sort(), '候选仓库集合与目录合同不符')
@@ -99,7 +106,6 @@ export async function captureCandidateDirectories(root: string, out: string,
   const { paths, commits, directoryLayoutVersion } = candidate
   const workspaceRoot = realpathSync(root)
   const platform = join(workspaceRoot, paths.platform)
-  const layoutFile = join(platform, 'packages/host/hep-context/contracts/directory-layout.ts')
   const contractFile = join(platform, 'packages/host/hep-context/resources/directory-layout.json')
   const contractSha256 = sha256(readFileSync(contractFile))
   const scope = () => ({ ...candidate, workspaceRoot, contractSha256, checkerVersion, finishedAt: Date.now() })
@@ -107,9 +113,18 @@ export async function captureCandidateDirectories(root: string, out: string,
     writeFileSync(join(out, 'evidence', `${label}.json`), bytes, { mode: 0o600, flag: 'wx' })
     return sha256(bytes)
   }
-  const { inspectLayout } = await import(pathToFileURL(layoutFile).href)
-  const pluginSources = paths.platform_plugins && await verifyWorkspacePluginSources(workspaceRoot)
-  const scan = Buffer.from(JSON.stringify({ ...inspectLayout(workspaceRoot, 'workspace'), schemaVersion: 1,
+  const verification = await verifyWorkspaceLayout(workspaceRoot, true)
+  assert.ok(verification.valid, verification.issues.join('\n'))
+  const frozenCheck = join(platform, 'packages/host/hep-mcp/contracts/lfx-frozen-assets.ts')
+  const { verifyFrozenLfxDirectories } = await import(pathToFileURL(frozenCheck).href)
+  const frozenLfxDirectories = requireFrozenLfxDirectoryList(verifyFrozenLfxDirectories(join(workspaceRoot, paths.data)))
+  const inspected = verification.layout
+  const prefix = paths.data + '/'
+  const actual = inspected.delegated.filter((row: { ownerId: string }) => row.ownerId === 'frozen-lfx-sources')
+    .map((row: { path: string }) => row.path).sort()
+  assert.deepEqual(actual, frozenLfxDirectories.map(path => prefix + path), '候选冻结组合登记与实体目录不一致')
+  const pluginSources = verification.plugin_sources
+  const scan = Buffer.from(JSON.stringify({ ...inspected, schemaVersion: 1, frozenLfxDirectories,
     checkedAt: new Date().toISOString(), contractSha256, commits, directoryLayoutVersion, ...(pluginSources && { pluginSources }) }, null, 2) + '\n')
   const reports: Record<string, string> = { [workspaceDirectoryReport]: save(workspaceDirectoryReport, scan) }
   verifyWorkspaceDirectoryReport(scan, scope())
@@ -128,5 +143,5 @@ export async function captureCandidateDirectories(root: string, out: string,
     if (!checked.ok) console.error(`${label} 未通过，保留诊断候选和检查原件；正式签发须通过该检查`)
   }
   assert.equal(sha256(readFileSync(contractFile)), contractSha256, '采集期间工作区目录合同发生变化')
-  return { schemaVersion: 1, workspaceRoot, contractSha256, reports }
+  return { schemaVersion: 1, workspaceRoot, contractSha256, frozenLfxDirectories, reports }
 }

@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
-import { repositoryPathsFor, status as workspaceStatus, verify as verifyWorkspace } from '../tools/hep-lab-space.mts'
+import { repositoryPathsFor, status as workspaceStatus, verifyWorkspaceLayout } from '../tools/hep-lab-space.mts'
 import { publicOutput } from '../tools/package.mts'
 import { managerHome } from '../harness-engineering-platform/packages/host/hep-context/contracts/manager-home.ts'
 import { journeyAgentId, journeyContract as userJourneys, journeyContractVersion, type JourneyDefinition, type JourneyId } from './journey-deep.mts'
@@ -183,10 +183,13 @@ function sha256(path: string) {
   try { return createHash('sha256').update(readFileSync(path)).digest('hex') } catch { return null }
 }
 
-function environmentSnapshot(root: string) {
+async function environmentSnapshot(root: string) {
   const snapshot: Record<string, unknown> = { root, node: process.version, platform: process.platform, arch: process.arch, startedAt: now() }
   try { snapshot.workspace = workspaceStatus(root) } catch (error) { snapshot.workspaceError = (error as Error).message }
-  try { snapshot.workspaceVerification = verifyWorkspace(root) } catch (error) { snapshot.workspaceVerificationError = (error as Error).message }
+  try {
+    const { layout, ...report } = await verifyWorkspaceLayout(root, true)
+    snapshot.workspaceVerification = { ...report, layout: { ok: layout.ok, issues: layout.issues } }
+  } catch (error) { snapshot.workspaceVerificationError = (error as Error).message }
   for (const file of ['.hep/workspace.lock.yaml', '.hep/state/hep-lab.yaml', join(repositoryPathsFor(root).data, 'config/deployment.yaml')]) {
     const path = join(root, file)
     if (existsSync(path)) snapshot[`sha256:${file}`] = sha256(path)
@@ -340,6 +343,19 @@ function registeredTestPaths(repository: string, suite: string) {
   const patterns: string[] = JSON.parse(readFileSync(registryPath, 'utf8')).test_suites?.[suite] ?? []
   return globSync(patterns, { cwd: repository }).sort().map(path => join(repository, path))
 }
+
+function missingPluginTestDependencies(repository: string) {
+  const manifests = ['package.json', ...globSync('packages/*/*/package.json', { cwd: repository })]
+  return manifests.flatMap(path => {
+    const manifest = join(repository, path)
+    const document = JSON.parse(readFileSync(manifest, 'utf8'))
+    const lookup = createRequire(manifest)
+    const dependencies = Object.keys({ ...document.devDependencies, ...document.peerDependencies })
+    return dependencies.filter(name => {
+      try { lookup.resolve(name); return false } catch { return true }
+    })
+  })
+}
 function lockedBrowserTools(platform: string, arch: string) {
   const tools = join(platform, 'packages/runtime/hep-business-runtime/adapter/browser-tools.mts')
   const image = JSON.parse(execFileSync(nodeExecutable(), [tools, 'inspect-tools', '--arch', arch, '--json'],
@@ -435,6 +451,15 @@ async function suiteSteps(root: string, suite: SuiteName, options: { environment
     steps.push(commandStep('runtime-node-tests', 'bash', ['tests/python.sh', '--run', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), 'test-runtime', ...(options.runtimeImage ? ['--image', options.runtimeImage] : [])], { timeoutMs: 300_000 }))
     steps.push(commandStep('research-node-tests', 'bash', ['tests/python.sh', '--run', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), 'test-research'], { timeoutMs: 600_000 }))
     steps.push(commandStep('business-tests', 'bash', [join(root, 'tests/python.sh'), '--run', join(root, 'manager-workspace/business-agents/tools/with-env.sh'), 'pnpm', 'test'], { cwd: join(root, 'manager-workspace/business-agents'), timeoutMs: 900_000 }))
+    for (const role of ['platform_plugins', 'business_plugins'] as const) {
+      const path = repositoryPaths[role]
+      if (!path) continue
+      const repository = join(root, path)
+      const files = registeredTestPaths(repository, 'node')
+      const missing = missingPluginTestDependencies(repository)
+      if (missing.length) blocked.push(blockedStep(role, `缺少插件仓锁定依赖：${missing.join('、')}`))
+      else addNodeTests(role, files, repository, { timeoutMs: 300_000 })
+    }
   } else if (suite === 'deploy' || suite === 'mcp') {
     if (options.exactBatch && !options.release) return { steps, blocked: [blockedStep('offline-zip-install-e2e', '01–12 旅程验收须指定当批 --release')] }
     steps.push(commandStep('offline-zip-install-e2e', 'node', ['tests/deploy.mts', '--output', join(options.evidenceDir, 'offline-install'),
@@ -941,7 +966,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   const scope = onlyInstall ? '01' : handoffJourney
   const stage = scope ? ` 旅程 ${scope}` : ''
   onProgress?.(`开始 ${options.suite}${stage}，正在核对工作区`)
-  const environment = environmentSnapshot(root)
+  const environment = await environmentSnapshot(root)
   const targetSha256 = options.journeyTarget ? sha256(resolve(root, options.journeyTarget)) : null
   const exactBatch = options.suite === 'journeys'
   const reportPath = resolve(root, options.report ?? join('.hep/evidence', `test-${Date.now()}.json`))
@@ -1023,11 +1048,15 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
     if (!/^[a-f0-9]{64}$/.test(release.artifact.sha256)) throw new Error('验收发布缺少 ZIP 摘要')
     const { standalone, pluginMedia } = options.chain
       ? await (await import('./journey-media.mts')).journeyMedia(root, release, options.standaloneArchive) : {}
+    const frozenLfxDirectories = options.chain
+      ? (await import('../tools/release-directory-evidence.mts')).requireFrozenLfxDirectoryList(
+        release.manifest.directoryCheckEvidence?.frozenLfxDirectories)
+      : undefined
     if (onlyInstall) {
       const missing = [release.archive, release.archive + '.sha256', release.installer].filter(path => !statSync(path, { throwIfNoEntry: false })?.isFile())
       if (missing.length) throw new Error(`候选批次缺少安装所需文件：${missing.map(path => relative(root, path)).join('、')}`)
     }
-    return { ...(pluginMedia && { pluginMedia }), release: { standalone, id: release.manifest.id, arch: release.snapshot.arch, environment: release.snapshot.environment,
+    return { pluginMedia, frozenLfxDirectories, release: { standalone, id: release.manifest.id, arch: release.snapshot.arch, environment: release.snapshot.environment,
       directoryLayoutVersion: release.snapshot.directoryLayoutVersion, image: release.manifest.image, archiveSha256: release.artifact.sha256,
       manifestSha256: sha256(join(release.directory, 'release.manifest.yaml')), repositories: release.manifest.repositories } }
   }).catch(error => ({ error: (error as Error).message })) : undefined
@@ -1085,7 +1114,8 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
         const expected = Object.fromEntries(Object.entries(release!.repositories).map(([key, value]) => [key, value.commit]))
         const pluginMedia = batch && 'release' in batch ? batch.pluginMedia : undefined
         verifyJourneyInstallationSources(actual, expected, pluginMedia)
-        verifyCoreProof(evidenceDir, chain.phases, release, actual.workspace, { pluginMedia })
+        const frozenLfxDirectories = batch && 'release' in batch ? batch.frozenLfxDirectories : undefined
+        verifyCoreProof(evidenceDir, chain.phases, release, actual.workspace, { pluginMedia, frozenLfxDirectories })
         online = actual
       } catch (error) {
         chainIdentityError = (error as Error).message

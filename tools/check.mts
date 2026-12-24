@@ -10,12 +10,11 @@ import { repositoryPathsFor } from './hep-lab-space.mts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const repositoryEntry = '.hep/hooks/hep-check'
-const workspaceChecker = join(root, 'harness-engineering-platform/scripts/check/runner.mts')
 const registry = '.hep/checks.json'
 type Report = { root: string; ok: boolean; checker?: unknown; error?: string }
 
-function pathsByRole() {
-  const paths = repositoryPathsFor(root)
+function pathsByRole(workspace: string) {
+  const paths = repositoryPathsFor(workspace)
   return { control: '.', platform: paths.platform, data: paths.data, manager: paths.platform_manager_dsh_home,
     business: paths.business_agents, ...(paths.platform_plugins && paths.business_plugins
       ? { platformPlugins: paths.platform_plugins, businessPlugins: paths.business_plugins } : {}) } satisfies Partial<Record<CheckRole, string>>
@@ -30,10 +29,10 @@ function registration(path: string, role: CheckRole, staged: boolean) {
   verifyRegistry(role, registryIds(bytes))
 }
 
-function executeCheck(path: string, role: CheckRole, args: string[], json: boolean, point: Point, expected: string[]): Report {
+function executeCheck(workspace: string, path: string, role: CheckRole, args: string[], json: boolean, point: Point, expected: string[]): Report {
   const version = args.includes('--version')
   const useWorkspaceChecker = role === 'platformPlugins' || role === 'businessPlugins'
-  const entry = useWorkspaceChecker ? workspaceChecker : join(path, repositoryEntry)
+  const entry = useWorkspaceChecker ? join(workspace, 'harness-engineering-platform/scripts/check/runner.mts') : join(path, repositoryEntry)
   const [executable, ...prefix] = useWorkspaceChecker ? [process.execPath, entry, '--root', path] : [entry]
   const command = json || version ? args : [...args, '--json']
   const result = spawnSync(executable!, [...prefix, ...command], { cwd: path, encoding: 'utf8',
@@ -54,11 +53,11 @@ function executeCheck(path: string, role: CheckRole, args: string[], json: boole
   return { ...repository, ...(report.checker ? { checker: report.checker } : {}) }
 }
 
-function checkRepositories(paths: Partial<Record<CheckRole, string>>, names: CheckRole[], args: string[], json: boolean, id?: string, point: Point = 'L') {
+function checkRepositories(workspace: string, paths: Partial<Record<CheckRole, string>>, names: CheckRole[], args: string[], json: boolean, id?: string, point: Point = 'L') {
   const repositories: Report[] = []
   const skipped: string[] = []
   for (const name of names) {
-    const path = resolve(root, paths[name]!)
+    const path = resolve(workspace, paths[name]!)
     try {
       registration(path, name, point === 'H')
       const expected = requiredAt(name, rules, point, id, args.some(item => item.startsWith('--commit-msg')))
@@ -66,7 +65,7 @@ function checkRepositories(paths: Partial<Record<CheckRole, string>>, names: Che
         skipped.push(name)
         continue
       }
-      repositories.push(executeCheck(path, name, args, json, point, expected))
+      repositories.push(executeCheck(workspace, path, name, args, json, point, expected))
     } catch (error) {
       const message = (error as Error).message
       console.error(`${path}  ERROR  ${message}`)
@@ -74,6 +73,11 @@ function checkRepositories(paths: Partial<Record<CheckRole, string>>, names: Che
     }
   }
   return { repositories, skipped }
+}
+
+export function inventoryWorkspaceChecks(workspace: string) {
+  const paths = pathsByRole(workspace)
+  return checkRepositories(workspace, paths, Object.keys(paths) as CheckRole[], ['--inventory', '--strict', '--json'], true)
 }
 
 function printJsonReport(result: ReturnType<typeof checkRepositories>, ok: boolean, durationMs: number) {
@@ -106,12 +110,12 @@ function main(argv: string[]) {
     console.log('用法：tools/hep-lab check [--repo control|platform|data|manager|business|platformPlugins|businessPlugins] [--id ID] [--changed] [--strict] [--inventory] [--json]\n默认检查来源清单中的仓库。可重复指定 --repo。指定 --id 时按仓库职责与执行阶段核对适用范围。')
     return 0
   }
-  const paths = pathsByRole()
+  const paths = pathsByRole(root)
   const names = [...new Set((values.repo as CheckRole[] | undefined) ?? Object.keys(paths) as CheckRole[])]
   for (const name of names) if (!Object.hasOwn(paths, name)) throw Error(`未知仓库：${name}`)
   const started = Date.now()
   const json = Boolean(values.json && !values.version)
-  const result = checkRepositories(paths, names, args, json, values.id as string | undefined, values.point as Point | undefined)
+  const result = checkRepositories(root, paths, names, args, json, values.id as string | undefined, values.point as Point | undefined)
   const { repositories, skipped } = result
   if (!repositories.length) throw Error(`所选仓库在此阶段无适用检查 ${values.id ?? ''}`)
   const ok = repositories.every(item => item.ok)
@@ -120,5 +124,7 @@ function main(argv: string[]) {
   return ok ? 0 : 1
 }
 
-try { process.exitCode = main(process.argv.slice(2)) }
-catch (error) { console.error(`hep check: ${(error as Error).message}`); process.exitCode = 2 }
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { process.exitCode = main(process.argv.slice(2)) }
+  catch (error) { console.error(`hep check: ${(error as Error).message}`); process.exitCode = 2 }
+}

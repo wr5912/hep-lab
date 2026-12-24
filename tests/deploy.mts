@@ -302,7 +302,12 @@ export async function main(argv = process.argv.slice(2)) {
   if (values['journey-install']) report.journey01 = journey01
   const save = (name: string, value: unknown) => writeFileSync(join(evidence, name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
   const persist = () => save('result.json', report)
-  const check = (name: string, ok: unknown, detail?: unknown) => { report.checks.push({ name, ok: Boolean(ok), detail }); persist(); assert.ok(ok, name); console.error(`通过：${name}`) }
+  const check = (name: string, ok: unknown, detail?: unknown, id?: string) => {
+    report.checks.push({ id, name, ok: Boolean(ok), detail })
+    persist()
+    assert.ok(ok, name)
+    console.error(`通过：${name}`)
+  }
   const warn = (message: string) => { report.warnings.push(message); console.error(`提醒：${message}`) }
   const cancellation = new AbortController()
   let cleaning = false, interruptCommand: (() => void) | undefined
@@ -482,7 +487,8 @@ export async function main(argv = process.argv.slice(2)) {
     const verified = await command(`deployment-verify-${report.pids?.length ?? 0}`, join(program, 'packages/tooling/hep-deploy/platform-support/hep'), ['deploy', 'verify', '--prefix', program, '--data-root', data, '--url', base.href, '--json'])
     const verification = parse(verified.stdout)
     if (!verification.ok) warn(`${stage}安装后verify存在诊断提醒，保留实际检查记录；不因元信息差异拒绝验收`)
-    check(`${stage}安装后正式verify取得真实在线身份`, verification.onlineVerified === true, verification.checks)
+    check(`${stage}安装后正式verify取得真实在线身份`, verification.onlineVerified === true, verification.checks,
+      stage === '首次启动' ? 'initial-install-verification' : undefined)
     report.pids ??= []; report.pids.push(status.pid)
     if (process.platform === 'linux') {
       const actual = processEnvironment(status.pid), selected: Record<string, string> = {}

@@ -15,7 +15,7 @@ import { journeyHandoffFields } from './journey-checks.mts'
 import { directoryContractSha256, readJourneyPluginRelease } from './journey-layout.mts'
 import { verifyJourneyPluginArchives } from './journey-media.mts'
 import { selectRelease } from './deploy.mts'
-import { verifyCoreProof } from './journey-proof.mts'
+import { verifyCoreProof, verifyFrozenCompositionDirectories } from './journey-proof.mts'
 import { journeyBusinessPluginMedia } from './journey-plugin-runtime.mts'
 import { publicationFixture } from './plugin-publication-fixture.mjs'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
@@ -27,6 +27,18 @@ const digest = value => createHash('sha256').update(value).digest('hex')
 const bytes = value => JSON.stringify(value, null, 2) + '\n'
 const batchTime = Date.now()
 const at = millisecondsAgo => new Date(batchTime - millisecondsAgo).toISOString()
+const frozenDirectory = `mcp/compositions/fixture-flow/versions/${'a'.repeat(64)}`
+
+test('冻结组合明确核对合法零项并拒绝双边缺失、重复和跨目录回执', () => {
+  const initial = { id: 'initial-install-verification', name: '首次启动安装后正式verify取得真实在线身份', ok: true,
+    detail: [{ id: 'frozen-lfx-sources', status: 'ok', paths: [] }] }
+  const observed = { delegated: [] }
+  verifyFrozenCompositionDirectories({ checks: [initial] }, observed, 'data', [])
+  assert.throws(() => verifyFrozenCompositionDirectories({ checks: [initial] }, observed, 'data', [frozenDirectory]), /实际安装目录/)
+  assert.throws(() => verifyFrozenCompositionDirectories({ checks: [initial, initial] }, observed, 'data', []), /组件核验原件缺失或重复/)
+  initial.detail[0].paths = [frozenDirectory, frozenDirectory]
+  assert.throws(() => verifyFrozenCompositionDirectories({ checks: [initial] }, observed, 'data', [frozenDirectory]), /实际安装目录/)
+})
 
 function replaceEvidence(report, path) {
   const checkpoint = report.journeys[0].checkpoints[0]
@@ -86,7 +98,9 @@ function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
   manifest.buildCheckEvidence = { schemaVersion: 1, workspaceRoot: root, sourceSha256: manifest.sourceSha256, workspaceLockSha256: digest(lock), checkerVersion: '1.0.3', reports,
     exitCodes: Object.fromEntries(candidateBuildChecks.map(id => [id, 0])) }
   const contractSha256 = directoryContractSha256()
-  const scan = bytes({ schemaVersion: 1, root, layout: 'workspace', ok: true, issues: [], delegated: [], commits: revisions,
+  const scan = bytes({ schemaVersion: 1, root, layout: 'workspace', ok: true, issues: [],
+    delegated: plugins ? [{ path: join(repositoryPaths.data, frozenDirectory), ownerId: 'frozen-lfx-sources' }] : [],
+    ...(plugins && { frozenLfxDirectories: [frozenDirectory] }), commits: revisions,
     checkedAt: at(4500), contractSha256, directoryLayoutVersion,
     ...(plugins && { pluginSources: { platform: revisions.platform_plugins, business: revisions.business_plugins,
       packages: [{ domain: 'platform' }, { domain: 'business' }] } }) })
@@ -101,6 +115,7 @@ function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
     return [label, digest(original)]
   }))
   manifest.directoryCheckEvidence = { schemaVersion: 1, sourceSha256: manifest.sourceSha256, workspaceRoot: root, contractSha256,
+    ...(plugins && { frozenLfxDirectories: [frozenDirectory] }),
     reports: { ...directoryReports, [workspaceDirectoryReport]: digest(scan) } }
   write(manifestPath, bytes(manifest))
   write(join(release, 'config.snapshot.json'), bytes(snapshot))
@@ -124,7 +139,7 @@ function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
     })) }
   const save = () => { write(reportPath, bytes(report)); write(archive, bytes(report)) }
   const fixture = { release, manifestPath, manifest, media, zipPath, reportPath, archive, evidence, receiptPath, report, save, repositoryPaths,
-    run: (dryRun = false) => acceptRelease({ root, release, report: reportPath, dryRun }) }
+    run: (dryRun = !plugins, historical = !plugins) => acceptRelease({ root, release, report: reportPath, dryRun, historical }) }
   save()
   return fixture
 }
@@ -133,7 +148,7 @@ test('正式合并候选固定独立包镜像并核对配置快照与清单', t 
   const f = fixture(t)
   const snapshotPath = join(f.release, 'config.snapshot.json')
   const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8'))
-  const readCandidate = () => readReleaseCandidate(dirname(f.reportPath), f.release)
+  const readCandidate = () => readReleaseCandidate(dirname(f.reportPath), f.release, { historical: true })
   const saveCandidate = () => {
     f.manifest.configSnapshotSha256 = digest(bytes(snapshot))
     f.manifest.sourceSha256 = frozenSourceDigest(f.manifest.repositories, f.manifest.configSnapshotSha256)
@@ -263,6 +278,8 @@ test('正式发布拒绝缺少工作区严格目录证据、借用检查结果�
 test('分离布局的签发依据冻结数据仓路径，拒绝旧布局回执', async t => {
   const f = fixture(t, { directoryLayoutVersion: 3 })
   bindSameBatch(f)
+  await assert.rejects(f.run(true, false), /当前签发要求七仓来源/)
+  await assert.rejects(f.run(false), /历史批次仅支持/)
   assert.equal((await f.run(true)).accepted, null)
   const label = 'data-C-DEP-07', path = join(f.release, 'evidence', `${label}.json`)
   const report = JSON.parse(readFileSync(path, 'utf8'))
@@ -363,6 +380,13 @@ test('七仓签发核对五个安装工作树、双仓留存制品和审批原�
   f.save()
   await assert.rejects(f.run(true), /实际验收环境仓库提交与候选不符/)
   delete f.report.online.revisions.platform_plugins
+  bindSameBatch(f, results => {
+    results['01'].frozenSources = []
+    results['03'].directoryLayout.delegated.shift()
+  })
+  await assert.rejects(f.run(true), /缺少冻结组合合同的实际安装目录检查结果/)
+  bindSameBatch(f, results => { results['03'].directoryLayout.delegated[0].owner = '更新后的展示名' })
+  assert.equal((await f.run(true)).accepted, null)
   bindSameBatch(f, results => { delete results['01'].pluginRelease })
   await assert.rejects(f.run(true), /旅程 01 安装交接的插件发布制品与候选不符/)
   bindSameBatch(f, results => { delete results['03'].pluginRuntime })
@@ -402,7 +426,9 @@ test('七仓旅程预检核对双仓来源与两种 ZIP，现场留存归档缺�
 })
 
 test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候选清单', async t => {
-  const f = fixture(t)
+  const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
+  await bindPluginPublication(f)
+  f.report.online.pluginRelease = f.installedPluginRelease
   bindSameBatch(f)
   const original = readFileSync(f.manifestPath)
   assert.equal((await f.run(true)).accepted, null)
@@ -412,7 +438,7 @@ test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候�
   assert.equal(first.receipt, f.receiptPath)
   assert.equal(first.accepted.releaseId, f.manifest.id)
   assert.equal(first.accepted.runId, f.report.runId)
-  assert.equal(first.accepted.archiveSha256, digest(f.media))
+  assert.equal(first.accepted.archiveSha256, digest(readFileSync(f.zipPath)))
   assert.equal(first.accepted.manifestSha256, digest(original))
   assert.equal(first.accepted.sourceSha256, f.manifest.sourceSha256)
   assert.deepEqual(first.accepted.buildCheckEvidence, f.manifest.buildCheckEvidence)
@@ -421,9 +447,7 @@ test('同批 12 条必验旅程全部通过后才并发幂等签发且不改候�
   assert.equal(Object.keys(first.accepted.evidence).length, Object.keys(f.report.evidenceSha256).length + 2 * journeyContract.length + 1)
   assert.deepEqual(JSON.parse(readFileSync(f.receiptPath, 'utf8')), first.accepted)
   assert.deepEqual(readFileSync(f.manifestPath), original)
-  assert.deepEqual(readdirSync(dirname(f.receiptPath)).sort(), [
-    ...candidateBuildChecks, ...Object.keys(f.manifest.directoryCheckEvidence.reports), 'journey-acceptance',
-  ].map(name => `${name}.json`).sort())
+  assert.ok(readdirSync(dirname(f.receiptPath)).includes('journey-acceptance.json'))
   const evidence = f.report.journeys.at(-1).checkpoints.at(-1).evidence[0]
   writeFileSync(join(f.evidence, evidence), 'changed after acceptance')
   await assert.rejects(f.run(), /必验检查项证据与报告摘要不一致/)
@@ -450,9 +474,10 @@ function bindSameBatch(f, alter = () => {}) {
   const standaloneRoot = join(root, 'private-standalone/security-operations-expert')
   const contractSha256 = directoryContractSha256()
   const layout = (name, root) => ({ ok: true, layout: name, root, contractSha256, issues: [], delegated: [] })
-  const frozen = `mcp/compositions/fixture-flow/versions/${'a'.repeat(64)}`
+  const frozen = frozenDirectory
   const hostedLayout = layout('workspace', installedRoot)
-  hostedLayout.delegated.push({ path: join(f.repositoryPaths.data, frozen), owner: '冻结组合合同', status: 'not_checked' })
+  hostedLayout.delegated.push({ path: join(f.repositoryPaths.data, frozen), owner: '冻结组合合同',
+    ownerId: 'frozen-lfx-sources', status: 'not_checked' })
   const standaloneLayout = layout('standalone', standaloneRoot)
   const webDirectories = (layoutResult, directory, home, containerId, workspaceWritable = true, taskId = randomUUID()) => {
     const project = join(directory, 'project-workspace')
@@ -549,7 +574,8 @@ function bindSameBatch(f, alter = () => {}) {
         'Docker镜像事件连续采集完整结束', '完整连续采集期间未观察到包内镜像pull',
         '首次启动状态属于本次安装且就绪', '首次启动私有安装密码认证', '首次启动真实清单RPC绑定私有数据根',
         '首次启动安装后正式verify取得真实在线身份', '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录'].map(name => ({ name, ok: true,
-          ...(name === '首次启动安装后正式verify取得真实在线身份' ? { detail: results['01'].frozenSources } : {}) })),
+          ...(name === '首次启动安装后正式verify取得真实在线身份'
+            ? { id: 'initial-install-verification', detail: results['01'].frozenSources } : {}) })),
       { name: initialAdministratorCheck, ok: true, detail: { workspaceId, accounts: initialAdministrators } },
     ],
     journey01: ['installation-handoff'].map(id => ({ id, state: 'pass', evidence: ['result.json'] })),

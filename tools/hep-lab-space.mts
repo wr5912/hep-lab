@@ -8,7 +8,8 @@ import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { applyWorkspaceLock, readWorkspaceLock } from './workspace-lock.mts'
+import { applyWorkspaceLock, originIdentity, readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
+export { originIdentity } from './workspace-lock.mts'
 
 export const names = { platform: 'harness-engineering-platform', data: 'harness-engineering-platform-data', platform_manager_dsh_home: 'platform-manager-dsh-home', business_agents: 'business-agents' }
 const managerWorkspaceName = 'manager-workspace'
@@ -40,9 +41,18 @@ export function repositoryLayoutFor(root: string, config?: Pick<Config, 'directo
   const installation = join(site, repositoryPaths.platform, '.hep/state/installation.json')
   if (exists(installation)) {
     const layout = layoutContract(site).workspaceDirectoryLayout(site)
-    return { version: layout.version, paths: repositoryPathsForLayout(layout.version, layout.plugins), pluginSourcesDeclared }
+    return { version: layout.version, paths: repositoryPathsForLayout(layout.version, layout.plugins), installed: true }
   }
-  return { version, paths: repositoryPathsForLayout(version, pluginSourcesDeclared), pluginSourcesDeclared }
+  if (version === 3 || pluginSourcesDeclared || readWorkspaceLock(root)?.directoryLayoutVersion === 3) {
+    if (version !== 3) throw Error('完整研发工作区需要分离目录合同版本 3')
+    const required = repositoryPathsForLayout(3, true)
+    const missing = Object.keys(required).filter(key => !source || !source.repositories?.[key]?.url)
+    if (missing.length) throw Error(`七仓研发工作区缺少来源：${missing.join('、')}`)
+    const extra = Object.keys(source ? source.repositories : {}).filter(key => !Object.hasOwn(required, key))
+    if (extra.length) throw Error(`七仓研发工作区含未登记角色：${extra.join('、')}`)
+    return { version, paths: required, installed: false }
+  }
+  return { version, paths: repositoryPathsForLayout(version), installed: false }
 }
 
 export function repositoryPathsForLayout(version: unknown, plugins = false): typeof repositoryPaths & Partial<typeof pluginRepositoryPaths> {
@@ -130,9 +140,6 @@ function git(path: string | undefined, args: string[]) {
       : `Git ${operation} 执行失败${typeof failure.status === 'number' ? `（退出码 ${failure.status}）` : ''}`
     throw new Error(`${stage}：${String(failure.stderr || failure.message).trimEnd()}`, { cause: error })
   }
-}
-export function originIdentity(url: string) {
-  return url.replace(/^git@([^:]+):/, 'https://$1/').replace(/^ssh:\/\/git@/, 'https://').replace(/^http:\/\//, 'https://').replace(/\.git\/?$/, '').replace(/\/$/, '')
 }
 export function isInternalNetwork(interfaces = os.networkInterfaces()) {
   return Object.entries(interfaces).some(([name, addresses]) =>
@@ -284,8 +291,8 @@ function managerWorkspaceIssues(root: string) {
   const paths = repositoryPathsFor(root)
   for (const key of ['data', 'business_agents'] as const) {
     const path = join(root, paths[key])
-    if (!exists(path)) { issues.push(`缺少管理助手业务仓库：${path}`); continue }
-    if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isDirectory() || realpathSync(path) !== path) issues.push(`管理助手业务仓库必须是真实目录：${path}`)
+    if (!exists(path)) { issues.push(`缺少仓库 ${key}：${path}`); continue }
+    if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isDirectory() || realpathSync(path) !== path) issues.push(`仓库 ${key} 必须是真实目录：${path}`)
   }
   for (const alternate of conflictingRepositoryPaths(paths)) if (exists(join(root, alternate))) issues.push(`发现其他布局的仓库位置：${join(root, alternate)}`)
   return issues
@@ -464,12 +471,20 @@ export async function initialize(root: string, allowFloating = false) {
 export function verify(root: string) {
   const state = plan(root)
   const issues = [...state.conflicts, ...state.context_issues, ...state.changes.map(item => `历史 Skill 副本需同步退役：${item.target}`)]
+  const scope = repositoryLayoutFor(root)
   const warnings: string[] = []
   const actual = state.desired.repositories
   const controlLock = readWorkspaceLock(root)
   const controlHead = state.desired.workspace.commit
   const controlPin = controlLock?.repositories?.workspace?.commit
-  if (controlPin && controlHead !== controlPin) {
+  if (scope.version === 3 && !scope.installed) {
+    const repositories = load(root).repositories
+    const actualSources = Object.fromEntries(Object.entries(actual).map(([key, { path, commit }]) =>
+      [key, { path, commit, urls: sourceUrls(repositories[key]) }]))
+    actualSources.workspace = { path: '.', commit: controlHead, urls: [git(root, ['remote', 'get-url', 'origin'])] }
+    issues.push(...workspaceLockIssues(root, scope.version, actualSources))
+  }
+  if (scope.version !== 3 && controlPin && controlHead !== controlPin) {
     const report = `控制仓当前提交 ${controlHead} 与来源锁 ${controlPin} 不一致`
     if (controlLock.controlCommit === 'exact') issues.push(report)
     else {
@@ -478,7 +493,7 @@ export function verify(root: string) {
     }
   }
   for (const [key, repository] of Object.entries(actual)) {
-    if (repository.configured_commit && repository.commit !== repository.configured_commit) {
+    if (scope.version !== 3 && repository.configured_commit && repository.commit !== repository.configured_commit) {
       issues.push(`${key} 当前提交 ${repository.commit} 与来源锁 ${repository.configured_commit} 不一致`)
     }
   }
@@ -528,21 +543,17 @@ export async function verifyWorkspacePluginSources(root: string) {
   const { verifyPluginSources } = await import(pathToFileURL(module).href) as typeof import('../harness-engineering-platform/scripts/check/plugin-sources.mts')
   return verifyPluginSources(root, plugins)
 }
-export async function doctor(root: string, environment?: string) {
+export async function doctor(root: string, environment?: string, historical = false) {
   const issues: string[] = []
   const warnings: string[] = []
   for (const [name, command] of [['git', 'git'], ['Node.js', process.env.HEP_NODE || process.execPath] as const]) {
     try { execFileSync(command, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }
     catch { issues.push(`缺少运行依赖：${name}`) }
   }
-  let verification: ReturnType<typeof verify> | undefined
-  try { verification = verify(root); issues.push(...verification.issues); warnings.push(...verification.warnings) }
+  let verification: Awaited<ReturnType<typeof verifyWorkspaceLayout>> | undefined
+  try { verification = await verifyWorkspaceLayout(root, true, historical); issues.push(...verification.issues); warnings.push(...verification.warnings) }
   catch (error) { issues.push((error as Error).message) }
-  let layout
-  try {
-    layout = layoutContract(root).inspectLayout(root)
-    issues.push(...layout.issues.map(issue => `${issue.path}：${issue.message}`))
-  } catch (error) { issues.push((error as Error).message) }
+  const layout = verification?.layout
   let storage
   try {
     const unexpected = layout?.issues.filter(issue => !issue.path.includes('/')).map(issue => issue.path) ?? []
@@ -551,7 +562,9 @@ export async function doctor(root: string, environment?: string) {
   const manager_workspace = managerInventory(root)
   const unexpectedFiles = manager_workspace.unexpected.filter(item => item.type === 'file' && item.expected === null)
   issues.push(...unexpectedFiles.map(item => `${managerWorkspaceName}/${item.path} 超出工作区根布局`))
-  const repository_inventory = status(root).repositories
+  let repository_inventory: ReturnType<typeof status>['repositories'] = {}
+  try { repository_inventory = status(root).repositories }
+  catch (error) { issues.push((error as Error).message) }
   const missingMetadata = Object.entries(repository_inventory).filter(([, item]) => item.error || item.missing || !item.commit)
   issues.push(...missingMetadata.map(([name, item]) => `无法核对 ${name} 的 Git 元数据：${item.error ?? item.path}`))
   let package_inputs
@@ -563,7 +576,8 @@ export async function doctor(root: string, environment?: string) {
     } catch (error) { issues.push(`无法核对打包输入：${(error as Error).message}`) }
   }
   return { command: 'doctor', valid: issues.length === 0, issues, warnings, repositories: verification?.repositories,
-    manager_workspace_root: manager_workspace.path, manager_workspace, layout, storage, repository_inventory, package_inputs }
+    manager_workspace_root: manager_workspace.path, manager_workspace, layout, checks: verification?.checks,
+    plugin_sources: verification?.plugin_sources, storage, repository_inventory, package_inputs }
 }
 function printUsage(suiteNames: Iterable<string>) {
   console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，复用已备平台与独立离线包，默认续跑，添加 --restart 启动新一轮。--timeout-ms 设置单步无进展等待。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单项深度诊断 01：test journeys --journey 01 --release <与当前源码一致的候选包>。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON>，固定验证 security-operations-expert。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
@@ -585,7 +599,8 @@ function printUsage(suiteNames: Iterable<string>) {
 
 function parseWorkspaceArgs() {
   return parseArgs({ allowPositionals: true, options: {
-    apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, root: { type: 'string' }, fast: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
+    apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, root: { type: 'string' }, fast: { type: 'boolean' },
+    historical: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
     report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' }, journey: { type: 'string' }, 'journey-target': { type: 'string' }, handoff: { type: 'string' },
     chain: { type: 'boolean' }, restart: { type: 'boolean' }, 'scratch-root': { type: 'string' }, 'feedback-review': { type: 'string' }, holdout: { type: 'string' }, 'standalone-archive': { type: 'string' },
     'rollback-archive': { type: 'string' },
@@ -649,10 +664,12 @@ async function runLayoutMigration({ values, positionals }: ReturnType<typeof par
 
 async function runWorkspaceCommand(command: string, { values, positionals }: ReturnType<typeof parseWorkspaceArgs>) {
   assertWorkspaceFlags(values)
+  if (values.historical && !['verify', 'doctor'].includes(command)) throw Error('--historical 仅用于历史布局的只读核验')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
   const commands = {
     init: () => initialize(root, values['allow-floating-ref']), sync: () => sync(root), diff: () => plan(root),
-    status: () => status(root), verify: () => verifyActiveLayout(root), doctor: () => doctor(root, values.environment),
+    status: () => status(root), verify: () => verifyWorkspaceLayout(root, Boolean(values.fast), values.historical),
+    doctor: () => doctor(root, values.environment, values.historical),
   }
   if (positionals.length !== 1 || !Object.hasOwn(commands, command)) throw Error('未知命令，使用 --help')
   const result = await commands[command as keyof typeof commands]()
@@ -661,11 +678,81 @@ async function runWorkspaceCommand(command: string, { values, positionals }: Ret
   if ('valid' in result && !result.valid) process.exitCode = 1
 }
 
-async function verifyActiveLayout(root: string) {
-  const result = verify(root)
+type WorkspaceCheckRow = { id: string; path: string; status: 'passed' | 'failed' | 'not_run' | 'not_applicable'; reason?: string }
+
+function workspaceVerification(root: string, historical: boolean): ReturnType<typeof verify> {
+  try {
+    const scope = repositoryLayoutFor(root)
+    if (!historical && !scope.installed && scope.version !== 3) throw Error('当前研发核验要求七仓分离布局，历史布局请显式传 --historical')
+    return verify(root)
+  } catch (error) {
+    return { command: 'verify', valid: false, issues: [(error as Error).message], warnings: [],
+      manager_workspace_root: join(root, managerWorkspaceName), repositories: {}, skills: [] }
+  }
+}
+
+function workspaceCheckRecorder(checks: WorkspaceCheckRow[], issues: string[]) {
+  return async <T>(id: string, path: string, run: () => T | Promise<T>) => {
+    try {
+      const value = await run()
+      checks.push({ id, path, status: 'passed' })
+      return value
+    } catch (error) {
+      const reason = (error as Error).message
+      checks.push({ id, path, status: 'failed', reason })
+      issues.push(reason)
+    }
+  }
+}
+
+async function verifyStaticWorkspace(root: string, checks: WorkspaceCheckRow[], issues: string[]) {
+  const { inventoryWorkspaceChecks } = await import('./check.mts')
+  const inventory = inventoryWorkspaceChecks(root)
+  for (const report of inventory.repositories) {
+    const path = relative(root, report.root) || '.'
+    checks.push({ id: 'hep-check', path, status: report.ok ? 'passed' : 'failed', reason: report.error })
+    if (!report.ok) issues.push(`仓库检查失败：${path}`)
+  }
+  const check = workspaceCheckRecorder(checks, issues)
+  const paths = repositoryPathsFor(root)
+  const business = join(root, paths.business_agents)
+  await check('business-assets', paths.business_agents, () => execFileSync('bash',
+    [join(root, 'tests/python.sh'), '--run', 'python3', 'tools/check_agents.py'], { cwd: business, encoding: 'utf8', timeout: 120_000 }))
+  await check('repository-governance', paths.platform, () => execFileSync(process.execPath,
+    [join(root, paths.platform, 'scripts/check/validate-repository.mts'), join(root, paths.data)], { encoding: 'utf8', timeout: 30_000 }))
+  await check('frozen-lfx-sources', paths.data, async () => {
+    const entry = join(root, paths.platform, 'packages/host/hep-mcp/contracts/lfx-frozen-assets.ts')
+    const { verifyFrozenLfxDirectories } = await import(pathToFileURL(entry).href)
+    return verifyFrozenLfxDirectories(join(root, paths.data))
+  })
+}
+
+function disabledWorkspaceCheck(id: string, applicable: boolean, reason: string): WorkspaceCheckRow {
+  return { id, path: '.', status: applicable ? 'not_run' : 'not_applicable', reason }
+}
+
+async function inspectWorkspacePlugins(root: string, verification: ReturnType<typeof verify>, checks: WorkspaceCheckRow[], issues: string[]) {
+  if ('platform_plugins' in verification.repositories) {
+    return workspaceCheckRecorder(checks, issues)('plugin-sources', '.', () => verifyWorkspacePluginSources(root))
+  }
+  checks.push(disabledWorkspaceCheck('plugin-sources', !verification.valid,
+    verification.valid ? '安装或历史工作区按原范围核对' : '仓库来源未通过'))
+}
+
+export async function verifyWorkspaceLayout(root: string, fast = false, historical = false) {
+  const result = workspaceVerification(root, historical)
   const layout = layoutContract(root).inspectLayout(root)
-  const plugins = layout.ok ? await verifyWorkspacePluginSources(root) : undefined
-  return { ...result, layout, ...(plugins && { plugin_sources: plugins }), valid: layout.ok && result.valid }
+  const issues = [...result.issues, ...layout.issues.map(entry => `${entry.path}：${entry.message}`)]
+  const checks: WorkspaceCheckRow[] = [
+    { id: 'repository-sources', path: '.', status: result.valid ? 'passed' : 'failed' },
+    { id: 'directory-layout', path: '.', status: layout.ok ? 'passed' : 'failed' },
+  ]
+  const plugins = await inspectWorkspacePlugins(root, result, checks, issues)
+  if (!fast && result.valid) await verifyStaticWorkspace(root, checks, issues)
+  else for (const id of ['hep-check', 'business-assets', 'repository-governance', 'frozen-lfx-sources']) {
+    checks.push(disabledWorkspaceCheck(id, true, fast ? '快速模式' : '仓库来源未通过'))
+  }
+  return { ...result, scope: fast ? 'fast' : 'static', issues, layout, checks, plugin_sources: plugins, valid: issues.length === 0 }
 }
 
 async function main() {

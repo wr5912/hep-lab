@@ -52,14 +52,14 @@ mkdir -p .tmp/work
 `sync` 记录本机实际来源和研发上下文。要改变共同基线，先核对各子仓提交和环境摘要，再更新版本锁。推送后用 `./tools/hep-lab-repos status --check` 比对工作树、HEAD 和远端目标分支。
 
 - 服务状态用 `./tools/hep-lab platform platform status` 检查。默认平台入口为 `http://127.0.0.1:18120/hep/`。
-- 改动检查用 `./tools/hep-lab check --changed`，环境冒烟用 `./tools/hep-lab workspace test smoke`。按功能选取[回归与验收](tests/README.md)。
-- 从旧布局迁移先备份并停写，运行 `./tools/hep-lab workspace migrate-layout --dry-run`。检查挂载、工作树和目标冲突，清除阻塞后再用 `--apply`。按 `.hep/state/migrations/` 中的逐项回执核对结果，回退时停写并逆序恢复，再同步和验证。
+- `workspace verify --fast` 核对来源、实体布局及插件来源。完整 `workspace verify` 一并运行适用的仓库规则、业务资产、程序治理和冻结编排检查。报告列出执行范围和跳过原因。旧布局的只读核验使用 `--historical`。按[测试入口](tests/README.md)选取回归。
+- 本地状态与缓存以 `workspace migrate-layout --dry-run` 预演。数据仓移至集成根使用部署 CLI 的 `relocate --workspace --dry-run`。两种迁移分别核对挂载、工作树、写入状态和回执，按[数据根迁移说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md#数据根迁移)执行。
 - 回收临时文件先用 `./tools/hep-lab gc --tmp --dry-run`，核对归属后用 `--apply`。发布制品和 Docker 资源分别用 `./tools/hep-lab gc`、`./tools/hep-lab platform gc` 预览。迁移打包机的 APT 缓存可用 `./tools/hep-lab image-cache export --arch amd64` 和 `import --arch amd64 --directory <备份目录>`。
 
 ## 离线交付
 
-数据仓 `config/deployment.yaml` 选择环境。用 `./tools/hep-lab package --environment <环境> --dry-run` 预览准备步骤。开发工作区含两个插件源码仓，平台介质使用冻结的插件发布包，按介质合同安装控制、程序、数据、管理 HOME 和业务仓快照。独立包只交付指定智能体的运行所需内容。
+数据仓 `config/deployment.yaml` 选择环境。用 `./tools/hep-lab package --environment <环境> --dry-run` 预览准备步骤。平台介质按清单安装五个 Git 工作树和冻结插件制品。新介质保留选定 Git 提交及业务登记需要的版本。独立包交付指定智能体的运行资产。
 
 正式候选需要与程序提交一致的恢复演练报告及 `--plugin-publications` 指定的插件索引、包和测试原件。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md)。
 
-正式签发用 `./tools/hep-lab release` 复核[同一候选的 01–12 旅程证据](tests/README.md#0112-核心用户旅程)。分支推送和日常运行验证各自记录。
+正式签发用 `./tools/hep-lab release` 复核七份来源及[同一候选的 01–12 旅程证据](tests/README.md#0112-核心用户旅程)。旧批次可用 `--historical --dry-run` 复核。

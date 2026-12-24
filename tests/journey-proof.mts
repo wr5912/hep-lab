@@ -10,28 +10,37 @@ import { assertJourneyLayout, verifyJourneyPluginRelease } from './journey-layou
 import { journeyBusinessPluginMedia, verifyJourneyPluginRuntime } from './journey-plugin-runtime.mts'
 import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 import { verifyWebDirectoryEvidence, type WebScope } from './journey-web-directory.mts'
+import { lfxFrozenDirectory } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/lfx-python-path.ts'
 
-function verifyFrozenCompositionDirectories(installed: any, directoryLayout: any, repositoryPath: string) {
-  const initial = installed.checks?.find((check: any) => check.name === '首次启动安装后正式verify取得真实在线身份')
-  assert.ok(initial?.ok === true && Array.isArray(initial.detail), '缺少首次实际安装的组件核验原件')
-  const expected = directoryLayout.delegated.filter((row: any) => row?.owner === '冻结组合合同')
+export function verifyFrozenCompositionDirectories(installed: any, directoryLayout: any, repositoryPath: string,
+  frozenLfxDirectories?: readonly string[]) {
+  const firstChecks = installed.checks?.filter((check: any) => check.id === 'initial-install-verification'
+    || frozenLfxDirectories === undefined && check.name === '首次启动安装后正式verify取得真实在线身份') ?? []
+  const [initial] = firstChecks
+  assert.ok(firstChecks.length === 1 && initial?.ok === true && Array.isArray(initial.detail),
+    '首次实际安装的组件核验原件缺失或重复')
+  const observed = directoryLayout.delegated.filter((row: any) => row?.ownerId === 'frozen-lfx-sources'
+    || frozenLfxDirectories === undefined && row?.owner === '冻结组合合同')
     .map(({ path }: { path: string }) => path).sort()
   const prefix = repositoryPath + '/'
   const rows = initial.detail.filter((check: any) => check.id === 'frozen-lfx-sources')
-  if (!expected.length && !rows.length) return
+  const expected = frozenLfxDirectories?.map(path => prefix + path).sort() ?? observed
+  if (frozenLfxDirectories === undefined && !expected.length && !rows.length) return
   assert.ok(rows.length === 1 && rows[0].status === 'ok' && Array.isArray(rows[0].paths)
     && rows[0].paths.every((path: unknown) => typeof path === 'string'
-      && /^mcp\/compositions\/[a-z0-9-]+\/versions\/[0-9a-f]{64}$/.test(path)), '缺少冻结组合合同的实际安装目录检查结果')
-  const observed = rows[0].paths.map((path: string) => prefix + path).sort()
-  assert.deepEqual(observed, expected, '冻结组合合同的实际安装目录与托管目录扫描记录不一致')
+      && lfxFrozenDirectory.test(path)), '缺少冻结组合合同的实际安装目录检查结果')
+  const checked = rows[0].paths.map((path: string) => prefix + path).sort()
+  assert.deepEqual(checked, expected, '冻结组合合同的实际安装目录与托管目录扫描记录不一致')
+  assert.deepEqual(observed, expected, '托管目录扫描记录与候选冻结组合目录不一致')
 }
 
 function verifyWebDirectoryOwners(directoryLayout: any, value: unknown, scope: WebScope) {
   const receipt = verifyWebDirectoryEvidence(value, scope)
-  for (const [path, owner] of [[relative(scope.root, scope.projectWorkspace), '实例持久任务文件'],
-    [receipt.registration.path, '单次业务任务暂存']]) {
+  for (const [path, id, label] of [[relative(scope.root, scope.projectWorkspace), 'instance-project-workspace', '实例持久任务文件'],
+    [receipt.registration.path, 'instance-task-scratch', '单次业务任务暂存']]) {
     const rows = directoryLayout.delegated.filter((row: any) => row?.path === path)
-    assert.ok(rows.length === 1 && rows[0].owner === owner, `Web 组件核验目录与安装扫描记录不符：${path}`)
+    assert.ok(rows.length === 1 && (rows[0].ownerId ?? (rows[0].owner === label ? id : undefined)) === id,
+      `Web 组件核验目录与安装扫描记录不符：${path}`)
   }
   return receipt
 }
@@ -54,7 +63,9 @@ function verifyRuntimePlugins(hosted: any, delivery: any, imageId: string, bindi
 
 /** 执行结束和签发时都从阶段原件回读关键业务身份，清理安装副本后仍能复验。 */
 export function verifyCoreProof(directory: string, phases: any[], release: any, workspaceId: string,
-  { verifyFrozenOwners = false, pluginMedia }: { verifyFrozenOwners?: boolean; pluginMedia?: PluginReleaseMedia } = {}) {
+  { verifyFrozenOwners = false, frozenLfxDirectories, layoutSha256, pluginMedia }: {
+    verifyFrozenOwners?: boolean; frozenLfxDirectories?: readonly string[]; layoutSha256?: string; pluginMedia?: PluginReleaseMedia
+  } = {}) {
   const [installed, config, hosted, edit, baseline, feedback, candidate, regression, variant, delivery, restart, switched] =
     journeyContract.map(({ id }, index) => {
       const entry = phases[index]
@@ -72,13 +83,15 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
   const standaloneRoot = delivery.installation?.target
   assert.ok(typeof program === 'string' && isAbsolute(program) && typeof standaloneRoot === 'string' && isAbsolute(standaloneRoot),
     '目录校验须绑定同批平台安装和独立安装的实体根')
-  assertJourneyLayout(hosted.directoryLayout, dirname(program), 'workspace')
-  assertJourneyLayout(delivery.directoryLayout, standaloneRoot, 'standalone')
+  assertJourneyLayout(hosted.directoryLayout, dirname(program), 'workspace', layoutSha256)
+  assertJourneyLayout(delivery.directoryLayout, standaloneRoot, 'standalone', layoutSha256)
   const dataPath = repositoryPathsForLayout(release.directoryLayoutVersion).data
   assert.equal(data, join(dirname(program), dataPath), '旅程数据仓路径与候选目录合同不符')
   assert.match(hosted.name, /^zz-test-[a-z0-9-]+$/)
   const instance = join(data, '.hep/state/instances', hosted.name)
-  if (verifyFrozenOwners) verifyFrozenCompositionDirectories(installed, hosted.directoryLayout, dataPath)
+  if (verifyFrozenOwners || frozenLfxDirectories !== undefined) {
+    verifyFrozenCompositionDirectories(installed, hosted.directoryLayout, dataPath, frozenLfxDirectories)
+  }
   verifyWebDirectoryOwners(hosted.directoryLayout, hosted.directoryRuntime, { root: dirname(program), layout: 'workspace',
     home: join(instance, 'dsh-home'), projectWorkspace: join(instance, 'project-workspace'), containerId: hosted.containerId,
     mounts: hosted.directoryMounts, workspaceWritable: true })
@@ -96,7 +109,7 @@ export function verifyCoreProof(directory: string, phases: any[], release: any, 
   const readonlyDelivery = delivery.readonlyWeb
   assert.ok(readonlyDelivery?.sourceId === delivery.runtime.sourceId && readonlyDelivery.image === release.image.id && readonlyDelivery.id !== delivery.runtime.id,
     '缺少同一独立安装重新启动的只读 Web')
-  assertJourneyLayout(readonlyDelivery.directoryLayout, standaloneRoot, 'standalone')
+  assertJourneyLayout(readonlyDelivery.directoryLayout, standaloneRoot, 'standalone', layoutSha256)
   const readonly = verifyWebDirectoryOwners(readonlyDelivery.directoryLayout, readonlyDelivery.directoryRuntime, { ...standalone,
     containerId: readonlyDelivery.id, mounts: readonlyDelivery.directoryMounts, workspaceWritable: false })
   assert.deepEqual(readonly.registration, writable.registration, '独立只读 Web 的暂存登记不是原登记')

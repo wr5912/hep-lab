@@ -122,7 +122,7 @@ function fetchSource(repository: Repository, sources: ReturnType<typeof sourceRe
 }
 
 function checkDelivery(state: RepositoryState, ref?: string) {
-  const checkedRef = ref ?? (state.key === 'workspace' ? 'main' : state.ref ?? 'main')
+  const checkedRef = ref ?? state.ref ?? 'main'
   const checkIssues: string[] = []
   let remoteCommit: string | null = null
   if (state.error) return { ...state, checkedRef, remoteCommit, checkIssues: [state.error] }
