@@ -5,43 +5,43 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "d13385f4beed7654d14ccb35c071b674c3f691de"
+      "commit": "92010d5a83a6b7c073e9f31033fe22bd9bbcba3e"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "1f3607f0f8d18570eed485c7aae0c819e540210f"
+      "commit": "85980c1bd5834a383078a170a306dc0cce440bf5"
     },
     "data": {
       "path": "harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "32a0f9934cd2915339b599d92594697c6092b6ab"
+      "commit": "cd5300148e34179bde8288530c8da9c89b90aa73"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "5272c620db255496994b6848e0376dae32481f9c"
+      "commit": "31f57e7a1d0a31251f4ed67716b8528d82708206"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "96279002186989f354f5fd7600d18a0dc172d260"
+      "commit": "114e15274aa111dd2d5fed4e9cd274811f8043ac"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",
       "url": "git@github.com:wr5912/dsh-platform-plugins.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "d844cf2f5fabbdb31763ddcff1b45fd07ce212f5"
+      "commit": "be59ebdf27617b7213f2b53585e9d2be6efd0ec4"
     },
     "business_plugins": {
       "path": "manager-workspace/dsh-business-plugins",
       "url": "git@github.com:wr5912/dsh-business-plugins.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "19c161e2b067e7ff204b088ca9bad7abcba2e22e"
+      "commit": "8ac675292e080613bc6b45f1a67e18dd57479585"
     }
   },
   "assetContract": {
@@ -101,13 +101,13 @@
     "platform": {
       "path": "dsh-platform-plugins",
       "origin": "git@github.com:wr5912/dsh-platform-plugins.git",
-      "commit": "d844cf2f5fabbdb31763ddcff1b45fd07ce212f5",
+      "commit": "be59ebdf27617b7213f2b53585e9d2be6efd0ec4",
       "scope": "@hep-platform"
     },
     "business": {
       "path": "manager-workspace/dsh-business-plugins",
       "origin": "git@github.com:wr5912/dsh-business-plugins.git",
-      "commit": "19c161e2b067e7ff204b088ca9bad7abcba2e22e",
+      "commit": "8ac675292e080613bc6b45f1a67e18dd57479585",
       "scope": "@hep-business"
     },
     "publicPlatformPackages": [

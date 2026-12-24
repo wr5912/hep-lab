@@ -50,6 +50,18 @@
       "repository": "workspace",
       "path": ".agents/skills/hep-code-review",
       "scope": "七仓代码、实现方案、文档及研发技能审查"
+    },
+    {
+      "name": "reframe",
+      "repository": "workspace",
+      "path": ".agents/skills/reframe",
+      "scope": "七仓研发问题重构与关键歧义核实"
+    },
+    {
+      "name": "sharpen",
+      "repository": "workspace",
+      "path": ".agents/skills/sharpen",
+      "scope": "七仓研发任务深化、实施方法与验收依据"
     }
   ],
   "directory_layout_version": 3

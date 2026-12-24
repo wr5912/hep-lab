@@ -43,3 +43,9 @@
 测试智能体和临时数据不进入 `main`，使用 `zz-test-` 前缀和 `ephemeral` 保留类。完成任务前运行 `hep check`，失败时先修复或登记附理由、期限的豁免。
 
 研发指引体积和硬规则映射见 C-AGENTS-01，锁文件、生成物及证据分别见 C-SSOT-01、C-SSOT-06、C-SEC-01。
+
+## 研发任务分流
+
+【判断】目标、对象或范围的不同理解会改变研发结果时，加载 [reframe](.agents/skills/reframe/SKILL.md) 核实问题。目标已明确但缺少会影响交付的方法或验收条件时，加载 [sharpen](.agents/skills/sharpen/SKILL.md) 深化任务。两种缺口同时存在时按此顺序。目标、步骤和判据明确的小任务直接办理。用户点名的 Skill 按请求加载。
+
+在 Codex 中打开 `hep-lab/` 工作区即可用 `$reframe` 和 `$sharpen`，并按各子仓指引完成研发。单独打开集成环境中的子仓时，按本节选择并读取相对于控制仓的 Skill 文件。
