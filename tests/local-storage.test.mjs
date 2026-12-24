@@ -46,7 +46,9 @@ test('七仓审计、目录盘点和清理保护使用同一来源集合', async
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', relative)
   }
   writeFileSync(join(root, '.hep/sources.json'), JSON.stringify({
-    directory_layout_version: 3, repositories: { platform_plugins: { url: 'platform' }, business_plugins: { url: 'business' } },
+    directory_layout_version: 3,
+    repositories: Object.fromEntries(Object.entries(paths).filter(([name]) => name !== 'control')
+      .map(([name, path]) => [name, { url: join(root, path) }])),
   }))
   assert.deepEqual(auditWorkspace(root).repositories.map(r => r.repository).sort(), Object.keys(paths).sort())
   assert.deepEqual(localDirectoryInventory(root).map(r => r.path).sort(), Object.values(paths).map(p => join(root, p)).sort())

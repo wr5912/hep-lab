@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { migrateLayout } from '../tools/migrate-layout.mts'
 import { testScratch } from '../tools/storage.mts'
 
@@ -123,7 +124,9 @@ test('数据仓文档和变体回执迁入文件制品目录时保留原身份',
 
 test('分离布局在当前数据根迁移历史回执和测试缓存', t => {
   const { root, put } = fixture(t)
-  put('.hep/sources.json', '{"directory_layout_version":3,"repositories":{}}')
+  const repositories = Object.fromEntries(Object.entries(repositoryPathsForLayout(3, true))
+    .map(([role, path]) => [role, { url: join(root, path) }]))
+  put('.hep/sources.json', JSON.stringify({ directory_layout_version: 3, repositories }))
   const data = 'harness-engineering-platform-data'
   const oldRoot = join(root, 'manager-workspace', data)
   const record = put(`${data}/.hep/state/variant-generations/request.json`, 'variant')

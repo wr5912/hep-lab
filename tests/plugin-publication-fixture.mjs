@@ -8,13 +8,28 @@ const json = value => JSON.stringify(value, null, 2) + '\n'
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const writeProof = (path, value) => writeFileSync(path, value, { mode: 0o600 })
 
+export function writePluginSource(root, domain) {
+  const directory = 'packages/bundle/fixture'
+  const name = `@hep-${domain}/fixture`
+  const dependencies = domain === 'business' ? { '@hep-platform/fixture': '1.0.0' } : {}
+  const locked = Object.fromEntries(Object.entries(dependencies).map(([key, version]) => [key, { specifier: version, version }]))
+  mkdirSync(join(root, directory), { recursive: true })
+  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages: ["packages/*/*"]\n')
+  writeFileSync(join(root, 'pnpm-lock.yaml'), json({ lockfileVersion: '9.0', importers: { [directory]: { dependencies: locked } } }))
+  writeFileSync(join(root, directory, 'package.json'), json({
+    name, version: '1.0.0', exports: './index.js', dependencies, dsh: { bundle: { patch: './cordis.patch.yml' } },
+  }))
+  writeFileSync(join(root, directory, 'index.js'), `export const domain = '${domain}'\n`)
+  writeFileSync(join(root, directory, 'cordis.patch.yml'), '[]\n')
+}
+
 function packageFixture(root, domain, name, version, dependencies, nativeBundle) {
   const stage = join(root, domain), archive = join(stage, 'package.tgz')
   mkdirSync(join(stage, 'package'), { recursive: true })
   const manifest = { name, version, exports: './index.js', dependencies }
   if (nativeBundle) {
     manifest.dsh = { bundle: { patch: './cordis.patch.yml' } }
-    writeFileSync(join(stage, 'package/cordis.patch.yml'), 'insert: []\n')
+    writeFileSync(join(stage, 'package/cordis.patch.yml'), '[]\n')
   }
   writeFileSync(join(stage, 'package/package.json'), json(manifest))
   writeFileSync(join(stage, 'package/index.js'), `export const domain = '${domain}'\n`)

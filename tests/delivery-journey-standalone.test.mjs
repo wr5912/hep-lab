@@ -165,7 +165,7 @@ test('低算力托管回退在交接指定工作区的业务仓核对父版 Git 
     source: { source: { source: { source: { source: privateWorkspace } } } } }
   const initial = { workspaceId: handoff.workspaceId, source: version.sourceId, business: { replyVerified: true } }
   await assert.rejects(switchHostedDeliveryVersions(handoff, initial, unrelated, assert.fail, assert.fail),
-    { status: 1, message: /git merge-base --is-ancestor/ })
+    /托管回退版本关系不符/)
 })
 
 test('低算力回退拒绝普通交接及与 08 不同的程序提交，不创建回退记录', async t => {

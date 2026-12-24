@@ -6,15 +6,18 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { assertLocked, candidateChecker, frozenSourceDigest, inspectPackageInputs, main, repositorySnapshot, reusePlatformBundle } from '../tools/package.mts'
-import { loadSources, repositoryPaths } from '../tools/hep-lab-space.mts'
-import { candidateDirectoryRules, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
+import { loadSources, repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
+import { candidateDirectoryRulesFor, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { journeyAgentId } from './journey-contract.mts'
+import { publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const repositoryPaths = repositoryPathsForLayout(3, true)
+const candidateDirectoryRules = candidateDirectoryRulesFor({ workspace: '.', ...repositoryPaths })
 
 test('合包仅独立包失败后复用已完成的平台 ZIP，重新校验文件和冻结来源', async t => {
   const root = temporaryDirectory(t, 'hep-platform-reuse-')
@@ -97,9 +100,11 @@ test('固定业务合同范围从对应提交的 H02 元数据读取并兼容旧
     git(directory, 'commit', '--allow-empty', '-qm', '源仓')
     if (key !== 'workspace') repositories[key] = { url: directory, ref: 'main' }
   }
-  write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
+  write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, directory_layout_version: 3, skills: [], repositories }))
   const lock = join(root, '.hep/workspace.lock.yaml')
-  const originalLock = '{"schemaVersion":1}'
+  const originalLock = JSON.stringify({ schemaVersion: 1, pluginSources: {
+    platform: { scope: '@hep-platform' }, business: { scope: '@hep-business' }, publicPlatformPackages: [],
+  } })
   write(lock, originalLock)
   const program = join(root, repositoryPaths.platform), business = join(root, repositoryPaths.business_agents)
   const legacy = join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'), owner = join(program, 'packages/host/hep-assets/package.json')
@@ -210,7 +215,7 @@ setInterval(()=>{},1000);
   })
 })
 
-test('旧布局统一入口记录来源快照，允许 dirty 与锁漂移并委托平台打包；失败留证且不回写资产仓', async t => {
+test('七仓统一入口冻结正式来源，开发打包记录漂移与执行结果且不回写资产仓', async t => {
   const root = temporaryDirectory(t, 'hep-release-test-')
   const repositories = {}
   for (const [key, path] of Object.entries({ workspace: '.', ...repositoryPaths })) {
@@ -221,11 +226,12 @@ test('旧布局统一入口记录来源快照，允许 dirty 与锁漂移并委�
     git(dir, 'config', 'user.email', 'test@example.invalid')
     git(dir, 'remote', 'add', 'origin', dir)
     write(join(dir, 'README.md'), key)
+    write(join(dir, 'AGENTS.md'), '测试研发指引\n')
+    if (key.endsWith('_plugins')) writePluginSource(dir, key.split('_')[0])
     if (key !== 'workspace') repositories[key] = { url: dir, ref: 'main' }
   }
   write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep/releases/\n/.hep/state/\n/.tmp/\n')
-  write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
-  write(join(root, 'manager-workspace/.manager-workspace'), '')
+  write(join(root, 'manager-workspace/.manager-workspace'), '测试管理工作区\n')
   const plan = { environment: 'lab', arch: 'arm64', image: { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), arch: 'arm64' },
     agentImage: undefined,
     runtime: { sha256: '3'.repeat(64) }, config: { sha256: '4'.repeat(64), references: [] }, platform: { assetsDir: '/prepared', imageArchive: '/image.tar' },
@@ -276,10 +282,13 @@ export function inspectAgentSnapshot({ programRoot, assetRoot, agentId, experime
   const checkerVersion = '1.1.0'
   write(join(program, 'packages/host/hep-context/package.json'), '{"name":"@harness-engineering-platform/hep-context"}\n')
   write(join(program, 'packages/host/hep-context/resources/directory-layout.json'), '{"schemaVersion":2}\n')
+  const pluginChecker = new URL('../harness-engineering-platform/scripts/check/plugin-sources.mts', import.meta.url)
+  write(join(program, 'scripts/check/plugin-sources.mts'), `export { verifyPluginSources } from ${JSON.stringify(pluginChecker.href)}\n`)
+  write(join(program, 'packages/host/hep-mcp/contracts/lfx-frozen-assets.ts'), 'export const verifyFrozenLfxDirectories = () => []\n')
   write(join(program, 'packages/host/hep-context/contracts/directory-layout.ts'), `
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-export function inspectLayout(root, layout) {
+export function inspectLayout(root, layout = 'workspace') {
   const issues = existsSync(join(root, 'harness-engineering-platform/block-directory-scan'))
     ? [{code:'required_directory_missing',path:'business-agents',message:'fixture missing directory'}] : []
   return {root,layout,ok:issues.length===0,issues,delegated:[]}
@@ -294,7 +303,7 @@ import { join } from 'node:path'
 const [rootFlag, root, pointFlag, point, idFlag, id, ...flags] = process.argv.slice(2)
 assert.deepEqual([rootFlag, pointFlag, idFlag], ['--root', '--point', '--id'])
 assert.deepEqual(flags, point === 'B' ? ['--strict','--json'] : ['--strict','--inventory','--json'])
-assert.match(id, point === 'B' ? /^(C-CFG-0[234]|C-DEP-07|C-CON-02|C-DOC-04)$/ : /^(C-SSOT-06|C-LFX-01)$/)
+assert.match(id, point === 'B' ? /^(C-CFG-0[234]|C-DEP-07|C-CON-02|C-DOC-04)$/ : /^(C-SSOT-06|C-LFX-01|C-EXT-01)$/)
 const startedAt = new Date().toISOString()
 const commit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 const program = new URL('../../', import.meta.url)
@@ -343,10 +352,30 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
 `)
   chmodSync(cli, 0o755)
   for (const path of Object.values(repositoryPaths)) { git(join(root, path), 'add', '.'); git(join(root, path), 'commit', '-qm', 'source'); }
+  const pluginProof = publicationFixture(temporaryDirectory(t, 'hep-package-publications-'), {
+    platformCommit: git(join(root, repositoryPaths.platform_plugins), 'rev-parse', 'HEAD'),
+    businessCommit: git(join(root, repositoryPaths.business_plugins), 'rev-parse', 'HEAD'),
+  })
+  for (const { build } of pluginProof.proofs) {
+    const origin = repositories[`${build.domain}_plugins`].url
+    build.origin = origin
+    pluginProof.lock[build.domain].origin = origin
+  }
+  pluginProof.save()
+  const { pluginPublicationTrust } = pluginProof.configuration
+  write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, directory_layout_version: 3,
+    skills: [], repositories, pluginPublicationTrust }))
+  chmodSync(join(root, '.hep/sources.json'), 0o600)
+  const [platformPlugin, businessPlugin] = pluginProof.lock.published.map(item => item.name)
+  write(join(root, '.hep/workspace.lock.yaml'), JSON.stringify({ schemaVersion: 1, pluginSources: { ...pluginProof.lock,
+    publicPlatformPackages: [platformPlugin],
+    consumers: { platform: [platformPlugin], management: [platformPlugin], 'business:alpha': [businessPlugin],
+      [`business:${journeyAgentId}`]: [businessPlugin] },
+  } }))
   git(root, 'add', '.'); git(root, 'commit', '-qm', 'control')
   await main(['lock', '--root', root, '--environment', 'lab'])
   const lock = json(join(root, '.hep/workspace.lock.yaml'))
-  assert.equal(Object.keys(lock.repositories).length, 5)
+  assert.equal(Object.keys(lock.repositories).length, 7)
   assert.equal(lock.assetContract.path, 'contract/asset-contract.v2.schema.json')
   assert.equal(lock.assetContract.range, '^2.0.0')
   assert.equal(loadSources(root).repositories.platform.commit, lock.repositories.platform.commit)
@@ -447,7 +476,8 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(git(assetRoot, 'status', '--porcelain'), '')
   assert.equal(existsSync(join(out, 'evidence/export.json')), true)
   const candidate = join(root, '.hep/releases/official')
-  const candidateArgs = [...packageArgs, '--release-candidate', '--kind', 'all', '--agent', 'alpha', '--output', candidate, ...verifyArgs]
+  const publicationArgs = ['--plugin-publications', pluginProof.evidence]
+  const candidateArgs = [...packageArgs, '--release-candidate', ...publicationArgs, '--kind', 'all', '--agent', 'alpha', '--output', candidate, ...verifyArgs]
   await assert.rejects(main(candidateArgs), /正式候选要求仓库工作树干净/)
   git(root, 'add', '.hep/workspace.lock.yaml'); git(root, 'commit', '-qm', 'lock refreshed')
   assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, [])
@@ -493,7 +523,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   rmSync(join(program, 'checks-run'))
   await main(candidateArgs)
   assert.deepEqual(readFileSync(join(program, 'checks-run'), 'utf8').trim().split('\n'),
-    ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'C-DEP-07', ...Array(5).fill('C-SSOT-06'), 'C-LFX-01'])
+    ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'C-DEP-07', ...candidateDirectoryRules.map(rule => rule.id)])
   const official = json(join(candidate, 'release.manifest.yaml'))
   const officialConfig = json(join(candidate, 'config.snapshot.json'))
   const platformArgs = json(join(candidate, 'platform-bundle/arguments.json'))
@@ -548,7 +578,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
     write(offlineJourney, '')
     rmSync(preparedPath, { force: true })
     try {
-      const journeyArgs = [...packageArgs, '--release-candidate', '--kind', 'all', '--agent', journeyAgentId,
+      const journeyArgs = [...packageArgs, '--release-candidate', ...publicationArgs, '--kind', 'all', '--agent', journeyAgentId,
         '--journey-standalone', ...verifyArgs]
       const ready = join(root, '.hep/releases/journey-offline')
       await main([...journeyArgs, '--output', ready])

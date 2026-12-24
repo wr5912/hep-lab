@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, uti
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
-import { repositoryPaths } from '../tools/hep-lab-space.mts'
+import { repositoryPaths, repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { frozenSourceDigest } from '../tools/package.mts'
 import { prepareInstallCandidate } from './journey-install-candidate.mts'
 
@@ -22,9 +22,10 @@ function write(path, content) {
   writeFileSync(path, content)
 }
 
-function fixture(t) {
+function fixture(t, official = false) {
   const root = temporaryDirectory(t, 'hep-journey-install-candidate-')
-  const paths = { workspace: '.', ...repositoryPaths }
+  const sources = official ? repositoryPathsForLayout(3, true) : repositoryPaths
+  const paths = { workspace: '.', ...sources }
   const repositories = {}
   for (const [key, path] of Object.entries(paths)) {
     const directory = join(root, path)
@@ -36,14 +37,15 @@ function fixture(t) {
     write(join(directory, 'README.md'), key)
     if (key !== 'workspace') repositories[key] = { url: directory, ref: 'main' }
   }
-  write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep/releases/\n/.hep/evidence/\n')
-  write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories }))
-  write(join(root, repositoryPaths.data, '.gitignore'), '/.hep/state/\n')
+  write(join(root, '.gitignore'), Object.values(sources).map(path => '/' + path + '/').join('\n') + '\n/.hep/releases/\n/.hep/evidence/\n')
+  write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, mode: 'symlink', skills: [], repositories,
+    ...(official ? { directory_layout_version: 3 } : {}) }))
+  write(join(root, sources.data, '.gitignore'), '/.hep/state/\n')
   const heads = Object.fromEntries(Object.entries(paths).map(([key, path]) => {
     const directory = join(root, path)
     git(directory, 'add', '.')
     git(directory, 'commit', '-m', 'fixture')
-    return [key, { commit: git(directory, 'rev-parse', 'HEAD') }]
+    return [key, { commit: git(directory, 'rev-parse', 'HEAD'), ...(official ? { path } : {}) }]
   }))
   const builds = []
   async function pack(request) {
@@ -172,8 +174,8 @@ test('显式候选缺少来源回执或 ZIP 与同大小校验值不符时阻断
     { state: 'blocked', message: /未记录当前代码来源/ })
 })
 
-test('01 直接校验正式候选的提交快照和制品，无须开发候选回执', async t => {
-  const { root, options, pack } = fixture(t)
+test('01 直接校验七仓正式候选的提交快照和制品，无须开发候选回执', async t => {
+  const { root, options, pack } = fixture(t, true)
   const release = join(root, '.hep/releases/committed')
   await pack({ output: release, environment: defaultEnvironment, log: join(release, 'pack.log') })
   const manifestPath = join(release, 'release.manifest.yaml')
@@ -181,6 +183,7 @@ test('01 直接校验正式候选的提交快照和制品，无须开发候选�
   const manifest = json(manifestPath)
   const image = { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), arch }
   write(snapshotPath, JSON.stringify({ ...json(snapshotPath), sourceMode: 'committed', image,
+    directoryLayoutVersion: 3, pluginSourceRepositories: true,
     runtime: { sha256: '3'.repeat(64) }, config: { sha256: '4'.repeat(64), references: [] },
     assetContract: { range: '^1', schemaId: 'fixture', path: 'fixture.json', sha256: '5'.repeat(64) } }))
   const configSnapshotSha256 = digest(readFileSync(snapshotPath))

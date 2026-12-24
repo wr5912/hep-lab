@@ -6,6 +6,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, read
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
+import { writePluginSource } from './plugin-publication-fixture.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
@@ -151,7 +152,8 @@ const proxyProbe = `console.log(JSON.stringify({node:process.env.HEP_NODE,python
 function repositories(f) {
   const repositories = {}
   const paths = { platform: 'harness-engineering-platform', data: 'harness-engineering-platform-data',
-    platform_manager_dsh_home: 'platform-manager-dsh-home', business_agents: 'manager-workspace/business-agents' }
+    platform_manager_dsh_home: 'platform-manager-dsh-home', business_agents: 'manager-workspace/business-agents',
+    platform_plugins: 'dsh-platform-plugins', business_plugins: 'manager-workspace/dsh-business-plugins' }
   const git = (path, ...args) => {
     const result = spawnSync(systemCommand('git'), ['-c', 'core.hooksPath=/dev/null', '-C', path, ...args], {
       env: { ...f.env, GIT_AUTHOR_NAME: 'Bootstrap Test', GIT_AUTHOR_EMAIL: 'bootstrap@example.invalid',
@@ -178,7 +180,11 @@ function repositories(f) {
         cpSync(join(root, 'harness-engineering-platform', file), target, { recursive: true })
       }
       cpSync(join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/bin'), join(path, 'packages/tooling/hep-deploy/platform-support/bin'), { recursive: true })
+      const checker = new URL('../harness-engineering-platform/scripts/check/plugin-sources.mts', import.meta.url)
+      mkdirSync(join(path, 'scripts/check'), { recursive: true })
+      writeFileSync(join(path, 'scripts/check/plugin-sources.mts'), `export { verifyPluginSources } from ${JSON.stringify(checker.href)}\n`)
     }
+    if (key.endsWith('_plugins')) writePluginSource(path, key.split('_')[0])
     git(path, 'add', '.')
     git(path, 'commit', '-qm', '创建测试来源')
     repositories[key] = { url: path, ref: 'main', commit: git(path, 'rev-parse', 'HEAD') }
@@ -186,7 +192,18 @@ function repositories(f) {
   mkdirSync(join(f.lab, '.hep'), { recursive: true })
   cpSync(join(root, '.gitignore'), join(f.lab, '.gitignore'))
   git(f.lab, 'init', '-b', 'main')
+  git(f.lab, 'remote', 'add', 'origin', f.lab)
   writeFileSync(join(f.lab, '.hep/sources.json'), JSON.stringify({ schema_version: 1, directory_layout_version: 3, repositories, skills: [] }))
+  git(f.lab, 'add', '.gitignore', 'AGENTS.md', '.hep/sources.json')
+  git(f.lab, 'commit', '-qm', '固定七仓来源')
+  const locked = Object.fromEntries(Object.entries(repositories).map(([key, repo]) => [key, { ...repo, path: paths[key] }]))
+  locked.workspace = { path: '.', url: f.lab, commit: git(f.lab, 'rev-parse', 'HEAD') }
+  const pin = domain => {
+    const { path, commit, url: origin } = locked[`${domain}_plugins`]
+    return { path, origin, commit, scope: `@hep-${domain}` }
+  }
+  writeFileSync(join(f.lab, '.hep/workspace.lock.yaml'), JSON.stringify({ schemaVersion: 1, directoryLayoutVersion: 3,
+    repositories: locked, pluginSources: { platform: pin('platform'), business: pin('business'), publicPlatformPackages: ['@hep-platform/fixture'] } }))
   return { repositories, paths, git }
 }
 
