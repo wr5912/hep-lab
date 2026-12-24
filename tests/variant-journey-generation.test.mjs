@@ -33,7 +33,9 @@ function fixture(t, { runCase = caseId, status = 'registered', resultKind = 'com
     source_path: sourcePath, compute_tier: 'low', source_run_ids: [repeat] })
   const row = (seq, type, data = {}) => ({ seq, type, data })
   const events = () => submission ? [
-    row(1, 'user/message', { source: { rpcId: submission.request_id } }), row(2, 'request/header'),
+    row(0, 'plugin:harness-platform/assistant', { kind: 'submission', state: 'pending', owner_session_id: sessionId,
+      request_id: submission.request_id, native_request_id: 'native-generation' }),
+    row(1, 'user/message', { source: { rpcId: 'native-generation' } }), row(2, 'request/header'),
     row(3, 'tool/call', { name: 'platform_agents', callId: 'edit', arguments: { action: 'edit/apply', input: { source_id: variantSource.split('@')[0] } } }),
     row(4, 'tool/result', { callId: 'edit', meta: { action: 'edit/apply', result: { ok: true } } }),
     row(5, 'tool/call', { name: 'platform_agents', callId: 'final', arguments: { action: 'compute-variants/finalize',

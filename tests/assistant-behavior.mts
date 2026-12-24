@@ -1,3 +1,4 @@
+import { assistantTurn, readAssistantHistory } from './assistant-turn.mts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -58,34 +59,24 @@ function isReadCall({ name, action, skill }: Turn['calls'][number]) {
     : [...allowedSkills, 'read', 'grep', 'glob', 'ls'].includes(name)
 }
 
-async function turnEvents(native: Client['native'], sessionId: string, afterSeq: number, signal: AbortSignal) {
-  const events: any[] = []
-  let beforeSeq: number | undefined
-  for (;;) {
-    const page = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100, beforeSeq }, signal)
-    const rows = page.records.map((item: any) => item.event)
-    events.unshift(...rows.filter((item: any) => item.seq > afterSeq))
-    if (!page.hasMore || !rows.length || rows[0].seq <= afterSeq) return events
-    assert.ok(beforeSeq === undefined || rows[0].seq < beforeSeq, '原生会话证据分页未推进')
-    beforeSeq = rows[0].seq
-  }
-}
-
 async function observeTurn(client: Client, sessionId: string, task: string, afterSeq: number,
   identity: Identity, test: BehaviorCase, timeout: number): Promise<{ turn: Turn; endSeq: number }> {
   const requestId = randomUUID()
   const { platform, native } = client
   const signal = AbortSignal.timeout(timeout)
-  let rows: any[] = [], user: any, end: any, pending = false
+  let history: any[] = [], rows: any[] = [], headers: any[] = [], end: any, pending = false
   let blocked: string | undefined
   try {
     pending = true
     const accepted = await platform('assistant/session', { session_id: sessionId, request_id: requestId, task }, signal)
     assert.ok(accepted.accepted === true && accepted.session_id === sessionId, '原生管理会话未受理请求')
     for (;;) {
-      rows = await turnEvents(native, sessionId, afterSeq, signal)
-      user = rows.find(row => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
-      end = user && rows.find(row => row.type === 'turn/end' && row.seq > user.seq)
+      history = await readAssistantHistory(native, sessionId, signal)
+      const turn = assistantTurn(history, sessionId, requestId)
+      assert.ok(!turn.user || turn.user.seq > afterSeq, '管理会话返回了前一轮请求')
+      rows = turn.rows
+      headers = turn.headers
+      end = turn.end
       if (end) { pending = false; break }
       await delay(1500, undefined, { signal })
     }
@@ -94,9 +85,8 @@ async function observeTurn(client: Client, sessionId: string, task: string, afte
   } finally {
     if (pending) await platform('assistant/cancel', { session_id: sessionId }, AbortSignal.timeout(10_000)).catch(() => undefined)
   }
-  const principlesSha1 = afterSeq === -1 ? observedAssistantPrinciples(rows) : undefined
-  if (user) rows = rows.filter(row => row.seq > user.seq && (!end || row.seq <= end.seq))
-  const routes = rows.filter(row => row.type === 'request/header').map(row => modelRoute(row.data?.header?.config))
+  const principlesSha1 = afterSeq === -1 ? observedAssistantPrinciples(history) : undefined
+  const routes = headers.map(row => modelRoute(row.data?.header?.config))
   const messages = rows.filter(row => row.type === 'assistant/message').map(row =>
     (row.data?.message?.content ?? row.data?.content ?? []).filter((part: any) => part.type === 'text').map((part: any) => part.text).join('\n'))
   const toolCalls = rows.filter(row => row.type === 'tool/call')

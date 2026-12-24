@@ -124,7 +124,9 @@ test('09 接续索引与原生生成回执绑定同一变体、父版和开发 R
     parent_source_id: parent.version.sourceId, parent_sha256: parent.version.candidateSha256,
     built_sha256: sha('a'), compute_tier: 'low', source_run_ids: [parent.repeatRunIds[0]] }
   const events = [
-    { seq: 1, type: 'user/message', data: { source: { rpcId: requestId } } },
+    { seq: 0, type: 'plugin:harness-platform/assistant', data: { kind: 'submission', state: 'pending',
+      owner_session_id: valid.generation.sessionId, request_id: requestId, native_request_id: 'native-09' } },
+    { seq: 1, type: 'user/message', data: { source: { rpcId: 'native-09' } } },
     { seq: 2, type: 'request/header', data: {} },
     { seq: 3, type: 'tool/call', data: { name: 'platform_agents', callId: 'read', arguments: {
       action: 'runs/show', input: { run_id: body.source_run_ids[0] },
@@ -141,7 +143,7 @@ test('09 接续索引与原生生成回执绑定同一变体、父版和开发 R
   ]
   assert.equal(observeVariantGeneration(events, valid, input, sourcePath, sha('a')).sourceId, sourceId)
   assert.throws(() => observeVariantGeneration(events, valid, input, 'agents/fixture', sha('a')), /自动登记回执/)
-  events[2].data.arguments.input.run_id = parent.holdoutRunIds[0]
+  events.find(row => row.data.callId === 'read').data.arguments.input.run_id = parent.holdoutRunIds[0]
   assert.throws(() => observeVariantGeneration(events, valid, input, sourcePath, sha('a')), /调优授权之外/)
   const repeated = { ...index, runs: { ...index.runs, variant: index.runs.parent } }
   assert.throws(() => readVariantEvidenceIndex(write('repeated.json', repeated), input), /独立的新 Run/)

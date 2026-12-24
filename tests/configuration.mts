@@ -1,3 +1,4 @@
+import { assistantTurn } from './assistant-turn.mts'
 import assert from 'node:assert/strict'
 import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { execFile } from 'node:child_process'
@@ -323,16 +324,17 @@ async function probeAssistant({ platform, native }: Awaited<ReturnType<typeof op
   save('assistant-request.json', { sessionId, requestId, groupId: group.groupId, toolName: group.toolName })
   const started = Date.now()
   let nextNotice = started + 20_000
-  let rows: any[] = [], user: any, ended: any
+  let turn: any[] = [], headers: any[] = [], ended: any
   try {
     const result = await platform('assistant/session', { session_id: sessionId, request_id: requestId, task, context: { page: 'mcp' } })
     assert.ok(result.accepted === true && result.session_id === sessionId, '管理助手未受理本次真实请求')
     while (Date.now() - started < 180_000) {
       const value = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100 })
       assert.ok(!value.hasMore, '验收会话超过工具调用证据窗口')
-      rows = value.records.map((record: any) => record.event)
-      user = rows.find(row => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
-      ended = user && rows.find(row => row.type === 'turn/end' && row.seq > user.seq)
+      const observed = assistantTurn(value.records.map((record: any) => record.event), sessionId, requestId)
+      turn = observed.rows
+      headers = observed.headers
+      ended = observed.end
       if (ended) break
       if (Date.now() >= nextNotice) {
         progress(`等待管理助手真实调用，已用时 ${Math.floor((Date.now() - started) / 1000)} 秒`)
@@ -346,8 +348,7 @@ async function probeAssistant({ platform, native }: Awaited<ReturnType<typeof op
     save('assistant-cancel.json', { sessionId, requestId, cancelled })
     throw error
   }
-  const turn = rows.filter(row => row.seq > user.seq && row.seq <= ended.seq)
-  const routes = turn.filter(row => row.type === 'request/header').map(row => {
+  const routes = headers.map(row => {
     const config = row.data?.header?.config
     return { provider: config?.provider, model: config?.model, reasoningEffort: config?.reasoningEffort }
   })

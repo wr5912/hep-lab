@@ -1,3 +1,4 @@
+import { workspaceDirectoryLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 import { installedRepositoryLayout } from './journey-layout.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
@@ -75,7 +76,8 @@ async function main() {
     && base.protocol === 'http:' && base.hostname === dockerBridgeAddress() && Number(base.port) >= 1024 && base.port !== '18120'
     && base.pathname === '/hep/' && !base.username && !base.password && !base.hash && !base.search)
   const install = join(setup, 'home', 'hep-lab')
-  assert.ok(data === join(install, 'manager-workspace', 'harness-engineering-platform-data') && candidateProgram === join(install, 'harness-engineering-platform'))
+  const { repositories } = workspaceDirectoryLayout(install)
+  assert.ok(data === join(install, repositories.data) && candidateProgram === join(install, repositories.program))
   assert.deepEqual([holdout.caseIds, holdout.manifestSha256, holdout.evaluationSha256],
     [scope.heldout, reserved.holdoutManifestSha256, reserved.holdoutEvaluationSha256])
   assert.ok(typeof holdout.directory === 'string' && holdout.directory !== setup && !holdout.directory.startsWith(setup + '/'))

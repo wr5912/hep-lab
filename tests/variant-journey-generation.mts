@@ -1,3 +1,4 @@
+import { assistantTurn, readAssistantHistory } from './assistant-turn.mts'
 import assert from 'node:assert/strict'
 import { journeyAgentId } from './journey-contract.mts'
 import { closeSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -8,7 +9,7 @@ import { workspaceLocalPath } from '../harness-engineering-platform/packages/hos
 import { businessIdentity, businessIdentityPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { atomicWrite } from '../harness-engineering-platform/packages/host/hep-assets/contracts/asset-files.ts'
 import type { openPrivatePlatform } from './configuration.mts'
-import { generationEvents, observeVariantGeneration, readRegisteredLowVariant } from './variant-journey-continuation.mts'
+import { observeVariantGeneration, readRegisteredLowVariant } from './variant-journey-continuation.mts'
 import type { readVariantHandoff } from './variant-journey-handoff.mts'
 
 type Client = Pick<Awaited<ReturnType<typeof openPrivatePlatform>>, 'platform' | 'native'>
@@ -16,11 +17,6 @@ type Handoff = ReturnType<typeof readVariantHandoff>
 type Save = (name: string, value: unknown) => void
 const sessionPattern = /^session-[0-9a-f-]{36}$/
 const representativeCases = new Set(['U-ASSET-001', 'U-ASSET-002', 'U-ASSET-003'])
-
-function requestTurn(events: any[], requestId: string) {
-  const start = events.findIndex(row => row.type === 'user/message' && row.data?.source?.rpcId === requestId)
-  return { started: start >= 0, ended: start < 0 ? undefined : events.slice(start + 1).find(row => row.type === 'turn/end') }
-}
 
 export async function generateLowComputeVariant(client: Client, data: string, input: Handoff, save: Save) {
   const { platform, native } = client
@@ -65,9 +61,9 @@ export async function generateLowComputeVariant(client: Client, data: string, in
     assert.match(sessionId, sessionPattern, '09 原生管理会话身份无效')
     const generation = { sessionId, requestId, tuningCaseIds }
     save('generation-request.json', { ...scope, sessionId })
-    let events = await generationEvents(native, sessionId, requestId, signal)
+    let events = await readAssistantHistory(native, sessionId, signal)
     try {
-      if (!requestTurn(events, requestId).started) {
+      if (!assistantTurn(events, sessionId, requestId).user) {
         const goal = '依据授权的本地 Mock 资产详情只读开发 Run，生成纯代码低算力变体。'
         const task = [goal, '使用 compute-variant-research，按原请求查询已分配的变体草稿。',
           '只转换固定资产详情的查询与同一会话回执复述。仅使用原有本地 Mock 查询工具与受信只读回执；其余输入明确中止。',
@@ -87,13 +83,13 @@ export async function generateLowComputeVariant(client: Client, data: string, in
             '09 原生管理会话未确认当前生成请求')
         } catch (error) {
           // RPC 回执未知时只回查原始请求及其会话，避免重做已有生成。
-          events = await generationEvents(native, sessionId, requestId, signal)
-          if (!requestTurn(events, requestId).started) throw error
+          events = await readAssistantHistory(native, sessionId, signal)
+          if (!assistantTurn(events, sessionId, requestId).user) throw error
         }
       }
       for (;;) {
-        events = await generationEvents(native, sessionId, requestId, signal)
-        if (requestTurn(events, requestId).ended) break
+        events = await readAssistantHistory(native, sessionId, signal)
+        if (assistantTurn(events, sessionId, requestId).end) break
         const waiting = await native('session/wait', { sessionId, timeoutMs: 15_000, afterSeq: events.at(-1)?.seq ?? -1, maxMessages: 100 }, signal)
         assert.notEqual(waiting.reason, 'input-required', '09 原生管理会话等待额外输入，已停止无人生成')
         if (waiting.reason === 'idle') await delay(250, undefined, { signal })
@@ -102,7 +98,7 @@ export async function generateLowComputeVariant(client: Client, data: string, in
       await platform('assistant/cancel', { session_id: sessionId }, AbortSignal.timeout(10_000)).catch(() => undefined)
       throw error
     }
-    assert.equal(requestTurn(events, requestId).ended?.data?.reason?.kind, 'completed', '09 原生管理会话未正常完成')
+    assert.equal(assistantTurn(events, sessionId, requestId).end?.data?.reason?.kind, 'completed', '09 原生管理会话未正常完成')
     const status = await platform('assistant/variant-generation/status', { agent_id: identity.id, request_id: requestId }, signal)
     assert.ok(status?.status === 'registered' && status.request_id === requestId && status.parent_source_id === parentSourceId
       && status.parent_sha256 === candidateSha256 && status.compute_tier === 'low' && typeof status.fixed_source_id === 'string',

@@ -5,8 +5,10 @@ import test from 'node:test'
 import { dirname, resolve, join, relative, isAbsolute } from 'node:path'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 
 const root = resolve(import.meta.dirname, '..')
+const paths = repositoryPathsFor(root)
 const run = (args, env = {}) => spawnSync(args[0], args.slice(1), { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8' })
 const support = 'packages/tooling/hep-deploy/platform-support'
 
@@ -35,7 +37,7 @@ test('控制仓环境入口导出统一的解释器路径', () => {
   assert.match(python, /python(?:3(?:\.\d+)?)?$/)
   assert.equal(active, '1')
   assert.equal(programRoot, resolve('harness-engineering-platform'))
-  assert.equal(assetRoot, resolve('manager-workspace/harness-engineering-platform-data'))
+  assert.equal(assetRoot, join(root, paths.data))
   assert.equal(managerHome, resolve('platform-manager-dsh-home'))
 })
 
@@ -129,9 +131,9 @@ test('platform tool-env 同时提供源码工作区的程序根和数据根', ()
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(result.stdout.trim().split('\n'), [
     resolve('harness-engineering-platform'),
-    resolve('manager-workspace/harness-engineering-platform-data'),
+    join(root, paths.data),
     resolve('harness-engineering-platform'),
-    resolve('manager-workspace/harness-engineering-platform-data'),
+    join(root, paths.data),
   ])
 })
 test('默认优先项目已准备的 Python，两入口与子进程使用其依赖，显式选择仍优先', t => {

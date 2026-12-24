@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { testScratch } from '../tools/storage.mts'
-import { discoveryReceiver, op, taskId, findingId } from '../manager-workspace/harness-engineering-platform-data/mcp/tests/asset-discovery/fixtures/discovery-receiver.mjs'
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import { readCompositions, publishedCompositionService } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/composition-catalog.ts'
 import { compositionResultReader } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/composition-results.ts'
 import { createMcpHandler } from '../harness-engineering-platform/packages/host/hep-mcp/src/composition-handler.ts'
@@ -15,8 +15,10 @@ import { toolsFor, businessToolsFor, groupCatalogMetadata, groupTargetMetadata, 
 import { isolateAssetState } from '../manager-workspace/business-agents/agents/security-operations-expert/tests/asset-test-state.mjs'
 
 const lab = resolve(import.meta.dirname, '..')
-const program = join(lab, 'harness-engineering-platform')
-const data = join(lab, 'manager-workspace/harness-engineering-platform-data/mcp')
+const paths = repositoryPathsFor(lab)
+const program = join(lab, paths.platform)
+const data = join(lab, paths.data, 'mcp')
+const { discoveryReceiver, op, taskId, findingId } = await import(join(data, 'tests/asset-discovery/fixtures/discovery-receiver.mjs'))
 const native = await import(createRequire(join(program, 'package.json')).resolve('@harness-engineering-platform/hep-business-control/runtime-control'))
 const read = path => JSON.parse(readFileSync(path, 'utf8'))
 const group = read(join(data, 'manager.json')).groups.find(g => g.id === 'asset-management')
@@ -133,7 +135,7 @@ async function fixture(t, agentId) {
 }
 
 async function loadAgent(agentId, backend, sid) {
-  const base = join(lab, 'manager-workspace/business-agents/agents', agentId, 'dsh-home/profiles/web/harness-bundle/plugins')
+  const base = join(lab, paths.business_agents, 'agents', agentId, 'dsh-home/profiles/web/harness-bundle/plugins')
   const { runtimeRequire } = await import(join(base, 'runtime-require.mjs'))
   const { markAgentLoopRequest } = runtimeRequire()('@deepseek-ai/dsh-llm')
   const preset = readFileSync(join(base, '../presets', agentId, 'agent.cordis.yml'), 'utf8')

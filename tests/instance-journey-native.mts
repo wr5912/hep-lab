@@ -1,3 +1,4 @@
+import { workspaceDirectoryLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 import { readStatus } from './journey-status.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
@@ -152,11 +153,12 @@ export async function prepareMockConnectivity({ platform, target, installation }
   platform: Platform; target: PrivateTarget & { program: string }; installation: string
 }) {
   const mock = mockEndpoint()
+  const { repositories } = workspaceDirectoryLayout(installation)
   assert.ok(target.base.protocol === 'http:' && (target.base.hostname === '127.0.0.1' || target.base.hostname === mock.hostname)
     && target.base.port && !target.base.username && !target.base.password && !target.base.search && !target.base.hash
     && realpathSync(installation) === installation
-    && target.program === join(installation, 'harness-engineering-platform') && realpathSync(target.program) === target.program
-    && target.data === join(installation, 'manager-workspace', 'harness-engineering-platform-data') && realpathSync(target.data) === target.data,
+    && target.program === join(installation, repositories.program) && realpathSync(target.program) === target.program
+    && target.data === join(installation, repositories.data) && realpathSync(target.data) === target.data,
   'Mock 接入准备仅接受 01 交接的本机隔离安装')
   const inventory = await platform('inventory')
   assert.ok(inventory.workspace?.id === target.workspaceId && inventory.root === target.data, 'Mock 接入准备工作区与交接不符')

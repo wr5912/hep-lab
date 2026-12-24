@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { assistantTurn, readAssistantHistory } from './assistant-turn.mts'
 import { behaviorCaseIds, hasKnownCommercialName, managementCases } from './assistant-behavior-cases.mts'
 import { observedAssistantPrinciples } from './assistant-behavior-observation.mts'
 
@@ -37,4 +38,42 @@ test('只接受首个模型请求前注入的管理 HOME 原生指令摘要', ()
   assert.equal(observedAssistantPrinciples([instruction, request]), digest)
   assert.equal(observedAssistantPrinciples([request, { ...instruction, seq: 3 }]), undefined)
   assert.equal(observedAssistantPrinciples([{ ...instruction, data: { source: { ...source, kind: 'user' } } }, request]), undefined)
+})
+
+const submission = { seq: 2, type: 'plugin:harness-platform/assistant', data: {
+  kind: 'submission', state: 'pending', owner_session_id: 'session-a', request_id: 'platform-id', native_request_id: 'native-id',
+} }
+const message = (seq, rpcId) => ({ seq, type: 'user/message', data: { source: { rpcId } } })
+const capture = rows => assistantTurn(rows, 'session-a', 'platform-id')
+
+test('跨页按管理提交定位原生输入，复用生效的配置，工具与回执限于该轮', async () => {
+  const older = [{ seq: 0, type: 'request/header' }, { seq: 1, type: 'turn/end' }, submission]
+  const newer = [message(3, 'native-id'), { seq: 4, type: 'assistant/message' }, { seq: 5, type: 'tool/call' },
+    { seq: 6, type: 'tool/result' }, { seq: 7, type: 'request/header' }, { seq: 8, type: 'turn/end' }, { seq: 9, type: 'tool/call' }]
+  const history = await readAssistantHistory(async (method, { address, beforeSeq }) => {
+    assert.equal(method, 'session/events')
+    assert.equal(address.sessionId, 'session-a')
+    const rows = beforeSeq === 3 ? older : newer
+    return { records: rows.map(event => ({ event })), hasMore: rows === newer }
+  }, 'session-a')
+  const turn = capture(history)
+  assert.deepEqual(turn.headers.map(row => row.seq), [0, 7])
+  assert.deepEqual(turn.rows.map(row => row.seq), [4, 5, 6, 7, 8])
+  assert.equal(turn.end.seq, 8)
+  assert.throws(() => capture([submission, ...newer]), /请求头/)
+  assert.deepEqual(capture([...older, newer[0], newer[5]]).headers, [])
+  await assert.rejects(readAssistantHistory(async () => ({ records: [{ event: submission }], hasMore: true }), 'session-a'), /分页/)
+})
+
+test('提交号、消息号、归属和事件次序必须对应，拒绝串轮和有歧义的映射', () => {
+  const changed = patch => ({ ...submission, data: { ...submission.data, ...patch } })
+  const user = message(3, 'native-id')
+  assert.equal(capture([message(1, 'platform-id')]).user, undefined)
+  assert.equal(capture([submission, message(3, 'platform-id')]).user, undefined)
+  assert.equal(capture([changed({ owner_session_id: 'session-b' }), user]).user, undefined)
+  assert.equal(capture([changed({ request_id: 'other' }), user]).user, undefined)
+  assert.equal(capture([message(1, 'native-id'), submission]).user, undefined)
+  assert.throws(() => capture([submission, changed({ native_request_id: 'second' }), user]), /多个原生请求/)
+  assert.throws(() => capture([submission, user, message(4, 'native-id')]), /多条用户输入/)
+  assert.throws(() => capture([submission, user, message(4, 'other')]), /另一轮输入/)
 })

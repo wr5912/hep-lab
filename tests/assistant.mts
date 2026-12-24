@@ -1,3 +1,4 @@
+import { assistantTurn, readAssistantHistory } from './assistant-turn.mts'
 import { readJourneyAccount } from './journey-account.mts'
 import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
@@ -97,20 +98,7 @@ async function rpc(channel: string, endpoint: string, payload: unknown): Promise
 }
 const platform = (endpoint: string, payload: unknown = {}) => rpc('harness-platform', endpoint, payload)
 const native = (endpoint: string, request: unknown) => rpc('api', endpoint, { args: { request } })
-async function events(sessionId = report.session_id) {
-  const address = { kind: 'session', sessionId }
-  const rows: any[] = []
-  let beforeSeq: number | undefined
-  for (let page = 0; page < 100; page++) {
-    const value = await native('session/events', { address, maxMessages: 100, ...(beforeSeq === undefined ? {} : { beforeSeq }) })
-    rows.unshift(...value.records.map((record: any) => record.event))
-    if (!value.hasMore || !value.records.length) return rows
-    const next = value.records[0].event.seq
-    assert.ok(beforeSeq === undefined || next < beforeSeq, '原生会话历史游标向前推进')
-    beforeSeq = next
-  }
-  throw new Error('管理助手验收会话历史超过 100 页，证据未完整读取')
-}
+const events = (sessionId = report.session_id) => readAssistantHistory(native, sessionId)
 const argumentsOf = (event: any) => {
   const value = event.data?.arguments
   if (typeof value === 'string') { try { return JSON.parse(value) } catch { return {} } }
@@ -268,18 +256,19 @@ try {
   const deadline = waitingSince + timeoutMs
   let nextProgress = waitingSince + 20_000
   console.error('hep-lab test 等待管理助手完成任务')
-  let rows: any[] = []
+  let rows: any[] = [], headers: any[] = []
   while (Date.now() < deadline) {
     const waiting = await native('session/wait', { sessionId: report.session_id, timeoutMs: Math.min(30_000, Math.max(1, deadline - Date.now())), afterSeq: -1, maxMessages: 100 })
     save('wait.json', waiting)
     if (waiting.reason === 'input-required') throw Object.assign(new Error('管理会话正在等待原生输入，任务未自动完成；请核对会话中的具体问题'), { code: 'input_required' })
     const status = await platform('assistant/status', { session_id: report.session_id, request_id: report.request_id })
     save('status.json', status)
-    rows = await events()
-    save('events.json', rows)
-    const user = rows.find(item => item.type === 'user/message' && item.data?.source?.rpcId === report.request_id)
-    const end = rows.filter(item => item.type === 'turn/end' && user && item.seq > user.seq).at(-1)
+    const history = await events()
+    save('events.json', history)
+    const { end, rows: turn, headers: routes } = assistantTurn(history, report.session_id, report.request_id)
     if (end && status.running === false) {
+      rows = turn
+      headers = routes
       settled = true
       report.turn_end = end.data
       check('真实模型任务正常结束', end.data?.reason?.kind === 'completed', end.data?.reason)
@@ -293,7 +282,7 @@ try {
   }
   assert.ok(settled, `真实管理任务在 ${timeoutMs}ms 内未结束；保留会话及证据`)
   if (report.model_selection) {
-    const routes = rows.filter(item => item.type === 'request/header').map(item => item.data?.header?.config)
+    const routes = headers.map(item => item.data?.header?.config)
     check('真实模型请求使用显式原生模型选择', routes.length > 0 && routes.every(route => ['provider', 'model', 'reasoningEffort'].every(key => route?.[key] === report.model_selection[key])), routes.map(route => ({ provider: route?.provider, model: route?.model, reasoningEffort: route?.reasoningEffort })))
   }
   const calls = rows.filter(item => item.type === 'tool/call').map(item => ({ call_id: item.data.callId, name: item.data.name, ...argumentsOf(item) }))
@@ -318,7 +307,7 @@ try {
   const expectedFailure = receipts.find(item => item.domain === 'instances' && item.action === 'detail' && item.result?.ok === false
     && item.result.error?.message?.includes(missing) && /未找到|不存在|not.?found/i.test(item.result.error.message))
   check('缺失实例返回真实失败回执', expectedFailure, expectedFailure?.result.error)
-  check('原生会话包含真实模型路由', rows.some(item => item.type === 'request/header'), rows.filter(item => item.type === 'request/header').map(item => item.data?.header?.config))
+  check('原生会话包含真实模型路由', headers.length > 0, headers.map(item => item.data?.header?.config))
   check('模型回答包含 canonical 来源、失败和核对建议', answer.includes('business-agents') && answer.includes(missing) && /不存在|未找到|未登记|not.found/i.test(answer) && /核对|检查|确认|查看/.test(answer))
   report.shell_calls = calls.filter(item => item.name === 'bash')
   const writes = calls.filter(item => ['write', 'edit', 'apply_patch'].includes(item.name) || fixture && item.name === 'bash'

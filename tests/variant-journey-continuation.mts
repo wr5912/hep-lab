@@ -1,3 +1,4 @@
+import { assistantTurn, readAssistantHistory } from './assistant-turn.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
@@ -77,10 +78,8 @@ function argumentsOf(row: any) {
 export function observeVariantGeneration(events: any[], index: Pick<EvidenceIndex, 'generation' | 'sourceId'>, input: Handoff,
   sourcePath: string, candidateSha256: string) {
   const id = index.generation.requestId
-  const start = events.findIndex(row => row.type === 'user/message' && row.data?.source?.rpcId === id)
-  const end = events.findIndex((row, at) => at > start && row.type === 'turn/end')
-  assert.ok(start >= 0 && end > start && events[end].data?.reason?.kind === 'completed', '变体生成没有已完成的原生管理会话')
-  const turn = events.slice(start + 1, end)
+  const { end, rows: turn, headers } = assistantTurn(events, index.generation.sessionId, id)
+  assert.ok(end?.data?.reason?.kind === 'completed', '变体生成没有已完成的原生管理会话')
   const matching = (action: string, predicate: (args: any) => boolean) => {
     const calls = turn.filter(row => row.type === 'tool/call' && row.data?.name === 'platform_agents'
       && argumentsOf(row)?.action === action && predicate(argumentsOf(row).input))
@@ -106,23 +105,9 @@ export function observeVariantGeneration(events: any[], index: Pick<EvidenceInde
   const conversion = { sessionId: index.generation.sessionId, requestId: id, sourcePath, sourceId: index.sourceId,
     parentSourceId: receipt.parent_source_id, sourceRunIds: receipt.source_run_ids, assetSha256: candidateSha256,
     editSeq: edits.map(row => row.seq), finalizeSeq: final.seq,
-    modelRequests: turn.filter(row => row.type === 'request/header').length }
+    modelRequests: headers.length }
   assert.ok(conversion.modelRequests > 0, '缺少原生管理模型生成证据')
   return { ...conversion, sha256: hash(JSON.stringify(conversion)) }
-}
-
-export async function generationEvents(native: Client['native'], sessionId: string, requestId: string, signal?: AbortSignal) {
-  const events: any[] = []
-  let beforeSeq: number | undefined
-  for (let pageNumber = 0; pageNumber < 100; pageNumber++) {
-    const page = await native('session/events', { address: { kind: 'session', sessionId }, maxMessages: 100, beforeSeq }, signal)
-    const rows = page.records.map((item: any) => item.event)
-    events.unshift(...rows)
-    if (rows.some((row: any) => row.type === 'user/message' && row.data?.source?.rpcId === requestId) || !page.hasMore) return events
-    assert.ok(rows.length && (beforeSeq === undefined || rows[0].seq < beforeSeq), '原生会话分页没有前进')
-    beforeSeq = rows[0].seq
-  }
-  throw new Error('变体生成的原生会话超出本次回查范围')
 }
 
 export async function readRegisteredLowVariant(platform: Client['platform'], source: ReturnType<typeof businessIdentity>,
@@ -219,7 +204,7 @@ export async function observeVariantContinuation(client: Client, target: { data:
     readRegisteredLowVariant(platform, source, evidence.sourceId, parent.version.sourceId),
     platform('instances/detail', { name: evidence.instance }),
     platform('agents/detail', { agent_id: source.id, source_id: evidence.evaluationSource }),
-    generationEvents(native, evidence.generation.sessionId, evidence.generation.requestId),
+    readAssistantHistory(native, evidence.generation.sessionId),
   ])
   const generation = observeVariantGeneration(events, evidence, input, sourcePath, fixed.asset_sha256)
   const developmentRuns = await Promise.all(generation.sourceRunIds.map((run_id: string) => platform('agents/runs/show', { run_id })))
