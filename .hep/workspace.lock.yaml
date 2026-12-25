@@ -50,7 +50,7 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "ca3ee635b994bdbec0d0d3cb31f6fbea9fb6e693"
+      "commit": "757e94daf6e8b6ffa86892e9fe9d545c76ae6a9d"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -132,6 +132,32 @@
       "business:business-agent-research": [
         "@hep-business/release-info"
       ]
-    }
+    },
+    "releases": {
+      "platform": {
+        "id": 497486979,
+        "tag": "plugins-8fe83ae4234441e60abecefa2e7cc97c7dec1263",
+        "commit": "8fe83ae4234441e60abecefa2e7cc97c7dec1263",
+        "manifestSha256": "23e52abf95f207fbd9ae265f0113038beb076d59a0c39f448fcca4041d7a18be"
+      },
+      "business": {
+        "id": 497513384,
+        "tag": "plugins-f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0",
+        "commit": "f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0",
+        "manifestSha256": "2526b78deac863df1a1a9ef2aaff1985b28382da22ed89630cd08800b54e6b1b"
+      }
+    },
+    "published": [
+      {
+        "name": "@hep-platform/release-info",
+        "version": "0.1.0",
+        "sha256": "08781558f8ca00819df5316d9501ef2006e33979ab40cb3facf606b0fa022d35"
+      },
+      {
+        "name": "@hep-business/release-info",
+        "version": "0.1.0",
+        "sha256": "71c00884f9fe5ef5822ffb3e6213d0eda114b409cea518867c98f10af3a3fe88"
+      }
+    ]
   }
 }
