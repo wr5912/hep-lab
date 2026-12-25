@@ -539,7 +539,8 @@ async function suiteSteps(root: string, suite: SuiteName, options: { environment
   } else if (suite === 'resilience') {
     steps.push(commandStep('platform-fault-matrix', join(platform, 'packages/tooling/hep-deploy/platform-support/hep'),
       ['test', 'resilience', '--json', '--report', join(options.evidenceDir, 'platform-resilience.json')], {
-        cwd: platform, timeoutMs: 900_000, env: options.runtimeImage ? { HARNESS_TEST_DSH_IMAGE: options.runtimeImage } : undefined,
+        // 矩阵串行执行，整步预算覆盖各场景超时之和及制品准备。
+        cwd: platform, timeoutMs: 3_000_000, env: options.runtimeImage ? { HARNESS_TEST_DSH_IMAGE: options.runtimeImage } : undefined,
       }))
     steps.push(commandStep('native-resilience-e2e', 'node', ['tests/harness.mts', '--mode', 'resilience',
       ...(options.runtimeImage ? ['--image', options.runtimeImage] : [])], { timeoutMs: 900_000 }))
