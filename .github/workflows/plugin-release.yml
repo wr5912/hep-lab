@@ -1,0 +1,124 @@
+name: Plugin release
+
+on:
+  workflow_call:
+    inputs:
+      domain:
+        required: true
+        type: string
+      publish:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-${{ github.event_name == 'workflow_dispatch' && 'release' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      attestations: read
+    outputs:
+      id: ${{ steps.frozen.outputs.artifact-id }}
+      digest: ${{ steps.frozen.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: wr5912/hep-lab
+          ref: eb89186c2c99b938ad0edd314485006934399ea0
+          path: release-tool
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - name: Install pinned tools
+        run: |
+          npm install --global --ignore-scripts pnpm@11.28.5
+          printf 'PLUGIN_GH=%s\n' "$(release-tool/tools/plugin-github-cli.sh "$RUNNER_TEMP/gh")" >> "$GITHUB_ENV"
+      - name: Build, install and test plugin archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGIN_DOMAIN: ${{ inputs.domain }}
+          PLUGIN_PUBLISH: ${{ inputs.publish }}
+        run: node release-tool/tools/plugin-release-ci.mts build "$PLUGIN_DOMAIN" source "$RUNNER_TEMP/batch"
+      - name: Freeze tested assets
+        id: frozen
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          path: ${{ runner.temp }}/batch
+          name: hep-plugin-batch-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record approval object
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ARTIFACT_ID: ${{ steps.frozen.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.frozen.outputs.artifact-digest }}
+        run: |
+          printf '\n- Artifact ID %s\n- Artifact SHA-256 `%s`\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    if: inputs.publish && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/PLATFORM-quasi-production-20261122'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: plugin-release
+    permissions:
+      contents: write
+      actions: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: wr5912/hep-lab
+          ref: eb89186c2c99b938ad0edd314485006934399ea0
+          path: release-tool
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - name: Install pinned GitHub CLI
+        run: printf 'PLUGIN_GH=%s\n' "$(release-tool/tools/plugin-github-cli.sh "$RUNNER_TEMP/gh")" >> "$GITHUB_ENV"
+      - name: Verify approval and promote frozen assets
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGIN_DOMAIN: ${{ inputs.domain }}
+          PLUGIN_ARTIFACT_ID: ${{ needs.build.outputs.id }}
+          PLUGIN_ARTIFACT_DIGEST: ${{ needs.build.outputs.digest }}
+        run: node release-tool/tools/plugin-release-ci.mts publish "$PLUGIN_DOMAIN" release-tool "$RUNNER_TEMP/publish"
+      - name: Attest approved publication
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/publish/plugin-manifest.json
+          predicate-type: https://github.com/wr5912/hep-lab/attestations/plugin-release/v2
+          predicate-path: ${{ runner.temp }}/plugin-receipt.json
+      - name: Verify publication attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for step in 1 2 3 4 5; do
+            if "$PLUGIN_GH" attestation verify "$RUNNER_TEMP/publish/plugin-manifest.json" --repo "$GITHUB_REPOSITORY" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
+              --signer-workflow 'wr5912/hep-lab/.github/workflows/plugin-release.yml' \
+              --predicate-type 'https://github.com/wr5912/hep-lab/attestations/plugin-release/v2'; then
+              exit 0
+            fi
+            sleep "$((step * 2))"
+          done
+          exit 1
