@@ -30,7 +30,7 @@ jobs:
       publish: ${{ inputs.publish }}
 
   publish:
-    if: inputs.publish && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/PLATFORM-quasi-production-20261122'
+    if: inputs.publish && needs.build.outputs.recover != 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/PLATFORM-quasi-production-20261122'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -41,16 +41,16 @@ jobs:
       attestations: write
       id-token: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - &checkout uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: wr5912/hep-lab
-          ref: eb89186c2c99b938ad0edd314485006934399ea0
+          ref: 277bc53b9f7229b152946e79fc20d0ca34ac815f
           path: release-tool
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - &node uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24.22.3
-      - name: Install pinned GitHub CLI
+      - &cli name: Install pinned GitHub CLI
         run: printf 'PLUGIN_GH=%s\n' "$(release-tool/tools/plugin-github-cli.sh "$RUNNER_TEMP/gh")" >> "$GITHUB_ENV"
       - name: Verify approval and promote frozen assets
         id: release
@@ -60,13 +60,15 @@ jobs:
           PLUGIN_ARTIFACT_ID: ${{ needs.build.outputs.id }}
           PLUGIN_ARTIFACT_DIGEST: ${{ needs.build.outputs.digest }}
         run: node release-tool/tools/plugin-release-ci.mts publish "$PLUGIN_DOMAIN" release-tool "$RUNNER_TEMP/publish"
-      - name: Attest approved publication
+      - &attest name: Attest approved publication
+        if: steps.release.outputs.attest == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/publish/plugin-manifest.json
           predicate-type: https://github.com/wr5912/hep-lab/attestations/plugin-release/v2
           predicate-path: ${{ runner.temp }}/plugin-receipt.json
-      - name: Verify publication attestation
+      - &verify name: Verify publication attestation
+        if: steps.release.outputs.attest == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -80,3 +82,26 @@ jobs:
             sleep "$((step * 2))"
           done
           exit 1
+
+  recover:
+    if: inputs.publish && needs.build.outputs.recover == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/PLATFORM-quasi-production-20261122'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
+    steps:
+      - *checkout
+      - *node
+      - *cli
+      - name: Verify or recover the original approved publication
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGIN_DOMAIN: ${{ inputs.domain }}
+        run: node release-tool/tools/plugin-release-ci.mts recover "$PLUGIN_DOMAIN" release-tool "$RUNNER_TEMP/publish"
+      - *attest
+      - *verify
