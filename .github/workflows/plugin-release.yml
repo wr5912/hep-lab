@@ -41,16 +41,16 @@ jobs:
       attestations: write
       id-token: write
     steps:
-      - &checkout uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: wr5912/hep-lab
           ref: 277bc53b9f7229b152946e79fc20d0ca34ac815f
           path: release-tool
           persist-credentials: false
-      - &node uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24.22.3
-      - &cli name: Install pinned GitHub CLI
+      - name: Install pinned GitHub CLI
         run: printf 'PLUGIN_GH=%s\n' "$(release-tool/tools/plugin-github-cli.sh "$RUNNER_TEMP/gh")" >> "$GITHUB_ENV"
       - name: Verify approval and promote frozen assets
         id: release
@@ -60,14 +60,14 @@ jobs:
           PLUGIN_ARTIFACT_ID: ${{ needs.build.outputs.id }}
           PLUGIN_ARTIFACT_DIGEST: ${{ needs.build.outputs.digest }}
         run: node release-tool/tools/plugin-release-ci.mts publish "$PLUGIN_DOMAIN" release-tool "$RUNNER_TEMP/publish"
-      - &attest name: Attest approved publication
+      - name: Attest approved publication
         if: steps.release.outputs.attest == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/publish/plugin-manifest.json
           predicate-type: https://github.com/wr5912/hep-lab/attestations/plugin-release/v2
           predicate-path: ${{ runner.temp }}/plugin-receipt.json
-      - &verify name: Verify publication attestation
+      - name: Verify publication attestation
         if: steps.release.outputs.attest == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -94,14 +94,42 @@ jobs:
       attestations: write
       id-token: write
     steps:
-      - *checkout
-      - *node
-      - *cli
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: wr5912/hep-lab
+          ref: 277bc53b9f7229b152946e79fc20d0ca34ac815f
+          path: release-tool
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - name: Install pinned GitHub CLI
+        run: printf 'PLUGIN_GH=%s\n' "$(release-tool/tools/plugin-github-cli.sh "$RUNNER_TEMP/gh")" >> "$GITHUB_ENV"
       - name: Verify or recover the original approved publication
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
           PLUGIN_DOMAIN: ${{ inputs.domain }}
         run: node release-tool/tools/plugin-release-ci.mts recover "$PLUGIN_DOMAIN" release-tool "$RUNNER_TEMP/publish"
-      - *attest
-      - *verify
+      - name: Attest approved publication
+        if: steps.release.outputs.attest == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/publish/plugin-manifest.json
+          predicate-type: https://github.com/wr5912/hep-lab/attestations/plugin-release/v2
+          predicate-path: ${{ runner.temp }}/plugin-receipt.json
+      - name: Verify publication attestation
+        if: steps.release.outputs.attest == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for step in 1 2 3 4 5; do
+            if "$PLUGIN_GH" attestation verify "$RUNNER_TEMP/publish/plugin-manifest.json" --repo "$GITHUB_REPOSITORY" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
+              --signer-workflow 'wr5912/hep-lab/.github/workflows/plugin-release.yml' \
+              --predicate-type 'https://github.com/wr5912/hep-lab/attestations/plugin-release/v2'; then
+              exit 0
+            fi
+            sleep "$((step * 2))"
+          done
+          exit 1
