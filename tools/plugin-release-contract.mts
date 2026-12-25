@@ -35,7 +35,7 @@ export type Archive = { name: string; version: string; bytes: number; sha256: st
 export type ReleasePin = { id: number; tag: string; commit: string; manifestSha256: string }
 export type Manifest = {
   schemaVersion: 2; repository: string; repositoryId: number; ref: string; commit: string; tag: string;
-  runId: number; attempt: number; changes: { number: number; commit: string }[];
+  runId: number; attempt: number; changes: { number: number; commit: string; title: string }[];
   testReportSha256: string; packages: Archive[]; platform?: ReleasePin
 }
 
@@ -49,7 +49,7 @@ export function validateManifest(manifest: Manifest, domain: Domain) {
   assert.ok(manifest?.schemaVersion === 2 && manifest.repository === repo.name && manifest.repositoryId === repo.id
     && manifest.ref === ref && sha.test(manifest.commit) && manifest.tag === releaseTag(manifest.commit)
     && integer(manifest.runId) && manifest.attempt === 1 && hex.test(manifest.testReportSha256), '插件批次身份无效')
-  assert.ok(Array.isArray(manifest.changes) && manifest.changes.every(item => integer(item.number) && sha.test(item.commit))
+  assert.ok(Array.isArray(manifest.changes) && manifest.changes.every(item => integer(item.number) && sha.test(item.commit) && typeof item.title === 'string' && item.title.length > 0)
     && new Set(manifest.changes.map(item => item.number)).size === manifest.changes.length, '插件批次 PR 记录无效')
   assert.ok(Array.isArray(manifest.packages) && manifest.packages.length
     && manifest.packages.every(item => npmName.test(item.name) && item.name.startsWith(`@hep-${domain}/`)
@@ -105,13 +105,19 @@ export function verifyReleaseAssets(gh: string, directory: string, manifest: Man
   const { object } = ghJson(gh, 'api', `repos/${manifest.repository}/git/ref/tags/${manifest.tag}`)
   assert.ok(object?.type === 'commit' && object.sha === manifest.commit, '正式发布标签源码不同')
   const expected = releaseFiles(manifest)
+  const hashes = new Map([[reportFile, manifest.testReportSha256],
+    ...manifest.packages.map(item => [archiveFile(item.sha256), item.sha256] as const)])
+  const report = join(directory, reportFile)
+  validateReport(readJson(report), manifest)
   assert.deepEqual(release.assets.map((asset: any) => asset.name).sort(), [...expected].sort(), 'Release 资产集合与批次不一致')
   execFileSync(gh, ['release', 'verify', manifest.tag, '--repo', manifest.repository], { timeout: 120_000 })
   for (const asset of release.assets) {
     const path = join(directory, asset.name)
     const contents = readFileSync(path)
     assert.equal(asset.size, contents.length, `发布资产大小不一致：${asset.name}`)
-    assert.equal(asset.digest, `sha256:${digest(contents)}`, `发布资产摘要不一致：${asset.name}`)
+    const sha256 = digest(contents)
+    assert.equal(asset.digest, `sha256:${sha256}`, `发布资产摘要不一致：${asset.name}`)
+    if (hashes.has(asset.name)) assert.equal(sha256, hashes.get(asset.name), `发布资产与批次摘要不一致：${asset.name}`)
     execFileSync(gh, ['release', 'verify-asset', manifest.tag, path, '--repo', manifest.repository], { timeout: 120_000 })
   }
 }
