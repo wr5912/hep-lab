@@ -94,22 +94,11 @@ source ./tools/hep-env.sh --inherit
   --output .hep/evidence/journey-07-diagnosis-pair
 ```
 
-### 安全运营 Mock 的 MCP 接线预检
-
-先运行本机 SOC Mock，使它们可通过 Docker 默认 bridge 访问。指定 Mock 仓位置后，预检还会复用其中的 `.venv`，在进程内读取 Host Mock 的健康状态和 OpenAPI。
-
-```bash
-source ./tools/hep-env.sh --inherit
-"$HEP_NODE" tools/test/journey-mcp-preflight.mts \
-  --host-mock-root "$HOME/work/mock_service" \
-  --output .hep/evidence/mock-mcp-preflight.json
-```
-
-报告记录各来源的目录摘要、组合的固定发布版本、分组缺项和临时 Runtime 投影摘要。分组的 `gaps` 用于判断本机运行态接线，`fixtureGaps` 也采纳进程内 Host Mock 接口合同的核验结果。预检记录资产 9106 的只读回执和主机路由必要字段。发现接线缺项时生成 `blocked` 报告并返回退出码 1。项目仍按下文流程取同批各阶段的执行证据。
+### 旅程验收的 MCP 上游
 
 ### 旅程验收的 MCP 上游
 
-旅程使用已登记的 MCP 服务及分组。开跑前启动 `mock_service` 中对应端口的服务，核对本地健康检查和工具目录。知识库 `ai-knowledge` 使用 `127.0.0.1:18140/mcp/ai-knowledge`。
+旅程使用已登记的 MCP 服务及分组。整批入口先核对 `mock_service` 的 `ai-soc-master` 在 `127.0.0.1:18087` 和 Docker 网桥上的健康状态，再核对本地模型目录。业务阶段通过实际 MCP 调用采集工具回执。知识库 `ai-knowledge` 使用 `127.0.0.1:18140/mcp/ai-knowledge`。
 
 使用 [旅程 MCP 地址切换](journey-mcp-loopback.mts)读取平台管理接口的有效配置，将 MCP 服务地址中的 `172.16.138.*` 主机临时改为 `127.0.0.1`。协议、端口、路径和服务 ID 沿用原登记。回读当前地址与运行投影后执行验证。结束、失败或取消时复原原地址，并回读 MCP 服务和分组配置。隔离安装时在当批平台上执行这项切换。
 

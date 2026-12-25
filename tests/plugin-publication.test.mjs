@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileS
 import { join } from 'node:path'
 import test from 'node:test'
 import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from '../tools/plugin-publication.mts'
+import { archiveFile, reportFile } from '../tools/plugin-release-contract.mts'
 import { pluginTestWorkspace, publicationFixture } from './plugin-publication-fixture.mjs'
 
 function fixture(t, options) {
@@ -16,8 +17,8 @@ test('同批插件发布保留已测归档、报告和两域签名原件', async
   const f = fixture(t)
   const proof = await f.verify()
   assert.deepEqual(proof.binding.packages.map(item => [item.name, item.commit, item.sha256]), f.proofs
-    .map(({ build }) => [build.name, build.commit, build.sha256]).sort((a, b) => a[0].localeCompare(b[0])))
-  assert.equal(new Set(proof.binding.packages.flatMap(item => [item.reviewer, item.publisher])).size, 4)
+    .map(({ manifest }) => [manifest.packages[0].name, manifest.commit, manifest.packages[0].sha256])
+    .sort((a, b) => a[0].localeCompare(b[0])))
   const retained = join(f.root, 'retained')
   mkdirSync(retained)
   copyPluginPublicationEvidence(f.evidence, retained, proof)
@@ -36,51 +37,54 @@ test('发布介质携带公共 Runtime 锁，真实归档的依赖声明须与�
   await assert.rejects(verify(), /发布归档的依赖范围与已审源码不同.*zod/)
 })
 
-test('重签仍须匹配最终审批、测试归档和已审制品', async t => {
-  const f = fixture(t), { build, release } = f.proofs[0]
-  build.review.commit = 'd'.repeat(40)
+test('重签仍须匹配测试归档、仓库审批人和运行批次', async t => {
+  const f = fixture(t), { manifest, report, receipt } = f.proofs[0]
+  report.commit = 'd'.repeat(40)
   f.save()
-  await assert.rejects(f.verify(), /最终提交的审批/)
-  build.review.commit = build.commit
-  build.test.status = 'fail'
+  await assert.rejects(f.verify(), /缺少当前批次的通过测试报告/)
+  report.commit = manifest.commit
+  report.archiveTests = 'failed'
   f.save()
-  await assert.rejects(f.verify(), /缺少对应提交和制品的通过测试/)
-  build.test.status = 'pass'
-  build.test.sha256 = 'd'.repeat(64)
+  await assert.rejects(f.verify(), /缺少当前批次的通过测试报告/)
+  report.archiveTests = 'passed'
+  const archive = report.packages[0]
+  archive.sha256 = 'd'.repeat(64)
   f.save()
-  await assert.rejects(f.verify(), /缺少对应提交和制品的通过测试/)
-  build.test.sha256 = build.sha256
-  release.buildSha256 = 'd'.repeat(64)
+  await assert.rejects(f.verify(), /测试报告与归档清单不同/)
+  archive.sha256 = manifest.packages[0].sha256
+  receipt.approval.reviewerId++
   f.save()
-  await assert.rejects(f.verify(), /未提升已审已测的同一制品/)
+  await assert.rejects(f.verify(), /缺少对应仓库、批次和审批人/)
+  receipt.approval.reviewerId--
+  receipt.runId++
+  f.save()
+  await assert.rejects(f.verify(), /缺少对应仓库、批次和审批人/)
 })
 
-test('业务审批和发布身份不能签发平台插件', async t => {
+test('发布证明须来自登记的仓库和工作流提交', async t => {
   const f = fixture(t), [platform, business] = f.proofs
-  const original = platform.reviewKey
-  platform.reviewKey = business.reviewKey
+  const id = platform.certificateId
+  platform.certificateId = business.certificateId
   f.save()
-  await assert.rejects(f.verify(), /已审构建 签名与登记身份不符/)
-  platform.reviewKey = original
-  platform.publishKey = business.publishKey
+  await assert.rejects(f.verify(), /缺少对应仓库、批次和审批人/)
+  platform.certificateId = id
   f.save()
-  await assert.rejects(f.verify(), /插件发布 签名与登记身份不符/)
-  f.configuration.pluginPublicationTrust.platform.publish = f.configuration.pluginPublicationTrust.business.publish
+  f.configuration.pluginPublicationTrust.workflowCommits.platform = business.signer
   f.saveTrust()
-  await assert.rejects(f.verify(), /各自的独立身份/)
+  await assert.rejects(f.verify(), /缺少对应仓库、批次和审批人/)
 })
 
 test('同名版本不同字节、测试原件变更及链接路径均拒绝', async t => {
-  const f = fixture(t), { build } = f.proofs[0]
-  const archive = join(f.evidence, `${build.sha256}.tgz`)
+  const f = fixture(t), { directory, manifest } = f.proofs[0]
+  const archive = join(f.evidence, archiveFile(manifest.packages[0].sha256))
   const original = readFileSync(archive), changed = Buffer.from(original)
   changed[0] ^= 1
   writeFileSync(archive, changed)
   await assert.rejects(f.verify(), /归档字节与已测 SHA-256 不符/)
   writeFileSync(archive, original)
-  const report = join(f.evidence, `${build.test.reportSha256}.test-report`), reportBytes = readFileSync(report)
+  const report = join(directory, reportFile), reportBytes = readFileSync(report)
   writeFileSync(report, '测试输出被改动')
-  await assert.rejects(f.verify(), /测试原件.*摘要不符/)
+  await assert.rejects(f.verify(), /测试报告摘要不同/)
   writeFileSync(report, reportBytes)
   renameSync(archive, `${archive}.original`)
   symlinkSync(`${archive}.original`, archive)
@@ -93,7 +97,7 @@ test('锁定的插件必须属于权威来源和选装依赖闭包', async t => 
   const f = fixture(t)
   const [platform, business] = f.lock.published
   f.lock.platform.scope = '@other'
-  await assert.rejects(f.verify(), /命名空间或提交/)
+  await assert.rejects(f.verify(), /命名空间及提交/)
   f.lock.platform.scope = '@hep-platform'
   f.lock.published.push(platform)
   await assert.rejects(f.verify(), /重复的插件制品锁/)
@@ -182,6 +186,7 @@ assert.equal(label('  ready  '), 'ready')\n`)
   const verified = await verifyPluginPublications(root, f.evidence, f.lock, f.packages)
   const published = verified.binding.packages.find(item => item.domain === 'business')
   assert.equal(published.commit, fixed.commit)
-  assert.deepEqual(readFileSync(join(f.evidence, `${published.sha256}.tgz`)), readFileSync(fixed.path))
-  assert.deepEqual(readFileSync(join(f.evidence, `${published.testReportSha256}.test-report`)), fixed.report)
+  assert.deepEqual(readFileSync(join(f.evidence, archiveFile(published.sha256))), readFileSync(fixed.path))
+  const report = JSON.parse(readFileSync(join(f.evidence, 'business', reportFile), 'utf8'))
+  assert.equal(report.output, fixed.report.toString())
 })

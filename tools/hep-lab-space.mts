@@ -525,9 +525,8 @@ function managerInventory(root: string) {
   return { path: workspace, baseline, entries, unexpected }
 }
 
-export async function verifyWorkspacePluginSources(root: string) {
+export async function verifyWorkspacePluginSources(root: string, workspaceLock = readWorkspaceLock(root)) {
   if (!Object.hasOwn(repositoryPathsFor(root), 'platform_plugins')) return
-  const workspaceLock = readWorkspaceLock(root)
   const plugins = workspaceLock?.pluginSources
   if (!plugins) throw Error('七仓核验需要两个插件仓的冻结来源和包发布范围')
   const sources = load(root)

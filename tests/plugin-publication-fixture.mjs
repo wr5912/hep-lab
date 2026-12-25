@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { archiveFile, branch, bundleFile, digest, environment, json, manifestFile, predicateType, ref,
+  releaseTag, reportFile, repositories, reviewerId, signerWorkflow } from '../tools/plugin-release-contract.mts'
+import { pluginGithubCli, pluginTrustedRoot } from '../tools/plugin-publication.mts'
 import { testScratch } from '../tools/storage.mts'
 
-const json = value => JSON.stringify(value, null, 2) + '\n'
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const writeProof = (path, value) => writeFileSync(path, value, { mode: 0o600 })
 
 export function writePluginSource(root, domain) {
@@ -23,9 +23,9 @@ export function writePluginSource(root, domain) {
   writeFileSync(join(root, directory, 'cordis.patch.yml'), '[]\n')
 }
 
-function packageFixture(root, domain, name, version, dependencies, nativeBundle) {
-  const stage = join(root, domain), archive = join(stage, 'package.tgz')
-  mkdirSync(join(stage, 'package'), { recursive: true })
+function packageFixture(stage, domain, name, version, dependencies, nativeBundle) {
+  const archive = join(stage, 'package.tgz')
+  mkdirSync(join(stage, 'package'))
   const manifest = { name, version, exports: './index.js', dependencies }
   if (nativeBundle) {
     manifest.dsh = { bundle: { patch: './cordis.patch.yml' } }
@@ -39,44 +39,92 @@ function packageFixture(root, domain, name, version, dependencies, nativeBundle)
 
 export function publicationFixture(root, { evidence = join(root, 'plugin-evidence'), platformCommit = 'a'.repeat(40),
   businessCommit = 'b'.repeat(40), businessArtifact, businessRuntime = {}, businessBundle = true, platformBundle = true } = {}) {
-  const configuration = { repositories: {}, pluginPublicationTrust: {} }
-  const lock = { published: [] }, packages = [], proofs = []
+  const workflowCommits = { platform: 'a'.repeat(40), business: 'b'.repeat(40) }
+  const configuration = { repositories: {}, pluginPublicationTrust: { workflowCommits } }
+  const lock = { published: [], releases: {} }, packages = [], proofs = []
   const indexPath = join(evidence, 'plugin-publications.json')
-  mkdirSync(evidence, { recursive: true })
   for (const [domain, commit] of [['platform', platformCommit], ['business', businessCommit]]) {
-    const name = `@hep-${domain}/fixture`, version = '1.0.0', origin = `git@example.invalid:hep/${domain}.git`
+    const name = `@hep-${domain}/fixture`, version = '1.0.0', repository = repositories[domain]
+    const origin = `https://github.com/${repository.name}.git`
     const supplied = domain === 'business' ? businessArtifact : undefined
     const sharedRuntime = domain === 'business' ? businessRuntime : {}
     const dependencies = domain === 'business' && !supplied ? { '@hep-platform/fixture': version, ...sharedRuntime } : {}
     const nativeBundle = domain === 'business' ? businessBundle : platformBundle
-    const archive = supplied?.path ?? packageFixture(root, domain, name, version, dependencies, nativeBundle)
-    const archiveSha256 = sha256(readFileSync(archive)), bytes = statSync(archive).size, published = join(evidence, `${archiveSha256}.tgz`)
-    if (supplied) copyFileSync(archive, published)
-    else renameSync(archive, published)
-    const report = supplied?.report ?? Buffer.from(`测试通过 ${name}@${version} ${archiveSha256}\n`)
-    writeProof(join(evidence, `${sha256(report)}.test-report`), report)
-    const reviewKey = generateKeyPairSync('ed25519'), publishKey = generateKeyPairSync('ed25519')
-    const publicPem = key => key.export({ type: 'spki', format: 'pem' }).toString()
-    configuration.repositories[`${domain}_plugins`] = { url: origin, ref: 'main' }
-    configuration.pluginPublicationTrust[domain] = { review: publicPem(reviewKey.publicKey), publish: publicPem(publishKey.publicKey) }
+    const directory = join(evidence, domain)
+    mkdirSync(directory, { recursive: true })
+    const stage = supplied ? undefined : testScratch(root)
+    let sha256, bytes
+    try {
+      const archive = supplied?.path ?? packageFixture(stage, domain, name, version, dependencies, nativeBundle)
+      sha256 = digest(readFileSync(archive))
+      bytes = statSync(archive).size
+      const published = join(evidence, archiveFile(sha256))
+      if (supplied) copyFileSync(archive, published)
+      else renameSync(archive, published)
+      chmodSync(published, 0o600)
+    } finally {
+      if (stage) rmSync(stage, { recursive: true, force: true })
+    }
+    configuration.repositories[`${domain}_plugins`] = { url: origin, ref: branch }
     lock[domain] = { commit, origin, scope: `@hep-${domain}` }
-    lock.published.push({ name, version, sha256: archiveSha256 })
+    lock.published.push({ name, version, sha256 })
     packages.push({ name, version, domain, dependencies, ...(Object.keys(sharedRuntime).length && { sharedRuntime }) })
-    const build = { kind: 'hep-plugin-reviewed-build-v1', domain, name, version, origin, commit, sha256: archiveSha256, bytes,
-      review: { status: 'approved', commit, ref: 'refs/heads/main', change: '42' },
-      test: { status: 'pass', commit, run: 'fixture-ci', sha256: archiveSha256, reportSha256: sha256(report) } }
-    const release = { kind: 'hep-plugin-publication-v1', domain, sha256: archiveSha256, release: 'release-42' }
-    proofs.push({ name, build, release, reviewKey, publishKey })
+    const tag = releaseTag(commit), repositoryId = repository.id, runId = proofs.length + 1, attempt = 1
+    const manifest = { schemaVersion: 2, repository: repository.name, repositoryId, ref, commit, tag, runId, attempt,
+      changes: [], packages: [{ name, version, sha256, bytes }] }
+    const report = { schemaVersion: 2, repositoryId, commit, runId, attempt, packages: structuredClone(manifest.packages),
+      result: 'passed', archiveInstall: 'offline', sourceTests: 'passed', archiveTests: 'passed', output: supplied?.report.toString() }
+    const receipt = { repositoryId, commit, tag, runId, attempt, releaseId: runId,
+      approval: { reviewerId, environment, environmentId: runId },
+      artifact: { id: runId, sha256: 'c'.repeat(64) }, releaseAttestation: 'verified' }
+    proofs.push({ domain, directory, manifest, report, receipt, signer: workflowCommits[domain], certificateId: repositoryId })
   }
   const sources = join(root, '.hep/sources.json')
   mkdirSync(dirname(sources), { recursive: true })
   const saveTrust = () => writeProof(sources, json(configuration))
-  const signed = (payload, key) => ({ payload: payload.toString('base64'), signature: sign(null, payload, key.privateKey).toString('base64') })
-  const save = () => writeProof(indexPath, json({ schemaVersion: 1, packages: proofs.map(proof => {
-    const build = Buffer.from(json(proof.build))
-    const release = Buffer.from(json({ buildSha256: sha256(build), ...proof.release }))
-    return { name: proof.name, reviewedBuild: signed(build, proof.reviewKey), publication: signed(release, proof.publishKey) }
-  }) }))
+  const save = () => {
+    for (const { domain, directory, manifest, report, receipt, signer, certificateId } of proofs) {
+      if (domain === 'business') manifest.platform ??= lock.releases.platform
+      const reportText = json(report)
+      manifest.testReportSha256 = digest(Buffer.from(reportText))
+      const manifestText = json(manifest), manifestSha256 = digest(Buffer.from(manifestText))
+      lock.releases[domain] = { id: receipt.releaseId, commit: manifest.commit, tag: manifest.tag, manifestSha256 }
+      writeProof(join(directory, manifestFile), manifestText)
+      writeProof(join(directory, reportFile), reportText)
+      writeProof(join(directory, bundleFile), json({ manifestSha256, repository: manifest.repository, commit: manifest.commit,
+        signer, certificateId, receipt }))
+    }
+    writeProof(indexPath, json({ schemaVersion: 2, releases: lock.releases }))
+  }
+  const cli = join(root, pluginGithubCli), trustedRoot = join(root, pluginTrustedRoot)
+  mkdirSync(dirname(cli), { recursive: true })
+  writeProof(trustedRoot, '测试可信根\n')
+  // 这里只替换 GitHub CLI 的验签进程边界，冻结归档及其检查使用真实数据。
+  writeFileSync(cli, '#!' + process.execPath + '\n' + `
+const assert = require('node:assert/strict')
+const { readFileSync } = require('node:fs')
+const { createHash } = require('node:crypto')
+const [command, action, file, ...flags] = process.argv.slice(2)
+const at = flag => flags[flags.indexOf(flag) + 1]
+assert.deepEqual([command, action], ['attestation', 'verify'])
+assert.equal(at('--custom-trusted-root'), ${JSON.stringify(trustedRoot)})
+assert.equal(at('--source-ref'), ${JSON.stringify(ref)})
+assert.equal(at('--signer-workflow'), ${JSON.stringify(signerWorkflow)})
+assert.equal(at('--predicate-type'), ${JSON.stringify(predicateType)})
+assert.equal(at('--format'), 'json')
+assert.ok(flags.includes('--deny-self-hosted-runners'))
+const proof = JSON.parse(readFileSync(at('--bundle'), 'utf8'))
+const subject = createHash('sha256').update(readFileSync(file)).digest('hex')
+if (proof.manifestSha256 !== subject || proof.repository !== at('--repo')
+    || proof.commit !== at('--source-digest') || proof.signer !== at('--signer-digest')) {
+  console.log('[]')
+} else {
+  console.log(JSON.stringify([{ verificationResult: {
+    signature: { certificate: { sourceRepositoryIdentifier: String(proof.certificateId) } },
+    statement: { predicate: proof.receipt },
+  } }]))
+}
+`, { mode: 0o700 })
   saveTrust()
   save()
   return { evidence, indexPath, configuration, lock, packages, proofs, save, saveTrust }

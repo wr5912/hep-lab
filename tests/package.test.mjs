@@ -10,6 +10,7 @@ import { loadSources, repositoryPathsForLayout } from '../tools/hep-lab-space.mt
 import { candidateDirectoryRulesFor, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { journeyAgentId } from './journey-contract.mts'
+import { branch as pluginBranch, repositories as pluginRepositories } from '../tools/plugin-release-contract.mts'
 import { publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
@@ -221,16 +222,19 @@ test('七仓统一入口冻结正式来源，开发打包记录漂移与执行�
   for (const [key, path] of Object.entries({ workspace: '.', ...repositoryPaths })) {
     const dir = join(root, path)
     mkdirSync(dir, { recursive: true })
-    git(dir, 'init', '-b', 'main')
+    const plugin = key.endsWith('_plugins') && pluginRepositories[key.replace(/_plugins$/, '')]
+    const origin = plugin ? 'https://github.com/' + plugin.name + '.git' : dir
+    const ref = plugin ? pluginBranch : 'main'
+    git(dir, 'init', '-b', ref)
     git(dir, 'config', 'user.name', 'Release Test')
     git(dir, 'config', 'user.email', 'test@example.invalid')
-    git(dir, 'remote', 'add', 'origin', dir)
+    git(dir, 'remote', 'add', 'origin', origin)
     write(join(dir, 'README.md'), key)
     write(join(dir, 'AGENTS.md'), '测试研发指引\n')
     if (key.endsWith('_plugins')) writePluginSource(dir, key.split('_')[0])
-    if (key !== 'workspace') repositories[key] = { url: dir, ref: 'main' }
+    if (key !== 'workspace') repositories[key] = { url: origin, ref }
   }
-  write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep/releases/\n/.hep/state/\n/.tmp/\n')
+  write(join(root, '.gitignore'), Object.values(repositoryPaths).map(path => '/' + path + '/').join('\n') + '\n/.hep/releases/\n/.hep/state/\n/.hep/toolchain/\n/.tmp/\n')
   write(join(root, 'manager-workspace/.manager-workspace'), '测试管理工作区\n')
   const plan = { environment: 'lab', arch: 'arm64', image: { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), arch: 'arm64' },
     agentImage: undefined,
@@ -352,16 +356,11 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
 `)
   chmodSync(cli, 0o755)
   for (const path of Object.values(repositoryPaths)) { git(join(root, path), 'add', '.'); git(join(root, path), 'commit', '-qm', 'source'); }
-  const pluginProof = publicationFixture(temporaryDirectory(t, 'hep-package-publications-'), {
+  const pluginProof = publicationFixture(root, {
+    evidence: temporaryDirectory(t, 'hep-package-publications-'),
     platformCommit: git(join(root, repositoryPaths.platform_plugins), 'rev-parse', 'HEAD'),
     businessCommit: git(join(root, repositoryPaths.business_plugins), 'rev-parse', 'HEAD'),
   })
-  for (const { build } of pluginProof.proofs) {
-    const origin = repositories[`${build.domain}_plugins`].url
-    build.origin = origin
-    pluginProof.lock[build.domain].origin = origin
-  }
-  pluginProof.save()
   const { pluginPublicationTrust } = pluginProof.configuration
   write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, directory_layout_version: 3,
     skills: [], repositories, pluginPublicationTrust }))

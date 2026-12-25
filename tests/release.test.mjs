@@ -370,7 +370,7 @@ async function preparePluginMedia(f, snapshotPath) {
 
 test('七仓签发核对五个安装工作树、双仓留存制品和审批原件', async t => {
   const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
-  await assert.rejects(f.run(true), /缺少绑定已审构建与发布件/)
+  await assert.rejects(f.run(true), /缺少两仓正式发布的插件原件/)
   const { binding, evidence } = await bindPluginPublication(f)
   bindSameBatch(f)
   await assert.rejects(f.run(true), /实际安装的插件发布制品与候选不符/)

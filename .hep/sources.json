@@ -64,5 +64,11 @@
       "scope": "七仓研发任务深化、实施方法与验收依据"
     }
   ],
-  "directory_layout_version": 3
+  "directory_layout_version": 3,
+  "pluginPublicationTrust": {
+    "workflowCommits": {
+      "platform": "1b3ac1af399926bada8ba75c9d3e709df05493df",
+      "business": "1b3ac1af399926bada8ba75c9d3e709df05493df"
+    }
+  }
 }

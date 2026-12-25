@@ -1,29 +1,24 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto'
-import { closeSync, constants, copyFileSync, createReadStream, fstatSync, lstatSync, openSync, readFileSync, realpathSync, type Stats } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { originIdentity } from './hep-lab-space.mts'
+import { createHash } from 'node:crypto'
+import { closeSync, constants, copyFileSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, type Stats } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { originIdentity } from './workspace-lock.mts'
+import {
+  archiveFile, branch, bundleFile, digest, domains, hex, manifestFile, npmName, reportFile, repositories,
+  sha, validateManifest, validateReleasePin, validateReport, verifyAttestation, version, type Domain, type Manifest, type ReleasePin,
+} from './plugin-release-contract.mts'
 
 export const pluginPublicationIndex = 'plugin-publications.json'
-const domains = ['platform', 'business'] as const
-type Domain = typeof domains[number]
 type Pin = { name: string; version: string; sha256: string; domain: Domain }
-type SourcePackage = { name: string; version: string; domain: Domain; dependencies?: Record<string, string>;
+export type SourcePackage = { name: string; version: string; domain: Domain; dependencies?: Record<string, string>;
   sharedRuntime?: Record<string, string> }
 type SourceLock = { commit: string; origin: string; scope: string }
-type SignedRecord = { payload?: unknown; signature?: unknown }
-type ReviewedBuild = { kind: string; domain: Domain; name: string; version: string; origin: string; commit: string; sha256: string; bytes: number;
-  review: { status: string; commit: string; ref: string; change: string };
-  test: { status: string; commit: string; run: string; sha256: string; reportSha256: string } }
-type Publication = { kind: string; domain: Domain; buildSha256: string; sha256: string; release: string }
-type ReleaseEntry = { name: string; reviewedBuild: SignedRecord; publication: SignedRecord }
 type Identities = Array<[string, number[]]>
-const hex = /^[a-f0-9]{64}$/u
-const commit = /^[a-f0-9]{40}$/u
-const npmName = /^@[a-z0-9-]+\/[a-z0-9-]+$/u
-const version = /^\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/iu
-const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+type PluginSourceLocks = Record<Domain, SourceLock> & { published?: unknown; releases?: Partial<Record<Domain, ReleasePin>> }
+
+export const pluginGithubCli = '.hep/toolchain/gh/2.108.0/gh'
+export const pluginTrustedRoot = '.hep/toolchain/gh/trusted-root.jsonl'
 const reference = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim())
 const bytesOf = (stat: Stats) => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]
 
@@ -101,25 +96,16 @@ function readOpenedFile(fd: number, identity: number[], path: string) {
   } finally { closeSync(fd) }
 }
 
-function verificationKey(pem: unknown) {
-  assert.ok(reference(pem) && pem.startsWith('-----BEGIN PUBLIC KEY-----'), '插件审批和发布身份须登记公钥')
-  const key = createPublicKey(pem)
-  assert.equal(key.asymmetricKeyType, 'ed25519', '插件发布验证使用 Ed25519 公钥')
-  return { key, fingerprint: digest(key.export({ type: 'spki', format: 'der' })) }
-}
-
-function readTrust(root: string, identities: Identities) {
+export function readPublicationTrust(root: string, identities: Identities = []) {
   const sources = JSON.parse(readFixedFile(join(root, '.hep/sources.json'), identities).toString('utf8'))
-  const verified = Object.fromEntries(domains.map(domain => {
-    const repository = sources.repositories?.[`${domain}_plugins`]
-    const role = sources.pluginPublicationTrust?.[domain]
-    assert.ok(reference(repository?.url) && reference(repository?.ref) && role, `缺少 ${domain} 插件仓的来源、受保护分支或发布信任配置`)
-    const ref = repository.ref.startsWith('refs/heads/') ? repository.ref : `refs/heads/${repository.ref}`
-    return [domain, { origin: originIdentity(repository.url), ref, review: verificationKey(role.review), publish: verificationKey(role.publish) }]
-  })) as Record<Domain, { origin: string; ref: string; review: ReturnType<typeof verificationKey>; publish: ReturnType<typeof verificationKey> }>
-  const keys = domains.flatMap(domain => [verified[domain].review.fingerprint, verified[domain].publish.fingerprint])
-  assert.equal(new Set(keys).size, keys.length, '平台和业务的插件审批与发布必须使用各自的独立身份')
-  return verified
+  const signers = sources.pluginPublicationTrust?.workflowCommits
+  for (const domain of domains) {
+    assert.ok(typeof signers?.[domain] === 'string' && sha.test(signers[domain]), `插件发布须登记受控工作流的完整提交：${domain}`)
+    const source = sources.repositories?.[`${domain}_plugins`]
+    assert.ok(reference(source?.url) && originIdentity(source.url) === `https://github.com/${repositories[domain].name}`
+      && source.ref === branch, `插件仓源或受保护分支不同：${domain}`)
+  }
+  return signers as Record<Domain, string>
 }
 
 function pinnedPackages(value: unknown, sourcePackages: SourcePackage[]) {
@@ -143,40 +129,6 @@ function pinnedPackages(value: unknown, sourcePackages: SourcePackage[]) {
   return pins
 }
 
-function decoded(value: unknown) {
-  assert.equal(typeof value, 'string', '插件发布签名材料格式无效')
-  const bytes = Buffer.from(value as string, 'base64')
-  assert.ok(bytes.length > 0 && bytes.toString('base64') === value, '插件发布签名材料编码无效')
-  return bytes
-}
-
-function verifiedRecord<T>(record: SignedRecord | undefined, key: KeyObject, label: string) {
-  const bytes = decoded(record?.payload), signature = decoded(record?.signature)
-  assert.ok(signature.length === 64 && verify(null, bytes, key, signature), `${label} 签名与登记身份不符`)
-  const body = JSON.parse(bytes.toString('utf8')) as T
-  assert.ok(body && typeof body === 'object', `${label} 格式无效`)
-  return { body, sha256: digest(bytes) }
-}
-
-function verifiedBuild(build: ReviewedBuild, pin: Pin, source: SourceLock, authority: ReturnType<typeof readTrust>[Domain]) {
-  assert.ok(build.kind === 'hep-plugin-reviewed-build-v1' && build.domain === pin.domain && build.name === pin.name && build.version === pin.version,
-    `已审构建与锁定的插件身份不符：${pin.name}`)
-  assert.ok(commit.test(source.commit) && source.origin && originIdentity(source.origin) === authority.origin
-    && reference(build.origin) && originIdentity(build.origin) === authority.origin && build.commit === source.commit
-    && pin.name.startsWith(source.scope + '/'), `插件构建不属于锁定的源仓、命名空间或提交：${pin.name}`)
-  assert.ok(build.review?.status === 'approved' && build.review.commit === build.commit && build.review.ref === authority.ref && reference(build.review.change),
-    `插件缺少受保护分支最终提交的审批：${pin.name}`)
-  assert.ok(build.sha256 === pin.sha256 && Number.isSafeInteger(build.bytes) && build.bytes > 0, `已测插件制品与工作区锁不符：${pin.name}`)
-}
-
-function verifyTestEvidence(build: ReviewedBuild, directory: string, identities: Identities) {
-  const test = build.test
-  assert.ok(test?.status === 'pass' && test.commit === build.commit && test.sha256 === build.sha256
-    && reference(test.run) && hex.test(test.reportSha256), `插件缺少对应提交和制品的通过测试：${build.name}`)
-  const report = readFixedFile(join(directory, `${test.reportSha256}.test-report`), identities)
-  assert.ok(report.length > 0 && digest(report) === test.reportSha256, `插件测试原件与已审构建的摘要不符：${build.name}`)
-}
-
 function archiveDependencies(manifest: Record<string, any>, source: SourcePackage) {
   const actual = new Map<string, string>()
   for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
@@ -195,7 +147,8 @@ function archiveDependencies(manifest: Record<string, any>, source: SourcePackag
 }
 
 async function verifyNpmArchive(path: string, pin: Pin, size: number, identities: Identities, source: SourcePackage) {
-  const original = bytesOf(physicalFile(path))
+  const stat = physicalFile(path), original = bytesOf(stat)
+  assert.equal(stat.mode & 0o022, 0, `插件归档不得由其他用户写入：${pin.name}`)
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
     assert.deepEqual(bytesOf(fstatSync(fd)), original, `插件制品打开期间发生变化：${pin.name}`)
@@ -220,40 +173,95 @@ async function verifyNpmArchive(path: string, pin: Pin, size: number, identities
   } finally { closeSync(fd) }
 }
 
-export async function verifyPluginPublications(root: string, directory: string, lock: Record<Domain, SourceLock> & { published?: unknown },
-  sourcePackages: SourcePackage[]) {
-  const identities: Identities = []
-  const trust = readTrust(root, identities), pins = pinnedPackages(lock.published, sourcePackages)
-  const sources = new Map(sourcePackages.map(source => [source.name, source]))
-  const dir = resolve(directory), index = readFixedFile(join(dir, pluginPublicationIndex), identities)
-  const data = JSON.parse(index.toString('utf8')) as { schemaVersion: number; packages: ReleaseEntry[] }
-  assert.ok(data?.schemaVersion === 1 && Array.isArray(data.packages) && data.packages.length === pins.size, '插件发布原件集合与选装锁不一致')
-  const packages = [], nativeBundles = new Set<string>()
-  for (const record of data.packages) {
-    const pin = pins.get(record?.name)
-    assert.ok(pin, `插件发布原件含未知或重复包：${record?.name ?? ''}`)
-    pins.delete(pin.name)
-    const authority = trust[pin.domain]
-    const { body: build, sha256: buildSha256 } = verifiedRecord<ReviewedBuild>(record.reviewedBuild, authority.review.key, '已审构建')
-    verifiedBuild(build, pin, lock[pin.domain], authority)
-    verifyTestEvidence(build, dir, identities)
-    const { body: publication, sha256: publicationSha256 } = verifiedRecord<Publication>(record.publication, authority.publish.key, '插件发布')
-    assert.ok(publication.kind === 'hep-plugin-publication-v1' && publication.domain === pin.domain && publication.buildSha256 === buildSha256
-      && publication.sha256 === build.sha256 && reference(publication.release), `发布件未提升已审已测的同一制品：${pin.name}`)
-    const source = sources.get(pin.name)!
-    if (await verifyNpmArchive(join(dir, `${pin.sha256}.tgz`), pin, build.bytes, identities, source)) nativeBundles.add(pin.name)
-    packages.push({ ...pin, commit: build.commit, origin: authority.origin, change: build.review.change, run: build.test.run,
-      testReportSha256: build.test.reportSha256, buildSha256, publicationSha256, release: publication.release, bytes: build.bytes,
-      reviewer: authority.review.fingerprint, publisher: authority.publish.fingerprint,
-      ...(source.sharedRuntime && { sharedRuntime: source.sharedRuntime }) })
-  }
-  return { binding: { schemaVersion: 1, indexSha256: digest(index), packages: packages.sort((a, b) => a.name.localeCompare(b.name)) },
-    identities, nativeBundles }
+export function selectPublishedPackages(manifests: Manifest[], source: SourcePackage[], lock: PublicationPlan) {
+  const catalog = new Map(source.map(item => [item.name, item]))
+  const selected = new Set(Object.entries(lock.consumers ?? {}).flatMap(([target, roots]) => {
+    assert.ok(Array.isArray(roots), `缺少插件选装声明：${target}`)
+    return consumerDependencies(target, roots, catalog, () => true)
+  }))
+  return manifests.flatMap(manifest => manifest.packages.filter(item => selected.has(item.name))
+    .map(({ name, version, sha256 }) => ({ name, version, sha256 })))
 }
 
-export function copyPluginPublicationEvidence(input: string, output: string, verified: Awaited<ReturnType<typeof verifyPluginPublications>>) {
-  const artifacts = verified.binding.packages.flatMap(item => [`${item.sha256}.tgz`, `${item.testReportSha256}.test-report`])
-  for (const name of new Set([pluginPublicationIndex, ...artifacts])) {
-    copyFileSync(join(input, name), join(output, name), constants.COPYFILE_EXCL)
+function verifiedManifest(directory: string, domain: Domain, release: ReleasePin,
+  { identities, gh, trustedRoot, signer }: { identities: Identities; gh: string; trustedRoot: string; signer: string }) {
+  const manifestPath = join(directory, manifestFile)
+  const manifestBytes = readFixedFile(manifestPath, identities)
+  assert.equal(digest(manifestBytes), release.manifestSha256, `发布清单摘要与工作区锁不一致：${domain}`)
+  const manifest = JSON.parse(manifestBytes.toString('utf8')) as Manifest
+  validateManifest(manifest, domain)
+  assert.equal(manifest.commit, release.commit, `发布清单与冻结提交不同：${domain}`)
+  const bundle = join(directory, bundleFile)
+  readFixedFile(bundle, identities)
+  const report = readFixedFile(join(directory, reportFile), identities)
+  assert.equal(digest(report), manifest.testReportSha256, `插件测试报告摘要不同：${domain}`)
+  validateReport(JSON.parse(report.toString('utf8')), manifest)
+  assert.equal(verifyAttestation(gh, manifestPath, manifest, signer, { bundle, root: trustedRoot }), release.id,
+    `发布证明的 Release ID 与锁不同：${domain}`)
+  return manifest
+}
+
+async function verifyArchives(directory: string, manifest: Manifest, sources: Map<string, SourcePackage>,
+  pins: Map<string, Pin>, identities: Identities, nativeBundles: Set<string>) {
+  const packages = []
+  for (const item of manifest.packages) {
+    const source = sources.get(item.name)!
+    const pin = { name: item.name, version: item.version, sha256: item.sha256, domain: source.domain }
+    assert.equal(item.version, source.version, `发布包版本与冻结源码不同：${item.name}`)
+    const native = await verifyNpmArchive(join(directory, archiveFile(item.sha256)), pin, item.bytes, identities, source)
+    if (!pins.has(item.name)) continue
+    assert.deepEqual(pin, pins.get(item.name), `选装包与正式发布不同：${item.name}`)
+    pins.delete(item.name)
+    if (native) nativeBundles.add(item.name)
+    packages.push({ ...pin, commit: manifest.commit, bytes: item.bytes, ...(source.sharedRuntime && { sharedRuntime: source.sharedRuntime }) })
+  }
+  return packages
+}
+
+export async function verifyPluginPublications(root: string, directory: string, lock: PluginSourceLocks, sourcePackages: SourcePackage[]) {
+  const identities: Identities = []
+  const signers = readPublicationTrust(root, identities)
+  const pins = pinnedPackages(lock.published, sourcePackages)
+  const sources = new Map(sourcePackages.map(source => [source.name, source]))
+  const dir = resolve(directory), index = readFixedFile(join(dir, pluginPublicationIndex), identities)
+  const data = JSON.parse(index.toString('utf8')) as { schemaVersion: number; releases: Record<Domain, ReleasePin> }
+  assert.ok(data?.schemaVersion === 2 && data.releases
+    && Object.keys(data.releases).length === domains.length, '插件发布原件索引版本或发布来源无效')
+  assert.deepEqual(data.releases, lock.releases, '插件发布索引与工作区锁不同')
+  const gh = join(root, pluginGithubCli), trustedRoot = join(root, pluginTrustedRoot)
+  for (const path of [gh, trustedRoot]) {
+    const stat = physicalFile(path)
+    assert.equal(stat.mode & 0o022, 0, `验签工具和可信根不得由其他用户写入：${path}`)
+    identities.push([path, bytesOf(stat)])
+  }
+  const packages = [], nativeBundles = new Set<string>()
+  for (const domain of domains) {
+    const release = data.releases[domain]
+    validateReleasePin(release)
+    const sourceLock = lock[domain]
+    assert.ok(sourceLock?.commit === release.commit && reference(sourceLock.origin)
+      && originIdentity(sourceLock.origin) === `https://github.com/${repositories[domain].name}`
+      && sourceLock.scope === `@hep-${domain}`, `插件发布须对应冻结源仓、命名空间及提交：${domain}`)
+    const manifest = verifiedManifest(join(dir, domain), domain, release,
+      { identities, gh, trustedRoot, signer: signers[domain] })
+    if (domain === 'business') assert.deepEqual(manifest.platform, data.releases.platform, '业务插件测试所用的平台发布与锁不同')
+    assert.deepEqual(manifest.packages.map(item => item.name).sort(),
+      sourcePackages.filter(item => item.domain === domain).map(item => item.name).sort(), `发布包集合与冻结源码不同：${domain}`)
+    packages.push(...await verifyArchives(dir, manifest, sources, pins, identities, nativeBundles))
+  }
+  assert.equal(pins.size, 0, '选装包须出自已验证的发布')
+  for (const [path, identity] of identities) {
+    assert.deepEqual(bytesOf(physicalFile(path)), identity, `插件发布材料核验期间发生变化：${path}`)
+  }
+  return { binding: { schemaVersion: 1, indexSha256: digest(index), packages: packages.sort((a, b) => a.name.localeCompare(b.name)) },
+    identities: identities.filter(([path]) => path.startsWith(dir + '/')), nativeBundles }
+}
+
+export function copyPluginPublicationEvidence(input: string, output: string, verified: VerifiedPublication) {
+  for (const [source, identity] of verified.identities) {
+    assert.deepEqual(bytesOf(physicalFile(source)), identity, `待保留插件原件发生变化：${source}`)
+    const target = join(output, relative(input, source))
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
+    copyFileSync(source, target, constants.COPYFILE_EXCL)
   }
 }

@@ -137,48 +137,12 @@ for (const { name, version } of ${json(items)}) test(name, async () => {
   run(process.execPath, ['--test', test, ...installedTests], install)
 }
 
-function build() {
-  assert.equal(capture('git', ['rev-parse', 'HEAD']), commit, 'Checkout 与 GitHub 源码身份不同')
-  if (env.PLUGIN_PUBLISH === 'true') {
-    currentCommit()
-    if (released()) {
-      setOutput('recover', 'true')
-      return
-    }
-  }
-  assert.equal(readJson(join(checkout, 'package.json')).packageManager, 'pnpm@11.28.5')
-  assert.equal(capture(pnpm, ['--version']), '11.28.5')
-  mkdirSync(directory, { recursive: true })
-  const install = join(dirname(directory), 'installed')
-  mkdirSync(install)
-  const deps: Record<string, string> = {}
-  let platform: ReleasePin | undefined
-  if (domain === 'business') {
-    const input = readJson(join(checkout, '.github/platform-plugin-release.json'))
-    const path = join(dirname(directory), 'platform-release')
-    mkdirSync(path)
-    const downloaded = downloadRelease(gh, path, 'platform', input.tag, input.signer)
-    platform = downloaded.pin
-    for (const item of downloaded.manifest.packages) deps[item.name] = `file:${join(path, archiveFile(item.sha256))}`
-  }
-  run(pnpm, ['install', '--frozen-lockfile'])
-  // 源码测试也解析正式发布的平台依赖。
-  for (const [name, path] of Object.entries(deps)) {
-    const target = join(checkout, 'node_modules', name)
-    const payload = join(dirname(directory), 'platform-installed', name)
-    mkdirSync(dirname(target), { recursive: true })
-    mkdirSync(payload, { recursive: true })
-    run('tar', ['-xzf', path.slice('file:'.length), '--strip-components=1', '-C', payload])
-    symlinkSync(payload, target, 'dir')
-  }
-  run(pnpm, ['test'])
-
-  const archiveTests = []
-  const items: Archive[] = []
+function packPlugins(deps: Record<string, string>) {
+  const archiveTests: string[] = []
   const declarations = globSync('packages/*/*/package.json', { cwd: checkout }).sort()
   assert.ok(declarations.length > 0)
   const names = new Set(declarations.map(file => readJson(join(checkout, file)).name))
-  for (const file of declarations) {
+  const items = declarations.map(file => {
     const cwd = dirname(join(checkout, file))
     const pkg = readJson(join(checkout, file))
     assert.ok(npmName.test(pkg.name) && pkg.name.startsWith(`@hep-${domain}/`) && version.test(pkg.version)
@@ -207,9 +171,53 @@ function build() {
     assert.equal(packed.version, pkg.version)
     assert.deepEqual(Object.keys(packed.exports).sort(), Object.keys(pkg.exports).sort())
     for (const key of ['dependencies', 'optionalDependencies', 'peerDependencies', 'dsh']) assert.deepEqual(packed[key], pkg[key])
-    items.push(archive(cwd, name, packed))
-  }
+    return archive(cwd, name, packed)
+  })
+  return { items, archiveTests }
+}
 
+function installSources(deps: Record<string, string>): ReleasePin | undefined {
+  let platform: ReleasePin | undefined
+  if (domain === 'business') {
+    const input = readJson(join(checkout, '.github/platform-plugin-release.json'))
+    const path = join(dirname(directory), 'platform-release')
+    mkdirSync(path)
+    const downloaded = downloadRelease(gh, path, 'platform', input.tag, input.signer)
+    platform = downloaded.pin
+    for (const item of downloaded.manifest.packages) deps[item.name] = `file:${join(path, archiveFile(item.sha256))}`
+  }
+  run(pnpm, ['install', '--frozen-lockfile'])
+  // 源码测试也解析正式发布的平台依赖。
+  for (const [name, path] of Object.entries(deps)) {
+    const target = join(checkout, 'node_modules', name)
+    const payload = join(dirname(directory), 'platform-installed', name)
+    mkdirSync(dirname(target), { recursive: true })
+    mkdirSync(payload, { recursive: true })
+    run('tar', ['-xzf', path.slice('file:'.length), '--strip-components=1', '-C', payload])
+    symlinkSync(payload, target, 'dir')
+  }
+  return platform
+}
+
+function build() {
+  assert.equal(capture('git', ['rev-parse', 'HEAD']), commit, 'Checkout 与 GitHub 源码身份不同')
+  if (env.PLUGIN_PUBLISH === 'true') {
+    currentCommit()
+    if (released()) {
+      setOutput('recover', 'true')
+      return
+    }
+  }
+  assert.equal(readJson(join(checkout, 'package.json')).packageManager, 'pnpm@11.28.5')
+  assert.equal(capture(pnpm, ['--version']), '11.28.5')
+  mkdirSync(directory, { recursive: true })
+  const install = join(dirname(directory), 'installed')
+  mkdirSync(install)
+  const deps: Record<string, string> = {}
+  const platform = installSources(deps)
+  run(pnpm, ['test'])
+
+  const { items, archiveTests } = packPlugins(deps)
   installAndTest(install, items, deps, archiveTests)
   const report = json({ schemaVersion: 2, repositoryId: repo.id, commit, runId, attempt, result: 'passed',
     sourceTests: 'passed', archiveTests: 'passed', archiveInstall: 'offline', packages: items })

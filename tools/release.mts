@@ -209,7 +209,7 @@ async function verifyCandidatePluginPublications(root: string, directory: string
   buildChecks: ReturnType<typeof verifyCandidateBuildChecks>, directoryChecks: ReturnType<typeof verifyCandidateDirectories>) {
   if (!candidate.paths.platform_plugins) return undefined
   const expected = candidate.snapshot.pluginPublications
-  assert.ok(expected?.schemaVersion === 1 && directoryChecks.pluginSources, '七仓候选缺少绑定已审构建与发布件的插件制品原件')
+  assert.ok(expected?.schemaVersion === 1 && directoryChecks.pluginSources, '七仓候选缺少两仓正式发布的插件原件')
   const published = await verifyPluginPublications(root, join(directory, 'evidence'), buildChecks.locked.pluginSources, directoryChecks.pluginSources.packages)
   const binding = bindPluginConsumers(published, buildChecks.locked.pluginSources, directoryChecks.pluginSources.packages)
   assert.deepEqual(binding, expected, '七仓候选插件发布原件与预检时的信任、制品、测试或选装绑定不同')

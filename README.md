@@ -56,6 +56,17 @@ mkdir -p .tmp/work
 - 本地状态与缓存以 `workspace migrate-layout --dry-run` 预演。数据仓移至集成根使用部署 CLI 的 `relocate --workspace --dry-run`。两种迁移分别核对挂载、工作树、写入状态和回执，按[数据根迁移说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md#数据根迁移)执行。
 - 回收临时文件先用 `./tools/hep-lab gc --tmp --dry-run`，核对归属后用 `--apply`。发布制品和 Docker 资源分别用 `./tools/hep-lab gc`、`./tools/hep-lab platform gc` 预览。迁移打包机的 APT 缓存可用 `./tools/hep-lab image-cache export --arch amd64` 和 `import --arch amd64 --directory <备份目录>`。
 
+## 插件签发
+
+1. 开发者在所属插件仓提 PR，通过归档构建与安装测试后合并至目标分支。发布业务插件时，在业务插件仓的 `.github/platform-plugin-release.json` 指定要测试的正式平台批次。
+2. 维护者或 AI 在该仓启动发布工作流并启用 `publish`。CI 重新测试合并提交，冻结归档并公布批次摘要。仓库所有者在 `plugin-release` 上核对后批准一次，CI 发布 Immutable Release，并生成绑定该批次的证明。
+3. 两仓正式批次发布后，控制仓维护者或 AI 用下列命令核验并登记。首次登记指定两仓标签，后续只需指定本次更新的标签。提交工作区锁，打包时将原件目录传给 `--plugin-publications`。
+
+```bash
+./tools/hep-lab lock --platform-release <平台标签> --business-release <业务标签> \
+  --output .hep/evidence/<批次目录>
+```
+
 ## 离线交付
 
 数据仓 `config/deployment.yaml` 选择环境。用 `./tools/hep-lab package --environment <环境> --dry-run` 预览准备步骤。平台介质按清单安装五个 Git 工作树和冻结插件制品。新介质保留选定 Git 提交及业务登记需要的版本。独立包交付指定智能体的运行资产。

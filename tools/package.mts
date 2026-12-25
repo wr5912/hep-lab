@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { autoClean, persistentOutput } from './storage.mts'
+import { autoClean, persistentOutput, testScratch, writePersistentOutput } from './storage.mts'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -12,7 +12,10 @@ import { listRepositories } from './hep-lab-repos.mts'
 import { readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, recordCandidateWorktree,
   type CandidatePaths } from './release-directory-evidence.mts'
-import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from './plugin-publication.mts'
+import { bindPluginConsumers, copyPluginPublicationEvidence, pluginGithubCli, pluginPublicationIndex, pluginTrustedRoot,
+  readPublicationTrust, selectPublishedPackages, verifyPluginPublications } from './plugin-publication.mts'
+import { archiveFile, branch as pluginBranch, bundleFile, domains, downloadRelease, json, manifestFile, predicateType, releaseFiles,
+  repositories as pluginRepositories, type Domain, type Manifest, type ReleasePin } from './plugin-release-contract.mts'
 import { journeyAgentId } from '../tests/journey-contract.mts'
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -467,12 +470,13 @@ function packageKind(command: string, values: {
 function saveLock(root: string, lock: object, dryRun?: boolean) {
   if (dryRun) console.log(JSON.stringify(lock, null, 2))
   else {
-    save(join(root, '.hep/workspace.lock.yaml'), lock)
+    writePersistentOutput(root, join(root, '.hep/workspace.lock.yaml'), json(lock))
     console.log('.hep/workspace.lock.yaml')
   }
 }
 
-type PluginSourcePolicy = { platform?: { scope?: string }; business?: { scope?: string }; publicPlatformPackages?: string[] }
+type PluginSourcePolicy = { platform?: { scope?: string }; business?: { scope?: string }; publicPlatformPackages?: string[];
+  consumers?: Record<string, string[]>; releases?: Record<Domain, ReleasePin>; published?: unknown }
 
 function workspaceSourceFields(root: string, pluginPolicy?: PluginSourcePolicy) {
   const { paths, version: directoryLayoutVersion } = releaseSourceLayout(root)
@@ -489,8 +493,14 @@ function workspaceSourceFields(root: string, pluginPolicy?: PluginSourcePolicy) 
     const { path, url: origin, commit } = repositories[key]
     return { path, origin, commit, scope }
   }
-  return { ...fields, pluginSources: { ...pluginPolicy,
-    platform: pin('platform_plugins', platformScope), business: pin('business_plugins', businessScope) } }
+  const pluginSources = { ...pluginPolicy,
+    platform: pin('platform_plugins', platformScope), business: pin('business_plugins', businessScope) }
+  for (const domain of domains) {
+    if (pluginPolicy.releases && pluginPolicy.releases[domain]?.commit !== pluginSources[domain].commit) {
+      throw Error(`插件仓 ${domain} 的提交已变化，请先登记对应的正式 Release`)
+    }
+  }
+  return { ...fields, pluginSources }
 }
 
 function lockFromSources(root: string) {
@@ -498,6 +508,70 @@ function lockFromSources(root: string) {
   if (previous?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep/workspace.lock.yaml')
   const { pluginSources, ...existing } = previous
   return { ...existing, ...workspaceSourceFields(root, pluginSources) }
+}
+
+async function intakePluginReleases(root: string, output: string, tags: Partial<Record<Domain, string>>, dryRun?: boolean) {
+  const previous = readWorkspaceLock(root)
+  assert.equal(previous?.schemaVersion, 1, '登记插件发布前须具备有效的工作区锁')
+  const { pluginSources, ...existing } = previous
+  assert.ok(pluginSources, '登记插件发布前须具备七仓插件消费声明')
+  const { releases: oldReleases, published: _published, ...policy } = pluginSources
+  const fields = workspaceSourceFields(root, policy)
+  assert.ok(fields.pluginSources)
+  const sources = await verifyWorkspacePluginSources(root, fields)
+  assert.ok(sources)
+  for (const domain of domains) {
+    const tag = tags[domain] ?? oldReleases?.[domain]?.tag
+    assert.equal(fields.repositories[`${domain}_plugins`].ref, pluginBranch, `插件仓须在目标分支上：${domain}`)
+    assert.ok(typeof tag === 'string' && tag === `plugins-${fields.pluginSources[domain].commit}`,
+      `指定与当前插件仓提交一致的正式 Release：${domain}`)
+    tags[domain] = tag
+  }
+  const signers = readPublicationTrust(root)
+  const destination = resolve(root, output)
+  persistentOutput(root, destination)
+  assert.ok(!lstatSync(destination, { throwIfNoEntry: false }), `插件发布原件输出须为新目录：${destination}`)
+  if (!dryRun) mkdirSync(dirname(destination), { recursive: true, mode: 0o700 })
+  const staged = dryRun ? testScratch(root) : mkdtempSync(join(dirname(destination), '.plugin-publications-'))
+  try {
+    const gh = execFileSync(join(root, 'tools/plugin-github-cli.sh'), [dirname(join(root, pluginGithubCli))],
+      { encoding: 'utf8', timeout: 240_000 }).trim()
+    const trustedRoot = execFileSync(gh, ['attestation', 'trusted-root'], { encoding: 'utf8', timeout: 120_000 })
+    writePersistentOutput(root, join(root, pluginTrustedRoot), trustedRoot)
+    const releases = {} as Record<Domain, ReleasePin>
+    const manifests: Manifest[] = []
+    for (const domain of domains) {
+      const directory = join(staged, domain)
+      mkdirSync(directory, { mode: 0o700 })
+      const { pin, manifest } = downloadRelease(gh, directory, domain, tags[domain]!, signers[domain])
+      releases[domain] = pin
+      manifests.push(manifest)
+      execFileSync(gh, ['attestation', 'download', manifestFile, '--repo', pluginRepositories[domain].name,
+        '--predicate-type', predicateType], { cwd: directory, timeout: 120_000 })
+      renameSync(join(directory, `sha256:${pin.manifestSha256}.jsonl`), join(directory, bundleFile))
+      for (const file of [...releaseFiles(manifest), bundleFile]) chmodSync(join(directory, file), 0o600)
+      for (const item of manifest.packages) {
+        const archive = archiveFile(item.sha256)
+        renameSync(join(directory, archive), join(staged, archive))
+      }
+    }
+    save(join(staged, pluginPublicationIndex), { schemaVersion: 2, releases })
+    const published = selectPublishedPackages(manifests, sources.packages, policy)
+    const lock = { ...existing, ...fields, pluginSources: { ...fields.pluginSources, releases, published } }
+    const verified = await verifyPluginPublications(root, staged, lock.pluginSources, sources.packages)
+    bindPluginConsumers(verified, lock.pluginSources, sources.packages)
+    assert.deepEqual(readWorkspaceLock(root), previous, '下载期间工作区锁已更新，请重新登记')
+    assert.deepEqual(workspaceSourceFields(root, policy), fields, '下载期间仓库来源已变化，请重新登记')
+    await verifyWorkspacePluginSources(root, lock)
+    if (!dryRun) {
+      execFileSync('mv', ['-T', '--no-clobber', '--', staged, destination])
+      assert.ok(!existsSync(staged), `插件发布原件输出目录已存在：${destination}`)
+      console.log(destination)
+    }
+    saveLock(root, lock, dryRun)
+  } finally {
+    rmSync(staged, { recursive: true, force: true })
+  }
 }
 
 function validateSourceLockCommand(command: string, count: number, values: {
@@ -517,7 +591,7 @@ function validateReleasePackage(candidate: boolean | undefined, acceptRisk: bool
 function parsePackageArguments(argv: string[]) {
   return parseArgs({ args: argv, allowPositionals: true, options: {
     root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
-    'sources-only': { type: 'boolean' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
+    'sources-only': { type: 'boolean' }, 'platform-release': { type: 'string' }, 'business-release': { type: 'string' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
     'reuse-platform': { type: 'string' }, 'journey-standalone': { type: 'boolean' }, 'plugin-publications': { type: 'string' },
   } })
 }
@@ -546,11 +620,19 @@ async function packageOrLock(root: string, command: string, kind: string, enviro
 export async function main(argv = process.argv.slice(2)) {
   const { values, positionals } = parsePackageArguments(argv)
   if (values.help || !positionals.length) {
-    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新已登记的 Git 来源。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n七仓正式候选提供 --plugin-publications <插件发布原件目录>。\n离线环境可用 --kind all --agent security-operations-expert --journey-standalone 准备旅程专用独立包。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出为 .hep/releases/<ID>，可指定其他磁盘上的新目录。\n部署配置在 harness-engineering-platform-data/config/deployment.yaml，由平台 dsh-deploy 执行打包。')
+    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新已登记的 Git 来源。\nhep-lab lock --platform-release <标签> --business-release <标签> --output <新目录> [--dry-run] 核验并登记正式插件发布。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n七仓正式候选提供 --plugin-publications <插件发布原件目录>。\n离线环境可用 --kind all --agent security-operations-expert --journey-standalone 准备旅程专用独立包。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出为 .hep/releases/<ID>，可指定其他磁盘上的新目录。\n部署配置在 harness-engineering-platform-data/config/deployment.yaml，由平台 dsh-deploy 执行打包。')
     return
   }
   const [command] = positionals
   const root = resolve(values.root ?? defaultRoot)
+  if (values['platform-release'] !== undefined || values['business-release'] !== undefined) {
+    const allowed = ['root', 'dry-run', 'output', 'platform-release', 'business-release']
+    if (command !== 'lock' || positionals.length !== 1 || !values.output || Object.keys(values).some(key => !allowed.includes(key))) {
+      throw Error('使用 lock --platform-release <标签> --business-release <标签> --output <新目录> [--dry-run]')
+    }
+    await intakePluginReleases(root, values.output, { platform: values['platform-release'], business: values['business-release'] }, values['dry-run'])
+    return
+  }
   const kind = packageKind(command, values)
   if (values['sources-only']) {
     validateSourceLockCommand(command, positionals.length, values)
