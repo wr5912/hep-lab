@@ -544,7 +544,11 @@ async function suiteSteps(root: string, suite: SuiteName, options: { environment
       }))
     steps.push(commandStep('native-resilience-e2e', 'node', ['tests/harness.mts', '--mode', 'resilience',
       ...(options.runtimeImage ? ['--image', options.runtimeImage] : [])], { timeoutMs: 900_000 }))
-    addNodeTests('resilience-tests', ['harness-engineering-platform/packages/tooling/hep-deploy/test/agent-launcher.test.mjs', 'harness-engineering-platform/packages/tooling/hep-deploy/test/agent-cleanup.test.mjs', 'harness-engineering-platform/packages/tooling/hep-deploy/test/remote-update.test.mjs'], platform)
+    addNodeTests('resilience-tests', [
+      'harness-engineering-platform/packages/tooling/hep-deploy/test/agent-launcher.test.mjs',
+      'harness-engineering-platform/packages/tooling/hep-deploy/test/agent-cleanup.test.mjs',
+      'harness-engineering-platform/packages/tooling/hep-deploy/test/remote-update.test.mjs',
+    ], platform, { timeoutMs: 900_000 })
   }
   return { steps, blocked }
 }
