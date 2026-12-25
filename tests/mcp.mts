@@ -9,7 +9,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { deepSeekFlash1017 } from './configuration-settings.mts'
+import { journeyModel } from './configuration-settings.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { sample } from './mock.mts'
 import { instanceOperation } from '../harness-engineering-platform/packages/client/hep-platform-client/src/instances/operation-client.ts'
@@ -189,7 +189,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const created = await native(entry, 'session/create')
     check(`${label}创建原生 SOC 专用 Session`, Boolean(created.sessionId) && created.agentPreset === 'security-operations-expert')
     await native(entry, 'session/rename', { sessionId: created.sessionId, title: `${name} ${label} MCP验收` })
-    const selection = deepSeekFlash1017
+    const selection = journeyModel
     await native(entry, 'session/selectModel', { sessionId: created.sessionId, ...selection })
     report.sessions[label] = { session_id: created.sessionId, selection }; persist(); return created.sessionId
   }
@@ -223,8 +223,8 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     const receipts = added.filter(row => row.type === 'tool/result' && reads.some(call => call.data.callId === row.data?.message?.toolCallId)).map(row => row.data.message)
     check(`${label}原生工具回执返回实际模拟结果`, receipts.length === 1 && receipts.every(message => message.isError !== true && simulated(message)))
     const headers = added.filter(row => row.type === 'request/header').map(row => row.data?.header?.config)
-    const { provider, model, reasoningEffort } = deepSeekFlash1017
-    check(`${label}实际使用 DeepSeek Flash 1017 并关闭推理`, headers.length > 0
+    const { provider, model, reasoningEffort } = journeyModel
+    check(`${label}实际使用本地 Qwen3.8-27B 并关闭推理`, headers.length > 0
       && headers.every(header => header?.provider === provider && header.model === model && header.reasoningEffort === reasoningEffort))
     check(`${label}原会话事件保持`, before.every(row => rows.some(after => row.seq === after.seq && digest(row) === digest(after))))
     return rows
@@ -287,7 +287,7 @@ export async function runMcpAcceptance(context: McpAcceptanceContext) {
     assert.ok(multi)
     const multiRead = await admin(base, { action: 'readResource', serverId: 'ai-soc-master', uriTemplate: multi.uriTemplate, arguments: { ip: '192.0.2.10', port: 443, protocol: 'TCP' } })
     check('多参数Resource模板实际读取', multiRead.status === 200 && !failed(multiRead.value) && multiRead.value.contents?.length === 1 && simulated(JSON.parse(multiRead.value.contents[0].text)))
-    const request = { operation: 'create', source: 'business:security-operations-expert', name, business_control: true, access_mode: 'anonymous', identity_mode: 'development', model_selection: deepSeekFlash1017 }
+    const request = { operation: 'create', source: 'business:security-operations-expert', name, business_control: true, access_mode: 'anonymous', identity_mode: 'development', model_selection: journeyModel }
     const preview = await platform('instances/preview', request); managed = true
     await operation({ ...request, port: preview.port ?? preview.plan?.port, model_selection: preview.model_selection, expected_source_id: preview.source_id ?? preview.plan?.source_id, expected_model_policy_hash: preview.model_policy_hash, expected_source_digest: preview.plan?.business_control?.source_digest })
     const managedDetail = (await platform('instances/detail', { name })).instance, entry = new URL((await platform('instances/url', { name })).url)

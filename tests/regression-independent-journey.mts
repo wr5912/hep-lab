@@ -19,7 +19,8 @@ import { baselineRegressionMcpTools, readRegressionHandoff, regressionMcpTools }
 import { independentAssetBinding, privateRegressionSetupDigest, readPrivateAssessmentAssets, readPrivateRegressionSetup, regressionArms, sealPrivateRegressionProof,
   verifyIndependentRegressionArm, withinDirectory, type RegressionArm } from './regression-private-handoff.mts'
 import { preparePrivateRegressionRun } from './regression-private-run.mts'
-import { resolveRegressionCredential, verifyEvaluationHomeControls } from './regression-private-workspace.mts'
+import { journeyModelEnvironment } from './configuration-settings.mts'
+import { verifyEvaluationHomeControls } from './regression-private-workspace.mts'
 import { firstRequestHasTool, verifyAssetReadOnlySupport } from './read-only-support.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -77,8 +78,6 @@ async function independentRegressionRun(input: ReturnType<typeof readRegressionH
   const { source, optimization, workspaceId: origin, sha256: handoffDigest } = input
   const toolReadiness = input.route === 'optimized' ? input.optimization.toolReadiness : undefined
   const original = source.source
-  const originalRuntime = original.source.source.instance
-  const originalConfiguration = original.source.source.source.configuration
   const read = (name: string) => JSON.parse(readFileSync(checkpointEvidence(setup, name), 'utf8'))
   const { config, assets, sha256: assessmentAssetsSha256 } = readPrivateAssessmentAssets(setup, input)
   const coordinator = read('current-coordinator.json'), policyProof = read('model-policy-proof.json')
@@ -130,15 +129,12 @@ async function independentRegressionRun(input: ReturnType<typeof readRegressionH
     && policyProof.modelPolicySha256 === sha256(readFileSync(modelPolicyPath))
     && policyProof.inputFingerprint === policyProof.expectedInputFingerprint
     && policyProof.reviewPolicyDigest === policyProof.expectedReviewPolicyDigest, '私有模型策略与 07 已实际验证的输入不同')
-  const modelEnvironment = await resolveRegressionCredential(originalRuntime.program, originalConfiguration.manager, originalRuntime.data)
-  assert.ok(typeof modelEnvironment.DEEPSEEK_API_KEY === 'string' && modelEnvironment.DEEPSEEK_API_KEY.length > 0,
-    '私有评测缺少已授权的原生 DeepSeek 凭据')
   const progress = (message: string) => console.error('08 独立回归 ' + message)
   mkdirSync(output, { mode: 0o700 })
   const save = (name: string, content: unknown) => writeFileSync(join(output, name), JSON.stringify(content, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
   try {
     const run = await preparePrivateRegressionRun({ data, environment: { ...process.env,
-      HARNESS_PLATFORM_SERVICE_ROOT: coordinatorRoot, ...modelEnvironment }, workspaceId, originWorkspaceId: origin,
+      HARNESS_PLATFORM_SERVICE_ROOT: coordinatorRoot, ...journeyModelEnvironment }, workspaceId, originWorkspaceId: origin,
       node: process.env.HEP_NODE || process.execPath, modelPolicyPath, reviewPolicySha256: policyProof.reviewPolicyDigest, program,
       source: selected.sourceId, sourceRef: selected.sourceRef, candidateSha256: selected.candidateSha256,
       asset: { manifestSha256: asset.manifest_sha256, evaluationSha256: asset.evaluation_sha256 },

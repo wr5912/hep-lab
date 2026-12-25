@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { deepSeekFlash1017 } from './configuration-settings.mts'
+import { journeyModel } from './configuration-settings.mts'
 import { readOperationsConfigurationEvidence, sourceForSwitch } from './operations-journey-configuration.mts'
 
 const endpoint = new URL('http://127.0.0.1:18087/mcp/')
@@ -33,7 +33,7 @@ function configurationEvidence(t, codeOnly = false) {
   const root = mkdtempSync(join(tmpdir(), 'hep-config-evidence-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const save = (name, value) => writeFileSync(join(root, name + '.json'), JSON.stringify(value))
-  const model = codeOnly ? codeOnlyModel : deepSeekFlash1017
+  const model = codeOnly ? codeOnlyModel : journeyModel
   const source = { workspaceId: 'private-workspace', sha256: 'c'.repeat(64), delivery: { hosted: { instanceId: 'zz-test-10-fixture' } },
     selection: { computeRoute: codeOnly ? 'code-only' : 'remote-model' } }
   const binding = { workspaceId: source.workspaceId, sourceReportSha256: source.sha256, delivery: source.delivery, originalRevision: 'a'.repeat(64) }

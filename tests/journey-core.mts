@@ -10,7 +10,7 @@ import { platformRuntimeArchive } from '../harness-engineering-platform/packages
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport } from './journey-checks.mts'
 import { journeyAgentId as agent, journeyContract, journeyContractVersion as version, type JourneyId } from './journey-contract.mts'
 import { activateHandoff, openPrivatePlatform, prepareJourneyDatabase, probeFeedbackReadiness } from './configuration.mts'
-import { configureBusinessDefault, configureImageAndAssistant, deepSeekFlash1017 as model } from './configuration-settings.mts'
+import { configureBusinessDefault, configureImageAndAssistant, journeyModel as model } from './configuration-settings.mts'
 import { prepareMockConnectivity, probeInstanceSession, verifyRuntimeProjection } from './instance-journey-native.mts'
 import { isolateOptionalNotifications } from './instance-journey.mts'
 import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts } from './journey-layout.mts'

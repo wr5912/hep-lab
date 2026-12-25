@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { deepSeekFlash1017 } from './configuration-settings.mts'
+import { journeyModel } from './configuration-settings.mts'
 import { evolvedReplySha256, readEvolutionRegressionEvidence } from './evolution-journey-redelivery.mts'
 import type { observeEvolutionCaseReadbacks, readEvolutionHandoff } from './evolution-journey-handoff.mts'
 import { checkpointEvidence } from './journey-checks.mts'
@@ -80,7 +80,7 @@ function observeContinuation(scope: ContinuationPaths, source: Handoff, readback
       && turn.gatewayUrl === entry && turn.sourceId === expectedSource && turn.instance === handoff.instanceId
       && turn.harnessContainerId === value.containerId && turn.harnessDigest === value.loadedDigest
       && turn.turnEnd === 'completed' && turn.replyVerified && turn.modelError === false && turn.modelRoutes?.length > 0
-      && turn.modelRoutes.every((route: unknown) => isDeepStrictEqual(route, deepSeekFlash1017))
+      && turn.modelRoutes.every((route: unknown) => isDeepStrictEqual(route, journeyModel))
       && turn.calls?.length === 1 && turn.tool?.assetId === 9106 && turn.tool?.hostname === 'mock-app'
       && turn.tool?.simulated === true && turn.tool?.sideEffect === false && (i === 1 || turn.replySha256 === evolvedReplySha256),
     `重新交付的 ${stage} 原生请求、装载版本、工具结果或受控切换回执不一致`)

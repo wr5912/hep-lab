@@ -25,19 +25,22 @@ type ControlConfiguration = {
 }
 type ControlStatus = { revision: string; configuration: ControlConfiguration }
 
-export const deepSeekFlash1017 = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' } as const
+export const journeyModel = { provider: 'local-qwen', model: 'Qwen3.8-27B', reasoningEffort: 'off' } as const
+export const journeyModelBaseUrl = 'http://172.16.138.233:8000/v1'
+// 原生 OpenAI 客户端要求非空值。该本地验收端点无需鉴权。
+export const journeyModelEnvironment = { LOCAL_LLM_API_KEY: 'no-auth' } as const
 
 function blocked(message: string): never { throw Object.assign(new Error(message), { state: 'blocked' }) }
 
-function flashSelection(directory: ModelDirectory): ModelSelection {
-  const { provider, model, reasoningEffort } = deepSeekFlash1017
+function journeyModelSelection(directory: ModelDirectory): ModelSelection {
+  const { provider, model, reasoningEffort } = journeyModel
   const entry = directory.catalog.groups.find(item => item.id === provider)?.models.find(item => item.id === model)
   if (directory.catalog.routableProviders.includes(provider) && directory.provider_readiness[provider]?.state !== 'missing_api_key'
     && !directory.model_unavailable?.[JSON.stringify([provider, model])]
     && entry?.reasoning?.efforts.some(item => item.id === reasoningEffort)) {
-    return deepSeekFlash1017
+    return journeyModel
   }
-  return blocked('隔离平台没有可路由且支持关闭推理的 DeepSeek Flash 1017，请核对模型和凭据配置')
+  return blocked('隔离平台没有可路由且支持关闭推理的本地 Qwen3.8-27B')
 }
 
 export async function configureImageAndAssistant({ platform, imageId, environment, arch }: {
@@ -57,7 +60,7 @@ export async function configureImageAndAssistant({ platform, imageId, environmen
   assert.ok(runtime.items.some(item => item.id === imageId && item.standard && item.fingerprint === image.fingerprint), '当前平台目录必须登记已校验的 01 标准镜像')
 
   const before = await platform('models/list') as ModelDirectory
-  const selection = flashSelection(before)
+  const selection = journeyModelSelection(before)
   const saved = await platform('models/saveDefault', { selection }) as { platform_default: ModelSelection }
   assert.deepEqual(saved.platform_default, selection, '管理助手默认模型保存回执须匹配原生选择')
   const after = await platform('models/list') as ModelDirectory

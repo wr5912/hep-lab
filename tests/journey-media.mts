@@ -1,4 +1,3 @@
-import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
@@ -71,13 +70,13 @@ export async function journeyMedia(root: string, release: Release, explicit?: st
   '独立包必须来自同一业务提交、智能体和架构，且为离线模式')
   const seed = await metadata(archive, 'config/seed/standalone.json')
   const keySeeds = await metadata(archive, 'config/seed/environment.llm-api-key')
-  const { deepSeekFlash1017 } = await import('./configuration-settings.mts')
+  const { journeyModel } = await import('./configuration-settings.mts')
   const { dockerBridgeAddress } = await import('./local-docker-bridge.mts')
   const enabled = seed.mcp?.servers?.filter((item: any) => item.enabled !== false)
   const mock = enabled?.[0]
   assert.ok(seed.agentId === journeyAgentId && seed.experimentId === sourceId && seed.environmentKeys?.length === 0
-    && Object.keys(keySeeds).length === 0 && seed.defaultModel?.provider === deepSeekFlash1017.provider
-    && seed.defaultModel.model === deepSeekFlash1017.model && seed.defaultModel.reasoningEffort === deepSeekFlash1017.reasoningEffort
+    && Object.keys(keySeeds).length === 0 && seed.defaultModel?.provider === journeyModel.provider
+    && seed.defaultModel.model === journeyModel.model && seed.defaultModel.reasoningEffort === journeyModel.reasoningEffort
     && enabled?.length === 1 && mock.id === 'ai-soc-master' && mock.url === `http://${dockerBridgeAddress()}:18087/mcp/`,
     '独立包缺少当前本机旅程配置，请使用 package --journey-standalone 准备介质')
   const bundle = await metadata(release.archive, 'install/manifest.json')
@@ -91,7 +90,7 @@ export async function journeyMedia(root: string, release: Release, explicit?: st
     sourceId, runtimeSha256: runtime.sha256 }, pluginMedia }
 }
 
-export async function journeyPreflight(root: string) {
+export async function journeyPreflight() {
   for (const args of [['version', '--format', '{{.Server.Version}}'], ['compose', 'version']]) {
     execFileSync('docker', args, { stdio: 'ignore', timeout: 12_000 })
   }
@@ -102,10 +101,10 @@ export async function journeyPreflight(root: string) {
     assert.ok(health.ok && body.service === 'ai-soc-master' && body.simulated === true && body.status === 'ok')
     await verifyBaselineMockService()
   } catch { throw Error('本机 mock_service 未就绪，请核对 127.0.0.1 和 Docker 网桥的 18087/health') }
-  const { resolveRegressionCredential } = await import('./regression-private-workspace.mts')
+  const { journeyModel, journeyModelBaseUrl, journeyModelEnvironment } = await import('./configuration-settings.mts')
   try {
-    const credentials = await resolveRegressionCredential(join(root, 'harness-engineering-platform'),
-      join(root, 'platform-manager-dsh-home'), join(root, repositoryPathsFor(root).data))
-    assert.ok(credentials.DEEPSEEK_API_KEY)
-  } catch { throw Error('同批 DeepSeek 模型凭据不可用，尚未启动隔离安装') }
+    const response = await fetch(journeyModelBaseUrl + '/models', { redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { authorization: 'Bearer ' + journeyModelEnvironment.LOCAL_LLM_API_KEY } })
+    assert.ok(response.ok && (await response.json()).data.some(({ id }: { id: string }) => id === journeyModel.model))
+  } catch { throw Error('本地 Qwen3.8-27B 模型不可用，尚未启动隔离安装') }
 }

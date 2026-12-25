@@ -359,7 +359,7 @@ async function probeAssistant({ platform, native }: Awaited<ReturnType<typeof op
   if (ended.data?.reason?.kind !== 'completed') {
     const diagnostic = ended.data?.reason?.error?.message ?? ended.data?.reason?.message ?? ''
     if (/\b(401|402|429)\b|余额|insufficient balance|invalid api key/i.test(diagnostic)) {
-      throw blocked('实际模型请求被提供方拒绝，请核对 DeepSeek 凭据、余额或限流')
+      throw blocked('本地 Qwen 拒绝了实际模型请求，请核对接口状态和限流')
     }
     throw new Error(`管理助手实际请求结束状态异常 ${ended.data?.reason?.kind ?? 'unknown'}`)
   }

@@ -449,7 +449,7 @@ export async function runHarnessDebug(context: Context & { runtime: Awaited<Retu
   const { target, handoff, platform, fixture, save, progress, runtime } = context, entry = verifiedEntry(context)
   const skillName = fixture.fixtureId
   assert.ok(skillName && /^zz-test-j04-[a-z0-9]{8,32}$/.test(skillName), '调试缺少本轮原生 Skill 身份')
-  progress?.('实际调用 DeepSeek 和本地 Mock，再核对新工作流的原生工具结果')
+  progress?.('实际调用本地 Qwen 和本地 Mock，再核对新工作流的原生工具结果')
   const business = await probeInstanceSession({ platform, target, instance: handoff.instance, modelSelection: handoff.preview.model_selection, progress,
     prompt: `${mockAssetDetailPrompt} 只调用一次资产明细查询工具，随后直接回复。省略 MCP 资源枚举、文件读取和其他工具调用。`,
     async toolReady(entry, sessionId) {

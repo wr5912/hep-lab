@@ -1,3 +1,4 @@
+import { journeyModel } from './configuration-settings.mts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -146,7 +147,7 @@ export async function preparePrivateRegressionRun(input: PrivateRunInput, option
   assert.ok(caseIds.length > 0 && new Set(caseIds).size === caseIds.length && caseIds.every(id => /^U-[A-Z0-9-]+$/.test(id)),
     '留出评测须逐一指定冻结用例编号')
   assert.ok(sourceDiagnosis === 'always' || sourceDiagnosis === 'on-failure')
-  assert.ok(model.provider === 'deepseek-official' && typeof model.model === 'string' && model.model.length > 0
+  assert.ok(model.provider === journeyModel.provider && model.model === journeyModel.model
     && typeof reviewer.provider === 'string' && typeof reviewer.model === 'string', '留出评测缺少已固定的实际模型身份')
   if (requiredMcpTools) assert.deepEqual(requiredMcpTools, [publishedAssetTool])
   assert.ok(input.environment.HEP_ENV_ACTIVE === '1' && isAbsolute(node), '留出评测须使用工作区环境入口和明确 Node.js 程序')

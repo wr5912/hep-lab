@@ -1,3 +1,4 @@
+import { journeyModel } from './configuration-settings.mts'
 import { installedRepositoryLayout } from './journey-layout.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
@@ -48,8 +49,8 @@ export async function runHostedDelivery(handoff: ReturnType<typeof readDeliveryH
   const { tag: revision } = fixedDeliverySource(source)
   const codeOnly = selection.computeRoute === 'code-only' && source === evaluated.sourceId
   const sourceRef = `git:${revision}`
-  const parentModel = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
-  assert.deepEqual(environment.model, parentModel, '08 交接未使用冻结的 DeepSeek Flash 1017/off')
+  const parentModel = journeyModel
+  assert.deepEqual(environment.model, parentModel, '08 交接未使用冻结的 本地 Qwen3.8-27B/off')
   const deployment = yaml.load(readFileSync(join(data, 'config/deployment.yaml'), 'utf8'))
   assert.equal(deployment?.runtimeEnvironment?.SECURITY_NOTIFICATIONS_NATS_URL, 'nats://127.0.0.1:14222', '通知来源超出本机范围')
   const { platform } = await openPrivatePlatform(base, data, workspaceId)

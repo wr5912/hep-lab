@@ -21,13 +21,12 @@ import { publicOutput } from '../tools/package.mts'
 import { beginOperation, requireOperationScratch } from '../tools/operation-registry.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
-import { deepSeekFlash1017 } from './configuration-settings.mts'
+import { journeyModel, journeyModelBaseUrl, journeyModelEnvironment } from './configuration-settings.mts'
 import type { inspectStandaloneMedia } from './delivery-journey-artifact.mts'
 import { fixedDeliverySource } from './delivery-journey-hosted.mts'
 import { confirmCodeOnlyAssetTurn } from './instance-journey-native.mts'
 import { isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
-import { resolveRegressionCredential } from './regression-private-workspace.mts'
 import { idleWatch, readStatus } from './journey-status.mts'
 import { assertJourneyLayout, inspectJourneyLayout, verifyJourneyMounts, installedRepositoryLayout } from './journey-layout.mts'
 import { inspectWebDirectoryRuntime } from './journey-web-directory.mts'
@@ -43,17 +42,21 @@ const rawTool = 'get_soc_asset_by_asset_id'
 const tool = `mcp__${sourceServer}__${rawTool}`
 const asset = { assetId: 9106 }
 const result = { ...asset, hostname: 'mock-app', simulated: true, sideEffect: false }
-const model = deepSeekFlash1017
+const model = journeyModel
 const modelPatch = [
   { id: 'agent-default-model', config: model },
-  { id: 'llm-deepseek', config: { baseURL: 'https://api.deepseek.com/anthropic', apiKeyEnv: 'DEEPSEEK_API_KEY' } },
+  { id: 'llm-deepseek', disabled: true },
   { id: 'llm-deepseek-account', disabled: true },
-  { id: 'llm-pi-ai', disabled: true },
+  { id: 'llm-pi-ai', config: { providers: {
+    [model.provider]: { api: 'openai-completions', baseURL: journeyModelBaseUrl, apiKeyEnv: 'LOCAL_LLM_API_KEY',
+      models: [{ id: model.model, contextWindow: 262144, maxTokens: 32768, reasoningEfforts: { off: null, xhigh: 'xhigh' },
+        compat: { supportsDeveloperRole: false, thinkingFormat: 'qwen-chat-template', maxTokensField: 'max_tokens' } }] },
+  } } },
 ]
 const runtimeEnvironment = {
   SECURITY_NOTIFICATIONS_NATS_URL: 'nats://127.0.0.1:14222',
   DSH_TALK_TOKEN_URL: '',
-  LOCAL_LLM_BASE_URL: '',
+  LOCAL_LLM_BASE_URL: new URL(journeyModelBaseUrl).origin,
   THREAT_ANALYSIS_MODEL: model.model,
   THREAT_ANALYSIS_MODEL_PROVIDER: model.provider,
   THREAT_ANALYSIS_REASONING_EFFORT: model.reasoningEffort,
@@ -350,12 +353,11 @@ async function startReadonlyStandalone(launch: StandaloneLaunch) {
   await launch.command('用同一独立安装启动只读 Web', launch.cli, ['up', '--replace'])
 }
 
-async function configureStandaloneModel({ temporary, cli, command, runtimeHome, homeDirectory }: StandaloneLaunch, program: string, data?: string) {
-  const credential = await resolveRegressionCredential(program, join(dirname(program), 'platform-manager-dsh-home'), data)
+async function configureStandaloneModel({ temporary, cli, command, runtimeHome, homeDirectory }: StandaloneLaunch) {
   const configuration = join(temporary, 'standalone-configuration.json')
   try {
-    writeFileSync(configuration, JSON.stringify({ environment: credential, defaultModel: model, modelPatch }), { flag: 'wx', mode: 0o600 })
-    await command('用统一配置写入本次验收的 DeepSeek 凭据引用', cli, ['configure', '--config-file', configuration])
+    writeFileSync(configuration, JSON.stringify({ environment: journeyModelEnvironment, defaultModel: model, modelPatch }), { flag: 'wx', mode: 0o600 })
+    await command('用统一配置写入本次验收的本地 Qwen 凭据引用', cli, ['configure', '--config-file', configuration])
   } finally { rmSync(configuration, { force: true }) }
   await command('重启独立运行使统一配置生效', cli, ['up', '--replace'])
   const modelFile = homeDirectory === 'harness/dsh-home' ? 'standalone/model.patch.yml' : 'profiles/web/cordis.patch.yml'
@@ -363,7 +365,7 @@ async function configureStandaloneModel({ temporary, cli, command, runtimeHome, 
   const keyFile = join(runtimeHome, 'standalone/environment.llm-api-key')
   const keyStat = lstatSync(keyFile)
   assert.ok(isDeepStrictEqual(nativeModel, modelPatch) && keyStat.isFile() && (keyStat.mode & 0o077) === 0
-    && realpathSync(keyFile) === keyFile && isDeepStrictEqual(read(keyFile), credential), '统一配置生效后的模型或凭据范围不符')
+    && realpathSync(keyFile) === keyFile && isDeepStrictEqual(read(keyFile), journeyModelEnvironment), '统一配置生效后的模型或凭据范围不符')
 }
 
 async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, codeOnly = false, timing?: { idle: number; progress: Progress }) {
@@ -460,7 +462,7 @@ async function runStandaloneInstall({ source, medium, exportSha256 }: Standalone
       && packedImage.labels['io.hep.runtime-role'] === medium.image.role, '随包镜像归档不包含已经核对的平台标准 Runtime')
     save('standalone-install.json', { archiveSha256: medium.archiveSha256, installerSha256: medium.installerSha256,
       target, project, source: source.sourceId, mode: 'offline', ...installed })
-    if (source.computeRoute !== 'code-only') await configureStandaloneModel(launch, source.program, source.data)
+    if (source.computeRoute !== 'code-only') await configureStandaloneModel(launch)
     const { mcpToken, ...runtime } = await observeStandaloneRuntime(launch, entry, medium, source.sourceId, exportSha256, expected.mcp, basic)
     const directoryLayout = basic || medium.homeDirectory === 'harness/dsh-home'
       ? await inspectJourneyLayout(source.program, target, 'standalone') : undefined
@@ -550,7 +552,7 @@ export function verifyStandalonePredecessor(sourceId: string, qualification: Hos
     && business.calls?.length === 1 && business.calls[0]?.name === tool && business.calls[0]?.callId === business.tool?.callId
     && business.tool?.name === tool && isDeepStrictEqual(business.tool.arguments, asset)
     && Object.entries(result).every(([name, expected]) => business.tool[name] === expected),
-  '旧版本未通过当前工作区、冻结来源、DeepSeek/off 和固定 Mock 的实际业务复核')
+  '旧版本未通过当前工作区、冻结来源、本地 Qwen3.8-27B/off 和固定 Mock 的实际业务复核')
   return { state: 'pass' as const, receiptSha256: sha256, sourceSha256, workspaceId }
 }
 

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { deepSeekFlash1017 } from './configuration-settings.mts'
+import { journeyModel } from './configuration-settings.mts'
 import { evolutionContinuationIndexFile, readEvolutionContinuation, resumeEvolutionContinuation, sealEvolutionContinuation } from './evolution-journey-evidence.mts'
 import { evolvedReplySha256, readEvolutionRegressionEvidence } from './evolution-journey-redelivery.mts'
 
@@ -61,7 +61,7 @@ function evidence(t) {
     const requestId = `${stage}-request`
     const tool = { assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false }
     const business = { instance: name, gatewayUrl: entry, sourceId: selected, harnessContainerId: containerId, harnessDigest: loadedDigest,
-      sessionId: 'session-mock', requestId, turnEnd: 'completed', replyVerified: true, modelError: false, modelRoutes: [deepSeekFlash1017],
+      sessionId: 'session-mock', requestId, turnEnd: 'completed', replyVerified: true, modelError: false, modelRoutes: [journeyModel],
       tool, calls: [{ name: 'fixed-mock-asset-tool' }], replySha256: evolvedReplySha256 }
     const value = { source: selected, image, workspaceId: source.workspaceId, containerId, loadedDigest, business,
       sourceDigest: `sha256:${index === 1 ? version.candidateSha256 : assetSha256}` }

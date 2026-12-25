@@ -1079,7 +1079,7 @@ async function runTestsWithProgress(options: TestOptions, prepareCandidate?: Ins
   if (release && options.chain && !existsSync(finalizationPath)) {
     try {
       const { journeyPreflight } = await import('./journey-media.mts')
-      await journeyPreflight(root)
+      await journeyPreflight()
     } catch (error) { preflightError = publicOutput((error as Error).message) }
   }
   const chain = options.chain ? await runJourneyChain(root, evidenceDir, startedAt, preflightError ? undefined : release, preflightError,

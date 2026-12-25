@@ -1,3 +1,4 @@
+import { journeyModel } from './configuration-settings.mts'
 import { installedRepositoryLayout } from './journey-layout.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import assert from 'node:assert/strict'
@@ -224,7 +225,7 @@ async function main() {
   assert.equal(`business:${agent}@${candidate.originalCommit}`, version.sourceId, '迭代原版须等于正式 08 冻结来源')
   const checkout = verifyLocalCandidate(directory, candidate)
   const original = verifyOriginalFeedback(directory, candidate)
-  const model = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
+  const model = journeyModel
   const output = resolve(root, values.output)
   mkdirSync(output, { mode: 0o700 })
   const save = saveAt(output)

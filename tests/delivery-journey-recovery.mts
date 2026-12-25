@@ -10,7 +10,7 @@ import type { readDeliveryHandoff } from './delivery-journey-handoff.mts'
 import { codeOnlyVariantModel } from './instance-journey-native.mts'
 import { runHostedDelivery, switchHostedDeliveryVersions } from './delivery-journey-hosted.mts'
 import { runStandaloneRollback, verifyInitialStandaloneObservation, writeStandaloneAcceptanceSeed } from './delivery-journey-standalone.mts'
-import { deepSeekFlash1017 } from './configuration-settings.mts'
+import { journeyModel } from './configuration-settings.mts'
 import { testScratch } from '../tools/storage.mts'
 import { isBusinessAncestor } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-git-history.ts'
 
@@ -50,7 +50,7 @@ function observeBusiness(value: any, id: string, destination: 'hosted' | 'standa
     && Number.isSafeInteger(calls) && (codeOnly ? calls === 0 && /^[a-f0-9]{64}$/.test(value.modelReceiptSha256 ?? '')
       && /^[a-f0-9]{64}$/.test(value.workflowReceiptSha256 ?? '')
       && (destination !== 'hosted' || value.modelCalls === 0)
-      : calls > 0 && routes.every((route: unknown) => isDeepStrictEqual(route, deepSeekFlash1017)))
+      : calls > 0 && routes.every((route: unknown) => isDeepStrictEqual(route, journeyModel)))
     && value.replyVerified === true && isDeepStrictEqual(mock, result) && value.tool?.name === tool
     && typeof value.tool.callId === 'string' && isDeepStrictEqual(value.tool.arguments, { assetId: 9106 }), '实际原生模型或 Mock 查询回执不一致')
   if (destination === 'hosted') assert.ok(value.turnEnd === 'completed' && value.modelError === false && value.calls?.length === 1
@@ -60,7 +60,7 @@ function observeBusiness(value: any, id: string, destination: 'hosted' | 'standa
   const business = { state: 'completed', runtimeId: id, sessionId, requestId, expectationSha256: digest, resultSha256: digest }
   const capabilities = { runtimeId: id, businessRequestId: requestId, businessResultSha256: digest,
     model: codeOnly ? { state: 'not-invoked', calls: 0, tokens: 0, sessionId, requestId, receiptSha256: value.modelReceiptSha256 }
-      : { state: 'completed', provider: deepSeekFlash1017.provider, name: deepSeekFlash1017.model, calls, sessionId, requestId,
+      : { state: 'completed', provider: journeyModel.provider, name: journeyModel.model, calls, sessionId, requestId,
         receiptSha256: sha(JSON.stringify(routes)) },
     mcp: { state: 'completed', server: 'ai-soc-master', tool, callId: value.tool.callId, readOnly: true, sessionId, requestId, resultSha256: digest } }
   return { business, capabilities }
@@ -81,7 +81,7 @@ async function readHosted(directory: string, version: Version, source: Handoff, 
   const { gatewayUrl, mcpRevision, runtimeProjectionRevision } = raw.business
   const codeOnly = source.selection.computeRoute === 'code-only' && source.selection.version.sourceId === version.sourceId
   if (codeOnly) codeOnlyVariantModel({ model_bindings: { main: model } })
-  else assert.deepEqual(model, deepSeekFlash1017, '托管操作回执的模型与正式交付配置不同')
+  else assert.deepEqual(model, journeyModel, '托管操作回执的模型与正式交付配置不同')
   const target = { image: raw.image, imageFingerprint: source.selection.imageFingerprint, dependenciesSha256: dependencySha256,
     configurationSha256: sha(JSON.stringify({ gatewayUrl, mcpRevision, runtimeProjectionRevision, model })) }
   const runtime = { id: raw.containerId, state: 'running', target, version, loadedDigest: raw.loadedDigest }

@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { managedState, ownsPort } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
 import { listRepositories } from '../tools/hep-lab-repos.mts'
-import { repositoryPathsFor, repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
+import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { initialAdministratorCheck, initialAdministrators, initializeJourneyAccounts, loginJourneyAccount, readJourneyAccount } from './journey-account.mts'
 import { runMcpAcceptance } from './mcp.mts'
@@ -23,7 +23,7 @@ import { readJourneyPluginRelease, verifyJourneyPluginRelease } from './journey-
 import { assertOfflineInstallCapacity, dockerInstallStorage, offlineInstallMeasurement, OfflineInstallCapacityError } from './operation-capacity.mts'
 import { beginOperation, reconcileOperations } from '../tools/operation-registry.mts'
 import { postgresAuditEntry, postgresCoreEntry, postgresStoreEntry } from './deploy-tool-path.mts'
-import { managedModelCredential } from '../harness-engineering-platform/packages/host/hep-context/contracts/model-credential.ts'
+import { journeyModel, journeyModelEnvironment } from './configuration-settings.mts'
 import { writeWorkspaceFile } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { bundlePaths, cliApplicationEntries, cliDataImport, deployToolDirectory, deployToolDirectoryForManifest, legacyDeployToolDirectory, platformLifecycleEntry } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
 import { installationPayload } from '../harness-engineering-platform/packages/tooling/hep-deploy/installation-preflight.mts'
@@ -270,7 +270,7 @@ export async function inspectZip(archive: string, target: string, signal = new A
 export async function main(argv = process.argv.slice(2)) {
   const { values } = parseArgs({ args: argv, options: { release: { type: 'string' }, output: { type: 'string' }, mcp: { type: 'boolean' }, 'match-environment': { type: 'string' }, 'journey-install': { type: 'boolean' }, basic: { type: 'boolean' }, 'business-component': { type: 'string' }, 'data-component': { type: 'string' }, 'resume-components': { type: 'string' }, 'component-asset-plan': { type: 'string' }, 'scratch-root': { type: 'string' }, 'docker-image-store': { type: 'string' }, 'timeout-ms': { type: 'string', default: '1800000' }, help: { type: 'boolean' } } })
   if (values.help) {
-    console.log('node tests/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--journey-install --match-environment <环境>] [--timeout-ms 1800000]\n默认取 .hep/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--journey-install --basic 仅做离线安装、登录和隔离交接。--journey-install 对显式批次的本次私有安装注入平台进程与 PostgreSQL 故障，验证恢复与数据保留。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用 DeepSeek Flash 1017 会话，推理关闭。默认不调用模型、不配置自启动、不管理既有平台。没有合适发布返回 blocked/退出2。')
+    console.log('node tests/deploy.mts [--release <completed发布目录|平台ZIP>] [--output PATH] [--scratch-root PATH] [--business-component ZIP] [--data-component ZIP] [--mcp] [--journey-install --match-environment <环境>] [--timeout-ms 1800000]\n默认取 .hep/releases 中最近的本机 completed 平台 ZIP，报告其实际来源及当前仓库差异。校验 ZIP 后调用随包外部 install.sh --start=false，在独立 HOME/安装根用已安装平台入口验收启停、重启、认证、RPC 和专用原生空会话持久化。--journey-install --basic 仅做离线安装、登录和隔离交接。--journey-install 对显式批次的本次私有安装注入平台进程与 PostgreSQL 故障，验证恢复与数据保留。--mcp 复用该私有平台，增加同发布SOC独立包与MCP动态连接验收，真实模型仅用于新建专用本地 Qwen3.8-27B 会话，推理关闭。默认不调用模型、不配置自启动、不管理既有平台。没有合适发布返回 blocked/退出2。')
     console.log('--resume-components <01通过报告> 同时需要 --business-component ZIP 与 --data-component ZIP。接续原私有隔离平台，逐一更新并回退，保留平台和 PostgreSQL；独立记录本次命令与原安装证据。')
     console.log('--component-asset-plan JSON 用于接续组件验收，在实际装载及回退时核对同批标记资产。')
     console.log('Docker 镜像存储位于独立目录时，用 --docker-image-store <本机绝对路径> 指定容量检查位置。')
@@ -951,13 +951,10 @@ export async function main(argv = process.argv.slice(2)) {
     check('私有HOME未产生自启动单元', !existsSync(units) || !readdirSync(units).some(unit =>
       unit === 'harness-engineering-platform.service' || /^hep-platform-.*\.service$/.test(unit)))
     if (values['journey-install']) {
-      const binding = managedModelCredential(join(root, 'harness-engineering-platform'), join(root, repositoryPathsFor(root).data))
-      if (binding?.provider === 'deepseek-official') {
-        const credential = join(data, '.hep/state/credentials/journey-deepseek.llm-api-key')
-        writeFileSync(credential, binding.read() + '\n', { mode: 0o600, flag: 'wx' })
-        await command('configure-isolated-model-credential', join(program, 'packages/tooling/hep-deploy/platform-support/hep'),
-          ['config', 'set', 'HEP_LLM_API_KEY_PROVIDER=deepseek-official', 'HEP_LLM_API_KEY_FILE=' + credential, '--json'])
-      }
+      const credential = join(data, '.hep/state/credentials/journey-qwen.llm-api-key')
+      writeFileSync(credential, journeyModelEnvironment.LOCAL_LLM_API_KEY + '\n', { mode: 0o600, flag: 'wx' })
+      await command('configure-isolated-model-credential', join(program, 'packages/tooling/hep-deploy/platform-support/hep'),
+        ['config', 'set', 'HEP_LLM_API_KEY_PROVIDER=' + journeyModel.provider, 'HEP_LLM_API_KEY_FILE=' + credential, '--json'])
     }
     const initializesAccounts = existsSync(join(program, deployToolDirectory, 'account-recovery.mts'))
     if (basic && !initializesAccounts) throw blocked('阶段 01 需要含独立管理员初始化入口的平台 ZIP')

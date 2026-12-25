@@ -12,12 +12,12 @@ import { buildStandaloneMedia } from './delivery-journey-artifact.mts'
 import { switchHostedDeliveryVersions } from './delivery-journey-hosted.mts'
 import { runParentDeliveryRecovery } from './delivery-journey-recovery.mts'
 import { installedRepositoryLayout } from './journey-layout.mts'
+import { journeyModel as model } from './configuration-settings.mts'
 import { testScratch } from '../tools/storage.mts'
 
 const endpoint = 'http://172.17.0.1:18087/mcp/'
 const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const request = 'test-request'
-const model = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
 
 test('10 自动导出向正式入口传递固定变体、离线种子和原始镜像摘要', async t => {
   const root = testScratch()

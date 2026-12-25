@@ -20,7 +20,8 @@ import { checkpointEvidence, firstRequiredToolsProof, readBaselineHandoff, readP
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { verifyAssetReadOnlySupport } from './read-only-support.mts'
 import { preparePrivateRegressionRun } from './regression-private-run.mts'
-import { resolveRegressionCredential, verifyEvaluationHomeControls } from './regression-private-workspace.mts'
+import { journeyModelEnvironment } from './configuration-settings.mts'
+import { verifyEvaluationHomeControls } from './regression-private-workspace.mts'
 
 const agent = journeyAgentId
 const addedCase = 'U-ASSET-004'
@@ -147,13 +148,12 @@ async function main() {
   const before = await verify()
   const detail = await platform('agents/business/detail', { source })
   assert.ok(detail.source_id === source && detail.commit === candidate.candidateCommit && detail.repository === installedRepositoryLayout(dirname(program.root)).business && detail.dirty === false)
-  const credential = await resolveRegressionCredential(prior.source.instance.program, prior.source.source.configuration.manager, prior.source.instance.data)
   const asset = JSON.parse(execFileSync(process.env.HEP_PYTHON, [join(root, 'tests/regression-independent-asset.py'), ...args],
     { cwd: setup, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }))
   assert.deepEqual(asset.case_ids.toSorted(), scope.all.toSorted())
   save('assessment-asset.json', asset)
   const progress = (message: string) => console.error('12 候选全量 ' + message)
-  const frozen = await preparePrivateRegressionRun({ data, environment: { ...process.env, HARNESS_PLATFORM_SERVICE_ROOT: program.root, ...credential },
+  const frozen = await preparePrivateRegressionRun({ data, environment: { ...process.env, HARNESS_PLATFORM_SERVICE_ROOT: program.root, ...journeyModelEnvironment },
     workspaceId, originWorkspaceId: origin, node, program, modelPolicyPath, reviewPolicySha256: policy.reviewPolicyDigest,
     source, sourceRef: `git:${candidate.candidateCommit}`, candidateSha256: String(detail.digest).replace(/^sha256:/, ''),
     asset: { manifestSha256: asset.manifest_sha256, evaluationSha256: asset.evaluation_sha256 }, caseIds: scope.all,

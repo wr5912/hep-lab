@@ -7,9 +7,10 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { preparePrivateRegressionRun } from './regression-private-run.mts'
-import { resolveRegressionCredential, verifyEvaluationHomeControls } from './regression-private-workspace.mts'
+import { verifyEvaluationHomeControls } from './regression-private-workspace.mts'
 import { prepareRegressionAssets } from './regression-independent-journey.mts'
 import { readPrivateAssessmentAssets, verifyPrivateDevelopmentReview } from './regression-private-handoff.mts'
+import { journeyModel } from './configuration-settings.mts'
 
 test('08 按需源码诊断对照只复核真实的业务结果和本次冻结的工具证据', () => {
   const caseId = 'U-ASSET-002', runId = 'run-paired', sessionId = 'session-paired'
@@ -117,21 +118,7 @@ test('08 在启动之前拒绝共享 inode 的锁定 HOME 控制文件', t => {
   assert.throws(() => verifyEvaluationHomeControls(origin), /独立普通文件/)
 })
 
-test('08 复用同批平台已绑定的官方模型凭据', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'hep-regression-model-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const program = join(root, 'harness-engineering-platform')
-  const manager = join(root, 'platform-manager-dsh-home')
-  const data = join(root, 'manager-workspace/harness-engineering-platform-data')
-  const config = join(program, '.hep/state/config')
-  for (const directory of [config, manager, data]) mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const tokenFile = join(root, 'official-model-fixture')
-  writeFileSync(tokenFile, 'official-model-fixture', { mode: 0o600 })
-  writeFileSync(join(config, 'hep-platform.env'), `HEP_LLM_API_KEY_PROVIDER=deepseek-official\nHEP_LLM_API_KEY_FILE=${tokenFile}\n`)
-  assert.deepEqual(await resolveRegressionCredential(program, manager, data), { DEEPSEEK_API_KEY: 'official-model-fixture' })
-})
-
-function writeSealedRun(preview, { workspace_id, imageId, names, trialStatus }) {
+function writeSealedRun(preview, { workspace_id, imageId, names, trialStatus, reviewer }) {
   const { execFileSync } = require('node:child_process')
   const { createHash } = require('node:crypto')
   const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
@@ -157,7 +144,7 @@ function writeSealedRun(preview, { workspace_id, imageId, names, trialStatus }) 
     evaluation_cases: [{ case_id }], evaluation_sha256: preview.independent_evaluation.evaluation_sha256,
     independent_evaluation: preview.independent_evaluation, program_origin: { root: program, commit },
     evaluation_implementation: Object.fromEntries(names.map(name => [name, sha256(readFileSync(join(__dirname, name)))])),
-    review_contract: { model_route: { provider: 'deepseek-official', model }, model_policy_sha256: sha256('{}'),
+    review_contract: { model_route: reviewer, model_policy_sha256: sha256('{}'),
       model_policy_snapshot: { path: snapshot, sha256: sha256('{}') } } })
   write(casePath + 'checks.json', { completed: false, error_code: 'evaluation-tools-timeout' })
   write(casePath + 'response.json', {})
@@ -222,14 +209,14 @@ function fixture(t, trialStatus) {
     "else { assert.equal(arg('--expected-inputs-sha256'), " + JSON.stringify(inputsSha256) + ");",
     trialStatus
       ? '(' + writeSealedRun.toString() + ')(' + JSON.stringify(knownPreview) + ', '
-        + JSON.stringify({ workspace_id: workspaceId, imageId, names, trialStatus }) + ') }'
+        + JSON.stringify({ workspace_id: workspaceId, imageId, names, trialStatus, reviewer: journeyModel }) + ') }'
       : "process.stderr.write('PRIVATE_SYNTHETIC_TEXT'); process.exitCode = 2 }",
   ].join('\n'))
   const git = (...args) => execFileSync('git', ['-C', programRoot, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   git('init', '-q')
   git('add', '.')
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Fixture')
-  const model = { provider: 'deepseek-official', model: 'test-model' }
+  const model = journeyModel
   return { data, workspaceId, originWorkspaceId, source, sourceRef, imageId, imageFingerprint, sourceDiagnosis, caseIds, model, reviewer: model,
     candidateSha256: '7'.repeat(64), asset: { manifestSha256, evaluationSha256 }, node: process.execPath,
     environment: { ...process.env, HEP_ENV_ACTIVE: '1' }, modelPolicyPath: policy,

@@ -5,31 +5,31 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "e926636c089c34c5e1ccc8e892139d035d9df353"
+      "commit": "cd787ea370ef0ebc55477e28fb5c612c8e1ea662"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "c28604ddbdebd9028032ae39a07bebe9d3d66fa2"
+      "commit": "78b691d73eda25f7d5679d9a6bfc5e71ab1f9894"
     },
     "data": {
       "path": "harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "64effa94e907838083ea3d74397ce39f340cd42c"
+      "commit": "1ea1ab1a796e6e5aebcf622da03b53c6fab3d863"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "9d2be93a149fb1a42428750e0e58ee5db0463fb1"
+      "commit": "3c899306acc92130fcc6525d26c59902ccce6a23"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "5b9651c9acec8102b6a01286eaf36008c8b74c16"
+      "commit": "f921bb641c83d6bf7a7725b8b7e4a26e9ed9d263"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",
@@ -72,12 +72,12 @@
   },
   "config": {
     "path": "harness-engineering-platform-data/config/deployment.yaml",
-    "sha256": "1b3f72724e6c32f9eebca5e23d554be7c055bf80e63f457fc7f6f4f0918b1030",
+    "sha256": "d4c0b0e9f82bcbe0759e16bc65029774011f8ce21c8400078c2521fb1570d9e8",
     "references": [
       {
         "name": "businessModel",
-        "ref": "data:config/business-model-default.json",
-        "sha256": "ffa4539d692e6ec4511466b2c222d7cce58c8137aad27eeb1490a8f649854933"
+        "ref": "data:config/acceptance-business-model.json",
+        "sha256": "62984271441aa3bc962774241dedc02992bc7ac02b704f3493b6a815369d2538"
       },
       {
         "name": "businessAccess",
@@ -92,7 +92,7 @@
       {
         "name": "managerProfile",
         "ref": "home:profiles/harness-platform/cordis.patch.yml",
-        "sha256": "6c752fad102e29f5eab6cb97377cc041652c2a4a1a6b19a6b06828e27af95589"
+        "sha256": "4caa6b05a9500412d0fc9af40946db4e0b13e3e934cbfce318d76930e1f3b239"
       }
     ]
   },

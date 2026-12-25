@@ -1,3 +1,4 @@
+import { journeyModel } from './configuration-settings.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -152,7 +153,7 @@ export async function freezeBaselineRun(platform: PlatformCall, input: BaselineS
   assert.match(input.imageId, imagePattern)
   assert.ok(input.cases.length > 0 && new Set(input.cases).size === input.cases.length
     && input.cases.every(id => /^U-[A-Z0-9-]+$/.test(id)), '05 必须明确提供完整且去重的适用用例')
-  assert.equal(input.model.provider, 'deepseek-official', '05 仅使用 04 验证的模型提供方')
+  assert.deepEqual(input.model, journeyModel, '05 仅使用 04 验证的模型提供方')
   assert.ok(input.model.model && (!input.programCommit || commitPattern.test(input.programCommit)))
   checkFixture(input)
   const requiredMcpTools = input.requiredMcpTools

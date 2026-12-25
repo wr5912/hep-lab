@@ -14,7 +14,7 @@ import { withHttpClient } from '../harness-engineering-platform/packages/host/he
 import { publicOutput } from '../tools/package.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
 import { openPrivatePlatform } from './configuration.mts'
-import { deepSeekFlash1017 } from './configuration-settings.mts'
+import { journeyModel } from './configuration-settings.mts'
 import { codeOnlyAssetReplyMatches, confirmCodeOnlyAssetTurn, readCodeOnlyAssetTrace, waitForMockAssetTool } from './instance-journey-native.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { journeyMockUrl } from './journey-mcp-addresses.mts'
@@ -59,9 +59,9 @@ export function sourceForSwitch(configuration: Configuration, expected: URL) {
 }
 
 type OperationsSource = Pick<ReturnType<typeof readOperationsHandoff>, 'sha256' | 'delivery' | 'workspaceId' | 'selection'>
-type BusinessModel = typeof deepSeekFlash1017 | typeof codeOnlyModel
+type BusinessModel = typeof journeyModel | typeof codeOnlyModel
 const businessModel = (source: OperationsSource): BusinessModel =>
-  source.selection.computeRoute === 'code-only' ? codeOnlyModel : deepSeekFlash1017
+  source.selection.computeRoute === 'code-only' ? codeOnlyModel : journeyModel
 
 function receiptBytes(file: string, maxBytes = 65_536) {
   const stat = lstatSync(file)
@@ -349,7 +349,7 @@ async function main() {
   const entry = operationsEntry((await platform('instances/url', { name })).url, source)
   assert.ok(entry && (entry.hostname === base.hostname || entry.hostname === '127.0.0.1'))
   const routeBefore = await platform('models/list')
-  assert.deepEqual(modelRoute(routeBefore.business_default), deepSeekFlash1017)
+  assert.deepEqual(modelRoute(routeBefore.business_default), journeyModel)
   const upstream = new URL((await verifyBaselineMockService()).upstream)
   const beginning = await platform('mcp/configuration') as Configuration
   const original = new URL(journeyMockUrl)

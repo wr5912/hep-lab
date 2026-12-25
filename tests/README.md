@@ -20,7 +20,7 @@ source ./tools/hep-env.sh --inherit
 
 ## 01–12 核心用户旅程
 
-从[旅程合同](journey-contract.mts)读取当前阶段、检查点和版本。固定 `security-operations-expert`，真实模型使用 DeepSeek-Flash、推理强度 off。上游使用本机 Mock，资产 9106 应返回 `mock-app`。按原证据区分真实模型、模拟业务和无模型执行。
+从[旅程合同](journey-contract.mts)读取当前阶段、检查点和版本。固定 `security-operations-expert`，真实模型使用本地 Qwen3.8-27B（http://172.16.138.233:8000/v1，推理强度 off）。上游使用本机 Mock，资产 9106 应返回 `mock-app`。按原证据区分真实模型、模拟业务和无模型执行。
 
 同一候选要有完整平台包、独立包、对应的恢复演练报告及两个插件仓的发布原件。先检查离线目标环境、Docker 和 Mock 服务。候选打包完成后运行主路径。
 

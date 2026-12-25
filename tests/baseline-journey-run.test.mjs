@@ -12,6 +12,7 @@ import { checkProgramOrigin, executeBaselineRun, executionProgram, freezeBaselin
 import { firstRequiredToolsProof, verifyBaselineToolSource } from './journey-checks.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
+import { journeyModel } from './configuration-settings.mts'
 
 test('开发对照可读取 06 新增用例，要求同一原文摘要和精确只读合同', async () => {
   const agentId = 'security-operations-expert'
@@ -48,7 +49,7 @@ test('开发对照预览必须回显所选策略与必需工具', async t => {
   const source = {
     source: `business:security-operations-expert@${commit}`, sourceRef: `git:${commit}`,
     evaluationSha256: 'b'.repeat(64), imageId: `sha256:${'c'.repeat(64)}`, cases: ['U-ASSET-001'],
-    model: { provider: 'deepseek-official', model: 'deepseek-flash' },
+    model: journeyModel,
   }
   const runId = 'run-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
   let actualRequest
@@ -131,7 +132,7 @@ test('开发候选冻结指定程序根、Git 提交和执行文件，拒绝异�
   const source = {
     source: `business:security-operations-expert@${commit}`, sourceRef: `git:${commit}`, programRoot: root, programCommit: commit,
     evaluationSha256: 'b'.repeat(64), imageId: `sha256:${'c'.repeat(64)}`, cases: ['U-ASSET-002'],
-    model: { provider: 'deepseek-official', model: 'deepseek-flash' },
+    model: journeyModel,
   }
   const runId = 'run-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
   const imageFingerprint = `sha256:${'e'.repeat(64)}`

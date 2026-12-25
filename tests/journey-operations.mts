@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { persist } from './journey-stage.mts'
 import { readStatus, transient } from './journey-status.mts'
-import { deepSeekFlash1017 as model } from './configuration-settings.mts'
+import { journeyModel as model } from './configuration-settings.mts'
 import { journeyAgentId } from './journey-contract.mts'
 
 type Platform = (method: string, args?: any) => Promise<any>

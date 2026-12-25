@@ -15,7 +15,7 @@ import { publishedAssetTool, executeBaselineRun, freezeBaselineRun } from './bas
 import { firstRequiredToolsProof } from './journey-checks.mts'
 import { reviewBaselineCase } from './baseline-journey-review.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
-import { deepSeekFlash1017 as model } from './configuration-settings.mts'
+import { journeyModel as model } from './configuration-settings.mts'
 import { verifyRuntimeProjection } from './instance-journey-native.mts'
 import { readStatus } from './journey-status.mts'
 import type { openPrivatePlatform } from './configuration.mts'
