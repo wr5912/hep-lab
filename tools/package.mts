@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { loadSources, repositoryLayoutFor, repositoryPathsFor, sourceUrls, verifyWorkspacePluginSources } from './hep-lab-space.mts'
 import { listRepositories } from './hep-lab-repos.mts'
-import { readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
+import { assetContractLock, readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, recordCandidateWorktree,
   type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, copyPluginPublicationEvidence, pluginGithubCli, pluginPublicationIndex, pluginTrustedRoot,
@@ -69,30 +69,6 @@ export function repositorySnapshot(root: string, requireClean = false) {
     if (requireClean && repo.dirty) throw Error(`正式候选要求仓库工作树干净：${repo.name} 有未提交改动`)
     return [repo.key, { path: relative(root, repo.path) || '.', url: repo.url, ref: repo.branch, commit: repo.commit }]
   }))
-}
-
-function assetContractLock(root: string, repositories: ReturnType<typeof repositorySnapshot>, workingTree = false) {
-  const platform = repositories.platform, business = repositories.business_agents
-  const program = join(root, platform.path), owner = 'packages/host/hep-assets/package.json'
-  const metadata = [owner, 'packages/tooling/hep-deploy/platform-support/plugin/package.json', 'platform/plugin/package.json']
-    .find(path => workingTree ? existsSync(join(program, path)) : Boolean(git(program, ['ls-tree', platform.commit, '--', path])))
-  if (!metadata) return undefined
-  const read = (repo: typeof platform, path: string) => workingTree
-    ? readFileSync(join(root, repo.path, path))
-    : execFileSync('git', ['-C', join(root, repo.path), 'show', `${repo.commit}:${path}`])
-  const { hepAssetContract, hepHarnessAssetContract, hepHarnessAssetContractPath } = JSON.parse(read(platform, metadata).toString())
-  if (metadata === owner && (typeof hepAssetContract !== 'string' || !hepAssetContract)) {
-    throw Error('H02 业务资产合同缺少 hepAssetContract')
-  }
-  const range = hepHarnessAssetContract ?? hepAssetContract
-  if (!range) return undefined
-  const path = hepHarnessAssetContract ? (hepHarnessAssetContractPath ?? 'contract/asset-contract.v2.schema.json') : 'contract/asset-contract.v1.schema.json'
-  if (typeof path !== 'string' || !/^contract\/asset-contract\.v[123]\.schema\.json$/.test(path)) {
-    throw Error('H02 业务资产合同路径无效')
-  }
-  const schema = read(business, path)
-  const { $id: schemaId } = JSON.parse(schema.toString())
-  return { range, schemaId, sha256: digest(schema), path }
 }
 
 async function readPackagePlan(root: string, environment: string, strictImage = false) {

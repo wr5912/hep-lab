@@ -5,13 +5,13 @@
 | 仓库 | 当前事实源 |
 | --- | --- |
 | harness-engineering-platform | 平台程序、MCP 框架与执行器、通用 CLI、Runtime 适配器及平台测试 |
-| harness-engineering-platform-data | Agent 来源登记、部署和站点配置、MCP 分组与当前编排资产 |
+| harness-engineering-platform-data | 部署和站点配置、MCP 分组与当前编排资产 |
 | platform-manager-dsh-home | 管理助手原生 DSH HOME：身份、Skill、Preset、Profile 及 MCP 使用与开发方法 |
 | manager-workspace/business-agents | 业务智能体策划设计、需求、验收标准与原生 Harness 文件，含各自 DSH MCP 配置 |
 | dsh-platform-plugins | 平台插件源码、公开模块、包声明与测试 |
 | manager-workspace/dsh-business-plugins | 业务插件源码、包声明与测试 |
 
-按[七仓审查原则](REVIEW.md)核对消费者和失败恢复。每次改动按[文档保留与退役](REVIEW.md#文档保留与退役)逐段精简相关说明，包括继续保留的文件。进入子仓先读其研发指引；Git 仓库边界会影响 Codex 的上下文发现，不能假设从子仓启动时自动继承本文件。管理助手 HOME 若提供 `AGENTS.override.md`，它用于研发协作；全新检出没有该本地覆盖文件时，以该仓库的 `README.md` 和本文件的工作区边界为准。阅读业务指令不代表切换开发身份。
+【判断】按[架构演进与退役治理](REVIEW.md#架构演进与退役治理)核对存量机制、消费者、数据处置、失败恢复和防回归。每次改动按[文档保留与退役](REVIEW.md#文档保留与退役)逐段精简相关说明，包括继续保留的文件。进入子仓先读其研发指引；Git 仓库边界会影响 Codex 的上下文发现，不能假设从子仓启动时自动继承本文件。管理助手 HOME 若提供 `AGENTS.override.md`，它用于研发协作；全新检出没有该本地覆盖文件时，以该仓库的 `README.md` 和本文件的工作区边界为准。阅读业务指令不代表切换开发身份。
 
 先定位唯一事实源，再修改实现和直接消费者。业务设计、需求、验收标准和当前 Harness 统一位于 `manager-workspace/business-agents/agents/<id>/`；期望状态（Harness、业务设计与验收、代码、组合编排、部署定义）以文件形式入 Git。实例、端口、Run 与评测、MCP 服务登记与凭据、审计按域由 PostgreSQL 保存，迁移现场先核对各域激活回执。DSH 原生 Session 和 HOME 保持原生，旧 Experiment/Candidate 资产不作为当前输入。归属见[ADR-0001](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/adr/0001-data-ownership.md)。不添加多余包装层或逐智能体研发说明。复用 DSH 原生装载与执行能力。
 平台管理助手只绑定 `manager-workspace/` 一个原生工作区，普通新建管理会话的初始 cwd 使用该目录。业务范围由数据仓 `config/assistant-workspace.json` 定义。宿主管理集成根下独立的数据仓，管理助手经平台接口查阅授权数据及编排。程序仓提供工具实现，管理仓提供运行身份与 Skill/Profile。`manager-workspace/.manager-workspace` 用于 DSH 原生项目根发现。

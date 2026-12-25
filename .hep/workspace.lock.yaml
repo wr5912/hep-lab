@@ -48,45 +48,45 @@
   "repositories": {
     "workspace": {
       "path": ".",
-      "url": "https://github.com/wr5912/hep-lab",
+      "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "cf9919820a7f6ffc26dd46affa5e2a6b7d0ed5e4"
+      "commit": "9070bea7427fd8233de359965d27035e395adb09"
     },
     "platform": {
       "path": "harness-engineering-platform",
-      "url": "https://github.com/wr5912/harness-engineering-platform.git",
+      "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "301830858df5e12b8cdd8144007005e7c27ea7d2"
+      "commit": "bf80f028e9a33cc61d7e1f19e3dc108254d72501"
     },
     "data": {
       "path": "harness-engineering-platform-data",
-      "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
+      "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "89cda53407716204383c2fddf6216695206ca45c"
+      "commit": "6a8e155b49983d59d61060300793d86ff975539b"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
-      "url": "https://github.com/wr5912/platform-manager-dsh-home.git",
+      "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "3c899306acc92130fcc6525d26c59902ccce6a23"
+      "commit": "a97b9af31f11597b8a78548542d08d903008ea6a"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
-      "url": "https://github.com/wr5912/business-agents.git",
+      "url": "git@github.com:wr5912/business-agents.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "619a9faf98308691ca41a354eb23e2845ad6230d"
+      "commit": "3188f96ec5f100910d53a9cfac9696b17f823de1"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",
-      "url": "https://github.com/wr5912/dsh-platform-plugins.git",
+      "url": "git@github.com:wr5912/dsh-platform-plugins.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "4f255fd9a56206d3aa236181dd3020db44a289a8"
+      "commit": "7c86c3823338465d8a93a37029d854b155701000"
     },
     "business_plugins": {
       "path": "manager-workspace/dsh-business-plugins",
-      "url": "https://github.com/wr5912/dsh-business-plugins.git",
+      "url": "git@github.com:wr5912/dsh-business-plugins.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "e3d6eac8c539a4731fd9d797887e17084feb3316"
+      "commit": "d49674ecf66c6d4bf0a021f64c4db41bbfa99e9e"
     }
   },
   "directoryLayoutVersion": 3,
@@ -94,20 +94,26 @@
     "range": "^2.0.0 || ^3.0.0",
     "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/3.0.0/schema.json",
     "sha256": "8449df798114fd34f0925b017cee920f5c0d98269fbb052b9bd11b03dbfe72d3",
-    "path": "contract/asset-contract.v3.schema.json"
+    "path": "contract/asset-contract.v3.schema.json",
+    "catalog": {
+      "range": "^1.0.0",
+      "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/1.4.0/schema.json",
+      "sha256": "239914224b3a95202bb463bd87d77088334888e3b0ad5d5fbda8df1e4087de94",
+      "path": "contract/asset-contract.v1.schema.json"
+    }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
   "pluginSources": {
     "platform": {
       "path": "dsh-platform-plugins",
-      "origin": "https://github.com/wr5912/dsh-platform-plugins.git",
-      "commit": "4f255fd9a56206d3aa236181dd3020db44a289a8",
+      "origin": "git@github.com:wr5912/dsh-platform-plugins.git",
+      "commit": "7c86c3823338465d8a93a37029d854b155701000",
       "scope": "@hep-platform"
     },
     "business": {
       "path": "manager-workspace/dsh-business-plugins",
-      "origin": "https://github.com/wr5912/dsh-business-plugins.git",
-      "commit": "e3d6eac8c539a4731fd9d797887e17084feb3316",
+      "origin": "git@github.com:wr5912/dsh-business-plugins.git",
+      "commit": "d49674ecf66c6d4bf0a021f64c4db41bbfa99e9e",
       "scope": "@hep-business"
     },
     "publicPlatformPackages": [

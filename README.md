@@ -23,7 +23,7 @@ hep-lab/
 ├── .hep/                               # 来源、版本锁和工作区管理文件
 ├── .tmp/                               # 本机缓存和临时工作文件
 ├── harness-engineering-platform/        # 程序、宿主适配器、工具与平台测试
-├── harness-engineering-platform-data/   # 来源登记、环境配置、MCP 分组与当前编排
+├── harness-engineering-platform-data/   # 环境配置、MCP 分组与当前编排
 ├── platform-manager-dsh-home/           # 管理助手原生 DSH HOME
 ├── dsh-platform-plugins/                # 平台插件源码
 └── manager-workspace/                   # 管理助手唯一原生工作区
@@ -69,7 +69,7 @@ mkdir -p .tmp/work
 
 ## 离线交付
 
-数据仓 `config/deployment.yaml` 选择环境。用 `./tools/hep-lab package --environment <环境> --dry-run` 预览准备步骤。平台介质按清单安装五个 Git 工作树和冻结插件制品。新介质保留选定 Git 提交及业务登记需要的版本。独立包交付指定智能体的运行资产。
+数据仓 `config/deployment.yaml` 选择环境。用 `./tools/hep-lab package --environment <环境> --dry-run` 预览准备步骤。平台介质恢复受管工作树和冻结插件制品。业务快照保留锁定提交与当前资产声明所需的固定依赖。独立包交付指定智能体的运行资产。
 
 正式候选需要与程序提交一致的恢复演练报告及 `--plugin-publications` 指定的插件索引、包和测试原件。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md)。
 

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
 export const originIdentity = (url: string) => url.replace(/^git@([^:]+):/, 'https://$1/')
@@ -51,4 +52,33 @@ export function workspaceLockIssues(root: string, version: number, actual: Sourc
   for (const key of Object.keys(pinned)) if (!Object.hasOwn(actual, key)) issues.push(`来源锁包含未登记的仓库：${key}`)
   return issues.concat(Object.entries(actual).flatMap(([key, source]) =>
     lockedRepositoryIssues(root, key, source, pinned[key], lock.controlCommit === 'exact')))
+}
+
+export function assetContractLock(root: string, repositories: Record<string, { path: string; commit: string }>, workingTree = false) {
+  const platform = repositories.platform, business = repositories.business_agents
+  const program = join(root, platform.path), owner = 'packages/host/hep-assets/package.json'
+  const metadata = [owner, 'packages/tooling/hep-deploy/platform-support/plugin/package.json', 'platform/plugin/package.json']
+    .find(path => workingTree ? existsSync(join(program, path)) : Boolean(execFileSync('git', ['-C', program, 'ls-tree', platform.commit, '--', path]).toString().trim()))
+  if (!metadata) return undefined
+  const read = (repo: typeof platform, path: string) => workingTree
+    ? readFileSync(join(root, repo.path, path))
+    : execFileSync('git', ['-C', join(root, repo.path), 'show', `${repo.commit}:${path}`])
+  const { hepAssetContract, hepAssetContractPath, hepHarnessAssetContract, hepHarnessAssetContractPath } = JSON.parse(read(platform, metadata).toString())
+  if (metadata === owner && (typeof hepAssetContract !== 'string' || !hepAssetContract)) {
+    throw Error('H02 业务资产合同缺少 hepAssetContract')
+  }
+  const range = hepHarnessAssetContract ?? hepAssetContract
+  if (!range) return undefined
+  const path = hepHarnessAssetContract ? (hepHarnessAssetContractPath ?? 'contract/asset-contract.v2.schema.json') : 'contract/asset-contract.v1.schema.json'
+  if (typeof path !== 'string' || !/^contract\/asset-contract\.v[123]\.schema\.json$/.test(path)) {
+    throw Error('H02 业务资产合同路径无效')
+  }
+  const schemaLock = (schemaPath: string, schemaRange: string) => {
+    const schema = read(business, schemaPath)
+    return { range: schemaRange, schemaId: JSON.parse(schema.toString()).$id, sha256: createHash('sha256').update(schema).digest('hex'), path: schemaPath }
+  }
+  const harness = schemaLock(path, range)
+  if (!hepHarnessAssetContract || hepAssetContractPath === undefined) return harness
+  if (hepAssetContractPath !== 'contract/asset-contract.v1.schema.json') throw Error('H02 业务目录合同路径无效')
+  return { ...harness, catalog: schemaLock(hepAssetContractPath, hepAssetContract) }
 }

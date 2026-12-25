@@ -77,7 +77,7 @@ def test_fixed_business_source_is_expressible_by_public_schema(public_contracts,
     assert "agent_id" in properties
 
 
-def test_native_business_files_register_buildable_source_and_public_edit(tmp_path):
+def test_native_business_files_register_buildable_source_and_public_edit(tmp_path, monkeypatch):
     data, business = tmp_path / "data", tmp_path / "business"
     agent = business / "agents/method-fixture"
     home = agent / "dsh-home"
@@ -93,11 +93,13 @@ def test_native_business_files_register_buildable_source_and_public_edit(tmp_pat
     (home / "AGENTS.md").write_text("# 固定业务角色\n", encoding="utf-8")
     (preset / "agent.cordis.yml").write_text("[]\n", encoding="utf-8")
     (profile / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
-    (bundle / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+    (bundle / "cordis.patch.yml").write_text(
+        "- name: '@deepseek-ai/dsh-agent-preset'\n  config: {id: method-fixture}\n", encoding="utf-8",
+    )
     bundle_name = "method-fixture-harness"
     (profile / "package.json").write_text(json.dumps({
         "name": "method-fixture-profile", "dependencies": {bundle_name: "link:./harness-bundle"},
-        "dsh": {"profile": {"bundles": [bundle_name]}},
+        "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", bundle_name]}},
     }), encoding="utf-8")
     (bundle / "package.json").write_text(json.dumps({
         "name": bundle_name, "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
@@ -109,21 +111,23 @@ def test_native_business_files_register_buildable_source_and_public_edit(tmp_pat
     manifest = {"schema_version": 1, "agents": [{"agent_id": "method-fixture", "path": "agents/method-fixture",
         "status": "active", "evaluation_path": "agents/method-fixture/evaluation.md"}]}
     (business / "manifest.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
-    release = {"schema_version": 1, "kind": "BusinessAgentReleaseManifest",
-        "source_contract": "business:<agent-id>@<commit>", "active_agent_ids": ["method-fixture"]}
+    release = {"schema_version": 2, "kind": "BusinessAgentReleaseManifest",
+        "source_contract": "business:<agent-id>@<commit>"}
     (business / "release-manifest.yaml").write_text(yaml.safe_dump(release), encoding="utf-8")
     (business / "contract").mkdir()
     for version in (1, 3):
         name = f"asset-contract.v{version}.schema.json"
         (business / "contract" / name).write_bytes((BUSINESS / "contract" / name).read_bytes())
+    monkeypatch.syspath_prepend(str(BUSINESS / "tools"))
     spec = importlib.util.spec_from_file_location("method_business_check", BUSINESS / "tools/check_agents.py")
     validator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(validator)
-    assert validator.validate(business)["valid"] is True
+    validated = validator.validate(business)
+    assert validated["valid"] is True, validated["errors"]
     release["active_agent_ids"] = []
     (business / "release-manifest.yaml").write_text(yaml.safe_dump(release), encoding="utf-8")
     assert validator.validate(business)["valid"] is False
-    release["active_agent_ids"] = ["method-fixture"]
+    del release["active_agent_ids"]
     (business / "release-manifest.yaml").write_text(yaml.safe_dump(release), encoding="utf-8")
     for args in [["init", "-b", "main"], ["config", "user.name", "Method fixture"],
                  ["config", "user.email", "fixture@example.invalid"], ["add", "."],

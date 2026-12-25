@@ -135,14 +135,14 @@ test('固定业务合同范围从对应提交的 H02 元数据读取并兼容旧
   const current = 'contract/asset-contract.v3.schema.json'
   const currentSchema = JSON.stringify({ $id: 'https://example.invalid/business-contract/v3' })
   write(join(business, current), currentSchema)
-  write(owner, JSON.stringify({ hepAssetContract: '^1.2.0', hepHarnessAssetContract: '^2.0.0 || ^3.0.0',
-    hepHarnessAssetContractPath: current }))
+  write(owner, JSON.stringify({ hepAssetContract: '^1.2.0', hepAssetContractPath: contract,
+    hepHarnessAssetContract: '^2.0.0 || ^3.0.0', hepHarnessAssetContractPath: current }))
   for (const directory of [program, business]) {
     git(directory, 'add', '.')
     git(directory, 'commit', '-qm', '冻结 v3 业务资产合同')
   }
   assert.deepEqual(await inspect(), { range: '^2.0.0 || ^3.0.0', schemaId: JSON.parse(currentSchema).$id,
-    sha256: createHash('sha256').update(currentSchema).digest('hex'), path: current })
+    sha256: createHash('sha256').update(currentSchema).digest('hex'), path: current, catalog: { ...expected, range: '^1.2.0' } })
 
   write(owner, JSON.stringify({ exports: { './business-asset-contract': './contracts/business-asset-contract.ts' } }))
   git(program, 'add', '.')
