@@ -10,6 +10,7 @@ import { cleanupJourneyRuntime, gcJourney, journeyCleanupReceipt } from './journ
 import { journeyAgentId, journeyContractVersion } from './journey-contract.mts'
 import { openJourneyProgress } from './journey-progress.mts'
 import { persist } from './journey-stage.mts'
+import { dockerMountFixture } from './operation-registry-fixture.mjs'
 
 function fixture(t) {
   const root = temporaryDirectory(t, 'hep-journey-cleanup-')
@@ -156,6 +157,7 @@ test('阶段 10 续跑仅清理失败的独立安装，保留阶段 01 和操作
 
 test('阶段 10 按原回执回收已退出批次的独立容器和登记暂存', async t => {
   const f = fixture(t)
+  dockerMountFixture(t, f.root)
   const stage = join(f.directory, 'stages/10.logs', randomUUID())
   const report = join(stage, 'standalone-operation.json')
   const operationModule = new URL('../tools/operation-registry.mts', import.meta.url).href

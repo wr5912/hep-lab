@@ -4,6 +4,7 @@ import test from 'node:test'
 import { idleWatch, readStatus } from './journey-status.mts'
 import { operate } from './journey-operations.mts'
 import { join } from 'node:path'
+import { journeyModel } from './configuration-settings.mts'
 
 test('认证与参数错误只查询一次，临时错误最多额外重试三次', async () => {
   for (const status of [401, 403, 422, 503]) {
@@ -32,13 +33,13 @@ test('相同状态不刷新无进展时钟，状态变化延长等待', () => {
 test('实例操作丢失回执后续跑查询同一 ID，不再次提交', async t => {
   const dir = journeyEvidenceFixture(t), path = join(dir, 'operation.json')
   const imageId = 'image', source = 'business:security-operations-expert@fixed', name = 'zz-test-original'
-  const selection = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
   const request = { name, source, operation: 'create' }
   let target, forbidSubmission = false, submits = 0
   const platform = async (method, args) => {
     if (method === 'instances/preview') {
       assert.equal(forbidSubmission, false)
-      return { model_selection: selection, plan: { name, source_id: source, image_id: imageId, port: 18299,
+      assert.deepEqual(args.model_selection, journeyModel)
+      return { model_selection: journeyModel, plan: { name, source_id: source, image_id: imageId, port: 18299,
         missing_env_names: [], business_control: { source_digest: 'digest' } } }
     }
     if (method === 'instances/start-operation') {

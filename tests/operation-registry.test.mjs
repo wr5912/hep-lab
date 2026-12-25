@@ -1,33 +1,16 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { beginOperation, reconcileOperations, requireOperationScratch } from '../tools/operation-registry.mts'
+import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
+import { dockerMountFixture } from './operation-registry-fixture.mjs'
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'zz-test-hep-operations-'))
-  const bin = join(root, 'bin')
-  mkdirSync(bin)
-  writeFileSync(join(bin, 'docker'), `#!/bin/sh
-case "$2" in
-  ls) test "$3" = "--all" && test -f "$OPERATION_TEST_MOUNTS" && printf '%s\\n' test-stopped-id; exit 0 ;;
-  inspect) cat "$OPERATION_TEST_MOUNTS" ;;
-  *) exit 2 ;;
-esac
-`, { mode: 0o700 })
-  const previous = { PATH: process.env.PATH, OPERATION_TEST_MOUNTS: process.env.OPERATION_TEST_MOUNTS }
-  const mounts = join(root, 'mounts.json')
-  process.env.PATH = bin + ':' + previous.PATH
-  process.env.OPERATION_TEST_MOUNTS = mounts
-  t.after(() => {
-    process.env.PATH = previous.PATH
-    if (previous.OPERATION_TEST_MOUNTS === undefined) delete process.env.OPERATION_TEST_MOUNTS
-    else process.env.OPERATION_TEST_MOUNTS = previous.OPERATION_TEST_MOUNTS
-    rmSync(root, { recursive: true, force: true })
-  })
+  const root = temporaryDirectory(t, 'zz-test-hep-operations-')
+  const mounts = dockerMountFixture(t, root)
   return { root, mounts }
 }
 
