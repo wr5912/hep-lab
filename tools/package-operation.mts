@@ -124,6 +124,11 @@ async function ensureRuntimeAvailable(root: string, frozen: FrozenSources, opera
 
 export async function preparePackageCheckSources(root: string, frozen: FrozenSources, operation: PackageOperation) {
   const program = join(root, frozen.repositories.platform.path)
+  const data = join(root, frozen.repositories.data.path)
+  if ([[process.env.HEP_LAB_ROOT, root], [process.env.HARNESS_PROGRAM_ROOT, program], [process.env.HARNESS_ASSET_ROOT, data]]
+    .some(([configured, expected]) => configured && resolve(configured) !== expected)) {
+    throw Error('当前环境绑定到另一工作区，请在目标七仓检出的独立命令环境中加载 tools/hep-env.sh')
+  }
   const { packageCheckSourceReady } = await import('./package-preflight.mts')
   if (!packageCheckSourceReady(program)) {
     await operation.step('prepare-check-dependencies', () => runPackageProcess(root, process.execPath,
