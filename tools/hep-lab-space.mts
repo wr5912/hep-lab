@@ -525,7 +525,8 @@ function managerInventory(root: string) {
   return { path: workspace, baseline, entries, unexpected }
 }
 
-export async function verifyWorkspacePluginSources(root: string, workspaceLock = readWorkspaceLock(root)) {
+export async function verifyWorkspacePluginSources(root: string, workspaceLock = readWorkspaceLock(root),
+  checkouts?: Partial<Record<'platform' | 'business', string>>) {
   if (!Object.hasOwn(repositoryPathsFor(root), 'platform_plugins')) return
   const plugins = workspaceLock?.pluginSources
   if (!plugins) throw Error('七仓核验需要两个插件仓的冻结来源和包发布范围')
@@ -540,7 +541,7 @@ export async function verifyWorkspacePluginSources(root: string, workspaceLock =
   }
   const module = join(root, repositoryPaths.platform, 'scripts/check/plugin-sources.mts')
   const { verifyPluginSources } = await import(pathToFileURL(module).href) as typeof import('../harness-engineering-platform/scripts/check/plugin-sources.mts')
-  return verifyPluginSources(root, plugins)
+  return verifyPluginSources(root, plugins, checkouts)
 }
 export async function doctor(root: string, environment?: string, historical = false) {
   const issues: string[] = []

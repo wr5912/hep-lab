@@ -16,6 +16,9 @@ import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleRepo
   verifyWorkspaceDirectoryReport, workspaceDirectoryReport, type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, verifyPluginPublications } from './plugin-publication.mts'
 import { verifyPluginReleaseArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
+import { readSelectedZipFiles } from '../harness-engineering-platform/packages/tooling/hep-deploy/zip.mts'
+import { bundlePaths } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
+import { runtimeArchiveName } from '../harness-engineering-platform/packages/tooling/hep-deploy/runtime-bundle.mts'
 import { writePersistentOutput } from './storage.mts'
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -105,7 +108,8 @@ export function readReleaseCandidate(root: string, directory: string, { historic
     '正式发布需要 package --release-candidate 生成的提交快照')
   assert.deepEqual(manifest.image, snapshot.image, '候选清单和配置快照的 Runtime 镜像不一致')
   assertCandidateIdentity(snapshot, manifest.kind === 'all')
-  if (manifest.kind === 'all') assert.deepEqual(manifest.agentImage, snapshot.agentImage, '候选清单和配置快照的独立包 Runtime 镜像不一致')
+  if (snapshot.schemaVersion === 2) assert.ok(!Object.hasOwn(manifest, 'agentImage'), '新版候选使用唯一 Runtime 锁')
+  else if (manifest.kind === 'all') assert.deepEqual(manifest.agentImage, snapshot.agentImage, '历史候选独立包 Runtime 镜像不一致')
   assert.equal(dirname(release.archive), join(directory, 'platform-bundle'), '平台 ZIP 须位于候选的 platform-bundle 目录')
   assert.equal(release.artifact.path, relative(directory, release.archive), '候选清单的平台 ZIP 路径无效')
   if (!historical) {
@@ -122,6 +126,23 @@ export function readReleaseCandidate(root: string, directory: string, { historic
   return { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits, paths }
 }
 
+function assertCandidateLock(locked: any, manifest: any, snapshot: any, commits: Record<string, string>, paths: CandidatePaths) {
+  assert.equal(locked.controlCommit, 'exact', '候选工作区锁未固定精确控制仓提交')
+  assert.deepEqual(locked.repositories, manifest.repositories, '候选工作区锁与构建清单的仓库来源不一致')
+  assert.equal(locked.directoryLayoutVersion, snapshot.directoryLayoutVersion, '候选工作区锁与配置快照的目录合同不同')
+  assert.equal(locked.pluginSourceRepositories, snapshot.pluginSourceRepositories, '候选工作区锁与配置快照的插件来源范围不同')
+  if (paths.platform_plugins) {
+    for (const [domain, key] of [['platform', 'platform_plugins'], ['business', 'business_plugins']] as const) {
+      const plugin = locked.pluginSources?.[domain]
+      assert.ok(plugin?.commit === commits[key] && plugin?.path === paths[key], `候选工作区锁缺少插件来源 ${key}`)
+    }
+  }
+  assert.deepEqual(locked.image, manifest.image, '候选工作区锁与清单的 Runtime 镜像不一致')
+  if (snapshot.schemaVersion === 2) assert.ok(!Object.hasOwn(locked, 'agentImage') && locked.pluginSources?.tags, '新版锁须绑定签名插件 tag 及唯一 Runtime')
+  else if (manifest.kind === 'all') assert.deepEqual(locked.agentImage, manifest.agentImage, '历史候选独立包 Runtime 镜像不一致')
+
+}
+
 function verifyCandidateBuildChecks(directory: string, { manifest, commits, paths, snapshot }: ReturnType<typeof readReleaseCandidate>) {
   const binding = manifest.buildCheckEvidence
   assert.ok(binding?.schemaVersion === 1 && binding.sourceSha256 === manifest.sourceSha256, '候选缺少绑定本批次的构建前检查原件')
@@ -134,17 +155,7 @@ function verifyCandidateBuildChecks(directory: string, { manifest, commits, path
   const lock = readReport(lockPath)
   assert.equal(digest(lock), binding.workspaceLockSha256, '候选工作区锁与构建前检查绑定的摘要不一致')
   const locked = JSON.parse(lock.toString('utf8'))
-  assert.equal(locked.controlCommit, 'exact', '候选工作区锁未固定精确控制仓提交')
-  assert.deepEqual(locked.repositories, manifest.repositories, '候选工作区锁与构建清单的仓库来源不一致')
-  assert.equal(locked.directoryLayoutVersion, snapshot.directoryLayoutVersion, '候选工作区锁与配置快照的目录合同不同')
-  assert.equal(locked.pluginSourceRepositories, snapshot.pluginSourceRepositories, '候选工作区锁与配置快照的插件来源范围不同')
-  if (paths.platform_plugins) {
-    for (const [domain, key] of [['platform', 'platform_plugins'], ['business', 'business_plugins']] as const) {
-      const plugin = locked.pluginSources?.[domain]
-      assert.ok(plugin?.commit === commits[key] && plugin?.path === paths[key], `候选工作区锁缺少插件来源 ${key}`)
-    }
-  }
-  if (manifest.kind === 'all') assert.deepEqual(locked.agentImage, manifest.agentImage, '候选工作区锁与清单的独立包 Runtime 镜像不一致')
+  assertCandidateLock(locked, manifest, snapshot, commits, paths)
 
   const identities: Array<[string, number[]]> = [[lockPath, lockIdentity]]
   const worktrees = new Map<keyof CandidatePaths, string>()
@@ -322,6 +333,15 @@ async function verifyStandaloneFiles(directory: string, manifest: any,
   return fileIdentities
 }
 
+async function verifyRuntimeZip(archive: string, entry: string, expected: string) {
+  const files = await readSelectedZipFiles(archive, name => name === entry ? Number.MAX_SAFE_INTEGER : undefined, async (_name, stream) => {
+    const hash = createHash('sha256')
+    for await (const chunk of stream) hash.update(chunk)
+    assert.equal(hash.digest('hex'), expected, `ZIP 内 Runtime 归档与冻结原件不同：${archive}`)
+  })
+  assert.ok(files.has(entry), `ZIP 缺少锁定的 Runtime 原件：${entry}`)
+}
+
 function issueReceipt(root: string, directory: string, binding: Record<string, unknown>, finished: number, dryRun?: boolean) {
   const receipt = join(directory, 'evidence', 'journey-acceptance.json')
   assert.ok(lstatSync(dirname(receipt), { throwIfNoEntry: false })?.isDirectory() && realpathSync(dirname(receipt)) === dirname(receipt),
@@ -348,6 +368,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   assert.ok(!options.historical || options.dryRun, '历史批次仅支持 --historical --dry-run 复核')
   const candidate = readReleaseCandidate(root, directory, { historical: options.historical })
   const { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits } = candidate
+  if (snapshot.schemaVersion !== 2 && !options.dryRun) throw Error('历史候选仅供复核，当前签发需要新版工作区锁')
   const buildChecks = verifyCandidateBuildChecks(directory, candidate)
   const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks, options.historical)
   const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks)
@@ -391,6 +412,12 @@ export async function acceptRelease(options: { root: string; release: string; re
   const media = await fileDigest(release.archive)
   assert.equal(media.sha256, archiveSha256, '平台 ZIP 实际摘要与候选清单不一致')
   fileIdentities.push([release.archive, media.identity])
+  if (snapshot.schemaVersion === 2) {
+    const expected = snapshot.image.archiveSha256
+    assert.equal(standalone.runtimeSha256, expected, '独立包验收记录与锁定 Runtime 归档不同')
+    await verifyRuntimeZip(release.archive, `${bundlePaths.images}/${runtimeArchiveName}`, expected)
+    await verifyRuntimeZip(standalone.archive, `images/${runtimeArchiveName}`, expected)
+  }
   if (pluginPublications) {
     await verifyPluginReleaseArchive(release.archive, pluginPublications)
     await verifyPluginReleaseArchive(standalone.archive, pluginPublications, journeyAgentId)

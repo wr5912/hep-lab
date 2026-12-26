@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { autoClean, persistentOutput, testScratch, writePersistentOutput } from './storage.mts'
+import { autoClean, directory, persistentOutput, testScratch, writePersistentOutput } from './storage.mts'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, closeSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -12,10 +12,12 @@ import { listRepositories } from './hep-lab-repos.mts'
 import { assetContractLock, readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, recordCandidateWorktree,
   type CandidatePaths } from './release-directory-evidence.mts'
-import { bindPluginConsumers, copyPluginPublicationEvidence, pluginGithubCli, pluginPublicationIndex, pluginTrustedRoot,
-  readPublicationTrust, selectPublishedPackages, verifyPluginPublications } from './plugin-publication.mts'
-import { archiveFile, branch as pluginBranch, bundleFile, domains, downloadRelease, json, manifestFile, predicateType, releaseFiles,
-  repositories as pluginRepositories, type Domain, type Manifest, type ReleasePin } from './plugin-release-contract.mts'
+import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from './plugin-publication.mts'
+import { branch as pluginBranch, domains, json, type Domain, type ReleasePin } from './plugin-release-contract.mts'
+import { importPluginOriginals, intakePluginTags, pluginOriginalsPath } from './plugin-intake.mts'
+import type { TagPin } from './plugin-tag.mts'
+import { runtimeBundlePath, workspaceRuntime } from './runtime.mts'
+import { openConfigLock, tryConfigLock } from '../harness-engineering-platform/packages/host/hep-context/contracts/config-lock.ts'
 import { journeyAgentId } from '../tests/journey-contract.mts'
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -23,7 +25,7 @@ const save = (path: string, value: unknown) => writeFileSync(path, JSON.stringif
 const git = (root: string, args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
 const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
 const sha256Pattern = /^[0-9a-f]{64}$/
-const packageInputKeys = ['environment', 'arch', 'image', 'agentImage', 'runtime', 'config', 'assetContract'] as const
+const packageInputKeys = ['environment', 'arch', 'image', 'runtime', 'config', 'assetContract'] as const
 export const candidateBuildChecks = ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'data-C-DEP-07'] as const
 type CandidateBuildCheck = typeof candidateBuildChecks[number]
 const resilienceCases = ['module-start', 'async-reject', 'mcp-upstream', 'optional-plugin', 'model-429', 'supervisor-restart', 'evidence-disk', 'postgres-offline']
@@ -71,12 +73,12 @@ export function repositorySnapshot(root: string, requireClean = false) {
   }))
 }
 
-async function readPackagePlan(root: string, environment: string, strictImage = false) {
+async function readPackagePlan(root: string, environment: string, strictImage = false, bundle?: string, lockedImage?: any) {
   const program = join(root, 'harness-engineering-platform')
   const current = join(program, 'packages/tooling/hep-deploy/release-config.mts')
   const entry = existsSync(current) ? current : join(program, 'platform/deploy/release-config.mts')
   const { releasePlan } = await import(pathToFileURL(entry).href)
-  return releasePlan(program, join(root, repositoryPathsFor(root).data), environment, { strictImage })
+  return releasePlan(program, join(root, repositoryPathsFor(root).data), environment, { strictImage, runtimeBundle: bundle, lockedImage })
 }
 
 function packageInputDrift(lock: any, plan: any, keys: readonly string[] = packageInputKeys) {
@@ -85,9 +87,12 @@ function packageInputDrift(lock: any, plan: any, keys: readonly string[] = packa
 
 export async function inspectPackageInputs(root: string, environment: string) {
   const lock = readWorkspaceLock(root), repositories = repositorySnapshot(root)
-  const plan = { ...await readPackagePlan(root, environment), assetContract: assetContractLock(root, repositories, true) }
-  const inputs = Object.fromEntries(packageInputKeys.map(key => [key, plan[key]]))
-  return { inputs, expected: Object.fromEntries(packageInputKeys.map(key => [key, lock?.[key]])), drift: packageInputDrift(lock, plan), warnings: plan.warnings ?? [] }
+  const bundle = lock?.schemaVersion === 2 && lock.environment === environment ? runtimeBundlePath(root, lock.image) : undefined
+  const plan = { ...await readPackagePlan(root, environment, false, bundle, bundle && lock.image),
+    assetContract: assetContractLock(root, repositories, true) }
+  const keys = lock?.schemaVersion === 1 ? [...packageInputKeys, 'agentImage'] : packageInputKeys
+  const inputs = Object.fromEntries(keys.map(key => [key, plan[key]]))
+  return { inputs, expected: Object.fromEntries(keys.map(key => [key, lock?.[key]])), drift: packageInputDrift(lock, plan, keys), warnings: plan.warnings ?? [] }
 }
 
 export function frozenSourceDigest(repositories: unknown, configSnapshotSha256: string) {
@@ -141,7 +146,9 @@ export async function reusePlatformBundle(directory: string, out: string, expect
 
 function candidateLock(root: string, repositories: ReturnType<typeof repositorySnapshot>) {
   const lock = readWorkspaceLock(root)
-  if (lock?.schemaVersion !== 1) throw Error('正式候选需要已提交的工作区锁')
+  if (lock?.schemaVersion !== 2 || !lock.pluginSources?.tags || Object.hasOwn(lock, 'agentImage')) {
+    throw Error('正式候选需要使用签名插件 tag 和唯一 Runtime 原件的新版工作区锁')
+  }
   if (readFileSync(join(root, '.hep/workspace.lock.yaml'), 'utf8').trim() !== git(root, ['show', `${repositories.workspace.commit}:.hep/workspace.lock.yaml`])) {
     throw Error('正式候选的工作区锁与控制仓提交不同')
   }
@@ -167,8 +174,9 @@ async function freezeCandidateSources(root: string, publicationInput?: string) {
   const directoryLayoutVersion = declared.version
   const paths = candidateRepositoryPaths(repositories, directoryLayoutVersion, Boolean(declared.paths.platform_plugins))
   const lock = candidateLock(root, repositories)
-  if (!publicationInput) throw Error('七仓正式候选需要 --plugin-publications <插件发布原件目录>')
-  const publication = await freezePluginPublication(root, publicationInput, lock.pluginSources)
+  const originals = publicationInput ?? pluginOriginalsPath(root, lock.pluginSources.tags)
+  if (!existsSync(resolve(root, originals))) throw Error('缺少七仓插件原件；请恢复原件或提供 --plugin-publications')
+  const publication = await freezePluginPublication(root, originals, lock.pluginSources)
   return { repositories, lock, paths, directoryLayoutVersion, publication }
 }
 
@@ -186,8 +194,10 @@ async function candidatePlan(root: string, environment: string, repositories: Re
   const assetContract = assetContractLock(root, repositories)
   const currentContract = assetContractLock(root, repositories, true)
   if (!assetContract || !isDeepStrictEqual(assetContract, currentContract)) throw Error('正式候选的业务资产合同必须与业务仓提交一致')
-  const plan = { ...await readPackagePlan(root, environment, true), assetContract }
-  const drift = packageInputDrift(lock, plan, combined ? packageInputKeys : packageInputKeys.filter(key => key !== 'agentImage'))
+  if (lock.environment !== environment) throw Error(`尚未冻结环境 ${environment} 的标准 Runtime 归档`)
+  const runtimeBundle = runtimeBundlePath(root, lock.image)
+  const plan = { ...await readPackagePlan(root, environment, true, runtimeBundle, lock.image), runtimeBundle, schemaVersion: 2, assetContract }
+  const drift = packageInputDrift(lock, plan)
   if (drift.length) throw Error(`正式候选的打包输入与工作区锁不同：${drift.join('、')}`)
   assertCandidateIdentity(plan, combined)
   return plan
@@ -204,7 +214,12 @@ export function assertCandidateIdentity(plan: any, combined = false) {
   if (!asset?.range || !asset.schemaId || !asset.path || !sha256Pattern.test(asset.sha256 ?? '')) {
     throw Error('正式候选必须具备业务资产合同摘要')
   }
-  if (combined) assertSharedRuntime(plan)
+  if (plan.schemaVersion === 2 || plan.runtimeBundle) {
+    if (Object.hasOwn(plan, 'agentImage') || plan.image.role
+      || !sha256Pattern.test(plan.image.archiveSha256) || !sha256Pattern.test(plan.image.buildEvidenceSha256)) {
+      throw Error('新版正式候选须使用唯一的标准 Runtime 原件和构建证据')
+    }
+  } else if (combined) assertSharedRuntime(plan)
   else if (plan.image.role) throw Error('正式候选须使用共享标准 Runtime')
 }
 
@@ -294,7 +309,7 @@ async function platformPlan(root: string, environment: string, kind?: string) {
 
 export function assertLocked(root: string, lock: any, plan: any) {
   const warnings: string[] = []
-  if (lock?.schemaVersion !== 1) warnings.push('工作区锁缺失或版本未知；继续使用当前工作区并记录 warning')
+  if (![1, 2].includes(lock?.schemaVersion)) warnings.push('工作区锁缺失或版本未知；继续使用当前工作区并记录 warning')
   for (const repo of listRepositories(root, 'normal')) {
     if (repo.error) throw Error(`无法读取仓库 ${repo.name}（${repo.path}）：${repo.error}`)
     if (repo.dirty) warnings.push(`${repo.name} 尚有未提交改动（${repo.path}）；继续打包并记录 dirty`)
@@ -313,10 +328,9 @@ export function assertLocked(root: string, lock: any, plan: any) {
 }
 
 function registeredImageArgs(plan: any) {
-  const { image, agentImage, agent } = plan
+  const { image, agent } = plan
   if (!/^sha256:[0-9a-f]{64}$/.test(image?.id ?? '') || !sha256Pattern.test(image?.archiveSha256 ?? '')
     || image.arch !== plan.arch || !isAbsolute(agent?.imageArchive ?? '')) throw Error('独立包缺少默认 Runtime 原包、完整 Image ID 或归档摘要')
-  assertRegisteredImage(image, agentImage)
   return ['--expected-image-id', image.id, '--expected-archive-sha256', image.archiveSha256]
 }
 
@@ -326,22 +340,42 @@ function assertRegisteredImage(expected: any, observed: any) {
   }
 }
 
+function lockedArchiveArgs(plan: any) {
+  return plan.runtimeBundle ? ['--expected-image-id', plan.image.id, '--expected-archive-sha256', plan.image.archiveSha256] : []
+}
+
+function prepareArguments(plan: any, program: string, data: string, kind: string, agent?: string) {
+  const archive = plan.runtimeBundle ? ['--runtime-bundle', plan.runtimeBundle, ...lockedArchiveArgs(plan)]
+    : kind === 'agent' ? registeredImageArgs(plan) : []
+  return ['release-prepare', '--program-root', program, '--data-root', data, '--environment', plan.environment,
+    '--kind', kind, ...(agent ? ['--agent-id', agent] : []), ...archive]
+}
+
+function platformPackageArguments(plan: any, common: string[], out: string, frozen: boolean) {
+  const image = frozen || plan.runtimeBundle ? ['--image-id', plan.image.id, '--image-fingerprint', plan.image.fingerprint,
+    ...lockedArchiveArgs(plan).slice(2)] : []
+  return ['pack', ...common, '--assets-dir', plan.platform.assetsDir, '--image-archive', plan.platform.imageArchive, ...image,
+    ...(!frozen ? ['--include-working-tree'] : []), '--out', join(out, 'platform-bundle')]
+}
+
+function agentPackageArguments(plan: any, common: string[], out: string, kind: string, agent: string | undefined, businessCommit?: string) {
+  if (!agent) throw Error('独立包需要 --agent <智能体ID>')
+  const source = `business:${agent}${businessCommit ? `@${businessCommit}` : ''}`
+  const archive = kind === 'all' ? ['--current-runtime', '--resources-dir', plan.agent.resourcesDir,
+    '--image-archive', plan.platform.imageArchive, ...lockedArchiveArgs(plan)]
+    : [...registeredImageArgs(plan), '--image-archive', plan.agent.imageArchive]
+  return ['agent-pack', ...common, '--agent-id', agent, '--source', source, '--mode', plan.agent.mode,
+    ...(plan.agent.platformUrl ? ['--target-platform-url', plan.agent.platformUrl] : []),
+    ...archive, '--out', join(out, 'agent-bundles'), '--evidence-dir', join(out, 'evidence')]
+}
+
 function commands(root: string, plan: any, out: string, kind: string, agent?: string, frozen?: ReturnType<typeof repositorySnapshot>) {
   const program = join(root, 'harness-engineering-platform'), data = join(root, repositoryPathsFor(root).data)
   const common = ['--program-root', program, '--data-root', data, '--arch', plan.arch]
-  const result: Array<{ name: string; args: string[] }> = [{ name: 'prepare', args: ['release-prepare', '--program-root', program, '--data-root', data, '--environment', plan.environment, '--kind', kind, ...(agent ? ['--agent-id', agent] : []), ...(kind === 'agent' ? registeredImageArgs(plan) : [])] }]
-  if (kind === 'platform' || kind === 'all') result.push({ name: 'platform', args: ['pack', ...common, '--assets-dir', plan.platform.assetsDir, '--image-archive', plan.platform.imageArchive,
-    ...(frozen ? ['--image-id', plan.image.id, '--image-fingerprint', plan.image.fingerprint] : ['--include-working-tree']), '--out', join(out, 'platform-bundle')] })
-  if (kind === 'agent' || kind === 'all') {
-    if (!agent) throw Error('独立包需要 --agent <智能体ID>')
-    const source = `business:${agent}${frozen ? `@${frozen.business_agents.commit}` : ''}`
-    result.push({ name: 'agent', args: ['agent-pack', ...common, '--agent-id', agent, '--source', source, '--mode', plan.agent.mode,
-      ...(plan.agent.platformUrl ? ['--target-platform-url', plan.agent.platformUrl] : []),
-      ...(kind === 'all' ? ['--current-runtime', '--resources-dir', plan.agent.resourcesDir, '--image-archive', plan.platform.imageArchive]
-        : [...registeredImageArgs(plan), '--image-archive', plan.agent.imageArchive]),
-      '--out', join(out, 'agent-bundles'), '--evidence-dir', join(out, 'evidence')] })
-  }
-  return result
+  const steps = [{ name: 'prepare', args: prepareArguments(plan, program, data, kind, agent) }]
+  if (kind !== 'agent') steps.push({ name: 'platform', args: platformPackageArguments(plan, common, out, Boolean(frozen)) })
+  if (kind !== 'platform') steps.push({ name: 'agent', args: agentPackageArguments(plan, common, out, kind, agent, frozen?.business_agents.commit) })
+  return steps
 }
 
 export const publicOutput = (value: string) => value
@@ -443,16 +477,22 @@ function packageKind(command: string, values: {
   return kind
 }
 
-function saveLock(root: string, lock: object, dryRun?: boolean) {
-  if (dryRun) console.log(JSON.stringify(lock, null, 2))
-  else {
+function saveLock(root: string, lock: object, dryRun?: boolean, expected?: unknown) {
+  if (dryRun) {
+    console.log(JSON.stringify(lock, null, 2))
+    return
+  }
+  const descriptor = openConfigLock(join(directory(root, '.hep/state/config-locks', true), 'workspace.lock'))
+  try {
+    assert.ok(tryConfigLock(descriptor), '另一项操作正在更新工作区锁，请重试')
+    if (expected !== undefined) assert.deepEqual(readWorkspaceLock(root), expected, '工作区锁已更新，请用最新状态重试')
     writePersistentOutput(root, join(root, '.hep/workspace.lock.yaml'), json(lock))
     console.log('.hep/workspace.lock.yaml')
-  }
+  } finally { closeSync(descriptor) }
 }
 
 type PluginSourcePolicy = { platform?: { scope?: string }; business?: { scope?: string }; publicPlatformPackages?: string[];
-  consumers?: Record<string, string[]>; releases?: Record<Domain, ReleasePin>; published?: unknown }
+  consumers?: Record<string, string[]>; releases?: Record<Domain, ReleasePin>; tags?: Record<Domain, TagPin>; published?: unknown }
 
 function workspaceSourceFields(root: string, pluginPolicy?: PluginSourcePolicy) {
   const { paths, version: directoryLayoutVersion } = releaseSourceLayout(root)
@@ -465,6 +505,13 @@ function workspaceSourceFields(root: string, pluginPolicy?: PluginSourcePolicy) 
     || platformScope === businessScope || !Array.isArray(pluginPolicy?.publicPlatformPackages)) {
     throw Error('七仓锁需要登记两个独立的插件包命名空间与公共平台包范围')
   }
+  for (const domain of domains) {
+    const source = pluginPolicy.tags?.[domain]
+    if (source) {
+      const key = `${domain}_plugins`
+      repositories[key] = { ...repositories[key], commit: source.commit, ref: pluginBranch }
+    }
+  }
   const pin = (key: string, scope: string) => {
     const { path, url: origin, commit } = repositories[key]
     return { path, origin, commit, scope }
@@ -473,81 +520,35 @@ function workspaceSourceFields(root: string, pluginPolicy?: PluginSourcePolicy) 
     platform: pin('platform_plugins', platformScope), business: pin('business_plugins', businessScope) }
   for (const domain of domains) {
     if (pluginPolicy.releases && pluginPolicy.releases[domain]?.commit !== pluginSources[domain].commit) {
-      throw Error(`插件仓 ${domain} 的提交已变化，请先登记对应的正式 Release`)
+      throw Error(`插件仓 ${domain} 的提交已变化，历史锁只读，请通过签名 tag 登记插件版本`)
     }
   }
   return { ...fields, pluginSources }
 }
 
-function lockFromSources(root: string) {
-  const previous = readWorkspaceLock(root)
-  if (previous?.schemaVersion !== 1) throw Error('更新来源前须具备有效的 .hep/workspace.lock.yaml')
+function lockFromSources(root: string, previous = readWorkspaceLock(root)) {
+  if (![1, 2].includes(previous?.schemaVersion)) throw Error('更新来源前须具备有效的 .hep/workspace.lock.yaml')
   const { pluginSources, ...existing } = previous
   return { ...existing, ...workspaceSourceFields(root, pluginSources) }
 }
 
-async function intakePluginReleases(root: string, output: string, tags: Partial<Record<Domain, string>>, dryRun?: boolean) {
+async function lockRuntime(root: string, environment: string, bundle: string, dryRun?: boolean) {
   const previous = readWorkspaceLock(root)
-  assert.equal(previous?.schemaVersion, 1, '登记插件发布前须具备有效的工作区锁')
-  const { pluginSources, ...existing } = previous
-  assert.ok(pluginSources, '登记插件发布前须具备七仓插件消费声明')
-  const { releases: oldReleases, published: _published, ...policy } = pluginSources
-  const fields = workspaceSourceFields(root, policy)
-  assert.ok(fields.pluginSources)
-  const sources = await verifyWorkspacePluginSources(root, fields)
-  assert.ok(sources)
-  for (const domain of domains) {
-    const tag = tags[domain] ?? oldReleases?.[domain]?.tag
-    assert.equal(fields.repositories[`${domain}_plugins`].ref, pluginBranch, `插件仓须在目标分支上：${domain}`)
-    assert.ok(typeof tag === 'string' && tag === `plugins-${fields.pluginSources[domain].commit}`,
-      `指定与当前插件仓提交一致的正式 Release：${domain}`)
-    tags[domain] = tag
+  assert.ok(previous, '登记 Runtime 前须具备七仓来源锁')
+  if (previous.schemaVersion === 1 && previous.image?.id && previous.agentImage?.id) {
+    assert.equal(previous.image.id, previous.agentImage.id, '历史锁中平台和独立 Runtime 矛盾，请核对原始证据')
   }
-  const signers = readPublicationTrust(root)
-  const destination = resolve(root, output)
-  persistentOutput(root, destination)
-  assert.ok(!lstatSync(destination, { throwIfNoEntry: false }), `插件发布原件输出须为新目录：${destination}`)
-  if (!dryRun) mkdirSync(dirname(destination), { recursive: true, mode: 0o700 })
-  const staged = dryRun ? testScratch(root) : mkdtempSync(join(dirname(destination), '.plugin-publications-'))
-  try {
-    const gh = execFileSync(join(root, 'tools/plugin-github-cli.sh'), [dirname(join(root, pluginGithubCli))],
-      { encoding: 'utf8', timeout: 240_000 }).trim()
-    const trustedRoot = execFileSync(gh, ['attestation', 'trusted-root'], { encoding: 'utf8', timeout: 120_000 })
-    writePersistentOutput(root, join(root, pluginTrustedRoot), trustedRoot)
-    const releases = {} as Record<Domain, ReleasePin>
-    const manifests: Manifest[] = []
-    for (const domain of domains) {
-      const directory = join(staged, domain)
-      mkdirSync(directory, { mode: 0o700 })
-      const { pin, manifest } = downloadRelease(gh, directory, domain, tags[domain]!, signers[domain])
-      releases[domain] = pin
-      manifests.push(manifest)
-      execFileSync(gh, ['attestation', 'download', manifestFile, '--repo', pluginRepositories[domain].name,
-        '--predicate-type', predicateType], { cwd: directory, timeout: 120_000 })
-      renameSync(join(directory, `sha256:${pin.manifestSha256}.jsonl`), join(directory, bundleFile))
-      for (const file of [...releaseFiles(manifest), bundleFile]) chmodSync(join(directory, file), 0o600)
-      for (const item of manifest.packages) {
-        const archive = archiveFile(item.sha256)
-        renameSync(join(directory, archive), join(staged, archive))
-      }
-    }
-    save(join(staged, pluginPublicationIndex), { schemaVersion: 2, releases })
-    const published = selectPublishedPackages(manifests, sources.packages, policy)
-    const lock = { ...existing, ...fields, pluginSources: { ...fields.pluginSources, releases, published } }
-    const verified = await verifyPluginPublications(root, staged, lock.pluginSources, sources.packages)
-    bindPluginConsumers(verified, lock.pluginSources, sources.packages)
-    assert.deepEqual(readWorkspaceLock(root), previous, '下载期间工作区锁已更新，请重新登记')
-    assert.deepEqual(workspaceSourceFields(root, policy), fields, '下载期间仓库来源已变化，请重新登记')
-    await verifyWorkspacePluginSources(root, lock)
-    if (!dryRun) {
-      execFileSync('mv', ['-T', '--no-clobber', '--', staged, destination])
-      assert.ok(!existsSync(staged), `插件发布原件输出目录已存在：${destination}`)
-      console.log(destination)
-    }
-    saveLock(root, lock, dryRun)
-  } finally {
-    rmSync(staged, { recursive: true, force: true })
-  }
+  const api = await workspaceRuntime(root, environment)
+  const { program, data, arch } = api
+  const source = resolve(root, bundle)
+  const { image } = dryRun ? api.verifyRuntimeBundle(program, arch, source)
+    : api.probeRuntimeBundle(program, data, arch, source)
+  const stored = runtimeBundlePath(root, image)
+  if (!dryRun) api.copyRuntimeBundle(program, arch, source, stored, image)
+  const plan = await readPackagePlan(root, environment, false, dryRun ? source : stored, image)
+  const { platform: _platform, agent: _agent, ...lockedPlan } = plan
+  const fields = workspaceSourceFields(root, previous.pluginSources)
+  saveLock(root, { schemaVersion: 2, ...lockedPlan, ...fields }, dryRun, previous)
 }
 
 function validateSourceLockCommand(command: string, count: number, values: {
@@ -567,56 +568,92 @@ function validateReleasePackage(candidate: boolean | undefined, acceptRisk: bool
 function parsePackageArguments(argv: string[]) {
   return parseArgs({ args: argv, allowPositionals: true, options: {
     root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
-    'sources-only': { type: 'boolean' }, 'platform-release': { type: 'string' }, 'business-release': { type: 'string' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
+    'sources-only': { type: 'boolean' }, 'platform-tag': { type: 'string' }, 'business-tag': { type: 'string' },
+    'runtime-bundle': { type: 'string' }, 'plugin-originals': { type: 'string' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
     'reuse-platform': { type: 'string' }, 'journey-standalone': { type: 'boolean' }, 'plugin-publications': { type: 'string' },
   } })
 }
 
-async function packageOrLock(root: string, command: string, kind: string, environment: string,
-  values: ReturnType<typeof parsePackageArguments>['values']) {
+type PackageArguments = ReturnType<typeof parsePackageArguments>['values']
+
+async function lockEnvironment(root: string, environment: string, dryRun?: boolean) {
+  const previous = readWorkspaceLock(root)
+  assert.ok(previous?.environment === environment, '切换部署环境须显式登记 Runtime 原件')
+  const updated = lockFromSources(root, previous)
+  const bundle = previous.schemaVersion === 2 ? runtimeBundlePath(root, previous.image) : undefined
+  const { platform: _platform, agent: _agent, image: _image, agentImage: _agentImage, warnings: _warnings, ...inputs } =
+    await readPackagePlan(root, environment, false, bundle, bundle && previous.image)
+  saveLock(root, { ...updated, ...inputs }, dryRun, previous)
+}
+
+async function developmentPlan(root: string, kind: string, environment: string) {
+  const current = readWorkspaceLock(root)
+  if (kind === 'agent' || current?.schemaVersion !== 2 || current.environment !== environment) return platformPlan(root, environment, kind)
+  const runtimeBundle = runtimeBundlePath(root, current.image)
+  return { ...await readPackagePlan(root, environment, false, runtimeBundle, current.image), runtimeBundle, schemaVersion: 2 }
+}
+
+async function packageWorkspace(root: string, kind: string, environment: string, values: PackageArguments) {
   validateReleasePackage(values['release-candidate'], values['accept-risk'], kind)
   const frozen = values['release-candidate'] ? await freezeCandidateSources(root, values['plugin-publications']) : undefined
-  const evidence = command === 'package' ? resilienceEvidence(root, values['resilience-report'], values['accept-risk']) : undefined
-  if (evidence?.result.status === 'required' && !values['dry-run']) {
+  const evidence = resilienceEvidence(root, values['resilience-report'], values['accept-risk'])
+  if (evidence.result.status === 'required' && !values['dry-run']) {
     throw Error(`C-ISO-03 ${evidence.result.reason}；请提供 --resilience-report <文件>${frozen ? '' : '，或显式 --accept-risk'}`)
   }
-  const plan = frozen ? await candidatePlan(root, environment, frozen.repositories, frozen.lock, kind === 'all') : await platformPlan(root, environment, command === 'package' ? kind : undefined)
+  const plan = frozen ? await candidatePlan(root, environment, frozen.repositories, frozen.lock, kind === 'all')
+    : await developmentPlan(root, kind, environment)
   if (values['journey-standalone'] && plan.agent?.mode !== 'offline') throw Error('旅程独立包需要 deployment.yaml 中的离线目标环境')
-  if (command === 'lock') {
-    const { pluginSources } = readWorkspaceLock(root) ?? {}
-    const lock = { schemaVersion: 1, ...plan, ...workspaceSourceFields(root, pluginSources) }
-    // 绝对资源路径属于本地计划，不写进可移植的来源锁。
-    delete lock.platform; delete lock.agent
-    saveLock(root, lock, values['dry-run'])
-    return
-  }
-  await packageWithPlan(root, { ...values, environment: environment }, plan, evidence!, frozen)
+  await packageWithPlan(root, { ...values, environment }, plan, evidence, frozen)
+}
+
+function checkLockArgs(positionals: string[], values: PackageArguments, allowed: string[]) {
+  assert.ok(positionals.length === 1 && positionals[0] === 'lock' && Object.keys(values).every(key => allowed.includes(key)),
+    '请用 hep-lab lock --help 核对锁更新参数')
+}
+
+async function lockRuntimeCommand(root: string, positionals: string[], values: PackageArguments) {
+  checkLockArgs(positionals, values, ['root', 'dry-run', 'environment', 'runtime-bundle'])
+  assert.ok(values.environment && values['runtime-bundle'], '使用 lock --runtime-bundle <原件目录> --environment <环境>')
+  await lockRuntime(root, values.environment, values['runtime-bundle'], values['dry-run'])
+}
+
+async function lockPluginTagsCommand(root: string, positionals: string[], values: PackageArguments) {
+  checkLockArgs(positionals, values, ['root', 'dry-run', 'output', 'platform-tag', 'business-tag'])
+  const previous = readWorkspaceLock(root)
+  assert.ok(previous?.pluginSources, '登记签名插件前须具备七仓来源及消费声明')
+  const { releases: _releases, tags: _tags, published: _published, ...policy } = previous.pluginSources
+  const fields = workspaceSourceFields(root, policy)
+  const chosen = await intakePluginTags(root, fields as Parameters<typeof intakePluginTags>[1], previous,
+    { platform: values['platform-tag'], business: values['business-tag'] }, { output: values.output, dryRun: values['dry-run'] })
+  saveLock(root, { ...previous, ...chosen }, values['dry-run'], previous)
 }
 
 export async function main(argv = process.argv.slice(2)) {
   const { values, positionals } = parsePackageArguments(argv)
   if (values.help || !positionals.length) {
-    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新已登记的 Git 来源。\nhep-lab lock --platform-release <标签> --business-release <标签> --output <新目录> [--dry-run] 核验并登记正式插件发布。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n七仓正式候选提供 --plugin-publications <插件发布原件目录>。\n离线环境可用 --kind all --agent security-operations-expert --journey-standalone 准备旅程专用独立包。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出为 .hep/releases/<ID>，可指定其他磁盘上的新目录。\n部署配置在 harness-engineering-platform-data/config/deployment.yaml，由平台 dsh-deploy 执行打包。')
+    console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新已登记的 Git 来源。\nhep-lab lock --platform-tag <标签> --business-tag <标签> [--output <新目录>] [--dry-run] 核验签名并按需制包。\nhep-lab lock --runtime-bundle <原件目录> --environment <环境> [--dry-run] 显式登记标准 Runtime。\nhep-lab lock --plugin-originals <目录> 恢复已锁定的插件原件。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n七仓正式候选默认使用已保留的插件原件，可用 --plugin-publications <目录> 指定副本。\n离线环境可用 --kind all --agent security-operations-expert --journey-standalone 准备旅程专用独立包。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出为 .hep/releases/<ID>，可指定其他磁盘上的新目录。\n部署配置在 harness-engineering-platform-data/config/deployment.yaml，由平台 dsh-deploy 执行打包。')
     return
   }
   const [command] = positionals
   const root = resolve(values.root ?? defaultRoot)
-  if (values['platform-release'] !== undefined || values['business-release'] !== undefined) {
-    const allowed = ['root', 'dry-run', 'output', 'platform-release', 'business-release']
-    if (command !== 'lock' || positionals.length !== 1 || !values.output || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw Error('使用 lock --platform-release <标签> --business-release <标签> --output <新目录> [--dry-run]')
-    }
-    await intakePluginReleases(root, values.output, { platform: values['platform-release'], business: values['business-release'] }, values['dry-run'])
+  if (values['runtime-bundle'] !== undefined) return lockRuntimeCommand(root, positionals, values)
+  if (values['plugin-originals'] !== undefined) {
+    checkLockArgs(positionals, values, ['root', 'plugin-originals'])
+    assert.ok(values['plugin-originals'], '使用 lock --plugin-originals <目录>')
+    console.log(await importPluginOriginals(root, readWorkspaceLock(root), resolve(root, values['plugin-originals'])))
     return
   }
+  if (values['platform-tag'] !== undefined || values['business-tag'] !== undefined) return lockPluginTagsCommand(root, positionals, values)
   const kind = packageKind(command, values)
   if (values['sources-only']) {
     validateSourceLockCommand(command, positionals.length, values)
-    saveLock(root, lockFromSources(root), values['dry-run'])
+    const previous = readWorkspaceLock(root)
+    saveLock(root, lockFromSources(root, previous), values['dry-run'], previous)
     return
   }
   if (positionals.length !== 1 || !['lock', 'package'].includes(command) || !values.environment) throw Error('使用 lock|package --environment <环境>')
-  await packageOrLock(root, command, kind, values.environment, values)
+  if (command === 'lock') return lockEnvironment(root, values.environment, values['dry-run'])
+  await packageWorkspace(root, kind, values.environment, values)
 }
 
 type PackageOptions = { environment: string; agent?: string; kind?: string; output?: string; 'dry-run'?: boolean; 'reuse-platform'?: string; 'journey-standalone'?: boolean }
@@ -628,7 +665,9 @@ async function verifyPackageAtFinish(root: string, environment: string, manifest
     checkSource()
     return
   }
-  const finalPlan = await platformPlan(root, environment, manifest.kind)
+  const finalPlan = manifest.image?.buildEvidenceSha256
+    ? await readPackagePlan(root, environment, false, runtimeBundlePath(root, manifest.image), manifest.image)
+    : await platformPlan(root, environment, manifest.kind)
   if (manifest.kind === 'agent') assertRegisteredImage(manifest.image, finalPlan.image)
   manifest.warnings.push(...assertLocked(root, readWorkspaceLock(root), finalPlan))
   checkSource()
@@ -641,18 +680,23 @@ async function verifyPackageAtFinish(root: string, environment: string, manifest
   }
 }
 
-async function initializePackageOutput(root: string, out: string, plan: any, combined: boolean, evidence: ReturnType<typeof resilienceEvidence>, frozen?: FrozenSources) {
+function saveCandidateLock(root: string, out: string, snapshot: object, repositories: unknown, frozen?: FrozenSources) {
+  const { agentImage: _historicalProjection, ...lock } = frozen?.lock ?? readWorkspaceLock(root) ?? {}
+  save(join(out, 'workspace.lock.yaml'), { ...lock, ...snapshot, repositories, controlCommit: 'exact' })
+}
+
+async function initializePackageOutput(root: string, out: string, plan: any, evidence: ReturnType<typeof resilienceEvidence>, frozen?: FrozenSources) {
   await autoClean(root)
   mkdirSync(join(out, 'logs'), { recursive: true, mode: 0o700 })
   mkdirSync(join(out, 'evidence'), { mode: 0o700 })
   const repositories = frozen?.repositories ?? repositorySnapshot(root)
-  const snapshot = { schemaVersion: 1, sourceMode: frozen ? 'committed' : 'working-tree', environment: plan.environment,
+  const snapshot = { schemaVersion: plan.schemaVersion ?? 1, sourceMode: frozen ? 'committed' : 'working-tree', environment: plan.environment,
     arch: plan.arch, config: plan.config, image: plan.image, runtime: plan.runtime,
     directoryLayoutVersion: frozen ? frozen.directoryLayoutVersion : repositoryLayoutFor(root).version,
     ...(frozen?.publication && { pluginSourceRepositories: true, pluginPublications: frozen.publication.binding }),
-    ...(combined ? { agentImage: plan.agentImage ?? plan.image } : {}), ...(frozen ? { assetContract: plan.assetContract } : {}) }
+    ...(frozen ? { assetContract: plan.assetContract } : {}) }
   const snapshotPath = join(out, 'config.snapshot.json')
-  save(join(out, 'workspace.lock.yaml'), { ...(frozen?.lock ?? readWorkspaceLock(root)), ...snapshot, repositories, controlCommit: 'exact' })
+  saveCandidateLock(root, out, snapshot, repositories, frozen)
   save(snapshotPath, snapshot)
   if (evidence.bytes) writeFileSync(join(out, releaseReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
   return { repositories, snapshot, configSnapshotSha256: digest(readFileSync(snapshotPath)) }
@@ -708,21 +752,15 @@ type PackageBuild = {
 async function recordPreparedRuntime({ root, out, environment, manifest, snapshot, frozen }: PackageBuild) {
   const { repositories, kind } = manifest
   if (frozen) await candidatePlan(root, environment, repositories, frozen.lock, kind === 'all')
-  else {
+  else if (snapshot.schemaVersion !== 2) {
     const prepared = await platformPlan(root, environment, kind)
     if (kind === 'agent') assertRegisteredImage(manifest.image, prepared.image)
     manifest.image = prepared.image
     snapshot.image = prepared.image
-    if (kind === 'all') {
-      snapshot.agentImage = prepared.agentImage ?? prepared.image
-      manifest.agentImage = snapshot.agentImage
-      assertSharedRuntime(snapshot)
-    }
     save(join(out, 'config.snapshot.json'), snapshot)
     manifest.configSnapshotSha256 = digest(readFileSync(join(out, 'config.snapshot.json')))
   }
-  const lock = frozen?.lock ?? readWorkspaceLock(root)
-  save(join(out, 'workspace.lock.yaml'), { ...lock, ...snapshot, repositories, controlCommit: 'exact' })
+  saveCandidateLock(root, out, snapshot, repositories, frozen)
 }
 
 function bundleStepArgs(step: ReturnType<typeof commands>[number], build: PackageBuild) {
@@ -730,8 +768,8 @@ function bundleStepArgs(step: ReturnType<typeof commands>[number], build: Packag
   if (manifest.kind !== 'all' || step.name === 'prepare') return step.args
   const imageId = manifest.image?.id
   if (!/^sha256:[a-f0-9]{64}$/.test(imageId ?? '')) throw Error('合并打包缺少已准备的标准 Runtime 镜像 ID')
-  if (step.name === 'agent') return [...step.args, '--expected-image-id', imageId]
-  return frozen ? step.args : [...step.args, '--image-id', imageId]
+  if (step.name === 'agent') return step.args.includes('--expected-image-id') ? step.args : [...step.args, '--expected-image-id', imageId]
+  return frozen || step.args.includes('--image-id') ? step.args : [...step.args, '--image-id', imageId]
 }
 
 async function buildRelease(build: PackageBuild, steps: ReturnType<typeof commands>, checkSource: () => void, seed?: string) {
@@ -825,11 +863,10 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
   }
   if (existsSync(out)) throw Error(`发布目录已存在，请使用新的 release-id：${out}`)
   checkSource()
-  const { repositories, snapshot, configSnapshotSha256 } = await initializePackageOutput(root, out, plan, kind !== 'platform', evidence, frozen)
+  const { repositories, snapshot, configSnapshotSha256 } = await initializePackageOutput(root, out, plan, evidence, frozen)
   if (kind === 'all' && frozen) assertCandidateIdentity(snapshot, true)
   const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, sourceMode,
     repositories, resilience, warnings, configSnapshotSha256, image: plan.image, artifacts: [],
-    ...(kind !== 'platform' ? { agentImage: snapshot.agentImage } : {}),
     ...(frozen ? { sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256) } : {}) }
   await completePackage({ root, out, environment: values.environment, manifest, snapshot, frozen }, steps, checkSource, seed)
 }

@@ -45,8 +45,13 @@ function lockedRepositoryIssues(root: string, key: string, source: RepositoryIde
 
 /** 正式候选与研发核验使用相同的来源判据。日常锁允许控制仓基线是当前 HEAD 的祖先。 */
 export function workspaceLockIssues(root: string, version: number, actual: SourceIdentities, lock = readWorkspaceLock(root)): string[] {
-  if (lock?.schemaVersion !== 1) return ['完整研发工作区需要 .hep/workspace.lock.yaml 来源锁']
+  if (![1, 2].includes(lock?.schemaVersion)) return ['完整研发工作区需要 .hep/workspace.lock.yaml 来源锁']
   const issues: string[] = []
+  if (lock.schemaVersion === 2 && (Object.hasOwn(lock, 'agentImage') || lock.image?.arch !== lock.arch
+    || !/^sha256:[a-f0-9]{64}$/u.test(lock.image?.id) || !/^sha256:[a-f0-9]{64}$/u.test(lock.image?.fingerprint)
+    || !/^[a-f0-9]{64}$/u.test(lock.image?.archiveSha256) || !/^[a-f0-9]{64}$/u.test(lock.image?.buildEvidenceSha256))) {
+    issues.push('来源锁须登记唯一的 Runtime 镜像与可恢复原件')
+  }
   if (lock.directoryLayoutVersion !== version) issues.push('来源锁的目录合同版本与工作区不符')
   const pinned = lock.repositories ?? {}
   for (const key of Object.keys(pinned)) if (!Object.hasOwn(actual, key)) issues.push(`来源锁包含未登记的仓库：${key}`)

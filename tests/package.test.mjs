@@ -11,7 +11,7 @@ import { candidateDirectoryRulesFor, directoryRuleReport, workspaceDirectoryRepo
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { journeyAgentId } from './journey-contract.mts'
 import { branch as pluginBranch, repositories as pluginRepositories } from '../tools/plugin-release-contract.mts'
-import { publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
+import { makeTaggedFixture, publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
@@ -246,7 +246,7 @@ test('七仓统一入口冻结正式来源，开发打包记录漂移与执行�
   const candidateDrift = join(program, 'candidate-drift')
   const changedConfig = join(program, 'changed-config')
   const preparedPath = join(program, 'prepared'), offlineJourney = join(program, 'offline-journey')
-  write(join(program, '.gitignore'), '/prepared\n/offline-journey\n/candidate-drift\n/changed-config\n/block-check\n/block-directory-scan\n/block-lfx-check\n/different-worktree\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n')
+  write(join(program, '.gitignore'), '/prepared\n/offline-journey\n/candidate-drift\n/changed-config\n/block-check\n/block-directory-scan\n/block-lfx-check\n/different-worktree\n/checks-run\n/block-release-plan\n/stale-image\n/changed-agent-image\n/changed-runtime-archive\n')
   plan.agentImage = { ...plan.image }
   write(join(program, 'plan.json'), JSON.stringify(plan))
   write(join(program, 'packages/tooling/hep-deploy/platform-support/plugin/package.json'), JSON.stringify({ hepAssetContract: '^1.0.0', hepHarnessAssetContract: '^2.0.0' }))
@@ -254,7 +254,7 @@ test('七仓统一入口冻结正式来源，开发打包记录漂移与执行�
   write(join(program, 'packages/tooling/hep-deploy/release-config.mts'), `
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-export function releasePlan(program, data, environment, { strictImage } = {}) {
+export function releasePlan(program, data, environment, { strictImage, runtimeBundle, lockedImage } = {}) {
   const plan = JSON.parse(readFileSync(join(program, 'plan.json'), 'utf8'))
   if (existsSync(join(program, 'changed-config'))) plan.config.sha256 = '5'.repeat(64)
   if (existsSync(join(program, 'offline-journey'))) plan.agent.mode = 'offline'
@@ -263,6 +263,13 @@ export function releasePlan(program, data, environment, { strictImage } = {}) {
   if (existsSync(join(program, 'stale-image'))) {
     if (strictImage) throw new Error('正式候选：镜像构建指纹不符')
     plan.warnings = ['镜像构建指纹不符']
+  }
+  if (runtimeBundle) {
+    delete plan.agentImage
+    plan.image = lockedImage
+    if (existsSync(join(program, 'changed-runtime-archive'))) throw new Error('Runtime 归档摘要不同')
+    plan.platform.imageArchive = join(runtimeBundle, 'dsh-runtime.tar')
+    plan.agent.imageArchive = plan.platform.imageArchive
   }
   return { ...plan, environment }
 }
@@ -366,7 +373,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
     skills: [], repositories, pluginPublicationTrust }))
   chmodSync(join(root, '.hep/sources.json'), 0o600)
   const [platformPlugin, businessPlugin] = pluginProof.lock.published.map(item => item.name)
-  write(join(root, '.hep/workspace.lock.yaml'), JSON.stringify({ schemaVersion: 1, pluginSources: { ...pluginProof.lock,
+  write(join(root, '.hep/workspace.lock.yaml'), JSON.stringify({ schemaVersion: 1, environment: 'lab', image: plan.image, agentImage: plan.agentImage, pluginSources: { ...pluginProof.lock,
     publicPlatformPackages: [platformPlugin],
     consumers: { platform: [platformPlugin], management: [platformPlugin], 'business:alpha': [businessPlugin],
       [`business:${journeyAgentId}`]: [businessPlugin] },
@@ -448,13 +455,13 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   const standalone = json(join(standaloneOut, 'release.manifest.yaml'))
   const assembled = json(join(standaloneOut, 'agent-bundles/arguments.json'))
   const prepared = json(join(program, 'prepared'))
-  assert.equal(standalone.agentImage.id, 'sha256:' + '8'.repeat(64))
-  assert.deepEqual(standalone.image, standalone.agentImage)
-  assert.deepEqual(json(join(standaloneOut, 'config.snapshot.json')).agentImage, standalone.agentImage)
-  assert.deepEqual(json(join(standaloneOut, 'workspace.lock.yaml')).agentImage, standalone.agentImage)
+  assert.equal(standalone.image.id, 'sha256:' + '8'.repeat(64))
+  assert.ok(!Object.hasOwn(standalone, 'agentImage'))
+  assert.deepEqual(json(join(standaloneOut, 'config.snapshot.json')).image, standalone.image)
+  assert.deepEqual(json(join(standaloneOut, 'workspace.lock.yaml')).image, standalone.image)
   for (const args of [assembled, prepared]) {
-    assert.equal(args[args.indexOf('--expected-image-id') + 1], standalone.agentImage.id)
-    assert.equal(args[args.indexOf('--expected-archive-sha256') + 1], standalone.agentImage.archiveSha256)
+    assert.equal(args[args.indexOf('--expected-image-id') + 1], standalone.image.id)
+    assert.equal(args[args.indexOf('--expected-archive-sha256') + 1], standalone.image.archiveSha256)
     assert.ok(!args.includes('--current-runtime'))
   }
   assert.equal(assembled[assembled.indexOf('--image-archive') + 1], '/registered-a.tar')
@@ -478,12 +485,26 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   const publicationArgs = ['--plugin-publications', pluginProof.evidence]
   const candidateArgs = [...packageArgs, '--release-candidate', ...publicationArgs, '--kind', 'all', '--agent', 'alpha', '--output', candidate, ...verifyArgs]
   await assert.rejects(main(candidateArgs), /正式候选要求仓库工作树干净/)
-  git(root, 'add', '.hep/workspace.lock.yaml'); git(root, 'commit', '-qm', 'lock refreshed')
+  const signed = makeTaggedFixture(root, pluginProof, {
+    platform: join(root, repositoryPaths.platform_plugins), business: join(root, repositoryPaths.business_plugins),
+  })
+  const sourceFile = join(root, '.hep/sources.json')
+  const trust = json(sourceFile)
+  trust.pluginPublicationTrust.sshSigningKeys = signed.keys
+  write(sourceFile, JSON.stringify(trust))
+  const currentLock = json(join(root, '.hep/workspace.lock.yaml'))
+  const { agentImage: _agentImage, ...baseLock } = currentLock
+  const image = { ...plan.image, archiveSha256: '6'.repeat(64), buildEvidenceSha256: '7'.repeat(64) }
+  const taggedLock = { ...baseLock, schemaVersion: 2, image, pluginSources: { ...currentLock.pluginSources, tags: signed.tags } }
+  delete taggedLock.pluginSources.releases
+  write(join(root, '.hep/workspace.lock.yaml'), JSON.stringify(taggedLock))
+  git(root, 'add', '.hep/workspace.lock.yaml', '.hep/sources.json')
+  git(root, 'commit', '-qm', 'lock refreshed')
   assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, [])
   write(join(assetRoot, 'dirty'), 'deployed config')
   await assert.rejects(main(candidateArgs), /正式候选要求仓库工作树干净/)
   rmSync(join(assetRoot, 'dirty'))
-  await assert.rejects(main([...candidateArgs, '--environment', 'different']), /打包输入与工作区锁不同：environment/)
+  await assert.rejects(main([...candidateArgs, '--environment', 'different']), /尚未冻结环境 different/)
   await assert.rejects(main([...candidateArgs, '--accept-risk']), /正式候选要求通过 resilience/)
   write(join(program, 'stale-image'), '')
   assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, [])
@@ -491,10 +512,12 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(existsSync(candidate), false)
   rmSync(join(program, 'stale-image'))
   write(join(program, 'changed-agent-image'), '')
-  assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, ['agentImage'])
-  await assert.rejects(main([...candidateArgs, '--dry-run']), /共享标准 Runtime|须共用同一架构|打包输入与工作区锁不同：agentImage/)
-  await main([...candidateArgs, '--kind', 'platform', '--dry-run'])
+  assert.deepEqual((await inspectPackageInputs(root, 'lab')).drift, [])
+  await main([...candidateArgs, '--dry-run'])
   rmSync(join(program, 'changed-agent-image'))
+  write(join(program, 'changed-runtime-archive'), '')
+  await assert.rejects(main([...candidateArgs, '--dry-run']), /Runtime 归档摘要不同/)
+  rmSync(join(program, 'changed-runtime-archive'))
   await main([...candidateArgs, '--dry-run'])
   assert.equal(existsSync(candidate), false)
   assert.equal(existsSync(join(program, 'checks-run')), false)
@@ -553,11 +576,15 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   rmSync(join(program, 'block-lfx-check'))
   assert.ok(!platformArgs.includes('--include-working-tree'))
   assert.equal(platformArgs[platformArgs.indexOf('--image-id') + 1], official.image.id)
-  assert.deepEqual(official.agentImage, plan.agentImage)
-  assert.deepEqual(officialConfig.agentImage, plan.agentImage)
-  assert.deepEqual(json(join(candidate, 'workspace.lock.yaml')).agentImage, plan.agentImage)
+  assert.deepEqual(official.image, image)
+  assert.deepEqual(officialConfig.image, image)
+  assert.deepEqual(json(join(candidate, 'workspace.lock.yaml')).image, image)
+  for (const data of [official, officialConfig, json(join(candidate, 'workspace.lock.yaml'))]) assert.ok(!Object.hasOwn(data, 'agentImage'))
   const officialAgentArgs = json(join(candidate, 'agent-bundles/arguments.json'))
   assert.ok(officialAgentArgs.includes('--current-runtime'))
+  for (const args of [platformArgs, officialAgentArgs]) {
+    assert.equal(args[args.indexOf('--expected-archive-sha256') + 1], image.archiveSha256)
+  }
   assert.equal(officialAgentArgs[officialAgentArgs.indexOf('--expected-image-id') + 1], plan.agentImage.id)
   assert.ok(json(join(candidate, 'agent-bundles/arguments.json')).includes(`business:alpha@${official.repositories.business_agents.commit}`))
   await t.test('离线旅程在资源准备和来源复核成功后写入种子', async step => {

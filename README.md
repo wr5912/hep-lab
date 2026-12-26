@@ -58,19 +58,36 @@ mkdir -p .tmp/work
 
 ## 插件签发
 
-1. 开发者在所属插件仓提 PR，通过归档构建与安装测试后合并至目标分支。发布业务插件时，在业务插件仓的 `.github/platform-plugin-release.json` 指定要测试的正式平台批次。
-2. 维护者或 AI 在该仓启动发布工作流并启用 `publish`。CI 重新测试合并提交，冻结归档并公布批次摘要。仓库所有者在 `plugin-release` 上核对后批准一次，CI 发布 Immutable Release，并生成绑定该批次的证明。
-3. 两仓正式批次发布后，控制仓维护者或 AI 用下列命令核验并登记。首次登记指定两仓标签，后续只需指定本次更新的标签。提交工作区锁，打包时将原件目录传给 `--plugin-publications`。
+平台和业务插件仓各自用 `plugins-vX.Y.Z` 签发源码。维护者给通过 `verify / build` 并已合入目标分支的提交创建 SSH 签名附注标签，成功推送即完成签发。仓库规则限制标签创建者并禁止移动和删除。受信任的签名公钥由控制仓登记。
+
+在所属插件仓签发时，将仓库名和已合入的提交作为输入。以下以平台插件为例。
 
 ```bash
-./tools/hep-lab lock --platform-release <平台标签> --business-release <业务标签> \
-  --output .hep/evidence/<批次目录>
+git -c gpg.format=ssh -c user.signingkey=<签名密钥路径> tag -s plugins-v1.0.0 \
+  -m repository=wr5912/dsh-platform-plugins <合入提交>
+git push origin refs/tags/plugins-v1.0.0
 ```
+
+七仓首次选用时验证签名与合入记录，制包并通过离线装载检查后才更新工作区锁。业务插件仓的 `.github/platform-plugin-tag.json` 锁定测试用的平台标签及 Git 标签对象。仅更新业务版本时可省略 `--platform-tag`。
+
+```bash
+./tools/hep-lab lock --platform-tag plugins-v1.0.0 --business-tag plugins-v1.0.0 --output .hep/evidence/<交接目录>
+```
+
+首次制包会读 GitHub 的合入检查记录。公开 API 达到请求上限时，复用已有 GitHub 登录所提供的 `GH_TOKEN`。后续打包及恢复可全程离线。
+
+默认原件保存在 `.hep/state/plugin-originals/`。留存交接目录，损坏或迁移工作区时用 `lock --plugin-originals <交接目录>` 从锁恢复。正式候选可显式使用 `--plugin-publications <交接目录>`。已签发的两份历史 Release 和原件供回读。
+
+## 标准 Runtime 原件
+
+工作区锁将 Image ID、构建指纹及原件摘要绑定到一个环境和架构。用 `runtime build --environment <环境> --directory <新目录>` 在隔离 Docker 环境构建，再换空白 Docker 环境运行 `lock --runtime-bundle <新目录> --environment <环境>`，完成归档恢复、断网检查和显式登记。普通 Git 来源更新沿用已登记的镜像。
+
+用 `runtime export --directory <交接目录>` 导出同字节归档与构建回执，其他打包机执行 `runtime import --directory <交接目录> --load` 验证并恢复。平台和联合候选从该原件出包，独立导出现场则使用已安装平台登记的原件。
 
 ## 离线交付
 
 数据仓 `config/deployment.yaml` 选择环境。用 `./tools/hep-lab package --environment <环境> --dry-run` 预览准备步骤。平台介质恢复受管工作树和冻结插件制品。业务快照保留锁定提交与当前资产声明所需的固定依赖。独立包交付指定智能体的运行资产。
 
-正式候选需要与程序提交一致的恢复演练报告及 `--plugin-publications` 指定的插件索引、包和测试原件。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md)。
+正式候选需要与程序提交一致的恢复演练报告、锁定的 Runtime 和插件原件。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md)。
 
 正式签发用 `./tools/hep-lab release` 复核七份来源及[同一候选的 01–12 旅程证据](tests/README.md#0112-核心用户旅程)。旧批次可用 `--historical --dry-run` 复核。

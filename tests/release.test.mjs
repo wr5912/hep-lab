@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { feedbackSha256, instructionSha256 } from './journey-answer.mts'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -17,7 +18,7 @@ import { verifyJourneyPluginArchives } from './journey-media.mts'
 import { selectRelease } from './deploy.mts'
 import { verifyCoreProof, verifyFrozenCompositionDirectories } from './journey-proof.mts'
 import { journeyBusinessPluginMedia } from './journey-plugin-runtime.mts'
-import { publicationFixture } from './plugin-publication-fixture.mjs'
+import { makeTaggedFixture, publicationFixture } from './plugin-publication-fixture.mjs'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { retainPluginReleaseMedia, stagePluginReleaseMedia } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
 import { pluginArchiveName } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
@@ -50,6 +51,16 @@ function replaceEvidence(report, path) {
   }
 }
 
+function pluginFixtureCommit(directory) {
+  mkdirSync(directory, { recursive: true })
+  const git = (...args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim()
+  git('init', '--quiet')
+  writeFileSync(join(directory, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n')
+  git('add', 'pnpm-lock.yaml')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', 'fixture plugin')
+  return git('rev-parse', 'HEAD')
+}
+
 function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
   const root = temporaryDirectory(t, 'hep-release-')
   const release = join(root, '.hep/releases/candidate')
@@ -68,6 +79,9 @@ function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
   const repositoryPaths = { workspace: '.', ...repositoryPathsForLayout(directoryLayoutVersion, plugins) }
   const repositories = Object.fromEntries(Object.entries(repositoryPaths)
     .map(([name, path], index) => [name, { commit: String(index + 1).repeat(40), ...(directoryLayoutVersion && { path }) }]))
+  if (plugins) for (const name of ['platform_plugins', 'business_plugins']) {
+    repositories[name].commit = pluginFixtureCommit(join(root, repositoryPaths[name]))
+  }
   const revisions = Object.fromEntries(Object.entries(repositories).map(([name, value]) => [name, value.commit]))
   const installedRevisions = Object.fromEntries(Object.entries(revisions).filter(([name]) => !name.endsWith('_plugins')))
   const image = { id: 'sha256:' + '1'.repeat(64), fingerprint: 'sha256:' + '2'.repeat(64), arch: 'amd64' }
@@ -315,6 +329,10 @@ async function bindPluginPublication(f) {
   const root = dirname(f.reportPath), evidence = join(f.release, 'evidence')
   const { platform_plugins, business_plugins } = f.manifest.repositories
   const originals = publicationFixture(root, { evidence, platformCommit: platform_plugins.commit, businessCommit: business_plugins.commit })
+  const signed = makeTaggedFixture(root, originals, { platform: join(root, platform_plugins.path), business: join(root, business_plugins.path) })
+  originals.configuration.pluginPublicationTrust.sshSigningKeys = signed.keys
+  originals.saveTrust()
+  originals.lock = signed.lock
   const [platform, business] = originals.lock.published.map(item => item.name)
   originals.lock.publicPlatformPackages = [platform]
   originals.lock.consumers = { platform: [platform], management: [platform], [`business:${journeyAgentId}`]: [business] }
@@ -322,6 +340,10 @@ async function bindPluginPublication(f) {
   const binding = bindPluginConsumers(published, originals.lock, originals.packages)
   const snapshotPath = join(f.release, 'config.snapshot.json'), lockPath = join(f.release, 'workspace.lock.yaml')
   const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8')), locked = JSON.parse(readFileSync(lockPath, 'utf8'))
+  f.runtimeMedia = Buffer.from('same Runtime archive fixture')
+  const image = { ...snapshot.image, archiveSha256: digest(f.runtimeMedia), buildEvidenceSha256: digest('runtime build receipt') }
+  snapshot.schemaVersion = 2
+  snapshot.image = f.manifest.image = f.report.batch.release.image = image
   snapshot.pluginPublications = binding
   writeFileSync(snapshotPath, bytes(snapshot))
   locked.pluginSources = { ...originals.lock, platform: { ...originals.lock.platform, path: platform_plugins.path },
@@ -350,6 +372,12 @@ async function preparePluginMedia(f, snapshotPath) {
   const agentMedia = stagePluginReleaseMedia(agent, snapshotPath, journeyAgentId)
   writeFileSync(join(platform, 'install/manifest.json'), bytes({ pluginMedia: platformMedia }))
   writeFileSync(join(agent, 'manifest.json'), bytes({ pluginMedia: agentMedia, source: { agentId: journeyAgentId } }))
+  if (f.runtimeMedia) {
+    mkdirSync(join(platform, 'install/images'), { recursive: true })
+    mkdirSync(join(agent, 'images'), { recursive: true })
+    writeFileSync(join(platform, 'install/images/dsh-runtime.tar'), f.runtimeMedia)
+    writeFileSync(join(agent, 'images/dsh-runtime.tar'), f.runtimeMedia)
+  }
   await zipCommand(['create', platform, f.zipPath])
   const media = readFileSync(f.zipPath), sha256 = digest(media)
   Object.assign(f.manifest.artifacts[0], { size: media.length, sha256 })
@@ -368,7 +396,7 @@ async function preparePluginMedia(f, snapshotPath) {
   f.installedPluginRelease = readJourneyPluginRelease(program, data)
 }
 
-test('七仓签发核对五个安装工作树、双仓留存制品和审批原件', async t => {
+test('七仓签发核对安装工作树、双仓签名标签和归档原件', async t => {
   const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
   await assert.rejects(f.run(true), /缺少两仓正式发布的插件原件/)
   const { binding, evidence } = await bindPluginPublication(f)
@@ -508,7 +536,7 @@ function bindSameBatch(f, alter = () => {}) {
   const source = prefix + '@' + parent, next = prefix + '@' + commit
   const archive = join(f.release, 'agent-bundles/agent.zip')
   const standaloneMedia = f.standaloneMedia ?? 'agent'
-  const standalone = { archive, sourceId: source, sha256: digest(standaloneMedia), installerSha256: digest('installer'), runtimeSha256: 'd'.repeat(64) }
+  const standalone = { archive, sourceId: source, sha256: digest(standaloneMedia), installerSha256: digest('installer'), runtimeSha256: f.runtimeMedia ? digest(f.runtimeMedia) : 'd'.repeat(64) }
   release.standalone = standalone
   mkdirSync(dirname(archive), { recursive: true })
   writeFileSync(archive, standaloneMedia)

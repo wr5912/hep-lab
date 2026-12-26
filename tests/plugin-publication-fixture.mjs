@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path'
 import { archiveFile, branch, bundleFile, digest, environment, json, manifestFile, predicateType, ref,
   releaseTag, reportFile, repositories, reviewerId, signerWorkflow } from '../tools/plugin-release-contract.mts'
 import { pluginGithubCli, pluginTrustedRoot } from '../tools/plugin-publication.mts'
+import { gitTagFixture } from './signed-tag-fixture.mjs'
+import { pluginNodeVersion, pluginPnpmVersion } from '../tools/plugin-build.mts'
 import { testScratch } from '../tools/storage.mts'
 
 const writeProof = (path, value) => writeFileSync(path, value, { mode: 0o600 })
@@ -42,6 +44,7 @@ export function publicationFixture(root, { evidence = join(root, 'plugin-evidenc
   const workflowCommits = { platform: 'a'.repeat(40), business: 'b'.repeat(40) }
   const configuration = { repositories: {}, pluginPublicationTrust: { workflowCommits } }
   const lock = { published: [], releases: {} }, packages = [], proofs = []
+  configuration.pluginPublicationTrust.historicalReleases = lock.releases
   const indexPath = join(evidence, 'plugin-publications.json')
   for (const [domain, commit] of [['platform', platformCommit], ['business', businessCommit]]) {
     const name = `@hep-${domain}/fixture`, version = '1.0.0', repository = repositories[domain]
@@ -95,6 +98,7 @@ export function publicationFixture(root, { evidence = join(root, 'plugin-evidenc
         signer, certificateId, receipt }))
     }
     writeProof(indexPath, json({ schemaVersion: 2, releases: lock.releases }))
+    saveTrust()
   }
   const cli = join(root, pluginGithubCli), trustedRoot = join(root, pluginTrustedRoot)
   mkdirSync(dirname(cli), { recursive: true })
@@ -134,4 +138,30 @@ export function pluginTestWorkspace(t) {
   const root = testScratch()
   t.after(() => rmSync(root, { recursive: true, force: true }))
   return root
+}
+
+export function makeTaggedFixture(root, fixture, repositories) {
+  const tags = {}
+  const keys = {}
+  const scratch = testScratch(root)
+  try {
+    for (const { domain, directory, manifest: legacy } of fixture.proofs) {
+      const signed = gitTagFixture(scratch, repositories[domain], domain)
+      const report = { schemaVersion: 3, result: 'passed', source: signed.source, sourceTests: 'passed',
+        archiveTests: 'passed', archiveInstall: 'offline', node: pluginNodeVersion, pnpm: pluginPnpmVersion,
+        lockSha256: digest(readFileSync(join(repositories[domain], 'pnpm-lock.yaml'))), packages: legacy.packages }
+      const manifest = { schemaVersion: 3, repository: legacy.repository, repositoryId: legacy.repositoryId, branch,
+        source: signed.source, merge: { pull: 1, head: signed.source.commit, check: 1 }, packages: legacy.packages,
+        testReportSha256: digest(Buffer.from(json(report))), ...(domain === 'business' && { platform: tags.platform }) }
+      tags[domain] = { ...signed.source, manifestSha256: digest(Buffer.from(json(manifest))) }
+      keys[domain] = [signed.key]
+      writeProof(join(directory, manifestFile), json(manifest))
+      writeProof(join(directory, reportFile), json(report))
+      writeProof(join(directory, 'plugin-tag.git'), signed.raw)
+      rmSync(join(directory, bundleFile))
+    }
+    writeProof(join(fixture.evidence, 'plugin-publications.json'), json({ schemaVersion: 3, tags }))
+    const { releases: _releases, ...lock } = fixture.lock
+    return { tags, lock: { ...lock, tags }, keys }
+  } finally { rmSync(scratch, { recursive: true, force: true }) }
 }

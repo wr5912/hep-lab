@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, copyFileSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, type Stats } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
+import { pluginSigningKeys, tagObjectFile, verifyPluginTag, type TagPin } from './plugin-tag.mts'
+import { validateTaggedManifest, type TaggedManifest } from './plugin-tag-package.mts'
 import { originIdentity } from './workspace-lock.mts'
 import {
   archiveFile, branch, bundleFile, digest, domains, hex, manifestFile, npmName, reportFile, repositories,
@@ -15,7 +17,7 @@ export type SourcePackage = { name: string; version: string; domain: Domain; dep
   sharedRuntime?: Record<string, string> }
 type SourceLock = { commit: string; origin: string; scope: string }
 type Identities = Array<[string, number[]]>
-type PluginSourceLocks = Record<Domain, SourceLock> & { published?: unknown; releases?: Partial<Record<Domain, ReleasePin>> }
+type PluginSourceLocks = Record<Domain, SourceLock> & { published?: unknown; releases?: Partial<Record<Domain, ReleasePin>>; tags?: Record<Domain, TagPin> }
 
 export const pluginGithubCli = '.hep/toolchain/gh/2.108.0/gh'
 export const pluginTrustedRoot = '.hep/toolchain/gh/trusted-root.jsonl'
@@ -96,9 +98,10 @@ function readOpenedFile(fd: number, identity: number[], path: string) {
   } finally { closeSync(fd) }
 }
 
-export function readPublicationTrust(root: string, identities: Identities = []) {
+function readHistoricalTrust(root: string, published: unknown, identities: Identities) {
   const sources = JSON.parse(readFixedFile(join(root, '.hep/sources.json'), identities).toString('utf8'))
-  const signers = sources.pluginPublicationTrust?.workflowCommits
+  const { workflowCommits: signers, historicalReleases } = sources.pluginPublicationTrust ?? {}
+  assert.deepEqual(published, historicalReleases, '历史 Release 仅受理已保留的两份签发原件')
   for (const domain of domains) {
     assert.ok(typeof signers?.[domain] === 'string' && sha.test(signers[domain]), `插件发布须登记受控工作流的完整提交：${domain}`)
     const source = sources.repositories?.[`${domain}_plugins`]
@@ -173,7 +176,7 @@ async function verifyNpmArchive(path: string, pin: Pin, size: number, identities
   } finally { closeSync(fd) }
 }
 
-export function selectPublishedPackages(manifests: Manifest[], source: SourcePackage[], lock: PublicationPlan) {
+export function selectPublishedPackages(manifests: Array<{ packages: Manifest['packages'] }>, source: SourcePackage[], lock: PublicationPlan) {
   const catalog = new Map(source.map(item => [item.name, item]))
   const selected = new Set(Object.entries(lock.consumers ?? {}).flatMap(([target, roots]) => {
     assert.ok(Array.isArray(roots), `缺少插件选装声明：${target}`)
@@ -201,7 +204,18 @@ function verifiedManifest(directory: string, domain: Domain, release: ReleasePin
   return manifest
 }
 
-async function verifyArchives(directory: string, manifest: Manifest, sources: Map<string, SourcePackage>,
+function verifiedTaggedManifest(root: string, directory: string, domain: Domain, pin: TagPin, identities: Identities) {
+  const manifestBytes = readFixedFile(join(directory, manifestFile), identities)
+  const manifest = JSON.parse(manifestBytes.toString('utf8')) as TaggedManifest
+  assert.equal(digest(manifestBytes), pin.manifestSha256, `插件归档清单摘要与工作区锁不一致：${domain}`)
+  const report = readFixedFile(join(directory, reportFile), identities)
+  assert.equal(digest(report), manifest.testReportSha256, `插件制包回执摘要不同：${domain}`)
+  validateTaggedManifest(manifest, JSON.parse(report.toString('utf8')), domain, pin)
+  verifyPluginTag(domain, pin, readFixedFile(join(directory, tagObjectFile), identities), pluginSigningKeys(root, domain))
+  return manifest
+}
+
+async function verifyArchives(directory: string, manifest: Pick<Manifest, 'commit' | 'packages'>, sources: Map<string, SourcePackage>,
   pins: Map<string, Pin>, identities: Identities, nativeBundles: Set<string>) {
   const packages = []
   for (const item of manifest.packages) {
@@ -218,36 +232,54 @@ async function verifyArchives(directory: string, manifest: Manifest, sources: Ma
   return packages
 }
 
-export async function verifyPluginPublications(root: string, directory: string, lock: PluginSourceLocks, sourcePackages: SourcePackage[]) {
-  const identities: Identities = []
-  const signers = readPublicationTrust(root, identities)
-  const pins = pinnedPackages(lock.published, sourcePackages)
-  const sources = new Map(sourcePackages.map(source => [source.name, source]))
-  const dir = resolve(directory), index = readFixedFile(join(dir, pluginPublicationIndex), identities)
-  const data = JSON.parse(index.toString('utf8')) as { schemaVersion: number; releases: Record<Domain, ReleasePin> }
-  assert.ok(data?.schemaVersion === 2 && data.releases
-    && Object.keys(data.releases).length === domains.length, '插件发布原件索引版本或发布来源无效')
-  assert.deepEqual(data.releases, lock.releases, '插件发布索引与工作区锁不同')
+function publicationReader(root: string, data: any, lock: PluginSourceLocks, identities: Identities) {
+  assert.ok(Boolean(lock.tags) !== Boolean(lock.releases), '插件锁须使用唯一的签发来源合同')
+  const tagged = Boolean(lock.tags)
+  const publications = tagged ? data.tags : data.releases
+  assert.ok(data.schemaVersion === (tagged ? 3 : 2) && publications
+    && Object.keys(publications).length === domains.length, '插件原件索引版本或来源无效')
+  assert.deepEqual(publications, tagged ? lock.tags : lock.releases, '插件原件索引与工作区锁不同')
+  if (tagged) {
+    readFixedFile(join(root, '.hep/sources.json'), identities)
+    return { publications, manifest: (dir: string, domain: Domain) =>
+      verifiedTaggedManifest(root, dir, domain, publications[domain], identities) }
+  }
+  const signers = readHistoricalTrust(root, publications, identities)
   const gh = join(root, pluginGithubCli), trustedRoot = join(root, pluginTrustedRoot)
   for (const path of [gh, trustedRoot]) {
     const stat = physicalFile(path)
-    assert.equal(stat.mode & 0o022, 0, `验签工具和可信根不得由其他用户写入：${path}`)
+    assert.equal(stat.mode & 0o022, 0, `历史验签工具和可信根不得由其他用户写入：${path}`)
     identities.push([path, bytesOf(stat)])
   }
+  return { publications, manifest: (dir: string, domain: Domain) => {
+    const pin = publications[domain]
+    validateReleasePin(pin)
+    return verifiedManifest(dir, domain, pin, { identities, gh, trustedRoot, signer: signers[domain] })
+  } }
+}
+
+function checkLockedSource(lock: PluginSourceLocks, domain: Domain, commit: string) {
+  const source = lock[domain]
+  assert.ok(sha.test(commit) && source?.commit === commit && reference(source.origin)
+    && originIdentity(source.origin) === `https://github.com/${repositories[domain].name}`
+    && source.scope === `@hep-${domain}`, `插件制品须对应冻结源仓、命名空间及提交：${domain}`)
+}
+
+export async function verifyPluginPublications(root: string, directory: string, lock: PluginSourceLocks, sourcePackages: SourcePackage[]) {
+  const identities: Identities = []
+  const pins = pinnedPackages(lock.published, sourcePackages)
+  const sources = new Map(sourcePackages.map(item => [item.name, item]))
+  const dir = resolve(directory), index = readFixedFile(join(dir, pluginPublicationIndex), identities)
+  const reader = publicationReader(root, JSON.parse(index.toString('utf8')), lock, identities)
   const packages = [], nativeBundles = new Set<string>()
   for (const domain of domains) {
-    const release = data.releases[domain]
-    validateReleasePin(release)
-    const sourceLock = lock[domain]
-    assert.ok(sourceLock?.commit === release.commit && reference(sourceLock.origin)
-      && originIdentity(sourceLock.origin) === `https://github.com/${repositories[domain].name}`
-      && sourceLock.scope === `@hep-${domain}`, `插件发布须对应冻结源仓、命名空间及提交：${domain}`)
-    const manifest = verifiedManifest(join(dir, domain), domain, release,
-      { identities, gh, trustedRoot, signer: signers[domain] })
-    if (domain === 'business') assert.deepEqual(manifest.platform, data.releases.platform, '业务插件测试所用的平台发布与锁不同')
+    const pin = reader.publications[domain]
+    checkLockedSource(lock, domain, pin?.commit)
+    const manifest = reader.manifest(join(dir, domain), domain)
+    if (domain === 'business') assert.deepEqual(manifest.platform, reader.publications.platform, '业务插件测试所用的平台批次与锁不同')
     assert.deepEqual(manifest.packages.map(item => item.name).sort(),
-      sourcePackages.filter(item => item.domain === domain).map(item => item.name).sort(), `发布包集合与冻结源码不同：${domain}`)
-    packages.push(...await verifyArchives(dir, manifest, sources, pins, identities, nativeBundles))
+      sourcePackages.filter(item => item.domain === domain).map(item => item.name).sort(), `归档包集合与冻结源码不同：${domain}`)
+    packages.push(...await verifyArchives(dir, { packages: manifest.packages, commit: pin.commit }, sources, pins, identities, nativeBundles))
   }
   assert.equal(pins.size, 0, '选装包须出自已验证的发布')
   for (const [path, identity] of identities) {
