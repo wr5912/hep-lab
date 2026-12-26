@@ -6,23 +6,13 @@ on:
       domain:
         required: true
         type: string
-      publish:
-        type: boolean
-        default: false
-    outputs:
-      id:
-        value: ${{ jobs.build.outputs.id }}
-      digest:
-        value: ${{ jobs.build.outputs.digest }}
-      recover:
-        value: ${{ jobs.build.outputs.recover }}
 
 permissions:
   contents: read
 
 concurrency:
   group: plugin-build-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -30,52 +20,23 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
-      attestations: read
-    outputs:
-      id: ${{ steps.frozen.outputs.artifact-id }}
-      digest: ${{ steps.frozen.outputs.artifact-digest }}
-      recover: ${{ steps.build.outputs.recover }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: source
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: wr5912/hep-lab
-          ref: 277bc53b9f7229b152946e79fc20d0ca34ac815f
-          path: release-tool
+          ref: d0f91e0d761dc0c46fc5198909121669361cf7b1
+          path: plugin-tool
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24.22.3
-      - name: Install pinned tools
-        run: |
-          npm install --global --ignore-scripts pnpm@11.28.5
-          printf 'PLUGIN_GH=%s\n' "$(release-tool/tools/plugin-github-cli.sh "$RUNNER_TEMP/gh")" >> "$GITHUB_ENV"
+      - name: Install pinned pnpm
+        run: npm install --global --ignore-scripts pnpm@11.28.5
       - name: Build, install and test plugin archives
-        id: build
         env:
-          GH_TOKEN: ${{ github.token }}
           PLUGIN_DOMAIN: ${{ inputs.domain }}
-          PLUGIN_PUBLISH: ${{ inputs.publish }}
-        run: node release-tool/tools/plugin-release-ci.mts build "$PLUGIN_DOMAIN" source "$RUNNER_TEMP/batch"
-      - name: Freeze tested assets
-        id: frozen
-        if: github.event_name == 'workflow_dispatch' && steps.build.outputs.recover != 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          path: ${{ runner.temp }}/batch
-          name: hep-plugin-batch-${{ github.run_id }}-${{ github.run_attempt }}
-          if-no-files-found: error
-          retention-days: 14
-      - name: Record approval object
-        if: github.event_name == 'workflow_dispatch' && steps.build.outputs.recover != 'true'
-        env:
-          ARTIFACT_ID: ${{ steps.frozen.outputs.artifact-id }}
-          ARTIFACT_DIGEST: ${{ steps.frozen.outputs.artifact-digest }}
-        run: |
-          printf '\n- Artifact ID %s\n- Artifact SHA-256 `%s`\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+        run: node plugin-tool/tools/plugin-tag-package.mts plugin-tool "$PLUGIN_DOMAIN" "$PWD/source" "$RUNNER_TEMP/batch"
