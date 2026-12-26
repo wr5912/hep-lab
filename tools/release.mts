@@ -11,7 +11,8 @@ import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, 
 import { journeyAgentId, journeyContract, journeyContractVersion } from '../tests/journey-contract.mts'
 import { directoryContractSha256, verifyJourneyInstallationSources } from '../tests/journey-layout.mts'
 import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
-import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, releaseResilienceReport, resilienceReportIssue, verifyBuildCheck } from './package.mts'
+import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, verifyBuildCheck } from './package.mts'
+import { releaseResilienceReport, resilienceReportIssue } from './resilience-evidence.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleReport, recordCandidateWorktree, requireFrozenLfxDirectoryList, verifySourceDirectoryReport,
   verifyWorkspaceDirectoryReport, workspaceDirectoryReport, type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, verifyPluginPublications } from './plugin-publication.mts'

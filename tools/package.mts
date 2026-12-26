@@ -17,6 +17,7 @@ import { branch as pluginBranch, domains, json, type Domain, type ReleasePin } f
 import { importPluginOriginals, intakePluginTags, pluginOriginalsPath } from './plugin-intake.mts'
 import type { TagPin } from './plugin-tag.mts'
 import { runtimeBundlePath, workspaceRuntime } from './runtime.mts'
+import { releaseResilienceReport, resilienceReportIssue, type Resilience } from './resilience-evidence.mts'
 import { openConfigLock, tryConfigLock } from '../harness-engineering-platform/packages/host/hep-context/contracts/config-lock.ts'
 import { journeyAgentId } from '../tests/journey-contract.mts'
 
@@ -28,23 +29,10 @@ const sha256Pattern = /^[0-9a-f]{64}$/
 const packageInputKeys = ['environment', 'arch', 'image', 'runtime', 'config', 'assetContract'] as const
 export const candidateBuildChecks = ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'data-C-DEP-07'] as const
 type CandidateBuildCheck = typeof candidateBuildChecks[number]
-const resilienceCases = ['module-start', 'async-reject', 'mcp-upstream', 'optional-plugin', 'model-429', 'supervisor-restart', 'evidence-disk', 'postgres-offline']
-export const releaseResilienceReport = 'evidence/platform-resilience.json'
-type Resilience = { status: 'verified' | 'required' | 'risk-accepted'; commit: string; reason?: string; report?: string; sha256?: string }
 
 function platformSource(root: string) {
   const path = join(root, 'harness-engineering-platform')
   return { commit: git(path, ['rev-parse', 'HEAD']), dirty: Boolean(git(path, ['--no-optional-locks', 'status', '--porcelain'])) }
-}
-
-export function resilienceReportIssue(report: any, commit: string, runtimeImage?: string) {
-  if (report?.schemaVersion !== 1) return '报告版本无效'
-  if (report.commit !== commit) return `报告提交与打包程序 ${commit} 不一致`
-  if (runtimeImage && report.runtimeImage !== runtimeImage) return `韧性报告的 Runtime Image ID 与候选镜像 ${runtimeImage} 不一致`
-  if (report.dirty !== false || report.complete !== true || !Array.isArray(report.results)) return '报告须来自干净工作树并完整通过'
-  const passed = report.results.filter((row: any) => row?.status === 'passed' && Number.isSafeInteger(row.passed) && row.passed > 0)
-  const ids = new Set(passed.map((row: any) => row.id))
-  if (report.results.length !== resilienceCases.length || !resilienceCases.every(id => ids.has(id))) return '报告须包含八个完整通过的故障场景'
 }
 
 function resilienceEvidence(root: string, file: string | undefined, acceptRisk = false, runtimeImage?: string): { result: Resilience; bytes?: Buffer } {
