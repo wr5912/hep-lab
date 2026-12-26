@@ -361,6 +361,56 @@ function issueReceipt(root: string, directory: string, binding: Record<string, u
   return { receipt, dryRun: false, accepted }
 }
 
+async function verifyCandidateEvidence(root: string, directory: string, candidate: ReturnType<typeof readReleaseCandidate>, historical?: boolean) {
+  const buildChecks = verifyCandidateBuildChecks(directory, candidate)
+  const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks, historical)
+  const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks)
+  return { buildChecks, directoryChecks, pluginPublications }
+}
+
+async function checkCandidateArchive(directory: string, artifact: { path: string; size: number; sha256: string },
+  runtime: { entry: string; sha256: string }, plugins: PluginReleaseMedia, agent?: string) {
+  const path = resolve(directory, artifact.path)
+  assert.ok(isWithin(directory, path), '候选 ZIP 须位于本批目录')
+  const sidecar = path + '.sha256'
+  regularFile(sidecar)
+  assert.equal(readFileSync(sidecar, 'utf8').trim().split(/\s+/)[0], artifact.sha256, '候选 ZIP 随包摘要不一致')
+  assert.equal(regularFile(path).size, artifact.size, '候选 ZIP 大小与清单不同')
+  const measured = await fileDigest(path)
+  assert.equal(measured.sha256, artifact.sha256, '候选 ZIP 实际摘要与清单不同')
+  await verifyRuntimeZip(path, runtime.entry, runtime.sha256)
+  await verifyPluginReleaseArchive(path, plugins, agent)
+  assert.deepEqual(fileIdentity(regularFile(path)), measured.identity, '预检期间候选 ZIP 发生变化')
+  return { path: artifact.path, sha256: measured.sha256 }
+}
+
+export async function preflightRelease(root: string, releaseDirectory: string, progress?: (message: string) => void) {
+  const directory = resolve(root, releaseDirectory)
+  const candidate = readReleaseCandidate(root, directory)
+  assert.equal(candidate.snapshot.schemaVersion, 2, '候选预检须使用新版 Runtime 和插件来源锁')
+  progress?.('正在核对七仓来源和插件原件')
+  const { buildChecks, directoryChecks, pluginPublications } = await verifyCandidateEvidence(root, directory, candidate)
+  assert.ok(pluginPublications, '缺少已核验的插件原件')
+  const { manifest, snapshot, release, manifestPath, manifestBytes, snapshotPath, snapshotBytes } = candidate
+  const images = snapshot.image.archiveSha256
+  progress?.('正在核对实际平台 ZIP')
+  const artifacts = [await checkCandidateArchive(directory, release.artifact, { entry: `${bundlePaths.images}/${runtimeArchiveName}`, sha256: images }, pluginPublications)]
+  if (manifest.kind === 'all') {
+    const standalone = manifest.artifacts.filter((item: { path: string }) => /^agent-bundles\/[^/]+\.zip$/u.test(item.path))
+    assert.equal(standalone.length, 1, '联合候选缺少唯一的独立 ZIP')
+    assert.ok(typeof manifest.agent === 'string' && manifest.agent.length, '联合候选须声明独立智能体')
+    progress?.('正在核对实际独立 ZIP')
+    artifacts.push(await checkCandidateArchive(directory, standalone[0], { entry: `images/${runtimeArchiveName}`, sha256: images },
+      pluginPublications, manifest.agent))
+  }
+  assert.ok(manifestBytes.equals(readFileSync(manifestPath)) && snapshotBytes.equals(readFileSync(snapshotPath)), '候选清单在预检期间发生变化')
+  for (const [path, identity] of buildChecks.identities) {
+    assert.deepEqual(fileIdentity(regularFile(path)), identity, `预检材料发生变化：${path}`)
+  }
+  return { status: 'passed', releaseId: manifest.id, sourceSha256: manifest.sourceSha256, image: snapshot.image, artifacts,
+    buildCheckEvidence: buildChecks.binding, directoryCheckEvidence: directoryChecks.binding, pluginPublications }
+}
+
 export async function acceptRelease(options: { root: string; release: string; report: string; dryRun?: boolean; historical?: boolean; progress?: (message: string) => void }) {
   options.progress?.('正在核对候选批次和完整旅程报告')
   const root = realpathSync(options.root)
@@ -369,9 +419,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   const candidate = readReleaseCandidate(root, directory, { historical: options.historical })
   const { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits } = candidate
   if (snapshot.schemaVersion !== 2 && !options.dryRun) throw Error('历史候选仅供复核，当前签发需要新版工作区锁')
-  const buildChecks = verifyCandidateBuildChecks(directory, candidate)
-  const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks, options.historical)
-  const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks)
+  const { buildChecks, directoryChecks, pluginPublications } = await verifyCandidateEvidence(root, directory, candidate, options.historical)
   const reportPath = resolve(root, options.report)
   const journey = readJourneyReport(reportPath, candidate, pluginPublications)
   const { report, reportBytes, finished, manifestSha256, archiveSha256 } = journey
@@ -442,12 +490,14 @@ export async function acceptRelease(options: { root: string; release: string; re
 
 async function main() {
   const { values } = parseArgs({ options: { release: { type: 'string' }, report: { type: 'string' },
-    'dry-run': { type: 'boolean' }, historical: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })
+    'preflight': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, historical: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })
   if (values.help) {
-    console.log('tools/hep-lab release --release <候选批次目录> --report <journeys报告.json> [--dry-run [--historical]]')
+    console.log('tools/hep-lab release --release <候选批次目录> --preflight\ntools/hep-lab release --release <候选批次目录> --report <journeys报告.json> [--dry-run [--historical]]')
     return
   }
-  assert.ok(values.release && values.report, '须同时指定 --release 候选批次目录和 --report journeys 报告')
+  assert.ok(values.release, '须指定 --release 候选批次目录')
+  if (values.preflight) assert.ok(!values.report && !values['dry-run'] && !values.historical, '--preflight 仅核对当前候选的构建与介质原件')
+  else assert.ok(values.report, '正式发布须指定 --report journeys 报告')
   let stage = '', started = performance.now()
   const progress = (message: string) => {
     stage = message
@@ -459,7 +509,11 @@ async function main() {
     if (stage && seconds >= 15) console.error(`hep-lab release ${stage}，已用时 ${seconds} 秒`)
   }, 15_000)
   try {
-    const result = await acceptRelease({ root: workspaceRoot, release: values.release, report: values.report,
+    if (values.preflight) {
+      console.log(JSON.stringify(await preflightRelease(workspaceRoot, values.release, progress), null, 2))
+      return
+    }
+    const result = await acceptRelease({ root: workspaceRoot, release: values.release, report: values.report!,
       dryRun: values['dry-run'], historical: values.historical, progress })
     progress(result.dryRun ? '已完成发布预检' : '正式发布回执已就绪')
     console.log(JSON.stringify(result, null, 2))

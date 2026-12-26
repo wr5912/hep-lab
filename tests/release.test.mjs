@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
-import { acceptRelease, readReleaseCandidate } from '../tools/release.mts'
+import { acceptRelease, preflightRelease, readReleaseCandidate } from '../tools/release.mts'
 import { candidateBuildChecks, frozenSourceDigest } from '../tools/package.mts'
 import { bindPluginConsumers, verifyPluginPublications } from '../tools/plugin-publication.mts'
 import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
@@ -400,6 +400,11 @@ test('七仓签发核对安装工作树、双仓签名标签和归档原件', as
   const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
   await assert.rejects(f.run(true), /缺少两仓正式发布的插件原件/)
   const { binding, evidence } = await bindPluginPublication(f)
+  const preview = () => preflightRelease(dirname(f.reportPath), f.release)
+  const checked = await preview()
+  assert.equal(checked.status, 'passed')
+  assert.equal(checked.artifacts[0].sha256, digest(readFileSync(f.zipPath)))
+  assert.equal(existsSync(f.receiptPath), false)
   bindSameBatch(f)
   await assert.rejects(f.run(true), /实际安装的插件发布制品与候选不符/)
   const media = f.report.online.pluginRelease = f.installedPluginRelease
@@ -433,6 +438,7 @@ test('七仓签发核对安装工作树、双仓签名标签和归档原件', as
   changed[0] ^= 1
   writeFileSync(archive, changed)
   await assert.rejects(f.run(), /归档字节与已测 SHA-256 不符/)
+  await assert.rejects(preview(), /归档字节与已测 SHA-256 不符/)
 })
 
 test('七仓旅程预检核对双仓来源与两种 ZIP，现场留存归档缺损时拒绝', async t => {
