@@ -69,6 +69,28 @@
     "workflowCommits": {
       "platform": "1b3ac1af399926bada8ba75c9d3e709df05493df",
       "business": "1b3ac1af399926bada8ba75c9d3e709df05493df"
+    },
+    "sshSigningKeys": {
+      "platform": [
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDZCOiGmpUbZnn6ySYj0IxyZElrqmiXb3Gnl2X279MTgfnwTY3VgIgO6MLor0PcijYK3Ef8lHnCb4Ii8zom66ySmPzjkDJi2bl71THgy2OeVVrl840+5ODGyllD5eLYdTySoVmprDXqtaiVdbM3tZAcUIcYgjQLfA3ehXKR0tjzHYg3QXu/qBS3hlTDdpp7wAiA7bxXU/jGUvNAQQtYNbshJC2KaemopArrLFdVs4BaSidBsLTCOsxJ+fRvzoZtsJ8YPqY8K5qrw3GLk4gT1e9ad8D0VCZKtvP9aAmwKszlRRcM2dvhEN9A/LXvrA/NGxsXgzgUGa+kD6/sbSX/3BZFxC3WywvEZ+DYxQW4k0teS7eFs9N4GY691bE4uE9txW23DL7+OkGFwIhZGyIZYc00ALRbzskdYUPYwFFBp06dhDsyH3MuItYjxk0P8vQ/G6a9u324lsPUKNIwVj4O7/FoRWzjfx7u2CCdtOS6/lXOjXf/Cmu4+3UyVpnw6xUVuK8="
+      ],
+      "business": [
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDZCOiGmpUbZnn6ySYj0IxyZElrqmiXb3Gnl2X279MTgfnwTY3VgIgO6MLor0PcijYK3Ef8lHnCb4Ii8zom66ySmPzjkDJi2bl71THgy2OeVVrl840+5ODGyllD5eLYdTySoVmprDXqtaiVdbM3tZAcUIcYgjQLfA3ehXKR0tjzHYg3QXu/qBS3hlTDdpp7wAiA7bxXU/jGUvNAQQtYNbshJC2KaemopArrLFdVs4BaSidBsLTCOsxJ+fRvzoZtsJ8YPqY8K5qrw3GLk4gT1e9ad8D0VCZKtvP9aAmwKszlRRcM2dvhEN9A/LXvrA/NGxsXgzgUGa+kD6/sbSX/3BZFxC3WywvEZ+DYxQW4k0teS7eFs9N4GY691bE4uE9txW23DL7+OkGFwIhZGyIZYc00ALRbzskdYUPYwFFBp06dhDsyH3MuItYjxk0P8vQ/G6a9u324lsPUKNIwVj4O7/FoRWzjfx7u2CCdtOS6/lXOjXf/Cmu4+3UyVpnw6xUVuK8="
+      ]
+    },
+    "historicalReleases": {
+      "platform": {
+        "id": 497486979,
+        "tag": "plugins-8fe83ae4234441e60abecefa2e7cc97c7dec1263",
+        "commit": "8fe83ae4234441e60abecefa2e7cc97c7dec1263",
+        "manifestSha256": "23e52abf95f207fbd9ae265f0113038beb076d59a0c39f448fcca4041d7a18be"
+      },
+      "business": {
+        "id": 497513384,
+        "tag": "plugins-f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0",
+        "commit": "f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0",
+        "manifestSha256": "2526b78deac863df1a1a9ef2aaff1985b28382da22ed89630cd08800b54e6b1b"
+      }
     }
   }
 }
