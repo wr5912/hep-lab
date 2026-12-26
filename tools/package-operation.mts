@@ -122,9 +122,7 @@ async function ensureRuntimeAvailable(root: string, frozen: FrozenSources, opera
   }
 }
 
-export async function automaticPackage(root: string, kind: string, values: PackageOptions & PackageArguments, plan: any, frozen: FrozenSources, operation: PackageOperation) {
-  operation.bind({ repositories: frozen.repositories, inputs: frozen.lock, options: { kind, agent: values.agent,
-    target: values['target-platform-url'], journey: Boolean(values['journey-standalone']) } })
+export async function preparePackageCheckSources(root: string, frozen: FrozenSources, operation: PackageOperation) {
   const program = join(root, frozen.repositories.platform.path)
   const { packageCheckSourceReady } = await import('./package-preflight.mts')
   if (!packageCheckSourceReady(program)) {
@@ -132,6 +130,9 @@ export async function automaticPackage(root: string, kind: string, values: Packa
       [join(program, 'packages/tooling/hep-deploy/build/source-build.mts'), '--platform-only', '--offline'],
       { log: operation.log('prepare-check-dependencies') }))
   }
+}
+
+export async function automaticPackage(root: string, kind: string, values: PackageOptions & PackageArguments, plan: any, frozen: FrozenSources, operation: PackageOperation) {
   await operation.step('input-preflight', () => checkPackageInputs(root, plan, kind, values, frozen))
   await operation.step('installation-contracts', () => runPackageProcess(root, process.execPath, ['--test',
     'harness-engineering-platform/packages/tooling/hep-deploy/test/verify.test.mjs',

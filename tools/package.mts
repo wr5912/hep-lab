@@ -471,12 +471,29 @@ async function developmentPlan(root: string, kind: string, environment: string) 
   return { ...await readPackagePlan(root, environment, false, runtimeBundle, current.image), runtimeBundle, schemaVersion: 2 }
 }
 
+async function prepareCandidatePackage(root: string, kind: string, values: PackageArguments, frozen: FrozenSources, operation?: PackageOperation) {
+  if (operation) {
+    const automation = await import('./package-operation.mts')
+    operation.bind({ repositories: frozen.repositories, inputs: frozen.lock, options: { kind, agent: values.agent,
+      target: values['target-platform-url'], journey: Boolean(values['journey-standalone']) } })
+    await automation.preparePackageCheckSources(root, frozen, operation)
+    return automation
+  }
+  if (!values.preflight) return
+  const { packageCheckSourceReady } = await import('./package-preflight.mts')
+  if (!packageCheckSourceReady(join(root, frozen.repositories.platform.path))) {
+    throw Error('平台源码构建尚未准备；请使用 --auto 构建，或先运行平台原生离线源码构建')
+  }
+}
+
 async function packageWorkspace(root: string, kind: string, environment: string, values: PackageArguments, operation?: PackageOperation) {
   validateReleasePackage(values['release-candidate'], values['accept-risk'], kind)
   const requestedTarget = values['target-platform-url']
   const target = requestedTarget && validatePlatformEntryUrl(join(root, repositoryPathsFor(root).data), requestedTarget)
   const freeze = () => freezeCandidateSources(root, values['plugin-publications'])
   const frozen = values['release-candidate'] ? await (operation ? operation.step('frozen-sources', freeze) : freeze()) : undefined
+  const opts = { ...values, environment, 'target-platform-url': target }
+  const automation = frozen && await prepareCandidatePackage(root, kind, opts, frozen, operation)
   const plan = frozen ? await candidatePlan(root, environment, frozen.repositories, frozen.lock, kind === 'all', frozen.inspectArchive)
     : await developmentPlan(root, kind, environment)
   if (values['journey-standalone'] && plan.agent?.mode !== 'offline') throw Error('旅程独立包需要 deployment.yaml 中的离线目标环境')
@@ -485,11 +502,7 @@ async function packageWorkspace(root: string, kind: string, environment: string,
     console.log(JSON.stringify(await checkPackageInputs(root, plan, kind, values, frozen!), null, 2))
     return
   }
-  const opts = { ...values, environment, 'target-platform-url': target }
-  if (operation) {
-    const { automaticPackage } = await import('./package-operation.mts')
-    return automaticPackage(root, kind, opts, plan, frozen!, operation)
-  }
+  if (operation && automation) return automation.automaticPackage(root, kind, opts, plan, frozen!, operation)
   const evidence = resilienceEvidence(root, values['resilience-report'], values['accept-risk'], frozen?.lock.image.id)
   if (evidence.result.status === 'required' && !values['dry-run']) {
     throw Error(`C-ISO-03 ${evidence.result.reason}；请提供 --resilience-report <文件>${frozen ? '' : '，或显式 --accept-risk'}`)

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { verifyWorkspaceLayout } from './hep-lab-space.mts'
 import { capacityProblem, volumeBudgets } from '../harness-engineering-platform/packages/tooling/hep-deploy/storage-capacity.mts'
 import { readBusinessManifest, verifyBusinessAssetCatalog } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
-import { assertAgentResourceLayout, assertPlatformResourceLayout, type releasePlan } from '../harness-engineering-platform/packages/tooling/hep-deploy/release-config.mts'
+import type { releasePlan } from '../harness-engineering-platform/packages/tooling/hep-deploy/release-config.mts'
 
 export function assertActiveBusinessConsumers(business: string, consumers: Record<string, unknown>) {
   const agents = readBusinessManifest(business)?.agents ?? []
@@ -64,9 +64,9 @@ export async function packageInputPreflight(input: {
   ] as const) executable([...argv], label)
   verifyBusinessAssetCatalog(business)
   assertActiveBusinessConsumers(business, consumers)
+  const { assertAgentResourceLayout, assertPlatformResourceLayout } = await import('../harness-engineering-platform/packages/tooling/hep-deploy/release-config.mts')
   assertPlatformResourceLayout(plan)
   if (kind === 'all') assertAgentResourceLayout(plan)
-  if (!packageCheckSourceReady(program)) throw Error('平台源码构建尚未准备；请使用 --auto 构建，或先运行平台原生离线源码构建')
   const { verifyWorkspaceBusinessArtifacts } = await import('../harness-engineering-platform/packages/tooling/hep-deploy/workspace-artifacts.mts')
   const { verifyFrozenCompositionSources } = await import('../harness-engineering-platform/packages/tooling/hep-deploy/frozen-compositions.mts')
   verifyWorkspaceBusinessArtifacts(business, data)
