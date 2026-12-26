@@ -486,6 +486,15 @@ async function prepareCandidatePackage(root: string, kind: string, values: Packa
   }
 }
 
+async function planPackage(root: string, kind: string, environment: string, values: PackageArguments, frozen?: FrozenSources) {
+  const plan = frozen ? await candidatePlan(root, environment, frozen.repositories, frozen.lock, kind === 'all', frozen.inspectArchive)
+    : await developmentPlan(root, kind, environment)
+  const journey = values['journey-standalone'], target = values['target-platform-url']
+  if (journey && plan.agent?.mode !== 'offline') throw Error('旅程独立包需要 deployment.yaml 中的离线目标环境')
+  if (target || journey) plan.agent = { ...plan.agent, platformUrl: target }
+  return plan
+}
+
 async function packageWorkspace(root: string, kind: string, environment: string, values: PackageArguments, operation?: PackageOperation) {
   validateReleasePackage(values['release-candidate'], values['accept-risk'], kind)
   const requestedTarget = values['target-platform-url']
@@ -494,10 +503,7 @@ async function packageWorkspace(root: string, kind: string, environment: string,
   const frozen = values['release-candidate'] ? await (operation ? operation.step('frozen-sources', freeze) : freeze()) : undefined
   const opts = { ...values, environment, 'target-platform-url': target }
   const automation = frozen && await prepareCandidatePackage(root, kind, opts, frozen, operation)
-  const plan = frozen ? await candidatePlan(root, environment, frozen.repositories, frozen.lock, kind === 'all', frozen.inspectArchive)
-    : await developmentPlan(root, kind, environment)
-  if (values['journey-standalone'] && plan.agent?.mode !== 'offline') throw Error('旅程独立包需要 deployment.yaml 中的离线目标环境')
-  if (target || values['journey-standalone']) plan.agent = { ...plan.agent, platformUrl: target }
+  const plan = await planPackage(root, kind, environment, opts, frozen)
   if (values.preflight) {
     console.log(JSON.stringify(await checkPackageInputs(root, plan, kind, values, frozen!), null, 2))
     return
