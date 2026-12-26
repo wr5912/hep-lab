@@ -486,6 +486,10 @@ export async function main(argv = process.argv.slice(2)) {
     }
     const verified = await command(`deployment-verify-${report.pids?.length ?? 0}`, join(program, 'packages/tooling/hep-deploy/platform-support/hep'), ['deploy', 'verify', '--prefix', program, '--data-root', data, '--url', base.href, '--json'])
     const verification = parse(verified.stdout)
+    if (report.release?.snapshotSchemaVersion === 2) {
+      const runtime = verification.checks.find((item: { id: string }) => item.id === 'standard-runtime-source')
+      check(`${stage}标准 Runtime 的架构与构建指纹匹配冻结源码`, runtime?.status === 'ok', runtime)
+    }
     if (!verification.ok) warn(`${stage}安装后verify存在诊断提醒，保留实际检查记录；不因元信息差异拒绝验收`)
     check(`${stage}安装后正式verify取得真实在线身份`, verification.onlineVerified === true, verification.checks,
       stage === '首次启动' ? 'initial-install-verification' : undefined)
@@ -842,7 +846,8 @@ export async function main(argv = process.argv.slice(2)) {
       throw blocked('验收环境须与显式选择的发布批次一致')
     }
     report.release = { path: release.directory, archive: release.archive, id: release.manifest.id, finishedAt: release.manifest.finishedAt,
-      repositories: release.manifest.repositories, directoryLayoutVersion: release.snapshot.directoryLayoutVersion, explicit: Boolean(values.release) }
+      repositories: release.manifest.repositories, snapshotSchemaVersion: release.snapshot.schemaVersion,
+      directoryLayoutVersion: release.snapshot.directoryLayoutVersion, explicit: Boolean(values.release) }
     report.current_repositories = listRepositories(root).map(item => ({ key: item.key, path: item.path, commit: item.commit, dirty: item.dirty, error: item.error }))
     for (const current of report.current_repositories) {
       const bundled = release.manifest.repositories?.[current.key]
