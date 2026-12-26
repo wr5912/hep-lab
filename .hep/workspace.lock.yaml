@@ -1,19 +1,14 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "environment": "acceptance-amd64",
   "arch": "amd64",
   "warnings": [],
   "image": {
-    "id": "sha256:43662f4cf304f9800cba2925cfd5f5b7880ec1c5547ab64e61f27f746205cddd",
-    "tag": "hep_standard_image:bb6cdc382-amd64-8265c0bccac1",
-    "fingerprint": "sha256:8265c0bccac1830e70f05f18a33e199c14d90382cb9b2a3ddaa78483526558a0",
-    "arch": "amd64"
-  },
-  "agentImage": {
-    "id": "sha256:43662f4cf304f9800cba2925cfd5f5b7880ec1c5547ab64e61f27f746205cddd",
-    "tag": "hep_standard_image:bb6cdc382-amd64-8265c0bccac1",
-    "fingerprint": "sha256:8265c0bccac1830e70f05f18a33e199c14d90382cb9b2a3ddaa78483526558a0",
-    "arch": "amd64"
+    "id": "sha256:435e8561ff1feac161cfa0dc18fe7ca5938d1dc5897a5986f53474f53a6a755b",
+    "arch": "amd64",
+    "fingerprint": "sha256:de82d4b917b1f95510bf16dc57ca8b39be6109bf95029fbd57cac192546f2627",
+    "archiveSha256": "d03d17f5e0a81ba677012a4daaac61145a2bcb3539894adc734d1bfaefaf4d66",
+    "buildEvidenceSha256": "8789c94768b8bba6a2cdc71f121f8e27f187d8b8553c4d1d8c8628468310abb9"
   },
   "runtime": {
     "ref": "program:packages/runtime/hep-business-runtime/adapter/source.lock.json",
@@ -50,13 +45,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "757e94daf6e8b6ffa86892e9fe9d545c76ae6a9d"
+      "commit": "30d8d28bbfca73eb9e0cacadde7aa4270bb2e067"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "bf80f028e9a33cc61d7e1f19e3dc108254d72501"
+      "commit": "f3116bf0b5486c6a494b9e4748bc2de9a843e827"
     },
     "data": {
       "path": "harness-engineering-platform-data",
@@ -80,13 +75,13 @@
       "path": "dsh-platform-plugins",
       "url": "git@github.com:wr5912/dsh-platform-plugins.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "8fe83ae4234441e60abecefa2e7cc97c7dec1263"
+      "commit": "7f15da0bb93f82c5dd2fc2b66b77381a7754ec08"
     },
     "business_plugins": {
       "path": "manager-workspace/dsh-business-plugins",
       "url": "git@github.com:wr5912/dsh-business-plugins.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0"
+      "commit": "2c1211f6f85abd1adeb4a619938038818ffa7d96"
     }
   },
   "directoryLayoutVersion": 3,
@@ -107,13 +102,13 @@
     "platform": {
       "path": "dsh-platform-plugins",
       "origin": "git@github.com:wr5912/dsh-platform-plugins.git",
-      "commit": "8fe83ae4234441e60abecefa2e7cc97c7dec1263",
+      "commit": "7f15da0bb93f82c5dd2fc2b66b77381a7754ec08",
       "scope": "@hep-platform"
     },
     "business": {
       "path": "manager-workspace/dsh-business-plugins",
       "origin": "git@github.com:wr5912/dsh-business-plugins.git",
-      "commit": "f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0",
+      "commit": "2c1211f6f85abd1adeb4a619938038818ffa7d96",
       "scope": "@hep-business"
     },
     "publicPlatformPackages": [
@@ -133,18 +128,18 @@
         "@hep-business/release-info"
       ]
     },
-    "releases": {
+    "tags": {
       "platform": {
-        "id": 497486979,
-        "tag": "plugins-8fe83ae4234441e60abecefa2e7cc97c7dec1263",
-        "commit": "8fe83ae4234441e60abecefa2e7cc97c7dec1263",
-        "manifestSha256": "23e52abf95f207fbd9ae265f0113038beb076d59a0c39f448fcca4041d7a18be"
+        "tag": "plugins-v1.0.0",
+        "objectId": "ebcd008f0ed5627fea6e656a7abfd2dc629d8928",
+        "commit": "7f15da0bb93f82c5dd2fc2b66b77381a7754ec08",
+        "manifestSha256": "474c0e0dac431014a85bb61808427f107c6d159a17ba51fe8ec89987ea90b135"
       },
       "business": {
-        "id": 497513384,
-        "tag": "plugins-f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0",
-        "commit": "f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0",
-        "manifestSha256": "2526b78deac863df1a1a9ef2aaff1985b28382da22ed89630cd08800b54e6b1b"
+        "tag": "plugins-v1.0.0",
+        "objectId": "ca098617328f6cf4b7bc73aef5c91c0e10401c61",
+        "commit": "2c1211f6f85abd1adeb4a619938038818ffa7d96",
+        "manifestSha256": "dfd925d0ca996fffcbccff48d34249aa9781cb65d3664b580e0869fa834d6869"
       }
     },
     "published": [
