@@ -88,6 +88,6 @@ git push origin refs/tags/plugins-v1.0.0
 
 数据仓 `config/deployment.yaml` 选择环境。用 `./tools/hep-lab package --environment <环境> --dry-run` 预览准备步骤。平台介质恢复受管工作树和冻结插件制品。业务快照保留锁定提交与当前资产声明所需的固定依赖。独立包交付指定智能体的运行资产。
 
-正式候选需要与程序提交一致的恢复演练报告、锁定的 Runtime 和插件原件。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md)。
+正式候选需要锁定的 Runtime、插件原件和绑定程序提交与 Image ID 的韧性报告。恢复镜像后，用 `./tools/hep-lab platform test resilience --runtime-image <Image ID> --report <报告文件>` 生成回执。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md)。
 
 正式签发用 `./tools/hep-lab release` 复核七份来源及[同一候选的 01–12 旅程证据](tests/README.md#0112-核心用户旅程)。旧批次可用 `--historical --dry-run` 复核。

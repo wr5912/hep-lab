@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, sy
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { acceptRelease, preflightRelease, readReleaseCandidate } from '../tools/release.mts'
-import { candidateBuildChecks, frozenSourceDigest } from '../tools/package.mts'
+import { candidateBuildChecks, frozenSourceDigest, releaseResilienceReport } from '../tools/package.mts'
 import { bindPluginConsumers, verifyPluginPublications } from '../tools/plugin-publication.mts'
 import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { candidateDirectoryRulesFor, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
@@ -342,6 +342,13 @@ async function bindPluginPublication(f) {
   const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8')), locked = JSON.parse(readFileSync(lockPath, 'utf8'))
   f.runtimeMedia = Buffer.from('same Runtime archive fixture')
   const image = { ...snapshot.image, archiveSha256: digest(f.runtimeMedia), buildEvidenceSha256: digest('runtime build receipt') }
+  const resilience = bytes({
+    schemaVersion: 1, commit: f.manifest.repositories.platform.commit, dirty: false, complete: true, runtimeImage: image.id,
+    results: ['module-start', 'async-reject', 'mcp-upstream', 'optional-plugin', 'model-429', 'supervisor-restart', 'evidence-disk', 'postgres-offline']
+      .map(id => ({ id, status: 'passed', passed: 1 })),
+  })
+  writeFileSync(join(f.release, releaseResilienceReport), resilience, { mode: 0o600 })
+  Object.assign(f.manifest.resilience, { report: releaseResilienceReport, sha256: digest(resilience) })
   snapshot.schemaVersion = 2
   snapshot.image = f.manifest.image = f.report.batch.release.image = image
   snapshot.pluginPublications = binding
@@ -405,6 +412,17 @@ test('七仓签发核对安装工作树、双仓签名标签和归档原件', as
   assert.equal(checked.status, 'passed')
   assert.equal(checked.artifacts[0].sha256, digest(readFileSync(f.zipPath)))
   assert.equal(existsSync(f.receiptPath), false)
+  const resiliencePath = join(f.release, releaseResilienceReport)
+  const originalResilience = readFileSync(resiliencePath)
+  const wrongRuntime = bytes({ ...JSON.parse(originalResilience), runtimeImage: 'sha256:' + '9'.repeat(64) })
+  writeFileSync(resiliencePath, wrongRuntime)
+  await assert.rejects(preview(), /韧性报告原件摘要不一致/)
+  f.manifest.resilience.sha256 = digest(wrongRuntime)
+  writeFileSync(f.manifestPath, bytes(f.manifest))
+  await assert.rejects(preview(), /韧性报告的 Runtime Image ID 与候选镜像/)
+  writeFileSync(resiliencePath, originalResilience)
+  f.manifest.resilience.sha256 = digest(originalResilience)
+  writeFileSync(f.manifestPath, bytes(f.manifest))
   bindSameBatch(f)
   await assert.rejects(f.run(true), /实际安装的插件发布制品与候选不符/)
   const media = f.report.online.pluginRelease = f.installedPluginRelease

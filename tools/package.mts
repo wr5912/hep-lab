@@ -29,7 +29,7 @@ const packageInputKeys = ['environment', 'arch', 'image', 'runtime', 'config', '
 export const candidateBuildChecks = ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'data-C-DEP-07'] as const
 type CandidateBuildCheck = typeof candidateBuildChecks[number]
 const resilienceCases = ['module-start', 'async-reject', 'mcp-upstream', 'optional-plugin', 'model-429', 'supervisor-restart', 'evidence-disk', 'postgres-offline']
-const releaseReport = 'evidence/platform-resilience.json'
+export const releaseResilienceReport = 'evidence/platform-resilience.json'
 type Resilience = { status: 'verified' | 'required' | 'risk-accepted'; commit: string; reason?: string; report?: string; sha256?: string }
 
 function platformSource(root: string) {
@@ -37,23 +37,24 @@ function platformSource(root: string) {
   return { commit: git(path, ['rev-parse', 'HEAD']), dirty: Boolean(git(path, ['--no-optional-locks', 'status', '--porcelain'])) }
 }
 
-function reportIssue(report: any, commit: string) {
+export function resilienceReportIssue(report: any, commit: string, runtimeImage?: string) {
   if (report?.schemaVersion !== 1) return '报告版本无效'
   if (report.commit !== commit) return `报告提交与打包程序 ${commit} 不一致`
+  if (runtimeImage && report.runtimeImage !== runtimeImage) return `韧性报告的 Runtime Image ID 与候选镜像 ${runtimeImage} 不一致`
   if (report.dirty !== false || report.complete !== true || !Array.isArray(report.results)) return '报告须来自干净工作树并完整通过'
   const passed = report.results.filter((row: any) => row?.status === 'passed' && Number.isSafeInteger(row.passed) && row.passed > 0)
   const ids = new Set(passed.map((row: any) => row.id))
   if (report.results.length !== resilienceCases.length || !resilienceCases.every(id => ids.has(id))) return '报告须包含八个完整通过的故障场景'
 }
 
-function resilienceEvidence(root: string, file: string | undefined, acceptRisk = false): { result: Resilience; bytes?: Buffer } {
+function resilienceEvidence(root: string, file: string | undefined, acceptRisk = false, runtimeImage?: string): { result: Resilience; bytes?: Buffer } {
   const { commit, dirty } = platformSource(root)
   let reason = dirty ? '程序仓包含未提交改动' : file ? undefined : '缺少当前程序的 resilience 报告'
   if (!reason && file) {
     try {
       const bytes = readFileSync(resolve(root, file))
-      reason = reportIssue(JSON.parse(bytes.toString('utf8')), commit)
-      if (!reason) return { result: { status: 'verified', commit, report: releaseReport, sha256: createHash('sha256').update(bytes).digest('hex') }, bytes }
+      reason = resilienceReportIssue(JSON.parse(bytes.toString('utf8')), commit, runtimeImage)
+      if (!reason) return { result: { status: 'verified', commit, report: releaseResilienceReport, sha256: createHash('sha256').update(bytes).digest('hex') }, bytes }
     } catch { reason = 'resilience 报告无法读取或不是有效 JSON' }
   }
   return { result: { status: acceptRisk ? 'risk-accepted' : 'required', commit, reason } }
@@ -596,7 +597,7 @@ async function developmentPlan(root: string, kind: string, environment: string) 
 async function packageWorkspace(root: string, kind: string, environment: string, values: PackageArguments) {
   validateReleasePackage(values['release-candidate'], values['accept-risk'], kind)
   const frozen = values['release-candidate'] ? await freezeCandidateSources(root, values['plugin-publications']) : undefined
-  const evidence = resilienceEvidence(root, values['resilience-report'], values['accept-risk'])
+  const evidence = resilienceEvidence(root, values['resilience-report'], values['accept-risk'], frozen?.lock.image.id)
   if (evidence.result.status === 'required' && !values['dry-run']) {
     throw Error(`C-ISO-03 ${evidence.result.reason}；请提供 --resilience-report <文件>${frozen ? '' : '，或显式 --accept-risk'}`)
   }
@@ -698,7 +699,7 @@ async function initializePackageOutput(root: string, out: string, plan: any, evi
   const snapshotPath = join(out, 'config.snapshot.json')
   saveCandidateLock(root, out, snapshot, repositories, frozen)
   save(snapshotPath, snapshot)
-  if (evidence.bytes) writeFileSync(join(out, releaseReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
+  if (evidence.bytes) writeFileSync(join(out, releaseResilienceReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
   return { repositories, snapshot, configSnapshotSha256: digest(readFileSync(snapshotPath)) }
 }
 

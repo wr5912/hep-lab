@@ -504,6 +504,9 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   write(join(assetRoot, 'dirty'), 'deployed config')
   await assert.rejects(main(candidateArgs), /正式候选要求仓库工作树干净/)
   rmSync(join(assetRoot, 'dirty'))
+  write(report, JSON.stringify({ ...evidence, runtimeImage: 'sha256:' + '9'.repeat(64) }))
+  await assert.rejects(main(candidateArgs), /韧性报告的 Runtime Image ID 与候选镜像/)
+  write(report, JSON.stringify({ ...evidence, runtimeImage: image.id }))
   await assert.rejects(main([...candidateArgs, '--environment', 'different']), /尚未冻结环境 different/)
   await assert.rejects(main([...candidateArgs, '--accept-risk']), /正式候选要求通过 resilience/)
   write(join(program, 'stale-image'), '')
@@ -644,7 +647,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(existsSync(join(driftOut, 'evidence/platform-resilience.json')), false)
   write(join(program, 'advance-head'), 'fixture')
   git(program, 'add', 'advance-head'); git(program, 'commit', '-qm', 'fixture advance switch')
-  write(report, JSON.stringify({ ...evidence, commit: git(program, 'rev-parse', 'HEAD') }))
+  write(report, JSON.stringify({ ...evidence, commit: git(program, 'rev-parse', 'HEAD'), runtimeImage: image.id }))
   const candidateHeadDrift = join(root, '.hep/releases/official-head-drift')
   await assert.rejects(main([...candidateArgs, '--output', candidateHeadDrift]),
     /platform 当前提交 [a-f0-9]{40} 与来源锁 [a-f0-9]{40} 不一致/)

@@ -11,7 +11,7 @@ import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport, 
 import { journeyAgentId, journeyContract, journeyContractVersion } from '../tests/journey-contract.mts'
 import { directoryContractSha256, verifyJourneyInstallationSources } from '../tests/journey-layout.mts'
 import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
-import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, verifyBuildCheck } from './package.mts'
+import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, releaseResilienceReport, resilienceReportIssue, verifyBuildCheck } from './package.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleReport, recordCandidateWorktree, requireFrozenLfxDirectoryList, verifySourceDirectoryReport,
   verifyWorkspaceDirectoryReport, workspaceDirectoryReport, type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, verifyPluginPublications } from './plugin-publication.mts'
@@ -363,6 +363,16 @@ function issueReceipt(root: string, directory: string, binding: Record<string, u
 
 async function verifyCandidateEvidence(root: string, directory: string, candidate: ReturnType<typeof readReleaseCandidate>, historical?: boolean) {
   const buildChecks = verifyCandidateBuildChecks(directory, candidate)
+  if (candidate.snapshot.schemaVersion === 2) {
+    const receipt = candidate.manifest.resilience
+    assert.equal(receipt.report, releaseResilienceReport, '候选韧性报告路径不符')
+    const path = join(directory, releaseResilienceReport)
+    buildChecks.identities.push([path, fileIdentity(regularFile(path))])
+    const bytes = readReport(path)
+    assert.equal(digest(bytes), receipt.sha256, '候选韧性报告原件摘要不一致')
+    const issue = resilienceReportIssue(JSON.parse(bytes.toString('utf8')), candidate.commits.platform, candidate.snapshot.image.id)
+    assert.equal(issue, undefined, issue)
+  }
   const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks, historical)
   const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks)
   return { buildChecks, directoryChecks, pluginPublications }
