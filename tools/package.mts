@@ -19,6 +19,7 @@ import type { TagPin } from './plugin-tag.mts'
 import { runtimeBundlePath, workspaceRuntime } from './runtime.mts'
 import { releaseResilienceReport, resilienceReportIssue, type Resilience } from './resilience-evidence.mts'
 import { openConfigLock, tryConfigLock } from '../harness-engineering-platform/packages/host/hep-context/contracts/config-lock.ts'
+import { validatePlatformEntryUrl } from '../harness-engineering-platform/packages/host/hep-context/contracts/platform-entry.ts'
 import { journeyAgentId } from '../tests/journey-contract.mts'
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -454,12 +455,16 @@ function validatePlatformReuse(path: string | undefined, candidate: boolean, kin
 function packageKind(command: string, values: {
   kind?: string; agent?: string; 'reuse-platform'?: string; 'release-candidate'?: boolean
   'journey-standalone'?: boolean; 'resilience-report'?: string; 'accept-risk'?: boolean; 'plugin-publications'?: string
+  'target-platform-url'?: string
 }) {
   const kind = values.kind ?? (values.agent ? 'agent' : 'platform')
   const releaseCandidate = command === 'package' && values['release-candidate'] === true
   validatePlatformReuse(values['reuse-platform'], releaseCandidate, kind)
   if (values['journey-standalone'] && (!releaseCandidate || kind !== 'all' || values.agent !== journeyAgentId)) {
     throw Error('--journey-standalone 需要 package --release-candidate --kind all --agent security-operations-expert')
+  }
+  if (values['target-platform-url'] !== undefined && (!values['target-platform-url'] || command !== 'package' || kind === 'platform' || values['journey-standalone'])) {
+    throw Error('--target-platform-url 仅用于指定目标平台的独立包，不能与 --journey-standalone 一起使用')
   }
   if (values['plugin-publications'] !== undefined && (!releaseCandidate || !values['plugin-publications'])) throw Error('--plugin-publications 仅用于七仓正式候选')
   if (command !== 'package' && (values['resilience-report'] !== undefined || values['accept-risk'] || values['release-candidate'])) throw Error('resilience 报告、风险参数与 --release-candidate 仅用于 package')
@@ -559,7 +564,7 @@ function parsePackageArguments(argv: string[]) {
     root: { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, kind: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
     'sources-only': { type: 'boolean' }, 'platform-tag': { type: 'string' }, 'business-tag': { type: 'string' },
     'runtime-bundle': { type: 'string' }, 'plugin-originals': { type: 'string' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
-    'reuse-platform': { type: 'string' }, 'journey-standalone': { type: 'boolean' }, 'plugin-publications': { type: 'string' },
+    'reuse-platform': { type: 'string' }, 'journey-standalone': { type: 'boolean' }, 'plugin-publications': { type: 'string' }, 'target-platform-url': { type: 'string' },
   } })
 }
 
@@ -584,6 +589,8 @@ async function developmentPlan(root: string, kind: string, environment: string) 
 
 async function packageWorkspace(root: string, kind: string, environment: string, values: PackageArguments) {
   validateReleasePackage(values['release-candidate'], values['accept-risk'], kind)
+  const requestedTarget = values['target-platform-url']
+  const target = requestedTarget && validatePlatformEntryUrl(join(root, repositoryPathsFor(root).data), requestedTarget)
   const frozen = values['release-candidate'] ? await freezeCandidateSources(root, values['plugin-publications']) : undefined
   const evidence = resilienceEvidence(root, values['resilience-report'], values['accept-risk'], frozen?.lock.image.id)
   if (evidence.result.status === 'required' && !values['dry-run']) {
@@ -592,7 +599,8 @@ async function packageWorkspace(root: string, kind: string, environment: string,
   const plan = frozen ? await candidatePlan(root, environment, frozen.repositories, frozen.lock, kind === 'all')
     : await developmentPlan(root, kind, environment)
   if (values['journey-standalone'] && plan.agent?.mode !== 'offline') throw Error('旅程独立包需要 deployment.yaml 中的离线目标环境')
-  await packageWithPlan(root, { ...values, environment }, plan, evidence, frozen)
+  if (target || values['journey-standalone']) plan.agent = { ...plan.agent, platformUrl: target }
+  await packageWithPlan(root, { ...values, environment, 'target-platform-url': target }, plan, evidence, frozen)
 }
 
 function checkLockArgs(positionals: string[], values: PackageArguments, allowed: string[]) {
@@ -621,6 +629,7 @@ export async function main(argv = process.argv.slice(2)) {
   const { values, positionals } = parsePackageArguments(argv)
   if (values.help || !positionals.length) {
     console.log('hep-lab lock|package --environment <环境> [--agent <ID>] [--kind platform|agent|all] [--output <新目录>] [--dry-run]\nhep-lab lock --sources-only [--dry-run] 更新已登记的 Git 来源。\nhep-lab lock --platform-tag <标签> --business-tag <标签> [--output <新目录>] [--dry-run] 核验签名并按需制包。\nhep-lab lock --runtime-bundle <原件目录> --environment <环境> [--dry-run] 显式登记标准 Runtime。\nhep-lab lock --plugin-originals <目录> 恢复已锁定的插件原件。\n正式候选使用 --release-candidate，并提供 --resilience-report <通过的 JSON 报告>。开发打包可通过 --accept-risk 记录放行。\n七仓正式候选默认使用已保留的插件原件，可用 --plugin-publications <目录> 指定副本。\n离线环境可用 --kind all --agent security-operations-expert --journey-standalone 准备旅程专用独立包。\n生成平台候选时可加 --reuse-platform <原批次目录>，复验同来源和同配置的平台 ZIP。\n默认输出为 .hep/releases/<ID>，可指定其他磁盘上的新目录。\n部署配置在 harness-engineering-platform-data/config/deployment.yaml，由平台 dsh-deploy 执行打包。')
+    console.log('独立包可用 --target-platform-url <目标站点地址> 指定 MCP 入口。')
     return
   }
   const [command] = positionals
@@ -645,7 +654,8 @@ export async function main(argv = process.argv.slice(2)) {
   await packageWorkspace(root, kind, values.environment, values)
 }
 
-type PackageOptions = { environment: string; agent?: string; kind?: string; output?: string; 'dry-run'?: boolean; 'reuse-platform'?: string; 'journey-standalone'?: boolean }
+type PackageOptions = { environment: string; agent?: string; kind?: string; output?: string; 'dry-run'?: boolean; 'reuse-platform'?: string;
+  'journey-standalone'?: boolean; 'target-platform-url'?: string }
 type FrozenSources = Awaited<ReturnType<typeof freezeCandidateSources>>
 
 async function verifyPackageAtFinish(root: string, environment: string, manifest: any, checkSource: () => void, frozen?: FrozenSources) {
@@ -855,6 +865,7 @@ async function packageWithPlan(root: string, values: PackageOptions, plan: any, 
   const { repositories, snapshot, configSnapshotSha256 } = await initializePackageOutput(root, out, plan, evidence, frozen)
   if (kind === 'all' && frozen) assertCandidateIdentity(snapshot, true)
   const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, sourceMode,
+    ...(values['target-platform-url'] && { agentPlatformUrl: values['target-platform-url'] }),
     repositories, resilience, warnings, configSnapshotSha256, image: plan.image, artifacts: [],
     ...(frozen ? { sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256) } : {}) }
   await completePackage({ root, out, environment: values.environment, manifest, snapshot, frozen }, steps, checkSource, seed)

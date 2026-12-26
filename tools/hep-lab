@@ -7,6 +7,7 @@ usage() {
   tools/hep-lab workspace <init|sync|diff|status|verify|doctor|migrate-layout|test> [参数]
   tools/hep-lab status|pull [参数]
   tools/hep-lab package|lock [参数]
+  tools/hep-lab plugin platform-dependency <平台签名标签>
   tools/hep-lab runtime build|verify|export|import [参数]
   tools/hep-lab image-cache export|import [--arch amd64|arm64] [--directory <备份目录>]
   tools/hep-lab release --release <候选批次目录> --preflight
@@ -19,7 +20,7 @@ EOF
 case "${1:-help}" in help|-h|--help) usage; exit 0 ;; esac
 case "${1:-}" in
   workspace) shift; exec "$tools_dir/hep-lab-space" "$@" ;;
-  package|release|image-cache) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
+  package|plugin|release|image-cache) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
   platform)
     case "${2:-}:${3:-}" in
       test:check|test:test-unit) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
@@ -31,6 +32,11 @@ esac
 case "${1:-help}" in
   runtime) shift; exec "$HEP_NODE" "$tools_dir/runtime.mts" "$@" ;;
   package|lock) exec "$HEP_NODE" "$tools_dir/package.mts" "$@" ;;
+  plugin)
+    shift
+    if [[ $# != 2 || "$1" != platform-dependency ]]; then usage >&2; exit 2; fi
+    exec "$HEP_NODE" "$tools_dir/plugin-tag-package.mts" "$HEP_LAB_ROOT" "$@"
+    ;;
   release) shift; exec "$HEP_NODE" "$tools_dir/release.mts" "$@" ;;
   image-cache) shift; exec "$HEP_NODE" "$tools_dir/image-cache-backup.mts" "$@" ;;
   gc) shift; exec "$HEP_NODE" "$tools_dir/gc.mts" "$@" ;;

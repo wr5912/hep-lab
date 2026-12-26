@@ -24,6 +24,8 @@ import { temporaryDirectory } from '../harness-engineering-platform/tests/suppor
 import { retainPluginReleaseMedia, stagePluginReleaseMedia } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
 import { pluginArchiveName } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 import { zipCommand } from '../harness-engineering-platform/packages/tooling/hep-deploy/zip.mts'
+import { platformHostStatePaths } from '../harness-engineering-platform/packages/tooling/hep-deploy/state.mts'
+import { bundlePaths } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const bytes = value => JSON.stringify(value, null, 2) + '\n'
@@ -403,6 +405,25 @@ async function preparePluginMedia(f, snapshotPath) {
   f.installedPluginPaths = { program, data }
   f.installedPluginRelease = readJourneyPluginRelease(program, data)
 }
+
+test('平台签发预检拒绝在实际介质中混入打包机的目录登记和 Runtime 现场状态', async t => {
+  const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
+  await bindPluginPublication(f)
+  const root = dirname(f.reportPath)
+  const media = join(root, 'platform-media')
+  for (const path of platformHostStatePaths) {
+    const local = join(media, bundlePaths.data, path)
+    mkdirSync(local, { recursive: true })
+    writeFileSync(join(local, 'fixture.json'), '{}')
+    await zipCommand(['create', media, f.zipPath])
+    const actual = readFileSync(f.zipPath), sha256 = digest(actual)
+    Object.assign(f.manifest.artifacts[0], { size: actual.length, sha256 })
+    writeFileSync(f.manifestPath, bytes(f.manifest))
+    writeFileSync(f.zipPath + '.sha256', sha256 + '  platform.zip\n')
+    await assert.rejects(preflightRelease(root, f.release), /平台 ZIP 携带打包机的现场状态/)
+    rmSync(local, { recursive: true })
+  }
+})
 
 test('七仓签发核对安装工作树、双仓签名标签和归档原件', async t => {
   const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })

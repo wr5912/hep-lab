@@ -70,6 +70,8 @@ git push origin refs/tags/plugins-v1.0.0
 
 七仓首次选用时验证签名与合入记录，制包并通过离线装载检查后才更新工作区锁。业务插件仓的 `.github/platform-plugin-tag.json` 锁定测试用的平台标签及 Git 标签对象。仅更新业务版本时可省略 `--platform-tag`。
 
+升级业务插件依赖的平台版本时，运行 `./tools/hep-lab plugin platform-dependency <平台签名标签>`。将验签后生成的 JSON 写入业务插件仓的版本锁。PR 的 `verify / build` 用该平台版本的实际归档完成兼容验证，合入后再给业务仓签发版本。
+
 ```bash
 ./tools/hep-lab lock --platform-tag plugins-v1.0.0 --business-tag plugins-v1.0.0 --output .hep/evidence/<交接目录>
 ```
@@ -87,6 +89,8 @@ git push origin refs/tags/plugins-v1.0.0
 ## 离线交付
 
 数据仓 `config/deployment.yaml` 选择环境。用 `./tools/hep-lab package --environment <环境> --dry-run` 预览准备步骤。平台介质恢复受管工作树和冻结插件制品。业务快照保留锁定提交与当前资产声明所需的固定依赖。独立包交付指定智能体的运行资产。
+
+打包机没有正在运行的目标平台时，使用 `--target-platform-url <目标站点地址>` 为独立包指定 MCP 入口。打包回执记录本次目标，异站凭据在目标环境配置。
 
 正式候选需要锁定的 Runtime、插件原件和绑定程序提交与 Image ID 的韧性报告。恢复镜像后，用 `./tools/hep-lab platform test resilience --runtime-image <Image ID> --report <报告文件>` 生成回执。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md)。
 

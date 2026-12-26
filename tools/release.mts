@@ -20,6 +20,7 @@ import { verifyPluginReleaseArchive } from '../harness-engineering-platform/pack
 import { readSelectedZipFiles } from '../harness-engineering-platform/packages/tooling/hep-deploy/zip.mts'
 import { bundlePaths } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
 import { runtimeArchiveName } from '../harness-engineering-platform/packages/tooling/hep-deploy/runtime-bundle.mts'
+import { platformHostStatePaths } from '../harness-engineering-platform/packages/tooling/hep-deploy/state.mts'
 import { writePersistentOutput } from './storage.mts'
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -334,8 +335,13 @@ async function verifyStandaloneFiles(directory: string, manifest: any,
   return fileIdentities
 }
 
-async function verifyRuntimeZip(archive: string, entry: string, expected: string) {
-  const files = await readSelectedZipFiles(archive, name => name === entry ? Number.MAX_SAFE_INTEGER : undefined, async (_name, stream) => {
+async function verifyRuntimeZip(archive: string, entry: string, expected: string, platform = false) {
+  const excluded = platform ? platformHostStatePaths.map(path => `${bundlePaths.data}/${path}`) : []
+  const select = (name: string) => {
+    assert.ok(!excluded.some(path => name === path || name.startsWith(path + '/')), `平台 ZIP 携带打包机的现场状态：${name}`)
+    return name === entry ? Number.MAX_SAFE_INTEGER : undefined
+  }
+  const files = await readSelectedZipFiles(archive, select, async (_name, stream) => {
     const hash = createHash('sha256')
     for await (const chunk of stream) hash.update(chunk)
     assert.equal(hash.digest('hex'), expected, `ZIP 内 Runtime 归档与冻结原件不同：${archive}`)
@@ -389,7 +395,7 @@ async function checkCandidateArchive(directory: string, artifact: { path: string
   assert.equal(regularFile(path).size, artifact.size, '候选 ZIP 大小与清单不同')
   const measured = await fileDigest(path)
   assert.equal(measured.sha256, artifact.sha256, '候选 ZIP 实际摘要与清单不同')
-  await verifyRuntimeZip(path, runtime.entry, runtime.sha256)
+  await verifyRuntimeZip(path, runtime.entry, runtime.sha256, agent === undefined)
   await verifyPluginReleaseArchive(path, plugins, agent)
   assert.deepEqual(fileIdentity(regularFile(path)), measured.identity, '预检期间候选 ZIP 发生变化')
   return { path: artifact.path, sha256: measured.sha256 }
@@ -474,7 +480,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   if (snapshot.schemaVersion === 2) {
     const expected = snapshot.image.archiveSha256
     assert.equal(standalone.runtimeSha256, expected, '独立包验收记录与锁定 Runtime 归档不同')
-    await verifyRuntimeZip(release.archive, `${bundlePaths.images}/${runtimeArchiveName}`, expected)
+    await verifyRuntimeZip(release.archive, `${bundlePaths.images}/${runtimeArchiveName}`, expected, !options.historical)
     await verifyRuntimeZip(standalone.archive, `images/${runtimeArchiveName}`, expected)
   }
   if (pluginPublications) {

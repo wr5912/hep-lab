@@ -451,11 +451,16 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(platformArgsForDevelopment[platformArgsForDevelopment.indexOf('--image-id') + 1], plan.image.id)
   assert.equal(agentArgs[agentArgs.indexOf('--image-archive') + 1], plan.platform.imageArchive)
   const standaloneOut = join(root, '.hep/releases/agent')
-  await main(['package', '--root', root, '--environment', 'lab', '--kind', 'agent', '--agent', 'alpha', '--output', standaloneOut, ...verifyArgs])
+  const standaloneArgs = ['package', '--root', root, '--environment', 'lab', '--kind', 'agent', '--agent', 'alpha', '--output', standaloneOut, ...verifyArgs]
+  await assert.rejects(main([...standaloneArgs, '--target-platform-url', 'http://isolated.test/wrong/']), /与站点基址不一致/)
+  const standaloneTarget = 'http://isolated.test/hep/'
+  await main([...standaloneArgs, '--target-platform-url', standaloneTarget])
   const standalone = json(join(standaloneOut, 'release.manifest.yaml'))
   const assembled = json(join(standaloneOut, 'agent-bundles/arguments.json'))
   const prepared = json(join(program, 'prepared'))
   assert.equal(standalone.image.id, 'sha256:' + '8'.repeat(64))
+  assert.equal(standalone.agentPlatformUrl, standaloneTarget)
+  assert.equal(assembled[assembled.indexOf('--target-platform-url') + 1], standaloneTarget)
   assert.ok(!Object.hasOwn(standalone, 'agentImage'))
   assert.deepEqual(json(join(standaloneOut, 'config.snapshot.json')).image, standalone.image)
   assert.deepEqual(json(join(standaloneOut, 'workspace.lock.yaml')).image, standalone.image)

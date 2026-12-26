@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildPluginArchives, pluginNodeVersion, pluginPnpmVersion } from './plugin-build.mts'
 import { branch, digest, hex, integer, json, manifestFile, npmName, reportFile, repositories, sha, version,
   type Archive, type Domain } from './plugin-release-contract.mts'
 import { fetchPluginTag, tagObjectFile, validateTagPin, validateTagSource, versionTag,
   type MergeEvidence, type TagPin, type TagSource } from './plugin-tag.mts'
+import { testScratch } from './storage.mts'
 
 export const platformTagFile = '.github/platform-plugin-tag.json'
 export type TaggedTestReport = ReturnType<typeof buildTestReport>
@@ -19,6 +20,15 @@ export function platformTagDependency(checkout: string): { tag: string; objectId
   const input = JSON.parse(readFileSync(join(checkout, platformTagFile), 'utf8'))
   assert.ok(input && versionTag.test(input.tag) && sha.test(input.objectId), '业务插件须锁定平台签名 tag 及对象 ID')
   return input
+}
+
+async function printPlatformDependency(root: string, tag: string) {
+  assert.match(tag, versionTag, '正式插件标签须为 plugins-vX.Y.Z')
+  const staging = testScratch(root)
+  try {
+    const { source } = await fetchPluginTag(root, 'platform', tag, staging)
+    process.stdout.write(json({ tag: source.tag, objectId: source.objectId }))
+  } finally { rmSync(staging, { recursive: true, force: true }) }
 }
 
 function buildTestReport(source: TagSource, checkout: string, packages: Archive[]) {
@@ -75,9 +85,12 @@ export async function buildTagPackage(root: string, domain: Domain, tag: string,
 if (import.meta.main) {
   const [root, domain, checkout, output] = process.argv.slice(2)
   try {
-    assert.ok(domain === 'platform' || domain === 'business', '未知插件仓')
-    if (domain === 'platform') buildPluginArchives(domain, checkout, output)
+    if (domain === 'platform-dependency') {
+      assert.ok(process.argv.length === 5 && checkout, '使用 hep-lab plugin platform-dependency <平台标签>')
+      await printPlatformDependency(root, checkout)
+    } else if (domain === 'platform') buildPluginArchives(domain, checkout, output)
     else {
+      assert.equal(domain, 'business', '未知插件仓')
       const dependency = platformTagDependency(checkout)
       const platform = await buildTagPackage(root, 'platform', dependency.tag, join(output, '..', 'platform'), undefined, dependency.objectId)
       buildPluginArchives(domain, checkout, output, { directory: platform.directory, packages: platform.manifest.packages })
