@@ -5,8 +5,6 @@ import { join } from 'node:path'
 import { verifyWorkspaceLayout } from './hep-lab-space.mts'
 import { capacityProblem, volumeBudgets } from '../harness-engineering-platform/packages/tooling/hep-deploy/storage-capacity.mts'
 import { readBusinessManifest, verifyBusinessAssetCatalog } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
-import { verifyWorkspaceBusinessArtifacts } from '../harness-engineering-platform/packages/tooling/hep-deploy/workspace-artifacts.mts'
-import { verifyFrozenCompositionSources } from '../harness-engineering-platform/packages/tooling/hep-deploy/frozen-compositions.mts'
 import { assertAgentResourceLayout, assertPlatformResourceLayout, type releasePlan } from '../harness-engineering-platform/packages/tooling/hep-deploy/release-config.mts'
 
 export function assertActiveBusinessConsumers(business: string, consumers: Record<string, unknown>) {
@@ -15,6 +13,11 @@ export function assertActiveBusinessConsumers(business: string, consumers: Recor
   for (const target of Object.keys(consumers)) {
     if (target.startsWith('business:') && !current.has(target)) throw Error(`插件消费方未登记为现役业务智能体：${target}`)
   }
+}
+
+export function packageCheckSourceReady(program: string) {
+  const entry = join(program, 'packages/host/hep-assets/lib/source.js')
+  return Boolean(lstatSync(entry, { throwIfNoEntry: false })?.isFile())
 }
 
 function executable(argv: string[], label: string) {
@@ -63,6 +66,9 @@ export async function packageInputPreflight(input: {
   assertActiveBusinessConsumers(business, consumers)
   assertPlatformResourceLayout(plan)
   if (kind === 'all') assertAgentResourceLayout(plan)
+  if (!packageCheckSourceReady(program)) throw Error('平台源码构建尚未准备；请使用 --auto 构建，或先运行平台原生离线源码构建')
+  const { verifyWorkspaceBusinessArtifacts } = await import('../harness-engineering-platform/packages/tooling/hep-deploy/workspace-artifacts.mts')
+  const { verifyFrozenCompositionSources } = await import('../harness-engineering-platform/packages/tooling/hep-deploy/frozen-compositions.mts')
   verifyWorkspaceBusinessArtifacts(business, data)
   verifyFrozenCompositionSources(data)
   const capacity = packageCapacity(program, output, plan, kind)

@@ -24,6 +24,7 @@ function resumeJournal(value: unknown): Journal {
 export type PackageOperation = {
   output: string
   previous?: Attempt
+  previousResilienceReports: string[]
   log(name: string): string
   bind(input: unknown): void
   step<T>(name: string, run: () => T | Promise<T>): Promise<T>
@@ -64,6 +65,8 @@ async function runAttempt(root: string, journal: Journal, operation: ReturnType<
   operation.recordRetained(output, '自动打包候选及后续预检')
   return run({ ...journal.options, output }, {
     output, previous,
+    previousResilienceReports: journal.attempts.slice(0, -1).map((_attempt, offset) =>
+      join(operation.directory, `${offset + 1}-resilience-report.log`)).reverse(),
     log: name => join(operation.directory, `${index}-${name}.log`),
     bind(input) {
       const normalized = JSON.parse(JSON.stringify(input))
@@ -96,7 +99,7 @@ async function runAttempt(root: string, journal: Journal, operation: ReturnType<
 async function automaticResilience(root: string, values: PackageArguments, frozen: FrozenSources, operation: PackageOperation) {
   const image = frozen.lock.image.id
   const previous = operation.previous && join(operation.previous.output, releaseResilienceReport)
-  for (const file of [values['resilience-report'], previous]) {
+  for (const file of [values['resilience-report'], previous, ...operation.previousResilienceReports]) {
     if (!file) continue
     const evidence = resilienceEvidence(root, file, false, image)
     if (evidence.result.status === 'verified') return evidence
@@ -122,6 +125,13 @@ async function ensureRuntimeAvailable(root: string, frozen: FrozenSources, opera
 export async function automaticPackage(root: string, kind: string, values: PackageOptions & PackageArguments, plan: any, frozen: FrozenSources, operation: PackageOperation) {
   operation.bind({ repositories: frozen.repositories, inputs: frozen.lock, options: { kind, agent: values.agent,
     target: values['target-platform-url'], journey: Boolean(values['journey-standalone']) } })
+  const program = join(root, frozen.repositories.platform.path)
+  const { packageCheckSourceReady } = await import('./package-preflight.mts')
+  if (!packageCheckSourceReady(program)) {
+    await operation.step('prepare-check-dependencies', () => runPackageProcess(root, process.execPath,
+      [join(program, 'packages/tooling/hep-deploy/build/source-build.mts'), '--platform-only', '--offline'],
+      { log: operation.log('prepare-check-dependencies') }))
+  }
   await operation.step('input-preflight', () => checkPackageInputs(root, plan, kind, values, frozen))
   await operation.step('installation-contracts', () => runPackageProcess(root, process.execPath, ['--test',
     'harness-engineering-platform/packages/tooling/hep-deploy/test/verify.test.mjs',
