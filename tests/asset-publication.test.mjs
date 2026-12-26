@@ -24,7 +24,7 @@ const read = path => JSON.parse(readFileSync(path, 'utf8'))
 const group = read(join(data, 'manager.json')).groups.find(g => g.id === 'asset-management')
 const targetGroup = 'asset-management'
 const asset = 'asset-discovery'
-const agents = ['security-operations-expert', 'business-agent-research']
+const agentId = 'security-operations-expert'
 const accesses = ['get_composition_run', 'get_composition_artifact', 'get_composition_details']
 await isolateAssetState()
 
@@ -166,7 +166,7 @@ async function loadAgent(agentId, backend, sid) {
   return { step, show: text => events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text }] } }) }
 }
 
-for (const agentId of agents) test(agentId + ' 使用真实发布目录、原 Run 和分页产物，确认后只登记一次', { timeout: 60_000 }, async t => {
+test(agentId + ' 使用真实发布目录、原 Run 和分页产物，确认后只登记一次', { timeout: 60_000 }, async t => {
   const f = await fixture(t, agentId)
   const { step, show } = await loadAgent(agentId, f.backend, f.owner.scope.sessionId)
   const directory = await f.backend.mcpSessionManager.listGroupTools(targetGroup, 2)

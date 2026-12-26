@@ -2,6 +2,7 @@ import { autoClean, directory, storageInventory } from './storage.mts'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
+import { superviseProcess } from './process-group.mts'
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, mkdirSync, mkdtempSync, writeFileSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
@@ -81,21 +82,8 @@ async function gitTransfer(path: string | undefined, args: string[]) {
   return new Promise<string>((resolve, reject) => {
     const child = spawn('git', gitCommandArgs(path, [operation, '--progress', ...args.slice(1)], process.env, true),
       { detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new' } })
-    let stdout = '', stderr = '', pending = '', timedOut = false, interrupted: string | undefined
-    let escalation: ReturnType<typeof setTimeout> | undefined
-    const terminate = (signal: NodeJS.Signals) => {
-      try {
-        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal)
-        else child.kill(signal)
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
-    }
-    const stop = () => {
-      terminate('SIGTERM')
-      escalation ??= setTimeout(() => terminate('SIGKILL'), 2000)
-    }
-    const interrupt = () => { interrupted = 'SIGINT'; stop() }
-    const end = () => { interrupted = 'SIGTERM'; stop() }
-    process.once('SIGINT', interrupt); process.once('SIGTERM', end)
+    let stdout = '', stderr = '', pending = '', timedOut = false
+    const processGroup = superviseProcess(child)
     const decoder = new StringDecoder('utf8')
     child.stdout.on('data', chunk => { stdout += chunk })
     const progress = (text: string) => {
@@ -104,21 +92,18 @@ async function gitTransfer(path: string | undefined, args: string[]) {
       for (let i = 0; i < rows.length; i += 2) process.stderr.write(publicGitText(rows[i]) + rows[i + 1])
     }
     child.stderr.on('data', chunk => { const text = decoder.write(chunk); stderr += text; progress(text) })
-    const timer = setTimeout(() => { timedOut = true; stop() }, timeout)
+    const timer = setTimeout(() => { timedOut = true; processGroup.stop() }, timeout)
     const release = () => {
       clearTimeout(timer)
-      if (escalation && child.pid && process.platform !== 'win32') {
-        try { process.kill(-child.pid, 0) }
-        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') clearTimeout(escalation) }
-      } else clearTimeout(escalation)
-      process.off('SIGINT', interrupt); process.off('SIGTERM', end)
+      processGroup.close()
     }
     child.on('error', error => { release(); reject(error) })
     child.on('close', (code, signal) => {
       release(); progress(decoder.end()); if (pending) process.stderr.write(publicGitText(pending) + '\n')
+      const interrupted = processGroup.interrupted
       if (code === 0 && !timedOut && !interrupted) { resolve(stdout.trim()); return }
-      const stage = interrupted ? `Git ${operation} 已中断（${interrupted}）` : timedOut ? `Git ${operation} 阶段超时（${timeout}ms）` : `Git ${operation} 执行失败${code === null ? `（信号 ${signal}）` : `（退出码 ${code}）`}`
-      reject(new Error(`${stage}：${publicGitText(stderr).trimEnd()}`, { cause: Object.assign(new Error(stage), { code: interrupted ? 'ABORT_ERR' : timedOut ? 'ETIMEDOUT' : code, signal: interrupted || signal }) }))
+      const stage = interrupted ? `Git ${operation} 已中断（${processGroup.interrupted}）` : timedOut ? `Git ${operation} 阶段超时（${timeout}ms）` : `Git ${operation} 执行失败${code === null ? `（信号 ${signal}）` : `（退出码 ${code}）`}`
+      reject(new Error(`${stage}：${publicGitText(stderr).trimEnd()}`, { cause: Object.assign(new Error(stage), { code: interrupted ? 'ABORT_ERR' : timedOut ? 'ETIMEDOUT' : code, signal: processGroup.interrupted || signal }) }))
     })
   })
 }
@@ -707,7 +692,7 @@ function workspaceCheckRecorder(checks: WorkspaceCheckRow[], issues: string[]) {
 
 async function verifyStaticWorkspace(root: string, checks: WorkspaceCheckRow[], issues: string[]) {
   const { inventoryWorkspaceChecks } = await import('./check.mts')
-  const inventory = inventoryWorkspaceChecks(root)
+  const inventory = await inventoryWorkspaceChecks(root)
   for (const report of inventory.repositories) {
     const path = relative(root, report.root) || '.'
     checks.push({ id: 'hep-check', path, status: report.ok ? 'passed' : 'failed', reason: report.error })

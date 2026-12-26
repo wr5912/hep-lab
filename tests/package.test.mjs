@@ -12,6 +12,9 @@ import { temporaryDirectory } from '../harness-engineering-platform/tests/suppor
 import { journeyAgentId } from './journey-contract.mts'
 import { branch as pluginBranch, repositories as pluginRepositories } from '../tools/plugin-release-contract.mts'
 import { makeTaggedFixture, publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
+import { parsePackageArguments, validatePackageExecution } from '../tools/package-arguments.mts'
+import { assertActiveBusinessConsumers } from '../tools/package-preflight.mts'
+import { runPackageOperation } from '../tools/package-operation.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
@@ -19,6 +22,45 @@ const json = path => JSON.parse(readFileSync(path, 'utf8'))
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const repositoryPaths = repositoryPathsForLayout(3, true)
 const candidateDirectoryRules = candidateDirectoryRulesFor({ workspace: '.', ...repositoryPaths })
+
+test('自动出包必须固定独立包目标，恢复只读原有批次参数', () => {
+  const flags = argv => parsePackageArguments(argv).values
+  const args = ['--release-candidate', '--environment', 'acceptance-amd64', '--kind', 'all', '--agent', 'security-operations-expert', '--auto']
+  assert.throws(() => validatePackageExecution('package', flags(args)), /目标地址/u)
+  validatePackageExecution('package', flags([...args, '--target-platform-url', 'http://platform.test/hep/']))
+  assert.throws(() => validatePackageExecution('package', flags(['--resume', 'batch', '--environment', 'lab'])), /--resume/u)
+  validatePackageExecution('package', flags(['--resume', 'batch', '--json']))
+})
+
+test('现行双包拒绝指向退役或不存在业务资产的插件消费登记', t => {
+  const business = temporaryDirectory(t, 'hep-current-consumer-')
+  write(join(business, 'manifest.yaml'), JSON.stringify({ agents: [
+    { agent_id: 'active-agent', status: 'active' }, { agent_id: 'old-agent', status: 'retired' },
+  ] }))
+  assertActiveBusinessConsumers(business, { 'business:active-agent': [] })
+  assert.throws(() => assertActiveBusinessConsumers(business, { 'business:old-agent': [] }), /现役业务智能体/u)
+})
+
+test('自动流程中断后保留已通过的阶段，来源变化需要新批次', async t => {
+  const root = temporaryDirectory(t, 'hep-package-resume-')
+  const options = { environment: 'acceptance-amd64', kind: 'all', agent: 'security-operations-expert', auto: true }
+  const input = { image: 'sha256:' + 'a'.repeat(64) }
+  const safe = message => message
+  await assert.rejects(runPackageOperation(root, options, safe, async (_values, work) => {
+    work.bind(input)
+    await work.step('platform', () => undefined)
+    await work.step('agent', () => { throw Error('独立包装配失败') })
+  }), /独立包装配失败/u)
+  const [resume] = readdirSync(join(root, '.hep/operations'))
+  await runPackageOperation(root, { resume }, safe, async (values, work) => {
+    assert.equal(values.environment, options.environment)
+    assert.deepEqual(work.previous.stages.map(row => [row.name, row.status]), [['platform', 'passed'], ['agent', 'failed']])
+    work.bind(input)
+  })
+  await assert.rejects(runPackageOperation(root, { resume }, safe, async (_values, work) => {
+    work.bind({ image: 'sha256:' + 'b'.repeat(64) })
+  }), /建立新批次/u)
+})
 
 test('合包仅独立包失败后复用已完成的平台 ZIP，重新校验文件和冻结来源', async t => {
   const root = temporaryDirectory(t, 'hep-platform-reuse-')

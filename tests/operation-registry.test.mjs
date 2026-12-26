@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { beginOperation, reconcileOperations, requireOperationScratch } from '../tools/operation-registry.mts'
+import { beginOperation, reconcileOperations, requireOperationScratch, resumeOperation } from '../tools/operation-registry.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { dockerMountFixture } from './operation-registry-fixture.mjs'
 
@@ -13,6 +13,18 @@ function fixture(t) {
   const mounts = dockerMountFixture(t, root)
   return { root, mounts }
 }
+
+test('已失败的打包批次可续接，活跃租约和错误批次类型拒绝接管', t => {
+  const { root } = fixture(t)
+  const first = beginOperation(root, { kind: 'release-package' })
+  first.saveProgress({ version: 1, completed: ['platform'] })
+  assert.throws(() => resumeOperation(root, first.id, 'release-package'), /仍由原进程持有/u)
+  first.close('failed')
+  assert.throws(() => resumeOperation(root, first.id, 'offline-install'), /批次类型/u)
+  const resumed = resumeOperation(root, first.id, 'release-package')
+  assert.deepEqual(resumed.progress(), { version: 1, completed: ['platform'] })
+  resumed.close('succeeded')
+})
 
 test('完成或失败后只回收登记暂存并保留原始证据', t => {
   const { root } = fixture(t)

@@ -45,13 +45,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "967fa3e9132cb07e5f54182908a5931f494865bc"
+      "commit": "9074eaff1ff1a7f04aee2431e227a2b07a15baa8"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "ffd785a9d6d7e883fa2fbb60add8e8d620c34827"
+      "commit": "9e45a8c909f648f6f58d613a82990619235b6b1c"
     },
     "data": {
       "path": "harness-engineering-platform-data",
@@ -69,7 +69,7 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "3188f96ec5f100910d53a9cfac9696b17f823de1"
+      "commit": "a5e6f29e9914a8183eac24c9f1fe59a9cf9d0a2c"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",
@@ -122,9 +122,6 @@
         "@hep-platform/release-info"
       ],
       "business:security-operations-expert": [
-        "@hep-business/release-info"
-      ],
-      "business:business-agent-research": [
         "@hep-business/release-info"
       ]
     },

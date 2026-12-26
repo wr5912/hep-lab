@@ -8,10 +8,26 @@ export function parsePackageArguments(argv: string[]) {
     'sources-only': { type: 'boolean' }, 'platform-tag': { type: 'string' }, 'business-tag': { type: 'string' },
     'runtime-bundle': { type: 'string' }, 'plugin-originals': { type: 'string' }, 'resilience-report': { type: 'string' }, 'accept-risk': { type: 'boolean' }, 'release-candidate': { type: 'boolean' },
     'reuse-platform': { type: 'string' }, 'journey-standalone': { type: 'boolean' }, 'plugin-publications': { type: 'string' }, 'target-platform-url': { type: 'string' },
+    preflight: { type: 'boolean' }, auto: { type: 'boolean' }, resume: { type: 'string' }, json: { type: 'boolean' },
   } })
 }
 
 export type PackageArguments = ReturnType<typeof parsePackageArguments>['values']
+
+export function validatePackageExecution(command: string, values: PackageArguments) {
+  if (values.resume !== undefined) {
+    assert.ok(command === 'package' && values.resume && Object.keys(values).every(key => ['root', 'resume', 'json'].includes(key)),
+      '使用 package --resume <批次 ID> [--json]')
+    return
+  }
+  if (!values.auto && !values.preflight) return
+  assert.ok(command === 'package' && values.environment && values['release-candidate'] && !values['dry-run'] && !values['reuse-platform']
+    && !(values.auto && values.preflight), '自动出包和输入预检使用 --release-candidate，须单独选择 --auto 或 --preflight')
+  if (values.auto) {
+    assert.ok(values.kind === 'all' && values.agent && (values['target-platform-url'] || values['journey-standalone']),
+      '--auto 需要 --kind all、--agent 及独立包的目标地址或旅程种子')
+  }
+}
 
 function validatePlatformReuse(path: string | undefined, candidate: boolean, kind: string) {
   if (path !== undefined && (!path || !candidate || kind !== 'platform')) {

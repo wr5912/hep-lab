@@ -1,0 +1,145 @@
+import { basename, dirname, join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { beginOperation, resumeOperation } from './operation-registry.mts'
+import { checkPackageInputs, packageWithPlan, resilienceEvidence,
+  type FrozenSources, type PackageOptions } from './package.mts'
+import { publicOutput, runPackageProcess } from './package-process.mts'
+import { releaseResilienceReport } from './resilience-evidence.mts'
+import type { PackageArguments } from './package-arguments.mts'
+
+type Stage = { name: string; startedAt: string; durationMs?: number; status: 'running' | 'passed' | 'failed'; error?: string }
+type Attempt = { output: string; stages: Stage[] }
+type Journal = { version: 1; options: PackageArguments; input?: unknown; attempts: Attempt[] }
+const kind = 'release-package'
+
+function resumeJournal(value: unknown): Journal {
+  const row = value as Journal | undefined
+  if (row?.version !== 1 || !row.options?.auto || !row.options.environment || row.options.kind !== 'all'
+    || !Array.isArray(row.attempts) || !row.attempts.every(item => typeof item.output === 'string' && Array.isArray(item.stages))) {
+    throw Error('缺少有效的打包阶段登记')
+  }
+  return row
+}
+
+export type PackageOperation = {
+  output: string
+  previous?: Attempt
+  log(name: string): string
+  bind(input: unknown): void
+  step<T>(name: string, run: () => T | Promise<T>): Promise<T>
+}
+
+export async function runPackageOperation(root: string, values: PackageArguments, safe: (message: string) => string,
+  run: (options: PackageArguments, progress: PackageOperation) => Promise<unknown>) {
+  const operation = values.resume ? resumeOperation(root, values.resume, kind) : beginOperation(root, { kind })
+  let journal: Journal | undefined
+  const progress = () => ({ version: 1, operationId: operation.id, ...(journal && { input: journal.input, attempts: journal.attempts }) })
+  console.error(`hep-lab package 批次 ${operation.id}`)
+  try {
+    journal = values.resume ? resumeJournal(operation.progress()) : { version: 1, options: values, attempts: [] }
+    const result = await runAttempt(root, journal, operation, safe, run)
+    operation.close('succeeded')
+    const report = { ...progress(), status: 'passed', result }
+    if (values.json || journal.options.json) console.log(JSON.stringify(report, null, 2))
+    else console.log(`双包预检通过。批次记录 ${operation.directory}`)
+    return report
+  } catch (cause) {
+    const error = safe((cause as Error).message)
+    operation.close('failed', { reason: error })
+    if (values.json || journal?.options.json) console.log(JSON.stringify({ ...progress(), status: 'failed', error }, null, 2))
+    throw cause
+  }
+}
+
+async function runAttempt(root: string, journal: Journal, operation: ReturnType<typeof beginOperation>, safe: (message: string) => string,
+  run: (options: PackageArguments, progress: PackageOperation) => Promise<unknown>) {
+  const previous = journal.attempts.at(-1)
+  const index = journal.attempts.length + 1
+  const base = resolve(root, journal.options.output ?? join(root, '.hep/releases', operation.id))
+  const output = previous ? join(dirname(base), `${basename(base)}-retry-${index}`) : base
+  const attempt: Attempt = { output, stages: [] }
+  journal.attempts.push(attempt)
+  const write = () => operation.saveProgress(journal)
+  write()
+  operation.recordRetained(output, '自动打包候选及后续预检')
+  return run({ ...journal.options, output }, {
+    output, previous,
+    log: name => join(operation.directory, `${index}-${name}.log`),
+    bind(input) {
+      const normalized = JSON.parse(JSON.stringify(input))
+      if (journal.input !== undefined && !isDeepStrictEqual(journal.input, normalized)) throw Error('冻结来源或配置变化，请用 --auto 建立新批次')
+      journal.input = normalized
+      write()
+    },
+    async step(name, action) {
+      const started = performance.now()
+      const stage: Stage = { name, startedAt: new Date().toISOString(), status: 'running' }
+      attempt.stages.push(stage)
+      write()
+      console.error(`hep-lab package ${name}`)
+      try {
+        const result = await action()
+        stage.status = 'passed'
+        return result
+      } catch (cause) {
+        stage.status = 'failed'
+        stage.error = safe((cause as Error).message)
+        throw cause
+      } finally {
+        stage.durationMs = Math.round(performance.now() - started)
+        write()
+      }
+    },
+  })
+}
+
+async function automaticResilience(root: string, values: PackageArguments, frozen: FrozenSources, operation: PackageOperation) {
+  const image = frozen.lock.image.id
+  const previous = operation.previous && join(operation.previous.output, releaseResilienceReport)
+  for (const file of [values['resilience-report'], previous]) {
+    if (!file) continue
+    const evidence = resilienceEvidence(root, file, false, image)
+    if (evidence.result.status === 'verified') return evidence
+  }
+  await ensureRuntimeAvailable(root, frozen, operation)
+  const file = operation.log('resilience-report')
+  await runPackageProcess(root, join(root, 'tools/hep-lab'), ['platform', 'test', 'resilience',
+    '--runtime-image', image, '--json', '--report', file], { log: operation.log('resilience') })
+  const evidence = resilienceEvidence(root, file, false, image)
+  if (evidence.result.status !== 'verified') throw Error(evidence.result.reason)
+  return evidence
+}
+
+async function ensureRuntimeAvailable(root: string, frozen: FrozenSources, operation: PackageOperation) {
+  try {
+    await runPackageProcess(root, 'docker', ['image', 'inspect', '--format', '{{.Id}}', frozen.lock.image.id], { capture: true })
+  } catch {
+    await runPackageProcess(root, join(root, 'tools/hep-lab'), ['runtime', 'verify', '--environment', frozen.lock.environment, '--load'],
+      { log: operation.log('runtime-load') })
+  }
+}
+
+export async function automaticPackage(root: string, kind: string, values: PackageOptions & PackageArguments, plan: any, frozen: FrozenSources, operation: PackageOperation) {
+  operation.bind({ repositories: frozen.repositories, inputs: frozen.lock, options: { kind, agent: values.agent,
+    target: values['target-platform-url'], journey: Boolean(values['journey-standalone']) } })
+  await operation.step('input-preflight', () => checkPackageInputs(root, plan, kind, values, frozen))
+  await operation.step('installation-contracts', () => runPackageProcess(root, process.execPath, ['--test',
+    'harness-engineering-platform/packages/tooling/hep-deploy/test/verify.test.mjs',
+    'harness-engineering-platform/packages/tooling/hep-deploy/test/installation-files.test.mjs'],
+  { log: operation.log('installation-contracts') }))
+  await operation.step('workspace-check', () => runPackageProcess(root, join(root, 'tools/hep-lab'),
+    ['check', '--strict', '--inventory', '--json'], { log: operation.log('workspace-check') }))
+  const { preflightRelease } = await import('./release.mts')
+  const previous = operation.previous
+  const verify = (path: string) => preflightRelease(root, path, message => console.error(message))
+  if (previous?.stages.some(stage => stage.name === 'verify-bundles' && stage.status !== 'running')
+    && previous.stages.some(stage => stage.name === 'agent' && stage.status === 'passed')) {
+    try { return await operation.step('recheck-bundles', () => verify(previous.output)) }
+    catch (error) { console.error(publicOutput((error as Error).message)) }
+  }
+  const evidence = await operation.step('resilience', () => automaticResilience(root, values, frozen, operation))
+  const reuse = previous?.stages.some(stage => stage.name === 'platform' && stage.status === 'passed')
+    && previous.stages.some(stage => stage.name === 'agent' && stage.status === 'failed') ? previous.output : undefined
+  const out = await packageWithPlan(root, values, plan, evidence, frozen, operation, reuse)
+  return operation.step('verify-bundles', () => verify(out!))
+}

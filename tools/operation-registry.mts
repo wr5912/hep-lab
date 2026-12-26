@@ -33,6 +33,7 @@ type Manifest = {
   finishedAt?: number
   retainUntil?: number
   reason?: string
+  progress?: unknown
   references: Reference[]
   scratch: Scratch[]
 }
@@ -444,6 +445,29 @@ export function beginOperation(root: string, options: { kind: string; archiveSha
     archiveSha256: options.archiveSha256, release, releaseIdentity: media ? identity(media) : undefined,
     report: options.report && resolve(root, options.report),
   })
+  return operationHandle(root, directory, id)
+}
+
+export function resumeOperation(root: string, id: string, kind: string) {
+  root = resolve(root)
+  const base = operationsDirectory(root, false)
+  if (!base || !batchName.test(id)) throw Error('待恢复批次 ID 无效')
+  const directory = join(base, id)
+  const start = processStart(process.pid)
+  if (!start) throw Error('无法登记恢复进程身份')
+  withBatchLock(directory, () => {
+    const manifest = readManifest(directory, id)
+    if (manifest.kind !== kind || retainedReason(manifest, Date.now())) throw Error('批次类型不匹配或仍由原进程持有')
+    Object.assign(manifest, { state: 'active', lease: { pid: process.pid, start, boot: bootId() } })
+    delete manifest.finishedAt
+    delete manifest.retainUntil
+    delete manifest.reason
+    writeManifest(directory, manifest)
+  })
+  return operationHandle(root, directory, id)
+}
+
+function operationHandle(root: string, directory: string, id: string) {
   const edit = <T>(fn: (manifest: Manifest) => T) => withBatchLock(directory, () => {
     const manifest = readManifest(directory, id)
     if (manifest.state !== 'active' || manifest.lease.pid !== process.pid || manifest.lease.start !== processStart(process.pid)) {
@@ -453,6 +477,14 @@ export function beginOperation(root: string, options: { kind: string; archiveSha
   })
   return {
     id, directory,
+    progress() { return edit(manifest => manifest.progress) },
+    saveProgress(progress: unknown) {
+      edit(manifest => {
+        manifest.progress = progress
+        if (Buffer.byteLength(JSON.stringify(manifest)) >= 120 * 1024) throw Error('阶段记录超过批次登记容量')
+        writeManifest(directory, manifest)
+      })
+    },
     createScratch(name: string, base?: string) {
       return edit(manifest => {
         if (!resourceName.test(name) || manifest.scratch.some(row => row.name === name)) throw Error('暂存名称无效或已经登记')

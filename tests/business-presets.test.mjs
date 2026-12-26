@@ -10,7 +10,7 @@ const workspace = resolve(import.meta.dirname, '..')
 const runtime = process.env.HEP_DSH
 const load = name => runtimeModule('@deepseek-ai/' + name, runtime)
 const runtimeHome = '/var/lib/dsh/profiles/web/harness-bundle/'
-const agentIds = ['security-operations-expert', 'business-agent-research']
+const agentId = 'security-operations-expert'
 
 function hostServices() {
   return {
@@ -66,23 +66,20 @@ function resolvePresetModules(rows, resolveNative) {
   return rows
 }
 
-for (const id of agentIds) {
-  test(`${id} 的主 Preset 与子角色可由 DSH 原生 Loader 装载`, async t => {
-    const { ctx, entries } = await mountPresets(t, id)
-    for (const entry of entries) {
-      const row = await ctx.agentPresets.resolve(entry.config.id)
-      assert.equal(row.broken, undefined, row.broken)
-    }
-    const compositions = ctx.agentPresets.inspectCompositions()
-    assert.equal(compositions.length, entries.length)
-    for (const row of compositions) assert.deepEqual(row.leakedServices, [], row.id)
-    assert.equal(ctx.get('policyDispatchAdmission'), undefined)
-    assert.equal(ctx.get('assetDiscoveryAdmission'), undefined)
-  })
-}
+test(`${agentId} 的主 Preset 与子角色可由 DSH 原生 Loader 装载`, async t => {
+  const { ctx, entries } = await mountPresets(t, agentId)
+  for (const entry of entries) {
+    const row = await ctx.agentPresets.resolve(entry.config.id)
+    assert.equal(row.broken, undefined, row.broken)
+  }
+  const compositions = ctx.agentPresets.inspectCompositions()
+  assert.equal(compositions.length, entries.length)
+  for (const row of compositions) assert.deepEqual(row.leakedServices, [], row.id)
+  assert.equal(ctx.get('policyDispatchAdmission'), undefined)
+  assert.equal(ctx.get('assetDiscoveryAdmission'), undefined)
+})
 
 test('主 Preset 的业务服务泄漏到根级时，DSH 拒绝装载', async t => {
-  const id = agentIds[0]
-  const { ctx } = await mountPresets(t, id, false)
-  assert.match((await ctx.agentPresets.resolve(id)).broken ?? '', /Preset services require isolate realms: assetDiscoveryAdmission/u)
+  const { ctx } = await mountPresets(t, agentId, false)
+  assert.match((await ctx.agentPresets.resolve(agentId)).broken ?? '', /Preset services require isolate realms: assetDiscoveryAdmission/u)
 })
