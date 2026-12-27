@@ -46,17 +46,26 @@ test('自动流程中断后保留已通过的阶段，来源变化需要新批�
   const options = { environment: 'acceptance-amd64', kind: 'all', agent: 'security-operations-expert', auto: true }
   const input = { image: 'sha256:' + 'a'.repeat(64) }
   const safe = message => message
+  let preparedPlatform
   await assert.rejects(runPackageOperation(root, options, safe, async (_values, work) => {
+    preparedPlatform = work.output
     work.bind(input)
     await work.step('platform', () => undefined)
     await work.step('agent', () => { throw Error('独立包装配失败') })
   }), /独立包装配失败/u)
   const [resume] = readdirSync(join(root, '.hep/operations'))
-  await runPackageOperation(root, { resume }, safe, async (values, work) => {
+  await assert.rejects(runPackageOperation(root, { resume }, safe, async (values, work) => {
     assert.equal(values.environment, options.environment)
-    assert.deepEqual(work.previous.stages.map(row => [row.name, row.status]), [['platform', 'passed'], ['agent', 'failed']])
+    assert.equal(work.previousPlatform, preparedPlatform)
     work.bind(input)
+    await work.step('input-preflight', () => { throw Error('暂时无可用空间') })
+  }), /暂时无可用空间/u)
+  const report = await runPackageOperation(root, { resume }, safe, async (_values, work) => {
+    work.bind(input)
+    assert.equal(work.previousPlatform, preparedPlatform)
+    assert.ok(work.previousResilienceReports.includes(join(root, '.hep/operations', resume, '1-resilience-report.log')))
   })
+  assert.deepEqual(report.attempts[0].stages.map(row => [row.name, row.status]), [['platform', 'passed'], ['agent', 'failed']])
   await assert.rejects(runPackageOperation(root, { resume }, safe, async (_values, work) => {
     work.bind({ image: 'sha256:' + 'b'.repeat(64) })
   }), /建立新批次/u)

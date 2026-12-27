@@ -23,7 +23,8 @@ function resumeJournal(value: unknown): Journal {
 
 export type PackageOperation = {
   output: string
-  previous?: Attempt
+  previousBundles?: string
+  previousPlatform?: string
   previousResilienceReports: string[]
   log(name: string): string
   bind(input: unknown): void
@@ -52,21 +53,29 @@ export async function runPackageOperation(root: string, values: PackageArguments
   }
 }
 
+function previousOutputs(attempts: Attempt[]) {
+  const passed = (attempt: Attempt, name: string) => attempt.stages.some(stage => stage.name === name && stage.status === 'passed')
+  const previousBundles = attempts.find(attempt => passed(attempt, 'agent') && attempt.stages.some(stage => stage.name === 'verify-bundles'))?.output
+  const previousPlatform = attempts.find(attempt => passed(attempt, 'platform')
+    && attempt.stages.some(stage => stage.name === 'agent' && stage.status === 'failed'))?.output
+  return { previousBundles, previousPlatform }
+}
+
 async function runAttempt(root: string, journal: Journal, operation: ReturnType<typeof beginOperation>, safe: (message: string) => string,
   run: (options: PackageArguments, progress: PackageOperation) => Promise<unknown>) {
-  const previous = journal.attempts.at(-1)
+  const previous = journal.attempts.slice().reverse()
   const index = journal.attempts.length + 1
   const base = resolve(root, journal.options.output ?? join(root, '.hep/releases', operation.id))
-  const output = previous ? join(dirname(base), `${basename(base)}-retry-${index}`) : base
+  const output = previous.length ? join(dirname(base), `${basename(base)}-retry-${index}`) : base
   const attempt: Attempt = { output, stages: [] }
   journal.attempts.push(attempt)
   const write = () => operation.saveProgress(journal)
   write()
   operation.recordRetained(output, '自动打包候选及后续预检')
   return run({ ...journal.options, output }, {
-    output, previous,
-    previousResilienceReports: journal.attempts.slice(0, -1).map((_attempt, offset) =>
-      join(operation.directory, `${offset + 1}-resilience-report.log`)).reverse(),
+    output, ...previousOutputs(previous),
+    previousResilienceReports: previous.flatMap((attempt, offset) => [join(attempt.output, releaseResilienceReport),
+      join(operation.directory, `${index - offset - 1}-resilience-report.log`)]),
     log: name => join(operation.directory, `${index}-${name}.log`),
     bind(input) {
       const normalized = JSON.parse(JSON.stringify(input))
@@ -98,8 +107,7 @@ async function runAttempt(root: string, journal: Journal, operation: ReturnType<
 
 async function automaticResilience(root: string, values: PackageArguments, frozen: FrozenSources, operation: PackageOperation) {
   const image = frozen.lock.image.id
-  const previous = operation.previous && join(operation.previous.output, releaseResilienceReport)
-  for (const file of [values['resilience-report'], previous, ...operation.previousResilienceReports]) {
+  for (const file of [values['resilience-report'], ...operation.previousResilienceReports]) {
     if (!file) continue
     const evidence = resilienceEvidence(root, file, false, image)
     if (evidence.result.status === 'verified') return evidence
@@ -146,16 +154,13 @@ export async function automaticPackage(root: string, kind: string, values: Packa
   await operation.step('workspace-check', () => runPackageProcess(root, join(root, 'tools/hep-lab'),
     ['check', '--strict', '--inventory', '--json'], { log: operation.log('workspace-check') }))
   const { preflightRelease } = await import('./release.mts')
-  const previous = operation.previous
   const verify = (path: string) => preflightRelease(root, path, message => console.error(message))
-  if (previous?.stages.some(stage => stage.name === 'verify-bundles' && stage.status !== 'running')
-    && previous.stages.some(stage => stage.name === 'agent' && stage.status === 'passed')) {
-    try { return await operation.step('recheck-bundles', () => verify(previous.output)) }
+  const { previousBundles, previousPlatform } = operation
+  if (previousBundles) {
+    try { return await operation.step('recheck-bundles', () => verify(previousBundles)) }
     catch (error) { console.error(publicOutput((error as Error).message)) }
   }
   const evidence = await operation.step('resilience', () => automaticResilience(root, values, frozen, operation))
-  const reuse = previous?.stages.some(stage => stage.name === 'platform' && stage.status === 'passed')
-    && previous.stages.some(stage => stage.name === 'agent' && stage.status === 'failed') ? previous.output : undefined
-  const out = await packageWithPlan(root, values, plan, evidence, frozen, operation, reuse)
+  const out = await packageWithPlan(root, values, plan, evidence, frozen, operation, previousPlatform)
   return operation.step('verify-bundles', () => verify(out!))
 }
