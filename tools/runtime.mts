@@ -19,7 +19,7 @@ export async function workspaceRuntime(root: string, environment: string) {
   return { ...runtime, program, data, arch: releaseArchitecture(program, data, environment), buildEnv: deploymentBuildEnvironment(data) }
 }
 
-async function buildBundle(root: string, api: Awaited<ReturnType<typeof workspaceRuntime>>, destination: string) {
+async function buildBundle(root: string, api: Awaited<ReturnType<typeof workspaceRuntime>>, destination: string, declarations?: string) {
   const { program, arch } = api
   const output = resolve(destination)
   persistentOutput(root, output)
@@ -29,7 +29,8 @@ async function buildBundle(root: string, api: Awaited<ReturnType<typeof workspac
   try {
     const report = join(pending, api.runtimeBuildEvidenceName)
     execFileSync('bash', [join(program, 'packages/runtime/hep-business-runtime/adapter/build-image.sh'),
-      '--arch', arch, '--no-cache', '--evidence-output', report], { cwd: program, env: { ...process.env, ...api.buildEnv }, stdio: ['inherit', 2, 2] })
+      '--arch', arch, '--no-cache', '--evidence-output', report,
+      ...(declarations ? ['--declarations', resolve(declarations)] : [])], { cwd: program, env: { ...process.env, ...api.buildEnv }, stdio: ['inherit', 2, 2] })
     const id = JSON.parse(readFileSync(report, 'utf8')).local_image_id
     assert.match(id, /^sha256:[a-f0-9]{64}$/u)
     execFileSync('docker', ['image', 'save', '--output', join(pending, api.runtimeArchiveName), id], { stdio: ['ignore', 2, 2] })
@@ -49,10 +50,10 @@ function loadOrVerify(api: Awaited<ReturnType<typeof workspaceRuntime>>, directo
 
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-    environment: { type: 'string' }, directory: { type: 'string' }, load: { type: 'boolean' }, help: { type: 'boolean' },
+    environment: { type: 'string' }, directory: { type: 'string' }, declarations: { type: 'string' }, load: { type: 'boolean' }, help: { type: 'boolean' },
   } })
   if (values.help || !positionals.length) {
-    console.log(`hep-lab runtime build --environment <环境> --directory <新原件目录>
+    console.log(`hep-lab runtime build --environment <环境> --directory <新原件目录> [--declarations <DSH 声明目录>]
 hep-lab runtime verify [--environment <环境>] [--directory <原件目录>] [--load]
 hep-lab runtime export --directory <交接目录>
 hep-lab runtime import --directory <原件目录> [--load]`)
@@ -61,13 +62,14 @@ hep-lab runtime import --directory <原件目录> [--load]`)
   const [command] = positionals
   assert.ok(positionals.length === 1 && ['build', 'verify', 'export', 'import'].includes(command), '未知 Runtime 操作')
   assert.ok(!values.load || ['verify', 'import'].includes(command), '--load 仅用于 verify 或 import')
+  assert.ok(values.declarations === undefined || command === 'build', '--declarations 仅用于 build')
   const root = resolve(import.meta.dirname, '..')
   const lock = readWorkspaceLock(root)
   const environment = values.environment ?? lock?.environment
   assert.ok(environment && (command === 'verify' || values.directory), '需要指定部署环境和原件目录')
   const api = await workspaceRuntime(root, environment)
   const { program, data, arch } = api
-  if (command === 'build') return buildBundle(root, api, values.directory!)
+  if (command === 'build') return buildBundle(root, api, values.directory!, values.declarations)
   const locked = lock?.environment === environment && api.validRuntimeBundleIdentity(lock?.image) ? lock.image : undefined
   const provided = values.directory && resolve(values.directory)
   if (command === 'verify') {
