@@ -19,11 +19,11 @@
     },
     "platform_plugins": {
       "url": "git@github.com:wr5912/dsh-platform-plugins.git",
-      "ref": "feat/PLATFORM-quasi-production-20261122"
+      "ref": "main"
     },
     "business_plugins": {
       "url": "git@github.com:wr5912/dsh-business-plugins.git",
-      "ref": "feat/PLATFORM-quasi-production-20261122"
+      "ref": "main"
     }
   },
   "skills": [
