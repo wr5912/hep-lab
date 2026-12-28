@@ -1,6 +1,6 @@
 # Harness 工程平台七仓库审查原则
 
-适用于平台、管理助手、业务智能体与插件的协作开发、升级和交付。本文由控制仓维护。审查智能体时同时使用[业务智能体架构设计与工程开发审查原则](https://github.com/wr5912/platform-manager-dsh-home/blob/feat/PLATFORM-quasi-production-20261122/docs/harness-research/agent-review.md)。两份原则的编号各自在本篇内解释。
+适用于平台、管理助手、业务智能体与插件的协作开发、升级和交付。本文由控制仓维护。审查智能体时同时使用[业务智能体架构设计与工程开发审查原则](https://github.com/wr5912/platform-manager-dsh-home/blob/main/docs/harness-research/agent-review.md)。两份原则的编号各自在本篇内解释。
 
 ## 一、第一性原理与审查目标
 
@@ -50,7 +50,7 @@ Package 给出唯一实现和公开接口。Bundle 明确组合、次序、补�
 
 ### 5. 可由代码确定的约束
 
-按 [ADR-0002](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/adr/0002-checks.md) 分配检查。H 核暂存区与提交说明，L 核全量合同及质量基线，B 核构建输入和依赖，I 核镜像内离线装载，D 核安装条件与介质，R 核实际启动。
+按 [ADR-0002](https://github.com/wr5912/harness-engineering-platform/blob/main/docs/adr/0002-checks.md) 分配检查。H 核暂存区与提交说明，L 核全量合同及质量基线，B 核构建输入和依赖，I 核镜像内离线装载，D 核安装条件与介质，R 核实际启动。
 
 1. 由仓库身份和执行点决定必需检查。删除登记、空集合、对象被替换、跳过或借用其他提交的报告都应失败。质量基线按具体问题追踪，旧项消失不能抵消新增项。
 2. 在构建、安装和启动的实际入口执行对应约束。目录检查依据选定版本和部署形态，覆盖越界目录、错误挂载、链接和清理保护。对每项约束保留最小失败、正常路径和合法边界三类样例。
@@ -168,5 +168,5 @@ DSH Session 与 HOME 保持原生。托管实例 `dsh-home/` 存放可写运行�
 ## 七、当前基线的权威依据
 
 - 在控制仓读取 `.hep/sources.json`、`.hep/workspace.lock.yaml` 与 `tests/journey-contract.mts`，用 `./tools/hep-lab-repos status`、`./tools/hep-lab workspace verify --fast` 和 `./tools/hep-lab check` 对照实况。
-- 程序仓以 `packages/host/hep-context/resources/directory-layout.json`、[数据归属](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/adr/0001-data-ownership.md)和[镜像边界](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/adr/0003-images-mcp.md)核对路径、持久化及交付输入。对照锁定 DSH 版本和实际加载的扩展逐项验证。
+- 程序仓以 `packages/host/hep-context/resources/directory-layout.json`、[数据归属](https://github.com/wr5912/harness-engineering-platform/blob/main/docs/adr/0001-data-ownership.md)和[镜像边界](https://github.com/wr5912/harness-engineering-platform/blob/main/docs/adr/0003-images-mcp.md)核对路径、持久化及交付输入。对照锁定 DSH 版本和实际加载的扩展逐项验证。
 - 专项验收沿用《Harness工程平台七仓新增功能建设方案与验收标准》和分阶段清单。F01–F03 对应 A01–A06，F04–F06 对应 A07–A12，F07 对应 A13–A16，F08、F09 分别对应 A17、A18。按实际回执区分本地验证、外部验证与正式签发。
