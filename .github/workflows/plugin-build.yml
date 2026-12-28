@@ -27,8 +27,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: wr5912/hep-lab
-          ref: d0f91e0d761dc0c46fc5198909121669361cf7b1
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: plugin-tool
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -39,4 +39,5 @@ jobs:
       - name: Build, install and test plugin archives
         env:
           PLUGIN_DOMAIN: ${{ inputs.domain }}
+          GH_TOKEN: ${{ github.token }}
         run: node plugin-tool/tools/plugin-tag-package.mts plugin-tool "$PLUGIN_DOMAIN" "$PWD/source" "$RUNNER_TEMP/batch"
