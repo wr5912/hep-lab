@@ -1,101 +1,99 @@
 # hep-lab
 
-五仓开发工作区（控制仓 + 四个子仓）。仓库职责和协作入口见 [AGENTS.md](AGENTS.md)。统一使用 Node.js 24.9+、Python 3.10+。Linux x64/ARM64 首次执行入口时，缺失或过旧的解释器会自动从官方发行源下载至本工作区 `.local/toolchain/`，统一生效并复用缓存，不替换系统解释器；已有兼容版本会直接复用。首次准备需要 Git、Bash、tar/gzip、摘要工具，以及 curl、wget 或已有 Python 3 的下载能力。完整平台的环境要求见[程序仓说明](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md#快速启动)。
+在同一台开发机上准备七个独立 Git 工作树，启动 Harness 工程平台，验证改动并生成离线交付包。仓库分工见 [研发指引](AGENTS.md)。跨仓评审见[七仓审查原则](REVIEW.md)，编写或修改说明先核对[保留与退役条件](REVIEW.md#文档保留与退役)。
 
-`workspace init` 优先通过 Git SSH 克隆，SSH 不可用时提示并尝试原配置来源。终端实时显示运行时下载、仓库传输、检出和上下文同步进度；已有仓库保持当前工作树。进度写入 stderr，stdout 保留 JSON 结果，便于保存和自动化读取。
+## 开发环境
 
-```sh
-git clone https://github.com/wr5912/hep-lab.git
+在 Linux x64 或 ARM64 上准备 Bash、Git、tar、gzip、摘要工具和任一下载工具（curl、wget 或 Python 3）。入口复用兼容的 Node.js 和 Python，缺失时下载到 `.hep/toolchain/`。平台服务还需要[程序仓所列依赖](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/README.md)。
+
+```bash
+git clone --branch feat/PLATFORM-quasi-production-20261122 https://github.com/wr5912/hep-lab.git
 cd hep-lab
-tools/hep-lab workspace init
-tools/hep-lab workspace diff
-tools/hep-lab workspace verify --fast
+./tools/hep-lab workspace init
+source ./tools/hep-env.sh --inherit
+./tools/hep-lab workspace verify --fast
+./tools/hep-lab workspace doctor
 ```
 
-`init` 按 [.hep-lab/sources.json](.hep-lab/sources.json) 的地址和 [workspace.lock.yaml](.hep-lab/workspace.lock.yaml) 的提交准备缺失的四个子仓，复用现有仓库但不切换、清理或覆盖工作树。已有提交与配置不同会给出提示并保留当前版本；需要更新时由开发者在对应仓执行 Git 操作。`sync` 在当前五仓版本上更新上下文投影，记录实际提交及 dirty 状态，不拉取代码。已有仓库按来源地址匹配远端，支持 `gitlab` 等名称；GitHub SSH/HTTPS 表示视为同一来源。
-
-`business-agents` 同时登记 GitHub `url` 和 GitLab `internal_url`。本机存在非回环的 `172.16.*.*` IPv4 地址时，初始化和拉取优先使用 GitLab；其他环境优先使用 GitHub。优先来源连接失败时尝试另一端，保留现有远端名称。两端使用同一份 Harness 和固定提交，合并后的内容保持同步。
-
-在 `172.16.*.*` 环境中，`init` 和实际 `pull` 会将仓库的 Git 提交邮箱设为 `luopeng@123.com`，保留提交者姓名。其他环境沿用原有 Git 身份，`show` 和 `--dry-run` 不改配置。
-
-目录布局如下，四个仓库分别独立维护 Git：
+`init` 按[来源清单](.hep/sources.json)和[版本锁](.hep/workspace.lock.yaml)准备缺少的子仓，保留已有工作树。新终端先加载环境。下载需要代理时用 `source ./tools/hep-env.sh --proxy http://127.0.0.1:7897`，用 `source ./tools/hep-env.sh` 关闭。使用程序仓的引导脚本时以 `--ref feat/PLATFORM-quasi-production-20261122` 选择同一控制仓分支。
 
 ```text
 hep-lab/
-├── harness-engineering-platform/
-├── platform-manager-dsh-home/
-└── manager-workspace/
-    ├── harness-engineering-platform-data/
-    └── business-agents/
+├── .agents/skills/                     # 共享研发方法
+├── .hep/                               # 来源、版本锁和工作区管理文件
+├── .tmp/                               # 本机缓存和临时工作文件
+├── harness-engineering-platform/        # 程序、宿主适配器、工具与平台测试
+├── harness-engineering-platform-data/   # 环境配置、MCP 分组与当前编排
+├── platform-manager-dsh-home/           # 管理助手原生 DSH HOME
+├── dsh-platform-plugins/                # 平台插件源码
+└── manager-workspace/                   # 管理助手唯一原生工作区
+    ├── .manager-workspace
+    ├── business-agents/                 # 各智能体的设计、验收与 Harness
+    ├── dsh-business-plugins/            # 业务插件源码
+    └── .tmp/                           # 按任务创建
 ```
 
-管理助手从 `manager-workspace/` 开始工作；`HARNESS_ASSET_ROOT` 指向其中的数据仓库，业务仓库通过来源登记解析。管理 HOME 的研发覆盖文件是可选的；没有该本地文件时使用其版本化 `README.md` 作为仓库上下文。
+管理助手通过平台接口查阅授权数据和编排。开发者共用业务工作树，按本人身份提交。会话和附件按归属授权。业务 Web 实例默认 HTTP、无需登录，访问协议与登录方式分别配置。
 
-在当前 Bash 会话中统一选择下载代理，入口会显示启用状态。填写一个 HTTP/HTTPS 代理地址即可供 HTTP、HTTPS 下载及支持 `ALL_PROXY` 的工具共用；本机地址直连。平台与智能体启动时保持直连，代理设置不写入镜像或业务 Harness。SSH 和 Docker daemon 的网络不由这些环境变量接管。
+## 同步与验证
 
-```sh
-source ./tools/hep-env.sh --proxy http://127.0.0.1:7897  # 开启下载代理
-source ./tools/hep-env.sh                              # 关闭下载代理
-./tools/hep-lab-repos pull
-```
+控制仓的 `git status` 只显示本仓改动。联合更新前先核对每仓分支和预演结果，解决冲突或本地改动后重新预演。
 
-后续项目命令继承本次选择，不必逐条设置环境变量。使用安装包时，对应入口为程序目录中的 `bin/hep-env.sh`。
-
-```sh
-tools/hep-lab workspace sync                 # 首次默认相对符号链接，之后沿用当前模式
-tools/hep-lab workspace sync --mode copy     # 完整复制，适合容器与交付目录
-tools/hep-lab workspace sync --mode symlink  # 切回开发链接
-tools/hep-lab workspace doctor
-tools/hep-lab workspace status               # 聚合控制仓与四个子仓的分支、提交、dirty 状态
-tools/hep-lab workspace test smoke           # 环境生效、控制仓测试与工作区检查
-```
-
-一次查看工作区控制仓及四个子仓（共五仓）的 Git 状态，包括路径、远端、分支、当前提交及是否有未提交改动：
-
-```sh
+```bash
 ./tools/hep-lab-repos status
-./tools/hep-lab-repos status --json
-./tools/hep-lab-repos status --check
+mkdir -p .tmp/work
+./tools/hep-lab-repos pull --dry-run --json > .tmp/work/pull.json
+./tools/hep-lab-repos pull --from-preview .tmp/work/pull.json
+./tools/hep-lab workspace diff
+./tools/hep-lab workspace sync
+./tools/hep-lab workspace verify --fast
 ```
 
-不指定子命令时默认执行 `status`，`show` 保留为兼容别名。普通状态查询只读本地 Git 信息，`upstream_commit` 和领先、落后计数来自本地的远端跟踪引用。
+`sync` 记录本机实际来源和研发上下文。要改变共同基线，先核对各子仓提交和环境摘要，再更新版本锁。推送后用 `./tools/hep-lab-repos status --check` 比对工作树、HEAD 和远端目标分支。
 
-五仓推送后用 `status --check` 直接读取各仓远端目标分支的 SHA，并比较规范工作树的 HEAD 和未提交差异。远端查询失败、提交仍有差异、工作树仍有未提交文件时，命令返回非零，并列出原因。检查本身只读，不 fetch、不更新跟踪引用，也不改动工作树。
+- 服务状态用 `./tools/hep-lab platform platform status` 检查。默认平台入口为 `http://127.0.0.1:18120/hep/`。
+- `workspace verify --fast` 核对来源、实体布局及插件来源。完整 `workspace verify` 一并运行适用的仓库规则、业务资产、程序治理和冻结编排检查。报告列出执行范围和跳过原因。旧布局的只读核验使用 `--historical`。按[测试入口](tests/README.md)选取回归。
+- 本地状态与缓存以 `workspace migrate-layout --dry-run` 预演。数据仓移至集成根使用部署 CLI 的 `relocate --workspace --dry-run`。两种迁移分别核对挂载、工作树、写入状态和回执，按[数据根迁移说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md#数据根迁移)执行。
+- 回收临时文件先用 `./tools/hep-lab gc --tmp --dry-run`，核对归属后用 `--apply`。发布制品和 Docker 资源分别用 `./tools/hep-lab gc`、`./tools/hep-lab platform gc` 预览。迁移打包机的 APT 缓存可用 `./tools/hep-lab image-cache export --arch amd64` 和 `import --arch amd64 --directory <备份目录>`。
 
-拉取五个仓库的最新 `main` 代码时，工具先尝试安全更新控制仓，再逐一对 clean 且已位于目标分支的工作树执行快进更新；控制仓或子仓存在未提交改动、detached HEAD 或其他分支时会保留工作树并报告未更新对象：
+## 插件签发
 
-```sh
-tools/hep-lab-repos pull
-tools/hep-lab-repos pull --dry-run
+平台和业务插件仓各自用 `plugins-vX.Y.Z` 签发源码。维护者给通过 `verify / build` 并已合入目标分支的提交创建 SSH 签名附注标签，成功推送即完成签发。仓库规则限制标签创建者并禁止移动和删除。受信任的签名公钥由控制仓登记。
+
+在所属插件仓签发时，将仓库名和已合入的提交作为输入。以下以平台插件为例。
+
+```bash
+git -c gpg.format=ssh -c user.signingkey=<签名密钥路径> tag -s plugins-v1.0.0 \
+  -m repository=wr5912/dsh-platform-plugins <合入提交>
+git push origin refs/tags/plugins-v1.0.0
 ```
 
-只投影清单显式列出的 Skill；整个包连同 references、scripts、assets 一起处理。目标被手工修改时停止覆盖并显示路径，先保存改动或移到唯一来源。删除清单项会移除未经修改的旧投影；新增未管理文件保持原样并提示。两种模式都不复制运行时凭据、HOME 或会话。
+七仓首次选用时验证签名与合入记录，制包并通过离线装载检查后才更新工作区锁。业务插件仓的 `.github/platform-plugin-tag.json` 锁定测试用的平台标签及 Git 标签对象。仅更新业务版本时可省略 `--platform-tag`。
 
-`.hep-lab/manifest.json` 记录来源提交、工作树状态、包摘要和物化方式。`hep-lab.yaml` 保持平台运行入口兼容；这些本地结果均不提交。重复同步无变化时不改写文件。`--root <目录>` 可指定已包含本仓上下文源码与配置的工作区；命令从任意 cwd 启动都默认使用脚本所属工作区。
+升级业务插件依赖的平台版本时，运行 `./tools/hep-lab plugin platform-dependency <平台签名标签>`。将验签后生成的 JSON 写入业务插件仓的版本锁。PR 的 `verify / build` 用该平台版本的实际归档完成兼容验证，合入后再给业务仓签发版本。
 
-`.hep-lab/operations/` 保存单次发布与验收的本地工作文件，包括日志、回执、传输 bundle 和临时检出副本，与 `evidence/`、`state/`、`releases/` 一并忽略。`.hep-lab/sources.json`、`workspace.lock.yaml`、`PLAN.md` 和 `VALIDATION.md` 继续纳入版本管理。
-
-根仓只管理工作区入口、来源清单和共享开发 Skill。四个子仓目录是独立克隆，均由根仓 `.gitignore` 排除；根仓不记录子仓文件、gitlink 或 `.gitmodules`。根仓 `git status` 只显示控制文件，聚合状态使用 `status`。`verify` 校验五仓来源锁、工作树和索引边界，不读取业务运行数据。
-
-统一打包从控制仓发起；环境定义唯一位于数据仓 `config/deployment.yaml`，由程序仓解析。一个命令完成标准镜像准备、运行依赖收集与出包，准备期间可联网，目标机安装不联网：
-
-```sh
-./tools/hep-lab package --environment acceptance-amd64 --agent security-operations-expert --kind all \
-  --output .hep-lab/releases/amd64-001
+```bash
+./tools/hep-lab lock --platform-tag plugins-v1.0.0 --business-tag plugins-v1.0.0 --output .hep/evidence/<交接目录>
 ```
 
-`--kind platform|agent|all` 选择平台包、独立包或两者；仅指定 `--agent` 时默认为独立包，`--dry-run` 只展示准备及打包步骤。完整平台资源在目标架构的打包机准备；环境的 `platform.python` 可指定用于打包锁定 Python 依赖的解释器，省略时使用统一环境入口的 Python。`lab` 保留 ARM64 环境，`acceptance-amd64` 用于 AMD64 离线验收。工作树和来源锁差异只提醒，平台包包含当前已保存工作树。入口统一委托程序仓 `platform/dsh-deploy`，日志保存在发布目录。
+首次制包会读 GitHub 的合入检查记录。公开 API 达到请求上限时，复用已有 GitHub 登录所提供的 `GH_TOKEN`。后续打包及恢复可全程离线。
 
-完整平台包和独立智能体包统一输出 ZIP64 与 `.zip.sha256`。将 ZIP 和同目录生成的 `install.sh` 放到目标机，执行 `./install.sh --archive <安装包.zip> [安装参数]`，一次解压、离线准备宿主依赖、安装并启动；平台安装参数可指定 `--prefix <五仓根>/harness-engineering-platform --data-root <五仓根>/manager-workspace/harness-engineering-platform-data --host <目标IPv4>`。入口复用系统已有的 Python 标准库或 ZIP 解压功能，包内自带后续运行的 Node、pnpm、Python 与 Runtime；缺少 Docker/Compose 时以 root 使用随包资源准备。
+默认原件保存在 `.hep/state/plugin-originals/`。留存交接目录，损坏或迁移工作区时用 `lock --plugin-originals <交接目录>` 从锁恢复。正式候选可显式使用 `--plugin-publications <交接目录>`。已签发的两份历史 Release 和原件供回读。
 
-平台 ZIP 解压根直接保持上方五仓相对目录；安装材料集中于 `install/`（`install.sh`、`manifest.json`、`offline/`、`images/`、`host-resources/`、`repositories/`）。手工解包后从该根执行 `./install/install.sh [安装参数]`。默认安装五仓根为 `~/hep-lab/`，外层 `install.sh` 负责解压并调用同一个包内安装入口。
+## 标准 Runtime 原件
 
-平台程序的统一子命令可从同一入口透传：`./tools/hep-lab platform test env-check`、`./tools/hep-lab platform platform status`、`./tools/hep-lab platform deploy --help`。工作区控制仍由本仓 `tools/hep-lab*` 负责，平台仓只维护平台和部署实现。
+工作区锁将 Image ID、构建指纹及原件摘要绑定到一个环境和架构。用 `runtime build --environment <环境> --directory <新目录>` 在隔离 Docker 环境构建，再换空白 Docker 环境运行 `lock --runtime-bundle <新目录> --environment <环境>`，完成归档恢复、断网检查和显式登记。普通 Git 来源更新沿用已登记的镜像。
 
-全量验证使用 `tools/hep-lab workspace test core --environment <环境> [--agent <ID>] [--release <发布目录>]`；也可选择 `python`、`node`、`gui`、`browser`、`mock`、`mcp`、`compositions`、`assistant`、`agents`、`image`、`instance`、`harness`、`resilience`、`deploy`、`export` 套件。`deploy` 使用指定发布目录或最新完成的本机架构平台 ZIP，在独立目录离线安装并验证；`mcp` 在同一次私有安装中继续验证托管与独立连接，没有安装包时明确报告阻塞。`node`、`browser`、`core` 可用 `--runtime-image <ImageID或tag>` 选择已有 Runtime。`browser` 在标准 Runtime 内验证原生浏览器工具、登录、操作和中文截图；单独运行 `agents` 时可用 `--agent` 限定对象，`core` 始终验证全部 active 智能体。`--agent` 同时选择 GUI、助手只读验收和独立导出的业务来源；助手写入验收使用唯一命名的 test01 临时文件并还原，未指定时导出网络安全运营专家。报告及完整步骤日志默认写入 `.hep-lab/evidence/`，`--report` 可指定其他磁盘，安装测试也在该报告的证据目录中执行。真实驱动保留会话证据，经产品入口删除自身测试实例。
+用 `runtime export --directory <交接目录>` 导出同字节归档与构建回执，其他打包机执行 `runtime import --directory <交接目录> --load` 验证并恢复。平台和联合候选从该原件出包，独立导出现场则使用已安装平台登记的原件。
 
-锁文件记录五仓、标准镜像 ID 与构建指纹、Runtime 锁摘要及配置文件摘要。控制仓自身记录生成锁时的基线提交，发布目录的锁记录实际五仓 HEAD，避免提交哈希自引用。生成锁使用 JSON 兼容 YAML，工作区引导不额外安装解析器。发布目录包含 `release.manifest.yaml`、`workspace.lock.yaml`、`config.snapshot.json`、`platform-bundle/`、`agent-bundles/`、`evidence/` 和 `logs/`；配置快照仅记录来源引用和摘要，原生配置由平台打包器装配。失败记录也保留在该发布目录。全部发布产物本地忽略，不能提交或公开含现场配置的安装包。
+## 离线交付
 
-开发 Skill 使用 Codex 的 [AGENTS.md 发现规则](https://learn.chatgpt.com/docs/agent-configuration/agents-md)和[原生 Skill 发现规则](https://learn.chatgpt.com/docs/build-skills)。管理助手的运行技能由 DSH HOME 原生发现，不投影到开发工作区。完整平台运行检查和业务效果验收见程序仓 [README.md](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md) 与项目验收矩阵。
+数据仓 `config/deployment.yaml` 选择环境。用 `./tools/hep-lab package --environment <环境> --dry-run` 预览准备步骤。平台介质恢复受管工作树和冻结插件制品。业务快照保留锁定提交与当前资产声明所需的固定依赖。独立包交付指定智能体的运行资产。
 
-工作区工具、原生上下文和技能发现的当前验证范围见[工作区验收](.hep-lab/VALIDATION.md)。
+在七仓干净检出中执行 `./tools/hep-lab package --release-candidate --environment <环境> --kind all --agent <智能体> --target-platform-url <地址> --auto --json`，核对实际输入并生成两份同批介质及签发预检。将 `--auto` 换成 `--preflight` 可只核对输入。失败回执记录批次 ID，使用 `./tools/hep-lab package --resume <批次ID> --json` 复验原件后继续。安装、升级和回退使用部署工具的对应入口。
+
+打包机没有正在运行的目标平台时，使用 `--target-platform-url <目标站点地址>` 为独立包指定 MCP 入口。打包回执记录本次目标，异站凭据在目标环境配置。
+
+正式候选需要锁定的 Runtime、插件原件和绑定程序提交与 Image ID 的韧性报告。恢复镜像后，用 `./tools/hep-lab platform test resilience --runtime-image <Image ID> --report <报告文件>` 生成回执。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md)。
+
+正式签发用 `./tools/hep-lab release` 复核七份来源及[同一候选的 01–12 旅程证据](tests/README.md#0112-核心用户旅程)。旧批次可用 `--historical --dry-run` 复核。
