@@ -6,8 +6,9 @@ import { join } from 'node:path'
 
 export const domains = ['platform', 'business'] as const
 export type Domain = typeof domains[number]
-export const branch = 'feat/PLATFORM-quasi-production-20261122'
-export const ref = `refs/heads/${branch}`
+export const branch = 'main'
+export const historicalReleaseBranch = 'feat/PLATFORM-quasi-production-20261122'
+export const ref = `refs/heads/${historicalReleaseBranch}`
 export const environment = 'plugin-release'
 export const reviewerId = 183038978
 export const signerWorkflow = 'wr5912/hep-lab/.github/workflows/plugin-release.yml'

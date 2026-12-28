@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildPluginArchives, pluginNodeVersion, pluginPnpmVersion } from './plugin-build.mts'
-import { branch, digest, hex, integer, json, manifestFile, npmName, reportFile, repositories, sha, version,
+import { digest, hex, integer, json, manifestFile, npmName, reportFile, repositories, sha, version,
   type Archive, type Domain } from './plugin-release-contract.mts'
-import { fetchPluginTag, tagObjectFile, validateTagPin, validateTagSource, versionTag,
+import { fetchPluginTag, pluginTagBranch, tagObjectFile, validateTagPin, validateTagSource, versionTag,
   type MergeEvidence, type TagPin, type TagSource } from './plugin-tag.mts'
 import { testScratch } from './storage.mts'
 
@@ -39,7 +39,7 @@ function buildTestReport(source: TagSource, checkout: string, packages: Archive[
 export function validateTaggedManifest(manifest: TaggedManifest, report: TaggedTestReport, domain: Domain, pin: TagPin) {
   validateTagPin(pin)
   assert.ok(manifest?.schemaVersion === 3 && manifest.repository === repositories[domain].name
-    && manifest.repositoryId === repositories[domain].id && manifest.branch === branch
+    && manifest.repositoryId === repositories[domain].id && manifest.branch === pluginTagBranch(domain, pin)
     && integer(manifest.merge?.pull) && sha.test(manifest.merge?.head) && integer(manifest.merge?.check)
     && hex.test(manifest.testReportSha256), '插件归档缺少对应来源及合入检查')
   assert.deepEqual(manifest.source, { tag: pin.tag, objectId: pin.objectId, commit: pin.commit }, '归档来源与签名标签不同')
@@ -72,7 +72,8 @@ export async function buildTagPackage(root: string, domain: Domain, tag: string,
     platform && { directory: platform.directory, packages: platform.manifest.packages })
   const report = Buffer.from(json(buildTestReport(tagged.source, checkout, packages)))
   const manifest: TaggedManifest = { schemaVersion: 3, repository: repositories[domain].name, repositoryId: repositories[domain].id,
-    branch, source: tagged.source, merge: tagged.merge, testReportSha256: digest(report), packages, ...(platform && { platform: platform.pin }) }
+    branch: pluginTagBranch(domain, tagged.source), source: tagged.source, merge: tagged.merge,
+    testReportSha256: digest(report), packages, ...(platform && { platform: platform.pin }) }
   const bytes = Buffer.from(json(manifest))
   const pin = { ...tagged.source, manifestSha256: digest(bytes) }
   for (const [file, raw] of [[tagObjectFile, tagged.raw], [manifestFile, bytes], [reportFile, report]] as const) {

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { branch, hex, integer, repositories, sha, type Domain } from './plugin-release-contract.mts'
+import { branch, hex, historicalReleaseBranch, integer, repositories, sha, type Domain } from './plugin-release-contract.mts'
 
 export const versionTag = /^plugins-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u
 export const tagObjectFile = 'plugin-tag.git'
@@ -11,6 +11,15 @@ const publicKey = /^(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) [A-Z
 export type TagSource = { tag: string; objectId: string; commit: string }
 export type TagPin = TagSource & { manifestSha256: string }
 export type MergeEvidence = { pull: number; head: string; check: number }
+// 两个签名对象已用迁移前的合入记录签发。新标签只能使用 main。
+const historicalTagObjects = {
+  platform: 'ebcd008f0ed5627fea6e656a7abfd2dc629d8928',
+  business: 'ca098617328f6cf4b7bc73aef5c91c0e10401c61',
+}
+
+export function pluginTagBranch(domain: Domain, source: TagSource) {
+  return historicalTagObjects[domain] === source.objectId ? historicalReleaseBranch : branch
+}
 
 const gitEnvironment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
 export function pluginGit(root: string, args: string[], input?: Buffer) {
@@ -77,23 +86,27 @@ export async function fetchPluginTag(root: string, domain: Domain, tag: string, 
   const tagRef = `refs/tags/${tag}`
   pluginGit(checkout, ['init', '--quiet', '--object-format=sha1'])
   pluginGit(checkout, ['remote', 'add', 'origin', remote])
-  pluginGit(checkout, ['fetch', '--quiet', '--no-tags', 'origin', `${tagRef}:${tagRef}`,
-    `refs/heads/${branch}:refs/remotes/origin/hep-protected`])
+  pluginGit(checkout, ['fetch', '--quiet', '--no-tags', 'origin', `${tagRef}:${tagRef}`])
   const objectId = pluginGit(checkout, ['rev-parse', tagRef + '^{tag}']).toString().trim()
   const commit = pluginGit(checkout, ['rev-parse', tagRef + '^{commit}']).toString().trim()
   if (pinnedObject) assert.equal(objectId, pinnedObject, '远端平台标签与业务仓锁定对象不同')
   const source = { tag, objectId, commit }
   const raw = pluginGit(checkout, ['cat-file', 'tag', objectId])
   verifyPluginTag(domain, source, raw, pluginSigningKeys(root, domain))
-  pluginGit(checkout, ['merge-base', '--is-ancestor', commit, 'refs/remotes/origin/hep-protected'])
+  const publishedOn = pluginTagBranch(domain, source)
+  if (publishedOn === branch) {
+    pluginGit(checkout, ['fetch', '--quiet', '--no-tags', 'origin', `refs/heads/${branch}:refs/remotes/origin/hep-protected`])
+    pluginGit(checkout, ['merge-base', '--is-ancestor', commit, 'refs/remotes/origin/hep-protected'])
+  }
 
   const api = `repos/${repo.name}`
   const [repository, target, pulls] = await Promise.all([
-    queryGitHub(api), queryGitHub(`${api}/branches/${encodeURIComponent(branch)}`),
+    queryGitHub(api), publishedOn === branch ? queryGitHub(`${api}/branches/${branch}`) : undefined,
     queryGitHub(`${api}/commits/${commit}/pulls?per_page=100`),
   ])
-  assert.ok(repository.id === repo.id && target.name === branch && target.protected === true, '插件仓身份或分支保护不符合合同')
-  const merged = pulls.filter((pull: any) => pull.base?.repo?.id === repo.id && pull.base.ref === branch
+  assert.ok(repository.id === repo.id && (publishedOn !== branch || target?.name === branch && target.protected === true),
+    '插件仓身份或分支保护不符合合同')
+  const merged = pulls.filter((pull: any) => pull.base?.repo?.id === repo.id && pull.base.ref === publishedOn
     && pull.merged_at && pull.merge_commit_sha === commit)
   assert.equal(merged.length, 1, '插件标签须指向经目标分支 PR 合入的提交')
   const pull = merged[0]
