@@ -16,6 +16,7 @@ import { listRepositories } from '../tools/hep-lab-repos.mts'
 import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { privateAccountEnvironment } from './account-home.mts'
 import { initialAdministratorCheck, initialAdministrators, initializeJourneyAccounts, loginJourneyAccount, readJourneyAccount } from './journey-account.mts'
+import { readStatus } from './journey-status.mts'
 import { runMcpAcceptance } from './mcp.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { checkpointEvidence, platformArchiveCheck, readConfigurationHandoff } from './journey-checks.mts'
@@ -466,8 +467,20 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const native = (method: string, request: unknown = {}) => rpc('api', method, { args: { [method === 'session/list' ? '_request' : 'request']: request } })
   async function loginAndInventory(stage: string) {
-    const status = parse((await cli('status', ['--json'])).stdout)
-    check(`${stage}状态属于本次安装且就绪`, status.status === 'running' && status.programRoot === program && status.dataRoot === data && status.owner !== 'systemd', { pid: status.pid, owner: status.owner, programRoot: status.programRoot, dataRoot: status.dataRoot })
+    const expected = resumedPlatform()
+    assert.ok(expected, `${stage}缺少归属本次安装的受管进程`)
+    const status = await readStatus(async () => {
+      const value = parse((await cli('status', ['--json'])).stdout)
+      const { status, pid, birth, owner, programRoot, dataRoot, url, publicUrl } = value
+      const owned = pid === expected.pid && birth === expected.birth && owner === 'direct'
+        && programRoot === program && dataRoot === data && url === expected.url && publicUrl === expected.publicUrl
+      if (owned && ['starting', 'unavailable'].includes(status)) {
+        throw Object.assign(new Error(`${stage}平台未就绪（PID ${pid}，${status}）`), { rpcCode: 'unavailable' })
+      }
+      check(`${stage}状态属于本次安装且就绪`, owned && status === 'running',
+        { status, pid, birth, owner, programRoot, dataRoot, url, publicUrl })
+      return value
+    }, cancellation.signal)
     base = new URL(status.publicUrl || status.url)
     if (resumed) {
       const live = resumedPlatform()
