@@ -4,10 +4,10 @@
 
 ## 开发环境
 
-在 Linux x64 或 ARM64 上准备 Bash、Git、tar、gzip、摘要工具和任一下载工具（curl、wget 或 Python 3）。入口复用兼容的 Node.js 和 Python，缺失时下载到 `.hep/toolchain/`。平台服务还需要[程序仓所列依赖](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/README.md)。
+在 Linux x64 或 ARM64 上准备 Bash、Git、tar、gzip、摘要工具和任一下载工具（curl、wget 或 Python 3）。入口复用兼容的 Node.js 和 Python，缺失时下载到 `.hep/toolchain/`。平台服务还需要[程序仓所列依赖](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md)。
 
 ```bash
-git clone --branch feat/PLATFORM-quasi-production-20261122 https://github.com/wr5912/hep-lab.git
+git clone --branch main https://github.com/wr5912/hep-lab.git
 cd hep-lab
 ./tools/hep-lab workspace init
 source ./tools/hep-env.sh --inherit
@@ -15,7 +15,7 @@ source ./tools/hep-env.sh --inherit
 ./tools/hep-lab workspace doctor
 ```
 
-`init` 按[来源清单](.hep/sources.json)和[版本锁](.hep/workspace.lock.yaml)准备缺少的子仓，保留已有工作树。新终端先加载环境。下载需要代理时用 `source ./tools/hep-env.sh --proxy http://127.0.0.1:7897`，用 `source ./tools/hep-env.sh` 关闭。使用程序仓的引导脚本时以 `--ref feat/PLATFORM-quasi-production-20261122` 选择同一控制仓分支。
+`init` 按[来源清单](.hep/sources.json)和[版本锁](.hep/workspace.lock.yaml)准备缺少的子仓，保留已有工作树。新终端先加载环境。下载需要代理时用 `source ./tools/hep-env.sh --proxy http://127.0.0.1:7897`，用 `source ./tools/hep-env.sh` 关闭。使用程序仓的引导脚本时以 `--ref main` 选择同一控制仓分支。
 
 ```text
 hep-lab/
@@ -53,7 +53,7 @@ mkdir -p .tmp/work
 
 - 服务状态用 `./tools/hep-lab platform platform status` 检查。默认平台入口为 `http://127.0.0.1:18120/hep/`。
 - `workspace verify --fast` 核对来源、实体布局及插件来源。完整 `workspace verify` 一并运行适用的仓库规则、业务资产、程序治理和冻结编排检查。报告列出执行范围和跳过原因。旧布局的只读核验使用 `--historical`。按[测试入口](tests/README.md)选取回归。
-- 本地状态与缓存以 `workspace migrate-layout --dry-run` 预演。数据仓移至集成根使用部署 CLI 的 `relocate --workspace --dry-run`。两种迁移分别核对挂载、工作树、写入状态和回执，按[数据根迁移说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md#数据根迁移)执行。
+- 本地状态与缓存以 `workspace migrate-layout --dry-run` 预演。数据仓移至集成根使用部署 CLI 的 `relocate --workspace --dry-run`。两种迁移分别核对挂载、工作树、写入状态和回执，按[数据根迁移说明](https://github.com/wr5912/harness-engineering-platform/blob/main/docs/platform-design/23_离线一键打包与安装.md#数据根迁移)执行。
 - 回收临时文件先用 `./tools/hep-lab gc --tmp --dry-run`，核对归属后用 `--apply`。发布制品和 Docker 资源分别用 `./tools/hep-lab gc`、`./tools/hep-lab platform gc` 预览。迁移打包机的 APT 缓存可用 `./tools/hep-lab image-cache export --arch amd64` 和 `import --arch amd64 --directory <备份目录>`。
 
 ## 插件签发
@@ -94,6 +94,6 @@ git push origin refs/tags/plugins-v1.0.0
 
 打包机没有正在运行的目标平台时，使用 `--target-platform-url <目标站点地址>` 为独立包指定 MCP 入口。打包回执记录本次目标，异站凭据在目标环境配置。
 
-正式候选需要锁定的 Runtime、插件原件和绑定程序提交与 Image ID 的韧性报告。恢复镜像后，用 `./tools/hep-lab platform test resilience --runtime-image <Image ID> --report <报告文件>` 生成回执。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/docs/platform-design/23_离线一键打包与安装.md)。
+正式候选需要锁定的 Runtime、插件原件和绑定程序提交与 Image ID 的韧性报告。恢复镜像后，用 `./tools/hep-lab platform test resilience --runtime-image <Image ID> --report <报告文件>` 生成回执。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/main/docs/platform-design/23_离线一键打包与安装.md)。
 
 正式签发用 `./tools/hep-lab release` 复核七份来源及[同一候选的 01–12 旅程证据](tests/README.md#0112-核心用户旅程)。旧批次可用 `--historical --dry-run` 复核。
