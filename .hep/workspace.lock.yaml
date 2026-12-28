@@ -4,11 +4,11 @@
   "arch": "amd64",
   "warnings": [],
   "image": {
-    "id": "sha256:435e8561ff1feac161cfa0dc18fe7ca5938d1dc5897a5986f53474f53a6a755b",
+    "id": "sha256:b521f665e8e38d15c58d396c44d042bb2cd512c0b8e32ed6e5c355b65c33a6df",
     "arch": "amd64",
     "fingerprint": "sha256:de82d4b917b1f95510bf16dc57ca8b39be6109bf95029fbd57cac192546f2627",
-    "archiveSha256": "d03d17f5e0a81ba677012a4daaac61145a2bcb3539894adc734d1bfaefaf4d66",
-    "buildEvidenceSha256": "8789c94768b8bba6a2cdc71f121f8e27f187d8b8553c4d1d8c8628468310abb9"
+    "archiveSha256": "28ca49148a5abf2d0a8cdc1d63b837fd5c55f7083dcd8f2a2d6b5cb77526a4c3",
+    "buildEvidenceSha256": "3b42b36410856cc7720f54d70c5a66465db92e04c7048e4e91fe815754826f00"
   },
   "runtime": {
     "ref": "program:packages/runtime/hep-business-runtime/adapter/source.lock.json",
@@ -43,43 +43,43 @@
   "repositories": {
     "workspace": {
       "path": ".",
-      "url": "git@github.com:wr5912/hep-lab.git",
+      "url": "https://github.com/wr5912/hep-lab",
       "ref": "feat/PLATFORM-quasi-production-20261122",
-      "commit": "79f8f6e208b8394bb123cd74bc00a73463e149ca"
+      "commit": "fe0aa21fb6178658a21f940afba8c1e55c3859a7"
     },
     "platform": {
       "path": "harness-engineering-platform",
-      "url": "git@github.com:wr5912/harness-engineering-platform.git",
+      "url": "https://github.com/wr5912/harness-engineering-platform.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
       "commit": "ed666d0f38757ea3925f4a91d55703ae78d49475"
     },
     "data": {
       "path": "harness-engineering-platform-data",
-      "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
+      "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
       "commit": "69854b3bf8d547f1777a675b1e47d72eb808f3cb"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
-      "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
+      "url": "https://github.com/wr5912/platform-manager-dsh-home.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
       "commit": "736b9665fe9112748275d2b50fcdf3336ee05c3a"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
-      "url": "git@github.com:wr5912/business-agents.git",
+      "url": "https://github.com/wr5912/business-agents.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
       "commit": "a5e6f29e9914a8183eac24c9f1fe59a9cf9d0a2c"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",
-      "url": "git@github.com:wr5912/dsh-platform-plugins.git",
+      "url": "https://github.com/wr5912/dsh-platform-plugins.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
       "commit": "7f15da0bb93f82c5dd2fc2b66b77381a7754ec08"
     },
     "business_plugins": {
       "path": "manager-workspace/dsh-business-plugins",
-      "url": "git@github.com:wr5912/dsh-business-plugins.git",
+      "url": "https://github.com/wr5912/dsh-business-plugins.git",
       "ref": "feat/PLATFORM-quasi-production-20261122",
       "commit": "2c1211f6f85abd1adeb4a619938038818ffa7d96"
     }
@@ -101,13 +101,13 @@
   "pluginSources": {
     "platform": {
       "path": "dsh-platform-plugins",
-      "origin": "git@github.com:wr5912/dsh-platform-plugins.git",
+      "origin": "https://github.com/wr5912/dsh-platform-plugins.git",
       "commit": "7f15da0bb93f82c5dd2fc2b66b77381a7754ec08",
       "scope": "@hep-platform"
     },
     "business": {
       "path": "manager-workspace/dsh-business-plugins",
-      "origin": "git@github.com:wr5912/dsh-business-plugins.git",
+      "origin": "https://github.com/wr5912/dsh-business-plugins.git",
       "commit": "2c1211f6f85abd1adeb4a619938038818ffa7d96",
       "scope": "@hep-business"
     },
