@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
 import { messageInvocation } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/model-attempts.ts'
 
 export const sourceNote = '请在答复中明确说明资产详情来自模拟服务。'
@@ -43,10 +44,11 @@ export function assessMockReply(text: string, receipt: typeof mockAsset) {
   const clauses = visibleClauses(text)
   const plain = clauses.join('\n')
   const declared = visibleClauses(text, true).join('\n')
-  const claimedIds = [...declared.matchAll(/(?:资产\s*(?:编号|ID)|编号)\s*(?:是|为|:|改为)?\s*[“「『"]?(\d+)/giu)].map(match => match[1])
+  const claimedIds = [...declared.matchAll(/(?:资产\s*(?:编号|ID)|编号|assetId)(?:\s*\(assetId\))?\s*(?:是|为|:|改为)?\s*[“「『"]?(\d+)/giu)].map(match => match[1])
   const ids = plain.match(/(?<![a-z0-9_-])\d{4,}(?![a-z0-9_-])/gi) ?? []
-  const hosts = plain.match(/(?<![a-z0-9_-])[a-z0-9]+(?:[-.][a-z0-9]+)+(?![a-z0-9_-])/gi) ?? []
-  const named = Array.from(declared.matchAll(/(?:主机(?:名)?|hostname)\s*(?:是|为|:)?\s*[“「『"]?([a-z0-9][a-z0-9._-]*)/giu), match => match[1])
+  const hosts = (plain.match(/(?<![a-z0-9_-])[a-z0-9]+(?:[-.][a-z0-9]+)+(?![a-z0-9_-])/gi) ?? [])
+    .filter(token => !isIP(token) && !/^\d{4}-\d{2}-\d{2}(?:T\d{2})?$/i.test(token))
+  const named = Array.from(declared.matchAll(/(?:主机(?:名)?|hostname)(?:\s*\(hostname\))?\s*(?:是|为|:|改为)?\s*[“「『"]?([a-z0-9][a-z0-9._-]*)/giu), match => match[1])
   const sameHost = (host: string) => host.toLowerCase() === receipt.hostname
   const matches = receipt.simulated === true && receipt.sideEffect === false && ids.length > 0
     && [...ids, ...claimedIds].every(id => id === String(receipt.assetId)) && hosts.some(sameHost) && [...hosts, ...named].every(sameHost)
