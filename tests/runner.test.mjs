@@ -1133,7 +1133,7 @@ test('resilience 留存平台故障矩阵报告并传播未完成状态', async 
   const platform = join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support')
   mkdirSync(platform, { recursive: true })
   writeFileSync(join(platform, 'hep'), '#!/bin/bash\n' +
-    '[[ "$1 $2 $3 $4" == "test resilience --json --report" && "$HARNESS_TEST_DSH_IMAGE" == "fixture-image" ]] || exit 9\n' +
+    '[[ "$1 $2 $3 $4" == "test resilience --json --report" && "$6 $7" == "--runtime-image fixture-image" ]] || exit 9\n' +
     'printf \'%s\\n\' \'{"complete":false,"results":[{"id":"postgres-offline","status":"pending"}]}\' > "$5"\nexit 1\n', { mode: 0o755 })
   writeFileSync(join(root, 'tests/harness.mts'), '')
   const result = await runTests({ root, suite: 'resilience', runtimeImage: 'fixture-image', report: 'report.json' })

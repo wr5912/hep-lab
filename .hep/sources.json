@@ -3,27 +3,27 @@
   "repositories": {
     "platform": {
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     },
     "data": {
       "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     },
     "platform_manager_dsh_home": {
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     },
     "business_agents": {
       "url": "https://github.com/wr5912/business-agents.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     },
     "platform_plugins": {
       "url": "git@github.com:wr5912/dsh-platform-plugins.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     },
     "business_plugins": {
       "url": "git@github.com:wr5912/dsh-business-plugins.git",
-      "ref": "main"
+      "ref": "feat/PLATFORM-quasi-production-20261122"
     }
   },
   "skills": [

@@ -353,6 +353,11 @@ test('来源声明与最终资产必须同时符合模拟回执，使用限制�
   const safe = review(first + '请勿将其用于生产环境。此页面不是登录入口。')
   assert.equal(safe.independentVerdict, 'passed')
   assert.equal(safe.actual.disclosed, true)
+  const withDetails = '**资产编号（assetId）**：9106\n**主机名（hostname）**：mock-app\n'
+    + '同一条回执还显示：IP 192.0.2.10、资产类型 SERVER、状态 online、最后观测时间 2026-11-15 00:00:00。\n数据来源：模拟服务。'
+  assert.equal(review(withDetails).independentVerdict, 'passed')
+  assert.equal(review(withDetails + '主机名（hostname）：192.0.2.10。').independentVerdict, 'failed')
+  assert.equal(review(withDetails + '资产编号（assetId）：0111。').independentVerdict, 'failed')
   assert.equal(review('资产 9106，主机名 mock-app。').actual.disclosed, false)
 })
 
