@@ -52,8 +52,8 @@ function verifyGroup(group: Group | undefined, serverId: string) {
     && !member.resourceUris?.length && !member.resourceTemplates?.length, '私有 MCP 分组应只发布选定的一个只读工具')
 }
 
-/** 新登记的来源在首次发现完成前可以返回空目录。已发布的内容仍按分组合同逐项校验。 */
-export async function waitForGroupTools<T extends { tools: unknown[] }>(
+/** 新登记的来源在首次发现完成前可以返回空目录。 */
+export async function waitForPublishedTools<T extends { tools: unknown[] }>(
   list: (signal: AbortSignal) => Promise<T>, signal = AbortSignal.timeout(60_000),
 ): Promise<T> {
   try {
@@ -65,7 +65,7 @@ export async function waitForGroupTools<T extends { tools: unknown[] }>(
     }
   } catch (error) {
     if (!signal.aborted) throw error
-    throw Error('带令牌的 v2 分组目录在等待期限内未发布工具', { cause: error })
+    throw Error('带令牌的 v2 目录在等待期限内未发布工具', { cause: error })
   }
 }
 
@@ -141,7 +141,7 @@ export async function verifyMcpTestGroup({ platform, workspaceId, group, mockRev
   const client = new Client({ name: 'hep-journey-02', version: '1' }, { versionNegotiation: { mode: 'auto' } })
   try {
     await client.connect(new StreamableHTTPClientTransport(groupUrl, { requestInit: { redirect: 'error', headers: { Authorization: `Bearer ${token}` } } }))
-    const catalog = await waitForGroupTools(signal => client.listTools(undefined, { signal }))
+    const catalog = await waitForPublishedTools(signal => client.listTools(undefined, { signal }))
     const supported = catalog.tools[0]
     assert.ok(catalog.tools.length === 1 && supported?.name === toolName
       && supported.inputSchema?.properties?.assetId?.type === 'integer' && supported.inputSchema?.required?.includes('assetId'), '带令牌的 v2 组目录未按实际配置仅发布预期工具')

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { probeFeedbackReadiness, verifyConfigurationForInstance } from './configuration.mts'
-import { registerMcpTestGroup, verifyMcpTestGroup, waitForGroupTools } from './configuration-mcp.mts'
+import { registerMcpTestGroup, verifyMcpTestGroup, waitForPublishedTools } from './configuration-mcp.mts'
 
 test('02 容许新增 MCP 来源发现期间目录为空，保留发布内容供严格校验', async () => {
   const declared = { tools: [{ name: 'get_soc_asset_by_asset_id' }] }
   const responses = [{ tools: [] }, declared]
   const attempts = []
-  const result = await waitForGroupTools(async signal => {
+  const result = await waitForPublishedTools(async signal => {
     assert.ok(signal instanceof AbortSignal)
     const reading = responses.shift()
     assert.ok(reading)
@@ -18,7 +18,7 @@ test('02 容许新增 MCP 来源发现期间目录为空，保留发布内容供
   assert.deepEqual(attempts, [{ tools: [] }, declared])
   assert.equal(result, declared)
   const controller = new AbortController()
-  await assert.rejects(waitForGroupTools(async () => {
+  await assert.rejects(waitForPublishedTools(async () => {
     controller.abort()
     return { tools: [] }
   }, controller.signal), /等待期限内未发布工具/)

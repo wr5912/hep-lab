@@ -11,11 +11,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
+import { contractDigest } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/contract-catalog.ts'
 import { mcpRuntimeCatalogPath } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/runtime-catalog.ts'
 import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelBinding, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
 import { measureModelUsage } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
 import { waitForSessionTools } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/evaluation-wait.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
+import { waitForPublishedTools } from './configuration-mcp.mts'
 import { journeyMockUrl, localizeMcpAddresses, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
 
@@ -33,7 +35,7 @@ const connectionFields = new Set(['specUrl', 'url', 'managementUrl', 'insecureSk
 const sourceId = 'ai-soc-master'
 const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
 
-type Platform = (method: string, payload?: unknown) => Promise<any>
+type Platform = (method: string, payload?: unknown, signal?: AbortSignal) => Promise<any>
 type PrivateTarget = { base: URL; data: string; workspaceId: string }
 type McpServer = { id: string; enabled: boolean; url?: string; specUrl?: string; tools?: { mode: string; names: string[] } } & Record<string, unknown>
 type McpGroup = { id: string; members: Array<{
@@ -99,6 +101,7 @@ function verifyMockConnectivity(configuration: McpConfiguration, mock: URL) {
     assert.ok(stage02MockConnection(server, mock), `本轮无需启用的 MCP 来源仍处于启用状态：${server.id}`)
   }
   assert.deepEqual(configuration.value.groups, onlyMockAssetGroups(configuration.value, mock), '私有验收分组仍发布固定资产查询以外的工具或资源')
+  return master
 }
 
 export function verifyRuntimeProjection(data: string, configuration: McpConfiguration) {
@@ -112,6 +115,52 @@ export function verifyRuntimeProjection(data: string, configuration: McpConfigur
   return projection.revision as string
 }
 
+function isMockAssetTool(tool: any) {
+  return tool.name === rawTool && tool.inputSchema?.properties?.assetId?.type === 'integer'
+    && tool.inputSchema?.required?.includes('assetId')
+}
+
+async function verifyMockPublication(platform: Platform, target: PrivateTarget, configuration: McpConfiguration, server: McpServer) {
+  const { sharedToken } = configuration.value
+  assert.match(sharedToken, /^[a-f0-9]{64}$/, '平台未准备 v2 发布令牌')
+  const endpoint = new URL(`mcp/servers/${sourceId}/v2`, target.base)
+  const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/client')).href)
+  const client = new Client({ name: 'hep-journey-mock-publication', version: '1' }, { versionNegotiation: { mode: 'auto' } })
+  const signal = AbortSignal.timeout(60_000)
+  let acceptedDigest: string | undefined
+  try {
+    await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { redirect: 'error', headers: { Authorization: `Bearer ${sharedToken}` } } }), { signal })
+    const { tools } = await waitForPublishedTools(async signal => {
+      const catalog = await client.listTools(undefined, { signal })
+      if (catalog.tools.length || acceptedDigest) return catalog
+      const runtime = await platform('mcp/list', {}, signal)
+      const connection = runtime.connections?.find((item: { id: string }) => item.id === sourceId)
+      assert.ok(runtime.workspace_id === target.workspaceId && connection?.kind === 'mcp-http'
+        && connection.endpointUrl === journeyMockUrl && connection.credential_configured === false, '资产来源未在私有工作区装载指定 Mock')
+      const status = connection.contract
+      if (status?.state !== 'spec_drift' || status.stage !== 'catalog') return catalog
+
+      // 审批对象由私有 Mock 的实测原生目录计算，避免接受切换前的待确认合同。
+      const { probeMcpContract } = await import('../harness-engineering-platform/packages/host/hep-mcp/src/contract-probe.ts')
+      const observed = await probeMcpContract({ ...server,
+        platformFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, redirect: 'error' }),
+      }, signal)
+      assert.ok('catalog' in observed && observed.catalog.tools.some(tool => isMockAssetTool(tool.definition ?? {})),
+        '本机待确认 MCP 合同缺少固定的资产查询')
+      const digest = contractDigest(observed.catalog)
+      assert.equal(status.pendingDigest, digest, '平台待确认合同与实测 Mock 目录不一致')
+      assert.equal((await readMcpConfiguration(platform)).revision, configuration.revision, '确认 Mock 合同前配置修订已改变')
+      const confirmed = await platform('mcp/acceptContract', { serverId: sourceId, digest }, signal)
+      assert.ok(confirmed?.state === 'ready' && confirmed.lkgDigest, '平台未确认 Mock 合同')
+      acceptedDigest = digest
+      return catalog
+    }, signal)
+    assert.ok(tools.length === 1 && isMockAssetTool(tools[0]), '平台 v2 目录须仅发布固定 Mock 资产查询')
+    assert.equal((await readMcpConfiguration(platform)).revision, configuration.revision, '验证 Mock 发布后配置修订已改变')
+    return { endpoint: endpoint.href, tool: rawTool, ...(acceptedDigest ? { acceptedDigest } : {}) }
+  } finally { await client.close() }
+}
+
 async function discoverMockAssetTool(mock: URL, signal?: AbortSignal) {
   const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/client')).href)
   const client = new Client({ name: 'hep-journey-03-discovery', version: '1' }, { versionNegotiation: { mode: 'auto' } })
@@ -121,8 +170,7 @@ async function discoverMockAssetTool(mock: URL, signal?: AbortSignal) {
     await client.connect(new StreamableHTTPClientTransport(mock, { requestInit: { redirect: 'error' } }), request)
     const { tools } = await client.listTools(undefined, request)
     const matching = tools.filter((item: { name: string }) => item.name === rawTool)
-    assert.ok(matching.length === 1 && matching[0].inputSchema?.properties?.assetId?.type === 'integer'
-      && matching[0].inputSchema?.required?.includes('assetId'), 'Mock MCP 源目录缺少预期的固定资产只读工具或参数合同已变化')
+    assert.ok(matching.length === 1 && isMockAssetTool(matching[0]), 'Mock MCP 源目录缺少预期的固定资产只读工具或参数合同已变化')
     return { source: sourceId, endpoint: mock.href, method: 'tools/list', tool: rawTool, requiredInteger: 'assetId' }
   } finally { await client.close() }
 }
@@ -155,7 +203,7 @@ export async function prepareMockConnectivity({ platform, target, installation }
   const mock = mockEndpoint()
   const { repositories } = workspaceDirectoryLayout(installation)
   assert.ok(target.base.protocol === 'http:' && (target.base.hostname === '127.0.0.1' || target.base.hostname === mock.hostname)
-    && target.base.port && !target.base.username && !target.base.password && !target.base.search && !target.base.hash
+    && target.base.port && target.base.pathname.endsWith('/') && !target.base.username && !target.base.password && !target.base.search && !target.base.hash
     && realpathSync(installation) === installation
     && target.program === join(installation, repositories.program) && realpathSync(target.program) === target.program
     && target.data === join(installation, repositories.data) && realpathSync(target.data) === target.data,
@@ -180,12 +228,13 @@ export async function prepareMockConnectivity({ platform, target, installation }
   })
   async function verify() {
     const readback = await readMcpConfiguration(platform)
-    verifyMockConnectivity(readback, mock)
+    const server = verifyMockConnectivity(readback, mock)
     assert.equal(readback.revision, change.readback.revision, '私有安装的 MCP 配置修订已改变')
     assert.ok(isDeepStrictEqual(readback.value, change.readback.value), '实际读回的 MCP 配置超出了本轮改动')
     return {
       ...change.evidence, beforeRevision: change.snapshot.original.revision, afterRevision: readback.revision,
       endpoint: journeyMockUrl, runtimeProjectionRevision: verifyRuntimeProjection(target.data, readback),
+      publication: await verifyMockPublication(platform, target, readback, server),
       disabledSourceIds: readback.value.servers.filter(server => server.enabled === false).map(server => server.id),
       narrowedGroupIds: readback.value.groups.filter((group, index) => !isDeepStrictEqual(group, change.snapshot.original.value.groups[index])).map(group => group.id),
       retainedSourceIds: readback.value.servers.filter(server => server.enabled !== false && server.id !== sourceId).map(server => server.id),
@@ -262,7 +311,7 @@ export function codeOnlyAssetReplyMatches(reply: string, asset: typeof mockAsset
 
 /** 通过业务网关验收原生会话的运行路由、工具目录与固定 Mock 回执。 */
 export async function probeInstanceSession({ platform, target, instance, modelSelection, cookie, signal, progress, save, toolReady,
-  checkpoint, resumable = false, prompt = mockAssetDetailPrompt, verifyReply, codeOnly = false }: InstanceSessionContext) {
+  checkpoint, resumable = false, prompt, verifyReply, codeOnly = false }: InstanceSessionContext) {
   const { name, source_id } = instance
   const selection = modelRoute(modelSelection)
   const selectedSource = businessIdentity(source_id)
@@ -377,7 +426,9 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     pendingRequestId = requestId
     const started = Date.now(), deadline = started + 180_000
     let nextNotice = started + 20_000
-    const accepted = checkpoint ? { accepted: true } : await native('session/prompt', { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: prompt }] })
+    const text = prompt ?? (codeOnly ? mockAssetDetailPrompt
+      : `请仅用 ${toolName} 只读查询一次资产，参数 assetId 为整数 9106。请根据工具回执告诉我资产编号和主机名。`)
+    const accepted = checkpoint ? { accepted: true } : await native('session/prompt', { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text }] })
     assert.equal(accepted?.accepted, true, '业务实例未受理原生请求')
     let turn: any[] = [], rows: any[] = [], begin: any, end: any
     let observed = -1
