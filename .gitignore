@@ -11,6 +11,7 @@
 /.hep-lab/releases
 /.local/
 # Manager sessions, probes, user attachments and one-off exports stay local.
+/manager-workspace/.hep-lab/operations/
 /manager-workspace/.local/
 /manager-workspace/.soc-probe/
 /manager-workspace/*.csv

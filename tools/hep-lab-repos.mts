@@ -81,7 +81,7 @@ export function listRepositories(root: string): RepositoryState[] {
 }
 
 function checkDelivery(state: RepositoryState) {
-  const checkedRef = state.key === 'workspace' ? 'main' : state.ref ?? 'main'
+  const checkedRef = state.ref ?? 'main'
   const checkIssues: string[] = []
   let remoteCommit: string | null = null
   if (state.error) return { ...state, checkedRef, remoteCommit, checkIssues: [state.error] }
