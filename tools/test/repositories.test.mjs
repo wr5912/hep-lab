@@ -166,6 +166,8 @@ test('交付检查发现临时工作树推送后原工作树未同步，即使�
   git(publisher, 'add', 'published.txt')
   git(publisher, 'commit', '-qm', 'publish')
   git(publisher, 'push', source, 'HEAD:refs/heads/main')
+  // 不同 Git 版本可能在推送时更新跟踪引用，显式准备原工作树未同步的场景。
+  git(data, 'update-ref', 'refs/remotes/origin/main', initial)
   git(data, 'worktree', 'remove', publisher)
 
   const drift = cli('--check')
