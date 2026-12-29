@@ -11,6 +11,7 @@ git clone --branch main https://github.com/wr5912/hep-lab.git
 cd hep-lab
 ./tools/hep-lab workspace init
 source ./tools/hep-env.sh --inherit
+pnpm --dir harness-engineering-platform/scripts/check install --frozen-lockfile
 ./tools/hep-lab workspace verify --fast
 ./tools/hep-lab workspace doctor
 ```
