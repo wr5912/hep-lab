@@ -1,0 +1,94 @@
+name: 保护主线
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+    inputs:
+      domain:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  repository:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DOMAIN: ${{ inputs.domain || 'control' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 检查合入差异
+        env:
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+        run: |
+          case "$DOMAIN" in
+            program) restored=884392d79f79d773650b8c80c6663878d3a8d8e3 ;;
+            business) restored=bbf3ce3ef0dc2d4a78fa8c96d64d7fcc64aca3a5 ;;
+            *) restored= ;;
+          esac
+          # 只有完整恢复到已知基线时，才以该基线的历史字节为准。
+          if [[ -n "$restored" ]] &&
+             git merge-base --is-ancestor "$restored" "$BASE_COMMIT" &&
+             git diff --quiet "$restored" HEAD -- . ':(exclude).github/workflows/repository-pr.yml'; then
+            BASE_COMMIT="$restored"
+          fi
+          git diff --check "$BASE_COMMIT" HEAD
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: ${{ !inputs.domain || inputs.domain == 'program' }}
+        with:
+          node-version: 24.22.3
+      - name: 准备基线测试的 Python 环境
+        if: ${{ inputs.domain == 'program' || inputs.domain == 'business' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/hep-check"
+          "$RUNNER_TEMP/hep-check/bin/python" -m pip install PyYAML==6.0.3
+          echo "$RUNNER_TEMP/hep-check/bin" >> "$GITHUB_PATH"
+      - name: 检查各仓合同
+        run: |
+          case "$DOMAIN" in
+            control)
+              node --experimental-transform-types --test tools/test/workspace.test.mjs tools/test/repositories.test.mjs
+              ;;
+            program)
+              PYTHONPATH="$PWD/runtime/research" node --experimental-transform-types --test platform/deploy/test/git.test.mjs platform/deploy/test/repository.test.mjs
+              ;;
+            data)
+              python3 - <<'PY'
+          import json
+          from pathlib import Path
+          names = ['repositories', 'sites', 'assistant-workspace']
+          docs = {name: json.loads(Path('config', name + '.json').read_text()) for name in names}
+          repos = docs['repositories']['repositories']
+          assert len(repos) == len({repo['id'] for repo in repos}), '仓库角色重复'
+          assert all('internal_url' not in repo for repo in repos), '部署仓地址须由项目明确配置'
+          business = {repo['id']: repo['ref'] for repo in repos if repo['id'] in {'business-agents', 'dsh-business-plugins'}}
+          assert business == {'business-agents': 'main', 'dsh-business-plugins': 'main'}, '两业务仓的主线必须是 main'
+          assert docs['assistant-workspace']['businessRepositoryId'] in business, '助手业务来源未登记'
+          PY
+              ;;
+            manager)
+              python3 -m pip install PyYAML==6.0.3
+              python3 - <<'PY'
+          import json
+          import yaml
+          from pathlib import Path
+          profile = Path('profiles/harness-platform')
+          manifest = json.loads((profile / 'package.json').read_text())
+          bundles = manifest['dsh']['profile']['bundles']
+          assert len(bundles) == len(set(bundles)), '管理 Profile 存在重复 Bundle'
+          assert '@deepseek-ai/dsh-web-app' in bundles, '管理 Profile 缺少 DSH Web 入口'
+          assert isinstance(yaml.load((profile / 'cordis.patch.yml').read_text(), Loader=yaml.BaseLoader), list)
+          PY
+              ;;
+            business)
+              python3 -m pip install pytest==9.2.0
+              python3 -m pytest -q tools/test_check_agents.py
+              ;;
+            *) exit 2 ;;
+          esac
