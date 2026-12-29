@@ -496,6 +496,10 @@ async function packageWorkspace(root: string, kind: string, environment: string,
   const frozen = values['release-candidate'] ? await (operation ? operation.step('frozen-sources', freeze) : freeze()) : undefined
   const opts = { ...values, environment, 'target-platform-url': target }
   const automation = frozen && await prepareCandidatePackage(root, kind, opts, frozen, operation)
+  if (frozen) {
+    const { assertActiveBuildCompilers } = await import('./package-preflight.mts')
+    await assertActiveBuildCompilers(join(root, frozen.repositories.platform.path), join(root, frozen.repositories.business_agents.path))
+  }
   const plan = await planPackage(root, kind, environment, opts, frozen)
   if (values.preflight) {
     console.log(JSON.stringify(await checkPackageInputs(root, plan, kind, values, frozen!), null, 2))

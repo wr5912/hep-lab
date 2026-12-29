@@ -13,7 +13,7 @@ import { journeyAgentId } from './journey-contract.mts'
 import { branch as pluginBranch, repositories as pluginRepositories } from '../tools/plugin-release-contract.mts'
 import { makeTaggedFixture, publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
 import { parsePackageArguments, validatePackageExecution } from '../tools/package-arguments.mts'
-import { assertActiveBusinessConsumers } from '../tools/package-preflight.mts'
+import { assertActiveBuildCompilers, assertActiveBusinessConsumers } from '../tools/package-preflight.mts'
 import { runPackageOperation } from '../tools/package-operation.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
@@ -39,6 +39,21 @@ test('现行双包拒绝指向退役或不存在业务资产的插件消费登�
   ] }))
   assertActiveBusinessConsumers(business, { 'business:active-agent': [] })
   assert.throws(() => assertActiveBusinessConsumers(business, { 'business:old-agent': [] }), /现役业务智能体/u)
+})
+
+test('正式候选拒绝现役 Harness 的旧工具链回执', async t => {
+  const business = temporaryDirectory(t, 'hep-current-receipt-')
+  const program = fileURLToPath(new URL('../harness-engineering-platform', import.meta.url))
+  const { assetCompiler } = await import('../harness-engineering-platform/packages/host/hep-engineering/src/asset-compiler.ts')
+  const { receipt: compiler } = assetCompiler(program)
+  write(join(business, 'manifest.yaml'), JSON.stringify({ agents: [
+    { agent_id: 'active-agent', status: 'active', path: 'agents/active-agent' },
+  ] }))
+  const harness = join(business, 'agents/active-agent/harness.yaml')
+  write(harness, JSON.stringify({ asset_builds: { plugin: { compiler } } }))
+  await assertActiveBuildCompilers(program, business)
+  write(harness, JSON.stringify({ asset_builds: { plugin: { compiler: { ...compiler, platform_lock_sha256: '0'.repeat(64) } } } }))
+  await assert.rejects(assertActiveBuildCompilers(program, business), /agents\/active-agent\/harness.yaml.*重新受控构建/u)
 })
 
 test('自动流程中断后保留已通过的阶段，来源变化需要新批次', async t => {
