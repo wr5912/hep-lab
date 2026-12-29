@@ -258,14 +258,16 @@ function publicationReader(root: string, data: any, lock: PluginSourceLocks, ide
   } }
 }
 
-function checkLockedSource(lock: PluginSourceLocks, domain: Domain, commit: string) {
+function checkLockedSource(lock: PluginSourceLocks, domain: Domain, commit: string, publishedCommit?: string) {
   const source = lock[domain]
-  assert.ok(sha.test(commit) && source?.commit === commit && reference(source.origin)
+  assert.ok(sha.test(commit) && sha.test(source?.commit) && (source.commit === commit || (lock.tags && publishedCommit === commit))
+    && reference(source.origin)
     && originIdentity(source.origin) === `https://github.com/${repositories[domain].name}`
     && source.scope === `@hep-${domain}`, `插件制品须对应冻结源仓、命名空间及提交：${domain}`)
 }
 
-export async function verifyPluginPublications(root: string, directory: string, lock: PluginSourceLocks, sourcePackages: SourcePackage[]) {
+export async function verifyPluginPublications(root: string, directory: string, lock: PluginSourceLocks, sourcePackages: SourcePackage[],
+  publishedCommits?: Record<Domain, string>) {
   const identities: Identities = []
   const pins = pinnedPackages(lock.published, sourcePackages)
   const sources = new Map(sourcePackages.map(item => [item.name, item]))
@@ -274,7 +276,7 @@ export async function verifyPluginPublications(root: string, directory: string, 
   const packages = [], nativeBundles = new Set<string>()
   for (const domain of domains) {
     const pin = reader.publications[domain]
-    checkLockedSource(lock, domain, pin?.commit)
+    checkLockedSource(lock, domain, pin?.commit, publishedCommits?.[domain])
     const manifest = reader.manifest(join(dir, domain), domain)
     if (domain === 'business') assert.deepEqual(manifest.platform, reader.publications.platform, '业务插件测试所用的平台批次与锁不同')
     assert.deepEqual(manifest.packages.map(item => item.name).sort(),

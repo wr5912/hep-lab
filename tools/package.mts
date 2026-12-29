@@ -14,7 +14,7 @@ import { assetContractLock, readWorkspaceLock, workspaceLockIssues } from './wor
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, recordCandidateWorktree,
   type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from './plugin-publication.mts'
-import { branch as pluginBranch, domains, json, type Domain, type ReleasePin } from './plugin-release-contract.mts'
+import { domains, json, type Domain, type ReleasePin } from './plugin-release-contract.mts'
 import { importPluginOriginals, intakePluginTags, pluginOriginalsPath } from './plugin-intake.mts'
 import type { TagPin } from './plugin-tag.mts'
 import { runtimeBundlePath, workspaceRuntime } from './runtime.mts'
@@ -186,7 +186,7 @@ async function freezePluginPublication(root: string, input: string,
   const sources = await verifyWorkspacePluginSources(root)
   assert.ok(sources, '七仓正式候选缺少插件仓冻结来源')
   const directory = resolve(root, input)
-  const verified = await verifyPluginPublications(root, directory, lock, sources.packages)
+  const verified = await verifyPluginPublications(root, directory, lock, sources.packages, sources.publishedCommits)
   const binding = bindPluginConsumers(verified, lock, sources.packages)
   return { directory, sources, verified, binding }
 }
@@ -407,13 +407,6 @@ function workspaceSourceFields(root: string, pluginPolicy?: PluginSourcePolicy) 
   if (typeof platformScope !== 'string' || !platformScope || typeof businessScope !== 'string' || !businessScope
     || platformScope === businessScope || !Array.isArray(pluginPolicy?.publicPlatformPackages)) {
     throw Error('七仓锁需要登记两个独立的插件包命名空间与公共平台包范围')
-  }
-  for (const domain of domains) {
-    const source = pluginPolicy.tags?.[domain]
-    if (source) {
-      const key = `${domain}_plugins`
-      repositories[key] = { ...repositories[key], commit: source.commit, ref: pluginBranch }
-    }
   }
   const pin = (key: string, scope: string) => {
     const { path, url: origin, commit } = repositories[key]
@@ -751,7 +744,8 @@ async function retainPluginPublication(root: string, out: string, frozen: Frozen
   if (!publication) return
   const destination = join(out, 'evidence')
   copyPluginPublicationEvidence(publication.directory, destination, publication.verified)
-  const copied = await verifyPluginPublications(root, destination, frozen.lock.pluginSources, publication.sources.packages)
+  const copied = await verifyPluginPublications(root, destination, frozen.lock.pluginSources,
+    publication.sources.packages, publication.sources.publishedCommits)
   assert.deepEqual(copied.binding, publication.verified.binding, '候选归档的插件发布原件与构建预检不符')
 }
 

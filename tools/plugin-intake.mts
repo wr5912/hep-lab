@@ -3,8 +3,8 @@ import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, m
 import { dirname, join, resolve } from 'node:path'
 import { verifyWorkspacePluginSources } from './hep-lab-space.mts'
 import { bindPluginConsumers, copyPluginPublicationEvidence, pluginPublicationIndex, selectPublishedPackages, verifyPluginPublications } from './plugin-publication.mts'
-import { archiveFile, branch, digest, domains, json, manifestFile, reportFile, type Domain } from './plugin-release-contract.mts'
-import { pluginGit, tagObjectFile, validateTagPin, versionTag, type TagPin } from './plugin-tag.mts'
+import { archiveFile, digest, domains, json, manifestFile, reportFile, type Domain } from './plugin-release-contract.mts'
+import { tagObjectFile, validateTagPin, versionTag, type TagPin } from './plugin-tag.mts'
 import { buildTagPackage, type TaggedBatch, type TaggedManifest } from './plugin-tag-package.mts'
 import { directory, persistentOutput } from './storage.mts'
 
@@ -35,10 +35,10 @@ function stageBatch(output: string, domain: Domain, batch: TaggedBatch, previous
   }
 }
 
-async function checkedOriginals(root: string, input: string, fields: Fields, checkouts?: Partial<Record<Domain, string>>) {
-  const sources = await verifyWorkspacePluginSources(root, fields, checkouts)
+async function checkedOriginals(root: string, input: string, fields: Fields) {
+  const sources = await verifyWorkspacePluginSources(root, fields)
   assert.ok(sources, '插件制品须与七仓源码及公开包范围对应')
-  const verified = await verifyPluginPublications(root, input, fields.pluginSources, sources.packages)
+  const verified = await verifyPluginPublications(root, input, fields.pluginSources, sources.packages, sources.publishedCommits)
   bindPluginConsumers(verified, fields.pluginSources, sources.packages)
   return verified
 }
@@ -63,19 +63,11 @@ export async function importPluginOriginals(root: string, fields: Fields, input:
   return target
 }
 
-async function chooseDomain(root: string, stage: string, domain: Domain, workspace: string,
-  { tag, prior, originals, platform, origin }:
-    { tag: string; prior?: TagPin; originals?: string; platform?: TaggedBatch; origin: string }) {
+async function chooseDomain(root: string, stage: string, domain: Domain,
+  { tag, prior, originals, platform }: { tag: string; prior?: TagPin; originals?: string; platform?: TaggedBatch }) {
   if (prior?.tag !== tag) return { batch: await buildTagPackage(root, domain, tag, stage, platform), previous: undefined }
   assert.ok(originals && existsSync(originals), '已冻结插件原件缺失，请先用 lock --plugin-originals 恢复')
-  const batch = retainedBatch(originals, domain, prior)
-  const checkout = join(stage, 'source')
-  mkdirSync(checkout, { recursive: true })
-  pluginGit(checkout, ['init', '--quiet'])
-  pluginGit(checkout, ['fetch', '--quiet', '--no-tags', workspace, prior.commit])
-  pluginGit(checkout, ['remote', 'add', 'origin', origin])
-  pluginGit(checkout, ['checkout', '--quiet', '--detach', prior.commit])
-  return { batch, previous: originals }
+  return { batch: retainedBatch(originals, domain, prior), previous: originals }
 }
 
 function verifyUnchangedPackageVersions(batch: TaggedBatch, known: Array<{name: string; version: string; sha256: string}>) {
@@ -86,29 +78,29 @@ function verifyUnchangedPackageVersions(batch: TaggedBatch, known: Array<{name: 
   }
 }
 
-async function retainIndex(root: string, index: string, target: string, fields: Fields, checkouts: Partial<Record<Domain, string>>) {
+async function retainIndex(root: string, index: string, target: string, fields: Fields) {
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
   if (existsSync(target)) {
-    await checkedOriginals(root, target, fields, checkouts)
+    await checkedOriginals(root, target, fields)
     return
   }
   try { renameSync(index, target) }
   catch (error) {
     if (!lstatSync(target, { throwIfNoEntry: false })) throw error
-    await checkedOriginals(root, target, fields, checkouts)
+    await checkedOriginals(root, target, fields)
   }
 }
 
-async function exportIndex(root: string, target: string, output: string, fields: Fields, checkouts: Partial<Record<Domain, string>>) {
+async function exportIndex(root: string, target: string, output: string, fields: Fields) {
   const backup = resolve(root, output)
   persistentOutput(root, backup)
   mkdirSync(dirname(backup), { recursive: true, mode: 0o700 })
   assert.ok(!existsSync(backup), '插件备份输出须为新目录')
   const pending = mkdtempSync(join(dirname(backup), '.plugin-backup-'))
   try {
-    const originals = await checkedOriginals(root, target, fields, checkouts)
+    const originals = await checkedOriginals(root, target, fields)
     copyPluginPublicationEvidence(target, pending, originals)
-    await checkedOriginals(root, pending, fields, checkouts)
+    await checkedOriginals(root, pending, fields)
     renameSync(pending, backup)
   } finally { rmSync(pending, { recursive: true, force: true }) }
 }
@@ -121,7 +113,6 @@ export async function intakePluginTags(root: string, fields: Fields, previous: a
   const previousOriginals = oldTags && pluginOriginalsPath(root, oldTags)
   const batches = {} as Record<Domain, TaggedBatch>
   const tags = {} as Record<Domain, TagPin>
-  const checkouts: Partial<Record<Domain, string>> = {}
   const index = join(stage, 'originals')
   mkdirSync(index, { mode: 0o700 })
   try {
@@ -129,11 +120,8 @@ export async function intakePluginTags(root: string, fields: Fields, previous: a
       const prior = oldTags?.[domain]
       const tag = requested[domain] ?? prior?.tag
       assert.ok(tag && versionTag.test(tag), '首次登记签名插件须同时指定 --platform-tag 和 --business-tag')
-      const key = `${domain}_plugins`
-      const repo = fields.repositories[key]
-      const workspace = join(root, repo.path)
-      const { batch, previous: retained } = await chooseDomain(root, join(stage, domain), domain, workspace, {
-        tag, prior, originals: previousOriginals, platform: domain === 'business' ? batches.platform : undefined, origin: repo.url,
+      const { batch, previous: retained } = await chooseDomain(root, join(stage, domain), domain, {
+        tag, prior, originals: previousOriginals, platform: domain === 'business' ? batches.platform : undefined,
       })
       batches[domain] = batch
       if (domain === 'business') assert.deepEqual(batch.manifest.platform, tags.platform, '业务插件测试所用的平台批次与选用版本不同')
@@ -141,22 +129,18 @@ export async function intakePluginTags(root: string, fields: Fields, previous: a
         ? retainedBatch(previousOriginals, domain, prior).manifest.packages : (old.published ?? [])
       verifyUnchangedPackageVersions(batch, known)
       tags[domain] = batch.pin
-      checkouts[domain] = join(stage, domain, 'source')
-      repo.commit = batch.pin.commit
-      repo.ref = branch
-      fields.pluginSources[domain].commit = batch.pin.commit
       stageBatch(index, domain, batch, retained)
     }
-    const sources = await verifyWorkspacePluginSources(root, fields, checkouts)
+    const candidate = { ...fields, pluginSources: { ...fields.pluginSources, tags } }
+    const sources = await verifyWorkspacePluginSources(root, candidate)
     assert.ok(sources, '缺少插件源码和消费范围')
-    const published = selectPublishedPackages(domains.map(domain => batches[domain].manifest), sources.packages, fields.pluginSources)
-    const candidate = { ...fields, pluginSources: { ...fields.pluginSources, tags, published } }
+    candidate.pluginSources.published = selectPublishedPackages(domains.map(domain => batches[domain].manifest), sources.packages, candidate.pluginSources)
     writeFileSync(join(index, pluginPublicationIndex), json({ schemaVersion: 3, tags }), { mode: 0o600 })
-    await checkedOriginals(root, index, candidate, checkouts)
+    await checkedOriginals(root, index, candidate)
     if (dryRun) return candidate
     const target = pluginOriginalsPath(root, tags)
-    await retainIndex(root, index, target, candidate, checkouts)
-    if (output) await exportIndex(root, target, output, candidate, checkouts)
+    await retainIndex(root, index, target, candidate)
+    if (output) await exportIndex(root, target, output, candidate)
     return candidate
   } finally { rmSync(stage, { recursive: true, force: true }) }
 }

@@ -10,6 +10,7 @@ import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { applyWorkspaceLock, originIdentity, readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
+import { verifyTagWorkspaceSource } from './plugin-tag.mts'
 export { originIdentity } from './workspace-lock.mts'
 
 export const names = { platform: 'harness-engineering-platform', data: 'harness-engineering-platform-data', platform_manager_dsh_home: 'platform-manager-dsh-home', business_agents: 'business-agents' }
@@ -510,8 +511,7 @@ function managerInventory(root: string) {
   return { path: workspace, baseline, entries, unexpected }
 }
 
-export async function verifyWorkspacePluginSources(root: string, workspaceLock = readWorkspaceLock(root),
-  checkouts?: Partial<Record<'platform' | 'business', string>>) {
+export async function verifyWorkspacePluginSources(root: string, workspaceLock = readWorkspaceLock(root)) {
   if (!Object.hasOwn(repositoryPathsFor(root), 'platform_plugins')) return
   const plugins = workspaceLock?.pluginSources
   if (!plugins) throw Error('七仓核验需要两个插件仓的冻结来源和包发布范围')
@@ -526,7 +526,12 @@ export async function verifyWorkspacePluginSources(root: string, workspaceLock =
   }
   const module = join(root, repositoryPaths.platform, 'scripts/check/plugin-sources.mts')
   const { verifyPluginSources } = await import(pathToFileURL(module).href) as typeof import('../harness-engineering-platform/scripts/check/plugin-sources.mts')
-  return verifyPluginSources(root, plugins, checkouts)
+  const scanned = verifyPluginSources(root, plugins)
+  const publishedCommits = plugins.tags && {
+    platform: verifyTagWorkspaceSource(join(root, plugins.platform.path), scanned.platform, plugins.tags.platform),
+    business: verifyTagWorkspaceSource(join(root, plugins.business.path), scanned.business, plugins.tags.business),
+  }
+  return { ...scanned, publishedCommits }
 }
 export async function doctor(root: string, environment?: string, historical = false) {
   const issues: string[] = []

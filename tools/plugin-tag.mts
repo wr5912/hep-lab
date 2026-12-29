@@ -45,6 +45,23 @@ export function validateTagPin(pin: TagPin) {
   assert.ok(hex.test(pin.manifestSha256), '插件归档清单摘要无效')
 }
 
+export function verifyTagWorkspaceSource(root: string, commit: string, pin: TagPin) {
+  validateTagPin(pin)
+  assert.match(commit, sha)
+  if (commit === pin.commit) return pin.commit
+  try {
+    pluginGit(root, ['--no-replace-objects', 'merge-base', '--is-ancestor', pin.commit, commit])
+  } catch (cause) {
+    throw new Error(`插件标签 ${pin.tag} 的提交须包含于当前插件来源`, { cause })
+  }
+  const allowed = new Set(['AGENTS.md', 'README.md', '.github/workflows/plugins.yml'])
+  const changed = pluginGit(root, ['--no-replace-objects', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+    '--ignore-submodules=none', '--name-only', '-z', pin.commit, commit, '--']).toString().split('\0').filter(Boolean)
+  const inputs = changed.filter(path => !allowed.has(path))
+  assert.ok(!inputs.length, `插件制包输入已改变，请登记对应的签名标签：${inputs.join('、')}`)
+  return pin.commit
+}
+
 export function verifyPluginTag(domain: Domain, source: TagSource, raw: Buffer, keys: string[]) {
   validateTagSource(source)
   const body = raw.toString('utf8')

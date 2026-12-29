@@ -514,12 +514,14 @@ test('七仓来源锁在正常冻结及仅刷新来源时更新两套仓库引�
   const pluginSources = {
     platform: { scope: '@hep-platform' }, business: { scope: '@hep-business' },
     consumers: { platform: ['@hep-platform/shared'], management: [] }, publicPlatformPackages: ['@hep-platform/shared'],
+    tags: Object.fromEntries(['platform', 'business'].map(domain => [domain, { tag: 'plugins-v1.0.0',
+      objectId: 'a'.repeat(40), manifestSha256: 'b'.repeat(64), commit: commit(join(f.root, f.paths[`${domain}_plugins`])) }])),
     published: [{ name: '@hep-platform/shared', version: '1.0.0', sha256: 'f'.repeat(64), domain: 'platform' }],
   }
-  const planPath = join(f.root, f.paths.platform, 'packages/tooling/hep-deploy/platform-support/dsh-deploy')
+  const planPath = join(f.root, f.paths.platform, 'packages/tooling/hep-deploy/release-config.mts')
   mkdirSync(join(planPath, '..'), { recursive: true })
-  writeFileSync(planPath, `#!${process.execPath}\nif (process.argv[2] !== 'release-plan') process.exit(1)\nconsole.log('{"environment":"lab","arch":"amd64"}')\n`, { mode: 0o700 })
-  writeFileSync(path, JSON.stringify({ schemaVersion: 1, pluginSources }))
+  writeFileSync(planPath, "export function releasePlan(_program, _data, environment) { return { environment, arch: 'amd64' } }\n")
+  writeFileSync(path, JSON.stringify({ schemaVersion: 1, environment: 'lab', pluginSources }))
   const cli = (...args) => spawnSync(process.execPath, [resolve('tools/package.mts'), 'lock', '--root', f.root, ...args], { encoding: 'utf8' })
   const check = lock => {
     assert.equal(lock.directoryLayoutVersion, 3)
@@ -531,6 +533,7 @@ test('七仓来源锁在正常冻结及仅刷新来源时更新两套仓库引�
     }
     assert.deepEqual(lock.pluginSources.consumers, pluginSources.consumers)
     assert.deepEqual(lock.pluginSources.publicPlatformPackages, pluginSources.publicPlatformPackages)
+    assert.deepEqual(lock.pluginSources.tags, pluginSources.tags)
     assert.deepEqual(lock.pluginSources.published, pluginSources.published)
   }
   const frozen = cli('--environment', 'lab')
