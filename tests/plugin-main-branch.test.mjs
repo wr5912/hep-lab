@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { branch, historicalReleaseBranch } from '../tools/plugin-release-contract.mts'
+import { pluginGit, pluginTagBranch, verifyTagWorkspaceSource } from '../tools/plugin-tag.mts'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+test('新签发只接收 main，固定原件仍可回读其原合入分支', () => {
+  const lock = JSON.parse(readFileSync(new URL('../.hep/workspace.lock.yaml', import.meta.url), 'utf8'))
+  assert.equal(branch, 'main')
+  for (const domain of ['platform', 'business']) {
+    const prior = lock.pluginSources.tags[domain]
+    if (prior.tag === 'plugins-v1.0.0') assert.equal(pluginTagBranch(domain, prior), historicalReleaseBranch)
+    assert.equal(pluginTagBranch(domain, { ...prior, objectId: 'a'.repeat(40) }), 'main')
+  }
+})
+
+test('插件来源提交可前进到文档和签发流程，制包变化仍需新签名', t => {
+  const root = mkdtempSync(join(tmpdir(), 'hep-plugin-source-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const git = (...args) => pluginGit(root, args).toString().trim()
+  git('init', '--quiet', '--initial-branch=main')
+  git('config', 'user.name', 'Test')
+  git('config', 'user.email', 'test@example.invalid')
+  const commit = (path, data) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), data)
+    git('add', '--', path)
+    git('commit', '--quiet', '-m', path)
+    return git('rev-parse', 'HEAD')
+  }
+  const base = commit('pnpm-lock.yaml', 'base\n')
+  const pin = { tag: 'plugins-v1.0.0', commit: commit('packages/test/signed/package.json', '{}\n'),
+    objectId: 'a'.repeat(40), manifestSha256: 'b'.repeat(64) }
+  commit('README.md', 'documentation\n')
+  const advanced = commit('.github/workflows/plugins.yml', 'workflow\n')
+  assert.equal(verifyTagWorkspaceSource(root, advanced, pin), pin.commit)
+  const changed = commit('pnpm-lock.yaml', 'changed\n')
+  assert.throws(() => verifyTagWorkspaceSource(root, changed, pin), /制包输入已改变.*pnpm-lock.yaml/u)
+  git('checkout', '--quiet', '--detach', base)
+  const diverged = commit('README.md', 'documentation\n')
+  assert.throws(() => verifyTagWorkspaceSource(root, diverged, pin), /提交须包含于当前插件来源/u)
+})

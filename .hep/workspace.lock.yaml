@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 2,
+  "environment": "acceptance-amd64",
+  "arch": "amd64",
+  "warnings": [],
+  "image": {
+    "id": "sha256:70eef3875fdb98d7eb8b573716a77d43cf9acc44862515eb7d26f8869e33784a",
+    "arch": "amd64",
+    "fingerprint": "sha256:2710b96e23c44beb41ddea285640c885499d6796bff1a084875395468f6cd81d",
+    "archiveSha256": "6fc8700d3f1749fcdbf6da434bd7203bf8e414b4e894de00978cf65a28e40501",
+    "buildEvidenceSha256": "06d3b80399ffde860773f638b96071b5b8078a89fee0b3848a22df204efc5400"
+  },
+  "runtime": {
+    "ref": "program:packages/runtime/hep-business-runtime/adapter/source.lock.json",
+    "sha256": "5714e8497b91603864590db93ac4d4e40e165e297b36122b38541b298fc67d35"
+  },
+  "config": {
+    "path": "harness-engineering-platform-data/config/deployment.yaml",
+    "sha256": "d4c0b0e9f82bcbe0759e16bc65029774011f8ce21c8400078c2521fb1570d9e8",
+    "references": [
+      {
+        "name": "businessModel",
+        "ref": "data:config/acceptance-business-model.json",
+        "sha256": "62984271441aa3bc962774241dedc02992bc7ac02b704f3493b6a815369d2538"
+      },
+      {
+        "name": "businessAccess",
+        "ref": "data:config/business-access.json",
+        "sha256": "fba5e01f9306a7d2260cb84e935328fa099819075cf88100368302b24ea03eab"
+      },
+      {
+        "name": "repositories",
+        "ref": "data:config/repositories.json",
+        "sha256": "73b8fe4d04c42dd96984b0ebe43ccf0ce4a53da939388d36c70071d8df7b461d"
+      },
+      {
+        "name": "managerProfile",
+        "ref": "home:profiles/harness-platform/cordis.patch.yml",
+        "sha256": "4caa6b05a9500412d0fc9af40946db4e0b13e3e934cbfce318d76930e1f3b239"
+      }
+    ]
+  },
+  "repositories": {
+    "workspace": {
+      "path": ".",
+      "url": "git@github.com:wr5912/hep-lab.git",
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "commit": "6750483ca99a2685c41dc536c9e50e91a48fd420"
+    },
+    "platform": {
+      "path": "harness-engineering-platform",
+      "url": "git@github.com:wr5912/harness-engineering-platform.git",
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "commit": "2ed6fb6033b6b8838363495f7c6b666f9f2f4cba"
+    },
+    "data": {
+      "path": "harness-engineering-platform-data",
+      "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "commit": "cb4d31da71850af72267d73c2120981ed3da1cc8"
+    },
+    "platform_manager_dsh_home": {
+      "path": "platform-manager-dsh-home",
+      "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "commit": "8c151ee1ed15faecae88b493c9bc0b29954d73cf"
+    },
+    "business_agents": {
+      "path": "manager-workspace/business-agents",
+      "url": "git@github.com:wr5912/business-agents.git",
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "commit": "44cedd30125ee2f10645e81d9851bb0fce614341"
+    },
+    "platform_plugins": {
+      "path": "dsh-platform-plugins",
+      "url": "git@github.com:wr5912/dsh-platform-plugins.git",
+      "ref": null,
+      "commit": "fe698a018787bd6563a1ac7231f3d2694d096b2b"
+    },
+    "business_plugins": {
+      "path": "manager-workspace/dsh-business-plugins",
+      "url": "git@github.com:wr5912/dsh-business-plugins.git",
+      "ref": null,
+      "commit": "b6ed222baf9395b3d2a715b9ca10d7f4a62e67c7"
+    }
+  },
+  "directoryLayoutVersion": 3,
+  "assetContract": {
+    "range": "^2.0.0 || ^3.0.0",
+    "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/3.0.0/schema.json",
+    "sha256": "8449df798114fd34f0925b017cee920f5c0d98269fbb052b9bd11b03dbfe72d3",
+    "path": "contract/asset-contract.v3.schema.json",
+    "catalog": {
+      "range": "^1.0.0",
+      "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/1.4.0/schema.json",
+      "sha256": "239914224b3a95202bb463bd87d77088334888e3b0ad5d5fbda8df1e4087de94",
+      "path": "contract/asset-contract.v1.schema.json"
+    }
+  },
+  "controlCommit": "base; release snapshot records exact HEAD",
+  "pluginSources": {
+    "platform": {
+      "path": "dsh-platform-plugins",
+      "origin": "git@github.com:wr5912/dsh-platform-plugins.git",
+      "commit": "fe698a018787bd6563a1ac7231f3d2694d096b2b",
+      "scope": "@hep-platform"
+    },
+    "business": {
+      "path": "manager-workspace/dsh-business-plugins",
+      "origin": "git@github.com:wr5912/dsh-business-plugins.git",
+      "commit": "b6ed222baf9395b3d2a715b9ca10d7f4a62e67c7",
+      "scope": "@hep-business"
+    },
+    "publicPlatformPackages": [
+      "@hep-platform/release-info"
+    ],
+    "consumers": {
+      "platform": [
+        "@hep-platform/release-info"
+      ],
+      "management": [
+        "@hep-platform/release-info"
+      ],
+      "business:security-operations-expert": [
+        "@hep-business/release-info"
+      ]
+    },
+    "tags": {
+      "platform": {
+        "tag": "plugins-v1.0.0",
+        "objectId": "ebcd008f0ed5627fea6e656a7abfd2dc629d8928",
+        "commit": "7f15da0bb93f82c5dd2fc2b66b77381a7754ec08",
+        "manifestSha256": "474c0e0dac431014a85bb61808427f107c6d159a17ba51fe8ec89987ea90b135"
+      },
+      "business": {
+        "tag": "plugins-v1.0.0",
+        "objectId": "ca098617328f6cf4b7bc73aef5c91c0e10401c61",
+        "commit": "2c1211f6f85abd1adeb4a619938038818ffa7d96",
+        "manifestSha256": "dfd925d0ca996fffcbccff48d34249aa9781cb65d3664b580e0869fa834d6869"
+      }
+    },
+    "published": [
+      {
+        "name": "@hep-platform/release-info",
+        "version": "0.1.0",
+        "sha256": "08781558f8ca00819df5316d9501ef2006e33979ab40cb3facf606b0fa022d35"
+      },
+      {
+        "name": "@hep-business/release-info",
+        "version": "0.1.0",
+        "sha256": "71c00884f9fe5ef5822ffb3e6213d0eda114b409cea518867c98f10af3a3fe88"
+      }
+    ]
+  }
+}

@@ -4,24 +4,50 @@ tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
   cat <<'EOF'
 用法：
-  tools/hep-lab workspace <init|sync|diff|status|verify|doctor|test> [参数]
+  tools/hep-lab workspace <init|sync|diff|status|verify|doctor|migrate-layout|test> [参数]
   tools/hep-lab status|pull [参数]
   tools/hep-lab package|lock [参数]
-  tools/hep-lab platform <platform|deploy|agent|eval|instance|mcp|test> [参数]
+  tools/hep-lab plugin platform-dependency <平台签名标签>
+  tools/hep-lab runtime build|verify|export|import [参数]
+  tools/hep-lab image-cache export|import [--arch amd64|arm64] [--directory <备份目录>]
+  tools/hep-lab release --release <候选批次目录> --preflight
+  tools/hep-lab release --release <候选批次目录> --report <旅程报告.json> [--dry-run]
+  tools/hep-lab gc [--tmp | --journey <报告.json 或运行目录>] [--dry-run | --apply]
+  tools/hep-lab check [--changed] [--strict] [--json]
+  tools/hep-lab platform <platform|deploy|agent|eval|instance|mcp|test|check> [参数]
 EOF
 }
 case "${1:-help}" in help|-h|--help) usage; exit 0 ;; esac
-. "$tools_dir/hep-env.sh" --inherit
+case "${1:-}" in
+  workspace) shift; exec "$tools_dir/hep-lab-space" "$@" ;;
+  package|plugin|release|image-cache) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
+  platform)
+    case "${2:-}:${3:-}" in
+      test:check|test:test-unit) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
+      test:*) . "$tools_dir/hep-env.sh" --inherit ;;
+      *) . "$tools_dir/hep-env.sh" --node-only --inherit ;;
+    esac ;;
+  *) . "$tools_dir/hep-env.sh" --inherit ;;
+esac
 case "${1:-help}" in
+  runtime) shift; exec "$HEP_NODE" "$tools_dir/runtime.mts" "$@" ;;
   package|lock) exec "$HEP_NODE" "$tools_dir/package.mts" "$@" ;;
-  status|pull) exec "$tools_dir/hep-lab-repos" "$@" ;;
-  workspace)
+  plugin)
     shift
-    exec "$tools_dir/hep-lab-space" "$@"
+    if [[ $# != 2 || "$1" != platform-dependency ]]; then usage >&2; exit 2; fi
+    exec "$HEP_NODE" "$tools_dir/plugin-tag-package.mts" "$HEP_LAB_ROOT" "$@"
     ;;
+  release) shift; exec "$HEP_NODE" "$tools_dir/release.mts" "$@" ;;
+  image-cache) shift; exec "$HEP_NODE" "$tools_dir/image-cache-backup.mts" "$@" ;;
+  gc) shift; exec "$HEP_NODE" "$tools_dir/gc.mts" "$@" ;;
+  check)
+    shift
+    exec "$HEP_NODE" "$tools_dir/check.mts" "$@"
+    ;;
+  status|pull) exec "$tools_dir/hep-lab-repos" "$@" ;;
   platform)
     shift
-    platform_entry="$HEP_LAB_ROOT/harness-engineering-platform/platform/hep"
+    platform_entry="$HEP_LAB_ROOT/harness-engineering-platform/apps/cli/hep"
     [ -x "$platform_entry" ] || { echo "hep-lab: 缺少平台统一入口：$platform_entry" >&2; exit 2; }
     exec "$platform_entry" "$@"
     ;;
