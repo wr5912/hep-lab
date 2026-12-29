@@ -571,7 +571,6 @@ export async function doctor(root: string, environment?: string, historical = fa
 }
 function printUsage(suiteNames: Iterable<string>) {
   console.log(`hep-lab-space init|sync|diff|status|verify --fast|doctor|test <${[...suiteNames, 'core', 'journeys'].join('|')}> [--root PATH]\n配置：.hep/sources.json；init 可选 --allow-floating-ref；test 可选 --report PATH --timeout-ms N --environment NAME --agent ID --runtime-image ID或tag\n同批 01–12：test journeys --chain --release <当批发布目录或ZIP>，复用已备平台与独立离线包，默认续跑，添加 --restart 启动新一轮。--timeout-ms 设置单步无进展等待。\n分项诊断：test journeys --release <当批发布目录或ZIP> --journey-target <隔离平台配置JSON>。\n单项深度诊断 01：test journeys --journey 01 --release <与当前源码一致的候选包>。\n单独验收 02：test journeys --journey 02 --handoff <01通过报告JSON>，继续使用报告交接的本机私有安装。\n单独验收 03：test journeys --journey 03 --handoff <02通过报告JSON>，固定验证 security-operations-expert。\n单独验收 04：test journeys --journey 04 --handoff <03通过报告JSON>，在交接实例上验证 Harness 开发、重载、调试和评测准备。`)
-  console.log('workspace migrate-layout [--dry-run | --apply] 预览或迁移旧工作区的本地文件')
   console.log('阶段 01 和同批验收在控制仓 .tmp/work 登记解包暂存，可显式传入 --scratch-root .tmp/work。')
   console.log('单独验收 05：test journeys --journey 05 --handoff <04通过报告JSON>，冻结适用范围并执行同一候选的基线评测。')
   console.log('单独验收 06：test journeys --journey 06 --handoff <05通过报告JSON> [--feedback-review <业务复核JSON> --holdout <独立冻结目录>]，核对原生反馈、用例复核与补充基线。')
@@ -589,7 +588,7 @@ function printUsage(suiteNames: Iterable<string>) {
 
 function parseWorkspaceArgs() {
   return parseArgs({ allowPositionals: true, options: {
-    apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, root: { type: 'string' }, fast: { type: 'boolean' },
+    root: { type: 'string' }, fast: { type: 'boolean' },
     historical: { type: 'boolean' }, 'allow-floating-ref': { type: 'boolean' }, help: { type: 'boolean' },
     report: { type: 'string' }, 'timeout-ms': { type: 'string' }, environment: { type: 'string' }, agent: { type: 'string' }, release: { type: 'string' }, 'runtime-image': { type: 'string' }, journey: { type: 'string' }, 'journey-target': { type: 'string' }, handoff: { type: 'string' },
     chain: { type: 'boolean' }, restart: { type: 'boolean' }, 'scratch-root': { type: 'string' }, 'feedback-review': { type: 'string' }, holdout: { type: 'string' }, 'standalone-archive': { type: 'string' },
@@ -642,14 +641,6 @@ function assertWorkspaceFlags(values: ReturnType<typeof parseWorkspaceArgs>['val
   if (values.chain || values['feedback-review'] !== undefined || values.holdout !== undefined || values['standalone-archive'] !== undefined) {
     throw Error('--chain、--feedback-review、--holdout 和 --standalone-archive 仅用于 test journeys')
   }
-}
-
-async function runLayoutMigration({ values, positionals }: ReturnType<typeof parseWorkspaceArgs>) {
-  if (positionals.length !== 1 || Object.keys(values).some(key => !['root', 'dry-run', 'apply'].includes(key)) || (values.apply && values['dry-run'])) throw Error('使用 migrate-layout [--dry-run | --apply]')
-  const { migrateLayout } = await import('./migrate-layout.mts')
-  const result = migrateLayout(resolve(values.root ?? join(import.meta.dirname, '..')), values.apply)
-  console.log(JSON.stringify(result, null, 2))
-  if (!result.valid) process.exitCode = 1
 }
 
 async function runWorkspaceCommand(command: string, { values, positionals }: ReturnType<typeof parseWorkspaceArgs>) {
@@ -755,8 +746,6 @@ async function main() {
     printUsage(suiteNames)
     return
   }
-  if (command === 'migrate-layout') return runLayoutMigration(parsed)
-  if (values.apply || values['dry-run']) throw Error('--apply 和 --dry-run 仅用于 migrate-layout')
   if (command === 'test') return runWorkspaceTests(parsed)
   return runWorkspaceCommand(command, parsed)
 }

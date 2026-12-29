@@ -548,7 +548,7 @@ async function suiteSteps(root: string, suite: SuiteName, options: { environment
     addNodeTests('resilience-tests', [
       'harness-engineering-platform/packages/tooling/hep-deploy/test/agent-launcher.test.mjs',
       'harness-engineering-platform/packages/tooling/hep-deploy/test/agent-cleanup.test.mjs',
-      'harness-engineering-platform/packages/tooling/hep-deploy/test/remote-update.test.mjs',
+      'harness-engineering-platform/packages/tooling/hep-deploy/test/platform-update-manifest.test.mjs',
     ], platform, { timeoutMs: 900_000 })
   }
   return { steps, blocked }

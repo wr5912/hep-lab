@@ -11,7 +11,7 @@ import { journeyContract, journeyContractVersion } from './journey-deep.mts'
 import { journeyContract as core, journeyContractVersion as current } from './journey-contract.mts'
 import { initialAdministratorCheck, initialAdministrators } from './journey-account.mts'
 import { openJourneyProgress } from './journey-progress.mts'
-import { harnessReloadCheckpoint, installationCheckpoints, instanceLifecycleCheckpoint, readInstanceHandoff, validateCheckpointReceipts } from './journey-checks.mts'
+import { harnessReloadCheckpoint, installationCheckpoints, instanceLifecycleCheckpoint, platformArchiveCheck, readInstanceHandoff, validateCheckpointReceipts, verifiedPlatformArchive } from './journey-checks.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
 function workspace(t, source) {
@@ -26,7 +26,7 @@ function installationChecks(archiveSha256) {
   return [
     { name: 'ZIP摘要同时匹配发布清单和随包sha256', ok: true, detail: { sha256: archiveSha256 } },
     ...[
-      'ZIP内是完整本架构五仓平台与离线镜像', '正式外部安装器完整离线准备且未配置自启动',
+      platformArchiveCheck, '正式外部安装器完整离线准备且未配置自启动',
       'Docker镜像事件连续采集完整结束', '完整连续采集期间未观察到包内镜像pull', '首次启动状态属于本次安装且就绪',
       '首次启动私有安装密码认证', '首次启动真实清单RPC绑定私有数据根', '首次启动安装后正式verify取得真实在线身份',
       '首次启动真实进程使用本次HOME和随包解释器', '首次启动进程路径不依赖旧开发目录',
@@ -34,6 +34,12 @@ function installationChecks(archiveSha256) {
     ].map(name => ({ name, ok: true })),
   ]
 }
+
+test('当前平台归档检查只接受本代际的旅程回执', () => {
+  assert.equal(verifiedPlatformArchive({ name: platformArchiveCheck, ok: true }), true)
+  assert.equal(verifiedPlatformArchive({ name: platformArchiveCheck, ok: false }), false)
+  assert.equal(verifiedPlatformArchive({ name: 'ZIP内是完整本架构五仓平台与离线镜像', ok: true }), false)
+})
 
 test('步骤日志完整保存开头与结尾，不因输出超过200KB截断', async t => {
   const root = workspace(t, 'process.stdout.write("first\\n" + "x".repeat(250000) + "\\nlast\\n")')
@@ -974,7 +980,7 @@ test('安装和实例生命周期检查读取真实断言的证据合同', t => 
   const archiveSha256 = 'd'.repeat(64)
   const install = { state: 'pass', arch: 'amd64', release: { id: 'batch' }, checks: [
     { name: 'ZIP摘要同时匹配发布清单和随包sha256', ok: true, detail: { sha256: archiveSha256 } },
-    ...['ZIP内是完整本架构五仓平台与离线镜像', '正式外部安装器完整离线准备且未配置自启动',
+    ...[platformArchiveCheck, '正式外部安装器完整离线准备且未配置自启动',
       'Docker镜像事件连续采集完整结束', '完整连续采集期间未观察到包内镜像pull'].map(name => ({ name, ok: true })),
   ] }
   writeFileSync(join(directory, 'result.json'), JSON.stringify(install))

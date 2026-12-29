@@ -10,9 +10,8 @@ import { firstRequestHasTool } from './read-only-support.mts'
 import { initialAdministratorCheck, initialAdministrators } from './journey-account.mts'
 
 export const platformArchiveCheck = '平台 ZIP 包含目标架构的完整平台和离线镜像'
-// 旧批次用显示名称标识同一检查，读取原件时保持其身份。
 export function verifiedPlatformArchive(check: { name?: string; ok?: boolean }) {
-  return check.ok === true && (check.name === platformArchiveCheck || check.name === 'ZIP内是完整本架构五仓平台与离线镜像')
+  return check.ok === true && check.name === platformArchiveCheck
 }
 
 export const resultStates = ['pass', 'fail', 'blocked', 'inconclusive'] as const

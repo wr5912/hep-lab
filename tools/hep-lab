@@ -4,7 +4,7 @@ tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
   cat <<'EOF'
 用法：
-  tools/hep-lab workspace <init|sync|diff|status|verify|doctor|migrate-layout|test> [参数]
+  tools/hep-lab workspace <init|sync|diff|status|verify|doctor|test> [参数]
   tools/hep-lab status|pull [参数]
   tools/hep-lab package|lock [参数]
   tools/hep-lab plugin platform-dependency <平台签名标签>
