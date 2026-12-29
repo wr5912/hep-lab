@@ -53,6 +53,9 @@ jobs:
         run: |
           case "$DOMAIN" in
             control)
+              export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/hep-check.gitconfig"
+              git config --global user.name 'HEP CI Test'
+              git config --global user.email 'hep-ci@example.invalid'
               node --experimental-transform-types --test tools/test/workspace.test.mjs tools/test/repositories.test.mjs
               ;;
             program)
