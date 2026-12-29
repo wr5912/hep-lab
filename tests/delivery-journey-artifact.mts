@@ -10,7 +10,6 @@ import { parseEnv, promisify } from 'node:util'
 import { sha256File, type FileEntry } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
 import { standaloneAdapterFiles } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/runtime-role.mts'
 import { standaloneRuntimeAdapterPath } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/standalone-runtime-adapter.mts'
-import { nativeHarnessHome } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
 import { businessAssetRootExclusions, businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { nativeStandalonePaths } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/standalone/source.mts'
 import { deployToolRoot } from './deploy-tool-path.mts'
@@ -96,25 +95,20 @@ function readConfigurationObject(bytes: Buffer, name: string) {
 function verifyProfileLayout(definition: Buffer, source: any, seed: any, profile: string, recorded: Map<string, string>) {
   const declaration = require('js-yaml').load(definition.toString('utf8'))
   assert.ok(['web', 'sdk'].includes(profile), '独立离线介质缺少有效 Profile')
-  const home = nativeHarnessHome(declaration?.schema_version)
-  if (home) {
-    const assets = declaration.loadable_assets
-    const paths = nativeStandalonePaths(profile, home)
-    const root = `harness/${paths.profileDirectory}`, bundle = `harness/${paths.bundle}`
-    const preset = `${bundle}/presets/${assets?.preset_file ?? `${assets?.preset_id}/agent.cordis.yml`}`
-    assert.ok(assets?.home === home && assets.profile === profile && assets.preset_id === seed.presetId
-      && seed.profilePatch === 'cordis.patch.yml' && source.paths?.home === `harness/${home}`
-      && source.paths.profileManifest === `${root}/package.json` && source.paths.profilePatch === `${bundle}/cordis.patch.yml`
-      && source.paths.managed === `${bundle}/plugins` && source.paths.presets === `${bundle}/presets` && source.paths.preset === preset
-      && [`harness/${home}/AGENTS.md`, source.paths.profileManifest, `${root}/cordis.patch.yml`,
-        `${bundle}/package.json`, source.paths.profilePatch, preset].every(file => recorded.has(file)),
-    '独立离线介质配置种子的原生 HOME、Profile 或 Bundle 与冻结源码不一致')
-    return { nativeHome: true, knowledgeDirectory: 'knowledge/offline' }
-  }
-  assert.ok(source.paths?.home === undefined && typeof seed.profilePatch === 'string' && seed.profilePatch.length > 0
-    && source.paths?.profilePatch === `harness/dsh/managed/${seed.profilePatch}` && recorded.has(source.paths.profilePatch),
-  '独立离线介质配置种子的固定来源、Profile 或补丁与包内清单不一致')
-  return { nativeHome: false, knowledgeDirectory: 'dsh/workspace/knowledge/offline' }
+  const home = 'dsh-home'
+  assert.equal(declaration?.schema_version, '3.0', '独立离线介质须使用 Harness v3 和 dsh-home/')
+  const assets = declaration.loadable_assets
+  const paths = nativeStandalonePaths(profile, home)
+  const root = `harness/${paths.profileDirectory}`, bundle = `harness/${paths.bundle}`
+  const preset = `${bundle}/presets/${assets?.preset_file ?? `${assets?.preset_id}/agent.cordis.yml`}`
+  assert.ok(assets?.home === home && assets.profile === profile && assets.preset_id === seed.presetId
+    && seed.profilePatch === 'cordis.patch.yml' && source.paths?.home === `harness/${home}`
+    && source.paths.profileManifest === `${root}/package.json` && source.paths.profilePatch === `${bundle}/cordis.patch.yml`
+    && source.paths.managed === `${bundle}/plugins` && source.paths.presets === `${bundle}/presets` && source.paths.preset === preset
+    && [`harness/${home}/AGENTS.md`, source.paths.profileManifest, `${root}/cordis.patch.yml`,
+      `${bundle}/package.json`, source.paths.profilePatch, preset].every(file => recorded.has(file)),
+  '独立离线介质配置种子的原生 HOME、Profile 或 Bundle 与冻结源码不一致')
+  return { nativeHome: true, knowledgeDirectory: 'knowledge/offline' }
 }
 
 /** 只读取已有介质；回执保留同一正式来源、运行时和配置的摘要。 */

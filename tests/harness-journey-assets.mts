@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { assetContractPath, currentHarnessContractPath, nativeHarnessContractPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
-import { nativeHarnessBundle, nativeHarnessHome } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
+import { currentHarnessContractPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
+import { nativeHarnessBundle } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
 
 type Platform = (method: string, payload?: any) => Promise<any>
 type Asset = { path: string, kind: string, content?: string, sha256: string | null, editable: boolean }
@@ -20,27 +20,16 @@ const mockAgentId = journeyAgentId
 const harnessPath = 'harness.yaml'
 const readOnlyMockTool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 
-type HarnessLayoutInput = { schema_version?: string, loadable_assets?: { home?: string, profile?: string, profile_patch?: string } }
+type HarnessLayoutInput = { schema_version?: string, loadable_assets?: { home?: string, profile?: string } }
 
 export function webHarnessLayout(harness: HarnessLayoutInput) {
   const assets = harness.loadable_assets
-  assert.ok(assets?.profile === 'web', '旅程需要业务 Harness 的原生 Web Profile')
-  const home = nativeHarnessHome(harness.schema_version)
-  if (home) {
-    assert.equal(assets.home, home, '原生 HOME 须匹配当前 Harness 合同')
-    const bundle = nativeHarnessBundle(assets.profile, home)
-    return { instructions: `${home}/AGENTS.md`, skills: `${home}/skills`, references: `${home}/references`,
-      plugins: `${bundle}/plugins`, bundlePatch: `${bundle}/cordis.patch.yml`,
-      contract: home === 'dsh-home' ? currentHarnessContractPath : nativeHarnessContractPath,
-      mounts: [{ source: `${home}/`, target: '/var/lib/dsh/' }] }
-  }
-  const bundlePatch = assets?.profile_patch
-  assert.ok(bundlePatch && /^dsh\/managed\/[\w.-]+\.yml$/u.test(bundlePatch), '旧版 Profile 装载入口不在候选 Managed 目录')
-  return { instructions: 'dsh/workspace/AGENTS.md', skills: 'dsh/workspace/.agents/skills', references: 'dsh/workspace/docs',
-    plugins: 'dsh/managed', bundlePatch, contract: assetContractPath,
-    mounts: [{ source: 'dsh/managed/', target: '/opt/dsh-managed/' },
-      { source: 'dsh/workspace/.agents/skills/', target: '/work/harness/workspace/.agents/skills/' },
-      { source: 'dsh/workspace/AGENTS.md', target: '/work/harness/workspace/AGENTS.md' }] }
+  assert.ok(harness.schema_version === '3.0' && assets?.home === 'dsh-home' && assets.profile === 'web',
+    '旅程需要 Harness v3 和 dsh-home/ 的原生 Web Profile')
+  const bundle = nativeHarnessBundle(assets.profile, assets.home)
+  return { instructions: 'dsh-home/AGENTS.md', skills: 'dsh-home/skills', references: 'dsh-home/references',
+    plugins: `${bundle}/plugins`, bundlePatch: `${bundle}/cordis.patch.yml`, contract: currentHarnessContractPath,
+    mounts: [{ source: 'dsh-home/', target: '/var/lib/dsh/' }] }
 }
 
 function editableText(asset: Asset) {

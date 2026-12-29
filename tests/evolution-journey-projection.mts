@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { measureRunModelUsage } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
+import { nativeHarnessBundle } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
 import { reviewAssetSummary } from './evolution-journey-minimization.mts'
 import { checkpointEvidence } from './journey-checks.mts'
 import { mockAssetDetailPrompt, mockAssetFollowup } from './mock-asset-followup.mts'
@@ -146,9 +147,10 @@ export function readProjectionQualification({ evidence, liveDirectory, reference
   assert.equal(git(candidate.checkout, 'rev-parse', `${candidate.sha}^`).toString().trim(), projection.parent)
   git(candidate.checkout, 'merge-base', '--is-ancestor', original.originalCommit, candidate.sha)
   assert.equal(hash(git(candidate.checkout, 'show', `${candidate.sha}:agents/${agent}/evaluation.md`)), original.evaluationSha256)
-  const moduleSha256 = hash(git(candidate.checkout, 'show', `${candidate.sha}:agents/${agent}/dsh/managed/${moduleName}`))
+  const bundle = nativeHarnessBundle('web', 'dsh-home')
+  const moduleSha256 = hash(git(candidate.checkout, 'show', `${candidate.sha}:agents/${agent}/${bundle}/plugins/${moduleName}`))
   const preset = `${agent}/agent.cordis.yml`
-  const presetSha256 = hash(git(candidate.checkout, 'show', `${candidate.sha}:agents/${agent}/dsh/presets/${preset}`))
+  const presetSha256 = hash(git(candidate.checkout, 'show', `${candidate.sha}:agents/${agent}/${bundle}/presets/${preset}`))
   const source = `business:${agent}@${candidate.sha}`
   const result = json(liveDirectory, 'result.json'), preview = json(liveDirectory, 'cli-preview.json'), terminal = json(liveDirectory, 'cli-terminal.json')
   const actual = json(liveDirectory, 'actual-running-container.json')

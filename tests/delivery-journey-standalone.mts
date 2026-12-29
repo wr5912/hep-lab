@@ -96,7 +96,7 @@ export function standaloneMockMcp(declared: readonly string[], endpoint: string)
 
 async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: Source, endpoint: string) {
   const identity = fixedDeliverySource(sourceId)
-  const [{ inspectAgentSnapshot }, connections, { standalonePathsForSource, standaloneSourcePatches }] = await Promise.all([
+  const [{ inspectAgentSnapshot }, connections, { standalonePathsForSource }] = await Promise.all([
     import(pathToFileURL(join(deployToolRoot(program), 'agent/snapshot.mts')).href),
     import(pathToFileURL(join(program, 'packages/host/hep-mcp/contracts/harness-connections.ts')).href),
     import(pathToFileURL(join(program, 'packages/runtime/hep-business-runtime/adapter/standalone/source.mts')).href),
@@ -105,11 +105,8 @@ async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: S
   assert.ok(snapshot.git.commit === identity.tag && !snapshot.git.dirty
     && snapshot.source.preset_id === agentId && (snapshot.source.profile ?? 'web') === 'web', '独立导出来源或原生 Profile 不符')
   const paths = standalonePathsForSource(snapshot.source)
-  const nativeHome = Boolean(paths)
-  const managed = join(snapshot.candidate, 'dsh/managed')
-  const declarations = paths
-    ? connections.mcpConnectionsFromPatches(standaloneSourcePatches(snapshot.candidate, managed, snapshot.source.patch, paths))
-    : connections.harnessMcpConnections(managed, snapshot.source.patch)
+  assert.ok(paths?.home === 'dsh-home', '独立导出须使用 Harness v3 和 dsh-home/')
+  const declarations = connections.mcpConnectionsFromPatches([paths.bundlePatch, paths.profilePatch].map(file => join(snapshot.candidate, file)))
   const ids = declarations.servers.map(({ id }: { id: string }) => id)
   const declared = new Set(snapshot.source.optional_env_names)
   const environment = Object.fromEntries(Object.entries(runtimeEnvironment).filter(([name]) => declared.has(name)))
@@ -122,8 +119,8 @@ async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: S
   const selectedPatch = computeRoute === 'code-only'
     ? [{ id: 'agent-default-model', config: defaultModel }, ...modelPatch.slice(1).map(({ id }) => ({ id, disabled: true }))]
     : modelPatch
-  return { profilePatch: snapshot.source.patch, nativeHome,
-    knowledgeIndex: nativeHome ? '/opt/standalone/harness/knowledge/offline/index.json' : '/work/harness/workspace/knowledge/offline/index.json',
+  return { profilePatch: snapshot.source.patch, nativeHome: true,
+    knowledgeIndex: '/opt/standalone/harness/knowledge/offline/index.json',
     seed: { mcp: standaloneMockMcp(ids, endpoint), modelPatch: selectedPatch, defaultModel, environment } }
 }
 

@@ -124,6 +124,10 @@ for (const home of [undefined, 'dsh', 'dsh-home']) test(`10 核对${home ?? '旧
   const first = archive()
   const expected = { agentId, sourceId, sourceCommit, candidateSha256, arch: 'amd64', image }
   const preview = { image, files: [{ path: sourceFile, sha256: original }, { path: patchFile, sha256: patchSha256 }, ...nativeFiles] }
+  if (home !== 'dsh-home') {
+    await assert.rejects(inspectStandaloneMedia(zip, expected, preview), /须使用 Harness v3/)
+    return
+  }
   const actual = await inspectStandaloneMedia(zip, expected, preview)
   assert.equal(actual.archiveSha256, first.sha256)
   assert.equal(actual.harnessSha256, first.harnessSha256)

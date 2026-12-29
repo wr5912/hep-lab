@@ -3,7 +3,7 @@ import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -11,7 +11,8 @@ import { instanceOperation } from '../harness-engineering-platform/packages/clie
 import { businessAgentsRoot, workspaceIdentity } from '../harness-engineering-platform/packages/host/hep-context/contracts/workspace.ts'
 import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
 import { instanceStateRoot, workspaceLocalPath } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
-import { createEphemeralAgent } from './ephemeral-agent.mts'
+import { createEphemeralAgent, ephemeralHarnessFiles } from './ephemeral-agent.mts'
+import { currentHarnessContractPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
 import { runHarnessCommand } from './harness-support.mts'
 
 const { values } = parseArgs({ options: { output: { type: 'string' }, 'data-root': { type: 'string' }, 'timeout-ms': { type: 'string', default: '300000' }, help: { type: 'boolean' } } })
@@ -68,12 +69,11 @@ async function configurePrivate() {
   write(join(privateData, 'config/sites.json'), { assistant: '/assistant/', platform: '/hep/' })
   write(join(privateData, 'config/business-model-default.json'), { schema_version: '1.2', default: defaults })
   write(join(business, 'manifest.yaml'), yaml.dump({ schema_version: 1, agents: [{ agent_id: agentId, path: 'agents/' + agentId, status: 'active', evaluation_path: 'agents/' + agentId + '/evaluation.md' }] }))
-  write(join(agent, 'harness.yaml'), yaml.dump({ schema_version: '1.0', agent: { id: agentId, name: '跨工作区端口验收', retention: 'ephemeral' }, loadable_assets: { workspace: 'dsh/workspace', preset_root: 'dsh/presets', managed_root: 'dsh/managed', preset_id: agentId, preset_file: agentId + '/agent.cordis.yml', profile_patch: 'dsh/managed/main.patch.yml' }, credential_environment_keys: [] }))
+  write(join(business, currentHarnessContractPath), readFileSync(join(root, repositoryPathsFor(root).business_agents, currentHarnessContractPath), 'utf8'))
+  for (const [file, content] of Object.entries(ephemeralHarnessFiles(agentId, '跨工作区端口验收', '# 私有端口验收\n不调用模型或外部系统。\n'))) {
+    write(join(agent, file), content)
+  }
   write(join(agent, 'evaluation.md'), '# 私有端口验收\n')
-  write(join(agent, 'dsh/workspace/AGENTS.md'), '# 私有端口验收\n不调用模型或外部系统。\n')
-  copyFileSync(join(program, 'packages/runtime/hep-business-runtime/adapter/verification-home-controls/locked-bootstrap.env'), join(agent, 'dsh/workspace/.env'))
-  write(join(agent, 'dsh/presets', agentId, 'agent.cordis.yml'), yaml.dump([{ id: 'persona', name: '/opt/dsh/packages/preset/persona/lib/index.js', config: { prefix: '私有端口验收。' } }]))
-  write(join(agent, 'dsh/managed/main.patch.yml'), yaml.dump([{ id: 'agent-preset-registry', config: { default: agentId } }, { insert: [{ id: 'ports-preset', name: '@deepseek-ai/dsh-agent-preset', config: { id: agentId, plugins: [{ id: 'identity', name: 'cordis:include', config: { path: '/opt/dsh-presets/' + agentId + '/agent.cordis.yml' } }] } }] }]))
   function readable(path: string) { chmodSync(path, 0o755); for (const item of readdirSync(path, { withFileTypes: true })) { const file = join(path, item.name); if (item.isDirectory()) readable(file); else chmodSync(file, 0o644) } }
   readable(agent)
   for (const target of [privateData, business]) {

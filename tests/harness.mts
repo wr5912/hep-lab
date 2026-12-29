@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deployToolRoot } from './deploy-tool-path.mts'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
+import { ephemeralHarnessFiles, ephemeralWebBundle } from './ephemeral-agent.mts'
+import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
+import { currentHarnessContractPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
 import { instanceContainerName } from '../harness-engineering-platform/packages/host/hep-instances/contracts/registration-identity.ts'
 import { setEnvironment } from '../harness-engineering-platform/packages/host/hep-context/contracts/environment.ts'
 import { corePostgresImage, corePostgresPaths, corePostgresResources, initializeCorePostgres, purgeCorePostgres } from '../harness-engineering-platform/packages/tooling/hep-deploy/postgres-core.mts'
@@ -82,6 +85,7 @@ if (values.cleanup) {
 }
 const data = report.data_root, business = report.business_root, name = report.instance
 const agent = join(business, 'agents', report.agent_id), source = 'business:' + report.agent_id
+const versionModule = `${ephemeralWebBundle}/plugins/version.mjs`
 const manifestPath = join(data, '.hep/state/instances', name, 'instance.json')
 const privateProgram = join(directory, 'fixture/program')
 const entry = join(privateProgram, 'packages/tooling/hep-deploy/platform-support/hep')
@@ -168,27 +172,12 @@ async function configure() {
   assert.ok(defaults?.provider && defaults?.model, '标准Runtime必须声明默认路由')
   write(join(data, 'config/business-model-default.json'), JSON.stringify({ schema_version: '1.2', default: defaults }))
   write(join(business, 'manifest.yaml'), 'schema_version: 1\nagents:\n- {agent_id: ' + report.agent_id + ', path: agents/' + report.agent_id + ', status: active, evaluation_path: agents/' + report.agent_id + '/evaluation.md}\n')
-  write(join(agent, 'harness.yaml'), yaml.dump({ schema_version: '1.0', agent: { id: report.agent_id, name: '私有重载验收', retention: 'ephemeral' },
-    loadable_assets: { workspace: 'dsh/workspace', preset_root: 'dsh/presets', managed_root: 'dsh/managed',
-      preset_id: report.agent_id, preset_file: report.agent_id + '/agent.cordis.yml', profile_patch: 'dsh/managed/main.patch.yml' },
-    credential_environment_keys: [] }))
+  write(join(business, currentHarnessContractPath), readFileSync(join(root, repositoryPathsFor(root).business_agents, currentHarnessContractPath)))
+  for (const [file, content] of Object.entries(ephemeralHarnessFiles(report.agent_id, '私有重载验收',
+    '# 私有验收\n\n版本 V1；不访问任何外部系统。\n', { 'version.mjs': plugin('V1') }))) {
+    write(join(agent, file), content)
+  }
   write(join(agent, 'evaluation.md'), '# 私有验收\n\n#### U-RELOAD-001 版本\n**用户输入**\n> 读取版本。\n**预期**\n与当前生效版本一致。\n')
-  write(join(agent, 'dsh/workspace/AGENTS.md'), '# 私有验收\n\n版本 V1；不访问任何外部系统。\n')
-  copyFileSync(join(program, 'packages/runtime/hep-business-runtime/adapter/verification-home-controls/locked-bootstrap.env'), join(agent, 'dsh/workspace/.env'))
-  write(join(agent, 'dsh/presets', report.agent_id, 'agent.cordis.yml'), yaml.dump([
-    { id: 'persona', name: '/opt/dsh/packages/preset/persona/lib/index.js', config: { prefix: '你是私有验收助手；不调用外部系统。' } },
-    { id: 'agent-instructions', name: '/opt/dsh/packages/context/agent-instructions/lib/index.js', config: { maxBytes: 65536 } },
-  ]))
-  write(join(agent, 'dsh/managed/main.patch.yml'), yaml.dump([
-    { id: 'agent-preset-registry', config: { default: report.agent_id } },
-    { insert: [
-      { id: 'uat-preset', name: '@deepseek-ai/dsh-agent-preset', config: { id: report.agent_id, plugins: [
-        { id: 'uat-harness', name: 'cordis:include', config: { path: '/opt/dsh-presets/' + report.agent_id + '/agent.cordis.yml' } },
-      ] } },
-      { id: 'uat-version', name: '/opt/dsh-managed/version.mjs' },
-    ] },
-  ]))
-  write(join(agent, 'dsh/managed/version.mjs'), plugin('V1'))
   // 公开夹具可由镜像内固定UID读取；外层证据目录仍为0700，不包含真实凭据。
   const publicAsset = (path: string) => {
     chmodSync(path, 0o755)
@@ -269,8 +258,8 @@ async function version(expected: string) {
 }
 async function edit(version: string, broken = false) {
   const changes = [
-    { path: 'dsh/workspace/AGENTS.md', content: '# 私有验收\n\n版本 ' + version + '；不访问任何外部系统。\n' },
-    { path: 'dsh/managed/version.mjs', content: plugin(version, broken) },
+    { path: 'dsh-home/AGENTS.md', content: '# 私有验收\n\n版本 ' + version + '；不访问任何外部系统。\n' },
+    { path: versionModule, content: plugin(version, broken) },
   ]
   const edits = []
   for (const change of changes) {
@@ -338,7 +327,7 @@ async function verifyOfflineImageUpdate(arch: 'amd64' | 'arm64') {
   }
   const before = await manifest()
   const compose = join(data, '.hep/state/instances', name, 'compose.yaml')
-  const sourceDigest = hash(readFileSync(join(agent, 'dsh/managed/version.mjs')))
+  const sourceDigest = hash(readFileSync(join(agent, versionModule)))
   async function inspectRunning(record: any) {
     const observed = JSON.parse((await docker('container', 'inspect', '--format',
       '{"id":{{json .Id}},"image":{{json .Image}},"running":{{json .State.Running}},"workspace":{{json (index .Config.Labels "io.hep.workspace")}},' +
@@ -371,7 +360,7 @@ async function verifyOfflineImageUpdate(arch: 'amd64' | 'arm64') {
     check(stage + '的可信依赖卷与实际镜像对应', isRollback === (container.fallback.name === original.fallback.name), container.fallback)
     assert.deepEqual(current.model_policy, before.model_policy)
     assert.equal(current.source_id, before.source_id)
-    assert.equal(hash(readFileSync(join(agent, 'dsh/managed/version.mjs'))), sourceDigest)
+    assert.equal(hash(readFileSync(join(agent, versionModule))), sourceDigest)
     await version('V1'); await retained(stage, image)
   }
   const updated = (await request('update-instance', ['--instance', name, '--image-id', imported.id, '--fingerprint', imported.fingerprint, '--arch', arch])).result

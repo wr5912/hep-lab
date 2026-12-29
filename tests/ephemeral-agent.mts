@@ -3,6 +3,43 @@ import { randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { testScratch } from '../tools/storage.mts'
 import { dirname, join, resolve } from 'node:path'
+import { nativeHarnessBundle } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
+
+const webProfile = 'dsh-home/profiles/web'
+export const ephemeralWebBundle = nativeHarnessBundle('web', 'dsh-home')
+const bundleMount = '/var/lib/dsh/' + ephemeralWebBundle.slice('dsh-home/'.length)
+
+export function ephemeralHarnessFiles(id: string, name: string, instructions: string, plugins: Record<string, string> = {}) {
+  const bundle = `@hep-business/${id}`
+  return {
+    'harness.yaml': JSON.stringify({
+      schema_version: '3.0', agent: { id, name, retention: 'ephemeral' },
+      loadable_assets: { home: 'dsh-home', profile: 'web', preset_id: id },
+    }),
+    'dsh-home/AGENTS.md': instructions,
+    'project/README.md': '# 私有验收工作区\n',
+    [`${webProfile}/package.json`]: JSON.stringify({
+      name: 'dsh-profile-web', private: true, dependencies: { [bundle]: 'link:./harness-bundle' },
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', bundle], patchReload: 'startup' } },
+    }),
+    [`${webProfile}/cordis.patch.yml`]: '[]',
+    [`${ephemeralWebBundle}/package.json`]: JSON.stringify({ name: bundle, private: true, dsh: { bundle: { patch: './cordis.patch.yml' } } }),
+    [`${ephemeralWebBundle}/presets/${id}/agent.cordis.yml`]: JSON.stringify([
+      { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: name + '。仅处理合成验收数据。' } },
+      { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions' },
+    ]),
+    [`${ephemeralWebBundle}/cordis.patch.yml`]: JSON.stringify([
+      { id: 'agent-preset-registry', config: { default: id } },
+      { insert: [
+        { id: 'hep-ephemeral-preset', name: '@deepseek-ai/dsh-agent-preset', config: { id, plugins: [
+          { id: 'identity', name: 'cordis:include', config: { path: `${bundleMount}/presets/${id}/agent.cordis.yml` } },
+        ] } },
+        ...Object.keys(plugins).map(file => ({ id: file.slice(0, -4), name: `${bundleMount}/plugins/${file}` })),
+      ] },
+    ]),
+    ...Object.fromEntries(Object.entries(plugins).map(([file, source]) => [`${ephemeralWebBundle}/plugins/${file}`, source])),
+  }
+}
 
 /** 测试只物化本次固定的无害 Harness，不改业务清单或当前 Git 分支。 */
 export function createEphemeralAgent(repository: string, options: { pin?: boolean } = {}) {
@@ -15,25 +52,7 @@ export function createEphemeralAgent(repository: string, options: { pin?: boolea
   const relative = 'agents/' + id
   const path = join(root, relative)
   const ref = 'refs/hep-test/' + id
-  const preset = 'dsh/presets/' + id + '/agent.cordis.yml'
-  const patch = 'dsh/managed/' + id + '.patch.yml'
-  const files = {
-    'harness.yaml': JSON.stringify({
-      schema_version: '1.0', agent: { id, name: '临时验证助手', retention: 'ephemeral' },
-      loadable_assets: { workspace: 'dsh/workspace', managed_root: 'dsh/managed', preset_root: 'dsh/presets',
-        preset_id: id, preset_file: id + '/agent.cordis.yml', profile_patch: patch }, credential_environment_keys: [],
-    }),
-    'dsh/workspace/AGENTS.md': '# 临时验证助手\n\n解释合成验收数据。保持只读，不使用工具或外部服务。\n',
-    [preset]: JSON.stringify([
-      { id: 'persona', name: '/opt/dsh/packages/preset/persona/lib/index.js', config: { prefix: '你是临时验证助手。仅回答合成测试问题，不使用工具。' } },
-    ]),
-    [patch]: JSON.stringify([
-      { id: 'agent-preset-registry', config: { default: id } },
-      { insert: [{ id: 'hep-ephemeral-preset', name: '@deepseek-ai/dsh-agent-preset', config: { id, plugins: [
-        { id: 'identity', name: 'cordis:include', config: { path: '/opt/dsh-presets/' + id + '/agent.cordis.yml' } },
-      ] } }] },
-    ]),
-  }
+  const files = ephemeralHarnessFiles(id, '临时验证助手', '# 临时验证助手\n\n解释合成验收数据。保持只读，不使用工具或外部服务。')
   let commit: string | undefined
   mkdirSync(path, { mode: 0o755 })
   try {
