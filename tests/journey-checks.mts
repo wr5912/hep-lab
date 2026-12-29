@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util'
 import { baselineReviewEvidenceNames } from './baseline-journey-review.mts'
 import { publishedAssetTool } from './baseline-journey-run.mts'
-import { journeyContract as core, journeyContractVersion as currentVersion } from './journey-contract.mts'
+import { groupedAssetTool, journeyContract as core, journeyContractVersion as currentVersion } from './journey-contract.mts'
 import { journeyAgentId, journeyContract, journeyContractVersion, type JourneyId } from './journey-deep.mts'
 import { firstRequestHasTool } from './read-only-support.mts'
 import { initialAdministratorCheck, initialAdministrators } from './journey-account.mts'
@@ -33,12 +33,15 @@ export function firstRequiredToolsProof(run: { runId: string; cases: {
   caseId: string; runtime: { load_observation?: { session_id?: string } }; files: { trace?: string };
   sources: { trace?: { sha256?: string; complete?: boolean } };
 }[] }, requiredMcpTools: readonly string[]) {
-  if (!isDeepStrictEqual(requiredMcpTools, [publishedAssetTool])) throw new Error('首轮只核对本机固定只读工具')
+  const [tool] = requiredMcpTools
+  if (requiredMcpTools.length !== 1 || tool !== publishedAssetTool && tool !== groupedAssetTool) {
+    throw new Error('首轮只核对本机固定只读工具')
+  }
   const cases = run.cases.map(({ caseId, runtime, files, sources }) => {
     const sessionId = runtime.load_observation?.session_id
     const traceSha256 = sources.trace?.sha256
     if (!sessionId || !files.trace || sources.trace?.complete !== true || digest(Buffer.from(files.trace)) !== traceSha256
-      || !firstRequestHasTool(files.trace, sessionId, publishedAssetTool)) {
+      || !firstRequestHasTool(files.trace, sessionId, tool)) {
       throw new Error(`用例 ${caseId} 的实际首轮请求缺少固定只读工具或完整原生轨迹`)
     }
     return { caseId, sessionId, traceSha256 }

@@ -1,6 +1,7 @@
 import { workspaceDirectoryLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 import { readStatus } from './journey-status.mts'
-import { journeyAgentId } from './journey-contract.mts'
+import { directAssetTool, journeyAgentId, journeyAssetGroup, journeyAssetOperation as rawTool,
+  journeyAssetTemplate, journeyMockAssetSpec, type JourneyAssetTool } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { assessMockReply, mockAsset, finalMessage, requestHistory, targetInvocation } from './journey-answer.mts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -12,6 +13,8 @@ import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { businessIdentity } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-identity.ts'
 import { contractDigest } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/contract-catalog.ts'
+import { resourceAddressIdentity } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/resource-address.ts'
+import { GROUP_TOOL_META_KEY } from '../harness-engineering-platform/packages/host/hep-mcp/src/group-publication.ts'
 import { mcpRuntimeCatalogPath } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/runtime-catalog.ts'
 import { CODE_ONLY_MODEL, CODE_ONLY_PROVIDER, isCodeOnlyModelBinding, isCodeOnlyModelRoute } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/workflow-model-route.ts'
 import { measureModelUsage } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
@@ -22,8 +25,6 @@ import { journeyMockUrl, localizeMcpAddresses, switchJourneyMcpAddresses } from 
 import { mockAssetDetailPrompt } from './mock-asset-followup.mts'
 
 const agentId = journeyAgentId
-const rawTool = 'get_soc_asset_by_asset_id'
-const toolName = `mcp__ai-soc-master__${rawTool}`
 const toolArguments = { assetId: mockAsset.assetId }
 const expected = mockAsset
 const sha256 = /^sha256:[0-9a-f]{64}$/
@@ -57,6 +58,7 @@ type InstanceSessionContext = {
   prompt?: string
   verifyReply?: (reply: string) => void
   codeOnly?: boolean
+  assetTool?: JourneyAssetTool
 }
 
 function mockEndpoint() {
@@ -79,28 +81,36 @@ function stage02MockConnection(server: McpServer, mock: URL) {
     && (server.url === journeyMockUrl || server.url === mock.href)
 }
 
-function onlyMockAssetGroups(configuration: McpConfiguration['value'], mock: URL) {
+function onlyMockAssetGroups(configuration: McpConfiguration['value'], mock: URL, grouped: boolean) {
   const readSources = new Set(configuration.servers.filter(server => server.enabled !== false
-    && (server.id === sourceId || stage02MockConnection(server, mock))).map(server => server.id))
-  return configuration.groups.map(group => ({
-    ...group,
-    members: group.members.filter(member => readSources.has(member.serverId) && member.names.includes(rawTool))
-      .map(member => ({ ...member, names: [rawTool], resourceUris: [], resourceTemplates: [] })),
-  }))
+    && (!grouped && server.id === sourceId || stage02MockConnection(server, mock))).map(server => server.id))
+  if (grouped) assert.ok(configuration.groups.some(group => group.id === journeyAssetGroup), '私有安装缺少业务只读分组')
+  return configuration.groups.map(group => {
+    if (grouped && group.id === journeyAssetGroup) {
+      const path = resourceAddressIdentity(journeyAssetTemplate)
+      assert.ok(group.members.some(member => member.serverId === sourceId
+        && member.resourceTemplates?.some(uri => resourceAddressIdentity(uri) === path)), '业务只读分组缺少资产详情模板')
+      return { ...group, members: [{ serverId: sourceId, names: [], resourceUris: [], resourceTemplates: [journeyAssetTemplate] }] }
+    }
+    return { ...group,
+      members: group.members.filter(member => readSources.has(member.serverId) && member.names.includes(rawTool))
+        .map(member => ({ ...member, names: [rawTool], resourceUris: [], resourceTemplates: [] })) }
+  })
 }
 
-function verifyMockConnectivity(configuration: McpConfiguration, mock: URL) {
+export function verifyMockConnectivity(configuration: McpConfiguration, mock: URL, grouped: boolean) {
   const master = configuration.value.servers.find(server => server.id === sourceId)
-  assert.ok(master?.enabled === true && master.url === journeyMockUrl
-    && !Object.keys(master).some(key => connectionFields.has(key) && key !== 'url' && key !== 'headers')
-    && Array.isArray(master.headers) && master.headers.length === 0, '本轮资产来源必须通过不带外部凭据的原生 MCP 连接本地 Mock')
+  const addressField = grouped ? 'specUrl' : 'url'
+  assert.ok(master?.enabled === true && master[addressField] === (grouped ? journeyMockAssetSpec : journeyMockUrl)
+    && !Object.keys(master).some(key => connectionFields.has(key) && key !== addressField && key !== 'headers')
+    && Array.isArray(master.headers) && master.headers.length === 0, '本轮资产来源须使用无凭据的本机 Mock')
   assert.ok(master.tools?.mode === 'selected', '本轮资产来源须只开放固定的只读查询工具')
   assert.deepEqual(master.tools.names, [rawTool], '本轮资产来源开放了额外工具')
   // 新建原生会话会自动发现已启用的连接，先核查平台投影的上游。
   for (const server of configuration.value.servers.filter(item => item.enabled !== false && item.id !== sourceId)) {
     assert.ok(stage02MockConnection(server, mock), `本轮无需启用的 MCP 来源仍处于启用状态：${server.id}`)
   }
-  assert.deepEqual(configuration.value.groups, onlyMockAssetGroups(configuration.value, mock), '私有验收分组仍发布固定资产查询以外的工具或资源')
+  assert.deepEqual(configuration.value.groups, onlyMockAssetGroups(configuration.value, mock, grouped), '私有验收分组仍发布固定资产查询以外的工具或资源')
   return master
 }
 
@@ -120,10 +130,11 @@ function isMockAssetTool(tool: any) {
     && tool.inputSchema?.required?.includes('assetId')
 }
 
-async function verifyMockPublication(platform: Platform, target: PrivateTarget, configuration: McpConfiguration, server: McpServer) {
+async function verifyMockPublication(platform: Platform, target: PrivateTarget, configuration: McpConfiguration, server: McpServer,
+  grouped: boolean) {
   const { sharedToken } = configuration.value
   assert.match(sharedToken, /^[a-f0-9]{64}$/, '平台未准备 v2 发布令牌')
-  const endpoint = new URL(`mcp/servers/${sourceId}/v2`, target.base)
+  const endpoint = new URL(grouped ? `mcp/groups/${journeyAssetGroup}/v2` : `mcp/servers/${sourceId}/v2`, target.base)
   const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/client')).href)
   const client = new Client({ name: 'hep-journey-mock-publication', version: '1' }, { versionNegotiation: { mode: 'auto' } })
   const signal = AbortSignal.timeout(60_000)
@@ -135,17 +146,20 @@ async function verifyMockPublication(platform: Platform, target: PrivateTarget, 
       if (catalog.tools.length || acceptedDigest) return catalog
       const runtime = await platform('mcp/list', {}, signal)
       const connection = runtime.connections?.find((item: { id: string }) => item.id === sourceId)
-      assert.ok(runtime.workspace_id === target.workspaceId && connection?.kind === 'mcp-http'
-        && connection.endpointUrl === journeyMockUrl && connection.credential_configured === false, '资产来源未在私有工作区装载指定 Mock')
+      const address = grouped ? connection?.specUrl : connection?.endpointUrl
+      assert.ok(runtime.workspace_id === target.workspaceId && connection?.kind === (grouped ? 'openapi' : 'mcp-http')
+        && address === (grouped ? journeyMockAssetSpec : journeyMockUrl)
+        && connection.credential_configured === false, '资产来源未在私有工作区装载指定 Mock')
       const status = connection.contract
-      if (status?.state !== 'spec_drift' || status.stage !== 'catalog') return catalog
+      if (status?.state !== 'spec_drift' || status.stage !== (grouped ? 'specification' : 'catalog')) return catalog
 
       // 审批对象由私有 Mock 的实测原生目录计算，避免接受切换前的待确认合同。
       const { probeMcpContract } = await import('../harness-engineering-platform/packages/host/hep-mcp/src/contract-probe.ts')
       const observed = await probeMcpContract({ ...server,
         platformFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, redirect: 'error' }),
       }, signal)
-      assert.ok('catalog' in observed && observed.catalog.tools.some(tool => isMockAssetTool(tool.definition ?? {})),
+      assert.ok('catalog' in observed && observed.catalog.tools.some(tool => isMockAssetTool(tool.definition ?? {})
+        && (!grouped || tool.route === `GET ${resourceAddressIdentity(journeyAssetTemplate)}`)),
         '本机待确认 MCP 合同缺少固定的资产查询')
       const digest = contractDigest(observed.catalog)
       assert.equal(status.pendingDigest, digest, '平台待确认合同与实测 Mock 目录不一致')
@@ -156,6 +170,13 @@ async function verifyMockPublication(platform: Platform, target: PrivateTarget, 
       return catalog
     }, signal)
     assert.ok(tools.length === 1 && isMockAssetTool(tools[0]), '平台 v2 目录须仅发布固定 Mock 资产查询')
+    if (grouped) {
+      assert.deepEqual(tools[0]._meta?.[GROUP_TOOL_META_KEY], {
+        serverId: sourceId, kind: 'template', sourceName: rawTool, sourceUri: journeyAssetTemplate,
+      }, '业务只读分组须通过固定的 OpenAPI 资产模板发布')
+      const receipt = await client.callTool({ name: rawTool, arguments: toolArguments }, undefined, { signal })
+      assert.ok(!receipt.isError && mockResponse(receipt), '业务只读分组未返回固定 Mock 资产')
+    }
     assert.equal((await readMcpConfiguration(platform)).revision, configuration.revision, '验证 Mock 发布后配置修订已改变')
     return { endpoint: endpoint.href, tool: rawTool, ...(acceptedDigest ? { acceptedDigest } : {}) }
   } finally { await client.close() }
@@ -177,7 +198,7 @@ async function discoverMockAssetTool(mock: URL, signal?: AbortSignal) {
 
 /** 等待本次会话登记验收所需的工具，把就绪回执与实际请求分开保存。 */
 export async function waitForMockAssetTool(entry: URL, sessionId: string,
-  { cookie, signal, save }: Pick<InstanceSessionContext, 'cookie' | 'signal' | 'save'> = {}) {
+  { cookie, signal, save, assetTool: toolName = directAssetTool }: Pick<InstanceSessionContext, 'cookie' | 'signal' | 'save' | 'assetTool'> = {}) {
   const identity = { method: 'evaluation.tools-ready', sessionId, requiredTool: toolName }
   const started = performance.now()
   const elapsedMs = () => Math.ceil(performance.now() - started)
@@ -197,8 +218,8 @@ export async function waitForMockAssetTool(entry: URL, sessionId: string,
 }
 
 /** 保留上游与分组身份，在验收安装内用现有注册表覆盖本轮连接。 */
-export async function prepareMockConnectivity({ platform, target, installation }: {
-  platform: Platform; target: PrivateTarget & { program: string }; installation: string
+export async function prepareMockConnectivity({ platform, target, installation, grouped = false }: {
+  platform: Platform; target: PrivateTarget & { program: string }; installation: string; grouped?: boolean
 }) {
   const mock = mockEndpoint()
   const { repositories } = workspaceDirectoryLayout(installation)
@@ -219,22 +240,23 @@ export async function prepareMockConnectivity({ platform, target, installation }
     const servers = initial.servers.map(server => {
       if (server.id === sourceId) {
         const attributes = Object.fromEntries(Object.entries(server).filter(([field]) => !connectionFields.has(field)))
-        return { ...attributes, id: sourceId, enabled: true, url: journeyMockUrl, headers: [], tools: { mode: 'selected', names: [rawTool] } }
+        const address = grouped ? { specUrl: journeyMockAssetSpec } : { url: journeyMockUrl }
+        return { ...attributes, id: sourceId, enabled: true, ...address, headers: [], tools: { mode: 'selected', names: [rawTool] } }
       }
       const local = localizeMcpAddresses(server)
       return stage02MockConnection(local, mock) ? local : { ...local, enabled: false }
     })
-    return { ...initial, servers, groups: onlyMockAssetGroups({ ...initial, servers }, mock) }
+    return { ...initial, servers, groups: onlyMockAssetGroups({ ...initial, servers }, mock, grouped) }
   })
   async function verify() {
     const readback = await readMcpConfiguration(platform)
-    const server = verifyMockConnectivity(readback, mock)
+    const server = verifyMockConnectivity(readback, mock, grouped)
     assert.equal(readback.revision, change.readback.revision, '私有安装的 MCP 配置修订已改变')
     assert.ok(isDeepStrictEqual(readback.value, change.readback.value), '实际读回的 MCP 配置超出了本轮改动')
     return {
       ...change.evidence, beforeRevision: change.snapshot.original.revision, afterRevision: readback.revision,
-      endpoint: journeyMockUrl, runtimeProjectionRevision: verifyRuntimeProjection(target.data, readback),
-      publication: await verifyMockPublication(platform, target, readback, server),
+      endpoint: grouped ? journeyMockAssetSpec : journeyMockUrl, runtimeProjectionRevision: verifyRuntimeProjection(target.data, readback),
+      publication: await verifyMockPublication(platform, target, readback, server, grouped),
       disabledSourceIds: readback.value.servers.filter(server => server.enabled === false).map(server => server.id),
       narrowedGroupIds: readback.value.groups.filter((group, index) => !isDeepStrictEqual(group, change.snapshot.original.value.groups[index])).map(group => group.id),
       retainedSourceIds: readback.value.servers.filter(server => server.enabled !== false && server.id !== sourceId).map(server => server.id),
@@ -267,7 +289,7 @@ function mockResponse(value: any): typeof expected | undefined {
 }
 
 /** 从原生图复核固定资产调用，并以完整会话重算模型用量。 */
-export function readCodeOnlyAssetTrace(turn: any[], sessionId: string, rows: any[], status: 'completed' | 'failed') {
+export function readCodeOnlyAssetTrace(turn: any[], sessionId: string, rows: any[], status: 'completed' | 'failed', toolName: JourneyAssetTool = directAssetTool) {
   const headers = turn.filter(row => row.type === 'request/header').map(row => row.data?.header?.config)
   assert.ok(headers.every(isCodeOnlyModelBinding)
     && !turn.some(row => /^(?:request|model|llm)\/(?:error|failed)$/.test(row.type)), '低算力业务轮次出现外部模型路由或模型错误')
@@ -297,8 +319,8 @@ export function readCodeOnlyAssetTrace(turn: any[], sessionId: string, rows: any
   } }
 }
 
-export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: any[]) {
-  const { action, receipt, usage } = readCodeOnlyAssetTrace(turn, sessionId, rows, 'completed')
+export function confirmCodeOnlyAssetTurn(turn: any[], sessionId: string, rows: any[], toolName: JourneyAssetTool = directAssetTool) {
+  const { action, receipt, usage } = readCodeOnlyAssetTrace(turn, sessionId, rows, 'completed', toolName)
   const observation = mockResponse(action.result)
   assert.ok(observation && !receipt.data.message.isError, '低算力工作流未实际取得指定的只读 Mock 响应')
   return { ...usage, tool: { name: action.node as string, callId: action.call_id as string, arguments: toolArguments,
@@ -311,7 +333,7 @@ export function codeOnlyAssetReplyMatches(reply: string, asset: typeof mockAsset
 
 /** 通过业务网关验收原生会话的运行路由、工具目录与固定 Mock 回执。 */
 export async function probeInstanceSession({ platform, target, instance, modelSelection, cookie, signal, progress, save, toolReady,
-  checkpoint, resumable = false, prompt, verifyReply, codeOnly = false }: InstanceSessionContext) {
+  checkpoint, resumable = false, prompt, verifyReply, codeOnly = false, assetTool: toolName = directAssetTool }: InstanceSessionContext) {
   const { name, source_id } = instance
   const selection = modelRoute(modelSelection)
   const selectedSource = businessIdentity(source_id)
@@ -406,7 +428,8 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     }
   } else if (!checkpoint) {
     progress?.('等待本次原生会话注册固定 Mock 资产查询工具')
-    await waitForMockAssetTool(entry, created.sessionId, { cookie: entry.origin === target.base.origin ? cookie : undefined, signal, save })
+    await waitForMockAssetTool(entry, created.sessionId, { cookie: entry.origin === target.base.origin ? cookie : undefined,
+      signal, save, assetTool: toolName })
     await verifyMcpUnchanged()
   }
   const sessionId = created.sessionId
@@ -485,7 +508,7 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
   try {
     const { turn, rows, calls, outcome } = await runTurn()
     if (codeOnly) {
-      const proof = confirmCodeOnlyAssetTurn(turn, sessionId, rows)
+      const proof = confirmCodeOnlyAssetTurn(turn, sessionId, rows, toolName)
       const reply = turn.filter(row => row.type === 'assistant/message').slice(-1).flatMap(row => row.data?.message?.content ?? row.data?.content ?? [])
         .filter(part => part.type === 'text').map(part => part.text).join('\n')
       assert.ok(codeOnlyAssetReplyMatches(reply, proof.tool), '低算力业务答复未回读本次 Mock 结果')

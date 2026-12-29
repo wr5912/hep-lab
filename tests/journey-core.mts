@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { publicOutput } from '../tools/package.mts'
 import { platformRuntimeArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/runtime-image-archive.mts'
 import { checkpointEvidence, readConfigurationHandoff, readPassedJourneyReport } from './journey-checks.mts'
-import { journeyAgentId as agent, journeyContract, journeyContractVersion as version, type JourneyId } from './journey-contract.mts'
+import { groupedAssetTool, journeyAgentId as agent, journeyContract, journeyContractVersion as version, type JourneyId } from './journey-contract.mts'
 import { activateHandoff, openPrivatePlatform, prepareJourneyDatabase, probeFeedbackReadiness } from './configuration.mts'
 import { configureBusinessDefault, configureImageAndAssistant, journeyModel as model } from './configuration-settings.mts'
 import { prepareMockConnectivity, probeInstanceSession, verifyRuntimeProjection } from './instance-journey-native.mts'
@@ -74,7 +74,8 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
     const pending = path('native')
     return probeInstanceSession({ platform, target: { ...target, workspaceId, businessOrigin }, modelSelection: codeOnly ? codeOnlyModel : model,
       instance: { name: instance.name, source_id: instance.source }, progress, resumable: true, checkpoint: saved(pending),
-      codeOnly, ...(id === '12' ? { verifyReply(reply: string) { assert.ok(declaresMockSource(reply), '候选最终答复缺少肯定的模拟来源声明') } } : {}),
+      codeOnly, assetTool: groupedAssetTool,
+      ...(id === '12' ? { verifyReply(reply: string) { assert.ok(declaresMockSource(reply), '候选最终答复缺少肯定的模拟来源声明') } } : {}),
       save(file, data: any) {
         if (file === 'native-request.json') persist(pending, data)
         if (file === 'native-turn.json' && data.turnEnd !== 'completed') rmSync(pending, { force: true })
@@ -95,7 +96,7 @@ async function run(id: JourneyId, directory: string, timeoutMs: number) {
         const business = await configureBusinessDefault({ platform, testedSelection: setting.selection })
         isolateOptionalNotifications(data)
         progress('保存全部 MCP 地址并切换本机只读 Mock')
-        const { evidence: businessMock } = await prepareMockConnectivity({ platform, target: { ...target, workspaceId }, installation })
+        const { evidence: businessMock } = await prepareMockConnectivity({ platform, target: { ...target, workspaceId }, installation, grouped: true })
         return { ...setting, business: business.after, businessMock, database: { domains: database!.domains, feedbackReady: true } }
       }
       case '03': {
