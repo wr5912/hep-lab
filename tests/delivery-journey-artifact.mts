@@ -19,7 +19,7 @@ const digest = /^[a-f0-9]{64}$/
 const identity = /^sha256:[a-f0-9]{64}$/
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
 const runtimeFiles = ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh'] as const
-const legacyAdapterFiles = standaloneAdapterFiles.map(file => `runtime/standalone-adapter/${file}` as const)
+const retiredAdapterPath = 'runtime/standalone-adapter'
 const configurationFiles = ['config/deployment.env', 'config/seed/standalone.json', 'config/seed/environment.llm-api-key'] as const
 const harnessDefinition = 'harness/harness.yaml'
 const metadataFiles = ['manifest.json', harnessDefinition, 'runtime-dependencies.validation.json', ...configurationFiles.slice(0, 2)]
@@ -141,6 +141,7 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
       const name = entry.fileName.replace(/\/$/, '')
       assert.ok(!names.has(name) && !isAbsolute(name) && !name.includes('\\')
         && name.split('/').every((part: string) => part && part !== '.' && part !== '..'), '独立离线介质含重复或越界路径')
+      assert.ok(name !== retiredAdapterPath && !name.startsWith(retiredAdapterPath + '/'), '独立离线介质包含已退役的运行适配器')
       names.add(name)
       if (entry.fileName.endsWith('/')) continue
       const mode: number = entry.externalFileAttributes >>> 16
@@ -149,7 +150,7 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
       const target = name as File
       const asset = name.startsWith('harness/') ? name.slice('harness/'.length) : undefined
       const adapterFile = name.startsWith(standaloneRuntimeAdapterPath + '/')
-      if (!asset && !files.includes(target) && !adapterFile && !legacyAdapterFiles.some(path => path === name)) {
+      if (!asset && !files.includes(target) && !adapterFile) {
         if (name === 'images/dsh-runtime.tar') {
           assert.ok((!type || type === constants.S_IFREG) && entry.uncompressedSize > 0, '随包 Runtime 镜像不是有效文件')
           imageArchiveSha256 = await streamDigest(await zip.openReadStreamPromise(entry), signal)
@@ -188,17 +189,11 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
   const manifestBytes = metadata['manifest.json']!
   const manifest = JSON.parse(manifestBytes.toString('utf8'))
   const { source, image } = manifest
-  const currentAdapter = typeof manifest.runtimeAdapterSha256 === 'string'
   const adapterFiles = [...recorded.keys()].filter(path => path.startsWith(standaloneRuntimeAdapterPath + '/')).sort()
-  if (currentAdapter) {
-    assert.match(manifest.runtimeAdapterSha256, identity)
-    assert.ok(!legacyAdapterFiles.some(path => recorded.has(path)) &&
-      [...standaloneAdapterFiles, 'package.json', 'runtime-environment.mts', 'web/build.outputs.json']
-        .every(file => recorded.has(join(standaloneRuntimeAdapterPath, file))), '独立离线介质的运行适配器不完整')
-  } else {
-    assert.ok(adapterFiles.length === 0 && legacyAdapterFiles.every(path => recorded.has(path)),
-      '独立离线介质缺少运行适配器或固定摘要')
-  }
+  const runtimeAdapterSha256 = manifest.runtimeAdapterSha256
+  assert.ok(typeof runtimeAdapterSha256 === 'string' && identity.test(runtimeAdapterSha256)
+    && [...standaloneAdapterFiles, 'package.json', 'runtime-environment.mts', 'web/build.outputs.json']
+      .every(file => recorded.has(join(standaloneRuntimeAdapterPath, file))), '独立离线介质缺少运行适配器或固定摘要')
   assert.ok(manifest.schemaVersion === 3 && manifest.kind === 'standalone-agent' && manifest.package?.mode === 'offline'
     && manifest.package?.arch === expected.arch && manifest.package?.name === basename(archive, '.zip')
     && image?.arch === expected.arch && image.archive === 'images/dsh-runtime.tar'
@@ -237,11 +232,11 @@ export async function inspectStandaloneMedia(path: string, expected: MediaSource
     kind: 'standalone-agent' as const, mode: 'offline' as const, arch: expected.arch, archive, installer, archiveSha256,
     installerSha256, manifestSha256: sha256(manifestBytes), harnessSha256, nativeHome, profile,
     homeDirectory: source.paths?.home === 'harness/dsh-home' ? 'harness/dsh-home' : 'state/home',
-    runtimeAdapterSha256: currentAdapter ? manifest.runtimeAdapterSha256 as string : undefined,
+    runtimeAdapterSha256,
     image: { id: image.id, fingerprint: image.fingerprint, archiveSha256: imageArchiveSha256, role: image.role },
     dependenciesSha256: recorded.get('runtime-dependencies.validation.json'),
     configurationSha256: sha256(JSON.stringify(identities(configurationFiles))),
-    programFiles: identities([...runtimeFiles, ...(currentAdapter ? adapterFiles : legacyAdapterFiles)]),
+    programFiles: identities([...runtimeFiles, ...adapterFiles]),
   }
 }
 
@@ -255,19 +250,14 @@ export async function verifyStandaloneProgram(program: string, medium: Awaited<R
   const scratch = testScratch()
   try {
     runtime.writeRuntimeEntrypoint(scratch, program, medium.arch, medium.profile)
-    if (medium.runtimeAdapterSha256) {
-      const adapter = 'packages/runtime/hep-business-runtime/adapter'
-      const [{ stageStandalone }, { standaloneRuntimeAdapterDigest }] = await Promise.all([
-        import(pathToFileURL(join(program, adapter, 'stage-standalone.mts')).href),
-        import(pathToFileURL(join(program, adapter, 'standalone-runtime-adapter.mts')).href),
-      ])
-      const target = join(scratch, standaloneRuntimeAdapterPath)
-      stageStandalone(target, program)
-      assert.equal(standaloneRuntimeAdapterDigest(target), medium.runtimeAdapterSha256, '独立适配器与同批安装程序不一致')
-    } else {
-      assert.equal(typeof runtime.copyStandaloneAdapter, 'function', '旧版独立适配器需要对应的安装程序')
-      runtime.copyStandaloneAdapter(scratch, program)
-    }
+    const adapter = 'packages/runtime/hep-business-runtime/adapter'
+    const [{ stageStandalone }, { standaloneRuntimeAdapterDigest }] = await Promise.all([
+      import(pathToFileURL(join(program, adapter, 'stage-standalone.mts')).href),
+      import(pathToFileURL(join(program, adapter, 'standalone-runtime-adapter.mts')).href),
+    ])
+    const target = join(scratch, standaloneRuntimeAdapterPath)
+    stageStandalone(target, program)
+    assert.equal(standaloneRuntimeAdapterDigest(target), medium.runtimeAdapterSha256, '独立适配器与同批安装程序不一致')
     writeZipInstaller(scratch, 'agent', program)
     for (const name of Object.keys(medium.programFiles)) {
       const path = name === 'runtime/bootstrap-docker.sh' ? join(tooling, 'bootstrap-docker.sh') : join(scratch, name)

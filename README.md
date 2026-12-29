@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-在 Linux x64 或 ARM64 上准备 Bash、Git、tar、gzip、摘要工具和任一下载工具（curl、wget 或 Python 3）。入口复用兼容的 Node.js 和 Python，缺失时下载到 `.hep/toolchain/`。平台服务还需要[程序仓所列依赖](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md)。
+在 Linux x64 或 ARM64 上准备 Bash、Git、tar、gzip、摘要工具和任一下载工具（curl、wget 或 Python 3）。入口复用兼容的 Node.js 和 Python，缺失时下载到 `.hep/toolchain/`。首次安装检查器依赖前，准备程序仓 [DSH 来源锁](harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/source.lock.json) 中 `package_manager` 指定的 pnpm 版本。平台服务还需要[程序仓所列依赖](https://github.com/wr5912/harness-engineering-platform/blob/main/README.md)。
 
 ```bash
 git clone --branch main https://github.com/wr5912/hep-lab.git

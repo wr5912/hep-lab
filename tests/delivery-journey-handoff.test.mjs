@@ -7,6 +7,7 @@ import test from 'node:test'
 import { harnessDigest } from '../harness-engineering-platform/packages/tooling/hep-deploy/agent/layout.mts'
 import { zipCreate } from '../harness-engineering-platform/packages/tooling/hep-deploy/fsutil.mts'
 import { standaloneAdapterFiles } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/runtime-role.mts'
+import { standaloneRuntimeAdapterPath } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/standalone-runtime-adapter.mts'
 import { inspectStandaloneMedia, verifyStandaloneExportSource } from './delivery-journey-artifact.mts'
 import { journeyContract, journeyContractVersion } from './journey-deep.mts'
 import { deliveryJourneyCheckpoints, readDeliveryHandoff, readVariantDeliveryProofs, verifyVariantDeliveryProofs } from './delivery-journey-handoff.mts'
@@ -83,7 +84,8 @@ for (const home of [undefined, 'dsh', 'dsh-home']) test(`10 核对${home ?? '旧
   const image = { id: `sha256:${sha('a')}`, fingerprint: `sha256:${sha('b')}`, arch: 'amd64', role: 'managed',
     archive: imageArchive, archiveSha256: write(`staging/${imageArchive}`, { original: 'platform' }) }
   for (const entry of ['dsh-dev', 'runtime/dsh-dev.mjs', 'runtime/node/bin/node', 'runtime/bootstrap-docker.sh',
-    ...standaloneAdapterFiles.map(file => `runtime/standalone-adapter/${file}`),
+    ...[...standaloneAdapterFiles, 'package.json', 'runtime-environment.mts', 'web/build.outputs.json']
+      .map(file => join(standaloneRuntimeAdapterPath, file)),
     'config/seed/environment.llm-api-key', 'host-resources/docker/tool']) {
     write(`staging/${entry}`, {})
   }
@@ -115,7 +117,7 @@ for (const home of [undefined, 'dsh', 'dsh-home']) test(`10 核对${home ?? '旧
     const harnessSha256 = harnessDigest(join(root, 'staging/harness'))
     write('staging/manifest.json', { schemaVersion: 3, kind: 'standalone-agent', package: { name, arch: 'amd64', mode: 'offline' },
       source: { agentId, experimentId: sourceId, commit: sourceCommit, candidateSha256, dirty: false, harnessSha256,
-        profile: 'web', paths: manifestPaths }, image })
+        profile: 'web', paths: manifestPaths }, image, runtimeAdapterSha256: `sha256:${sha('9')}` })
     zipCreate(join(root, 'staging'), zip)
     const sha256 = createHash('sha256').update(readFileSync(zip)).digest('hex')
     writeFileSync(zip + '.sha256', `${sha256}  ${name}.zip\n`)
@@ -132,6 +134,7 @@ for (const home of [undefined, 'dsh', 'dsh-home']) test(`10 核对${home ?? '旧
   assert.equal(actual.archiveSha256, first.sha256)
   assert.equal(actual.harnessSha256, first.harnessSha256)
   assert.equal(actual.nativeHome, nativeHome)
+  assert.equal(actual.runtimeAdapterSha256, `sha256:${sha('9')}`)
   assert.equal(actual.image.archiveSha256, image.archiveSha256)
   assert.match(actual.configurationSha256, /^[a-f0-9]{64}$/)
   await assert.rejects(inspectStandaloneMedia(zip, { ...expected, sourceCommit: 'd'.repeat(40) }, preview), /来源、提交或候选摘要/)
@@ -141,6 +144,10 @@ for (const home of [undefined, 'dsh', 'dsh-home']) test(`10 核对${home ?? '旧
   write(`staging/${imageArchive}`, { original: 'platform' })
   archive()
   if (nativeHome) {
+    write('staging/runtime/standalone-adapter/legacy.mts', {})
+    archive()
+    await assert.rejects(inspectStandaloneMedia(zip, expected, preview), /已退役的运行适配器/)
+    rmSync(join(root, 'staging/runtime/standalone-adapter'), { recursive: true })
     archive({ ...paths, profilePatch: `${profile}/cordis.patch.yml` })
     await assert.rejects(inspectStandaloneMedia(zip, expected, preview), /原生 HOME、Profile 或 Bundle/)
   }
