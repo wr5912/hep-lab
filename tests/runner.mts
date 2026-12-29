@@ -778,14 +778,9 @@ async function chainMcpAddresses(installation: ReturnType<typeof readConfigurati
   const scope = { installation: installation.installation.paths.installation, workspaceId: installation.workspaceId }
   if (!readJourneyMcpSnapshot(scope)) return undefined
   const { activateHandoff, openPrivatePlatform } = await import('./configuration.mts')
-  const { prepareMockConnectivity, verifyRuntimeProjection } = await import('./instance-journey-native.mts')
+  const { verifyRuntimeProjection } = await import('./instance-journey-native.mts')
   const target = await activateHandoff(installation)
   const { platform } = await openPrivatePlatform(target.base, target.data, scope.workspaceId)
-  if (direction === 'mock') {
-    const { evidence } = await prepareMockConnectivity({ platform, target: { ...target, workspaceId: scope.workspaceId }, installation: scope.installation })
-    await target.assertReady()
-    return evidence
-  }
   const result = await switchJourneyMcpAddresses(platform, scope, direction)
   await target.assertReady()
   return { ...result.evidence, runtimeProjectionRevision: verifyRuntimeProjection(target.data, result.readback) }
