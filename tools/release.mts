@@ -369,7 +369,7 @@ function issueReceipt(root: string, directory: string, binding: Record<string, u
   return { receipt, dryRun: false, accepted }
 }
 
-async function verifyCandidateEvidence(root: string, directory: string, candidate: ReturnType<typeof readReleaseCandidate>, historical?: boolean) {
+export async function verifyCandidateEvidence(root: string, directory: string, candidate: ReturnType<typeof readReleaseCandidate>, historical?: boolean) {
   const buildChecks = verifyCandidateBuildChecks(directory, candidate)
   if (candidate.snapshot.schemaVersion === 2) {
     const receipt = candidate.manifest.resilience

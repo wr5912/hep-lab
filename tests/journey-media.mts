@@ -6,8 +6,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { journeyAgentId } from './journey-contract.mts'
 import { sha256, type selectRelease } from './deploy.mts'
 import { offlineManifestByteLimit } from '../harness-engineering-platform/packages/tooling/hep-deploy/manifest.mts'
-import { validatePluginReleaseMedia, type PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 import { verifyPluginReleaseArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
+import { readReleaseCandidate, verifyCandidateEvidence } from '../tools/release.mts'
 
 type Release = ReturnType<typeof selectRelease>
 const require = createRequire(new URL('../harness-engineering-platform/packages/tooling/hep-deploy/platform-support/plugin/package.json', import.meta.url))
@@ -36,19 +36,17 @@ async function metadata(path: string, name: string) {
   } finally { zip.close() }
 }
 
-export async function verifyJourneyPluginArchives(release: Release, standalone: string) {
-  const { manifest, snapshot, archive } = release
+export async function verifyJourneyPluginArchives(root: string, release: Release, standalone: string) {
+  const { manifest, snapshot, directory, archive } = release
   const { platform_plugins: platform, business_plugins: business } = manifest.repositories ?? {}
-  const binding: PluginReleaseMedia | undefined = snapshot.pluginPublications
-  if (snapshot.pluginSourceRepositories !== true && binding === undefined && platform === undefined && business === undefined) return undefined
-  assert.ok(snapshot.pluginSourceRepositories === true && snapshot.sourceMode === 'committed' && manifest.sourceMode === 'committed'
-    && platform?.commit && business?.commit && binding, '七仓旅程需要固定双插件仓来源和插件发布介质')
-  validatePluginReleaseMedia(binding)
-  const commits = { platform: platform.commit, business: business.commit }
-  assert.ok(new Set(binding.packages.map(item => item.domain)).size === Object.keys(commits).length
-    && binding.packages.every(item => item.commit === commits[item.domain]), '插件发布介质与候选的双仓来源提交不符')
-  const media = await verifyPluginReleaseArchive(archive, binding)
-  await verifyPluginReleaseArchive(standalone, binding, journeyAgentId)
+  if (snapshot.pluginSourceRepositories !== true && snapshot.pluginPublications === undefined
+    && platform === undefined && business === undefined) return undefined
+  const candidate = readReleaseCandidate(root, directory)
+  assert.deepEqual(candidate.release, release, '旅程选中的候选批次发生变化')
+  const { pluginPublications } = await verifyCandidateEvidence(root, directory, candidate)
+  assert.ok(pluginPublications, '七仓旅程缺少已核验的插件原件')
+  const media = await verifyPluginReleaseArchive(archive, pluginPublications)
+  await verifyPluginReleaseArchive(standalone, pluginPublications, journeyAgentId)
   return media
 }
 
@@ -61,7 +59,7 @@ export async function journeyMedia(root: string, release: Release, explicit?: st
   const listed = agents.find((item: any) => join(directory, item.path) === archive)
   if (listed) assert.equal(agentSha256, listed.sha256, '独立包与候选清单不符')
   assert.equal(archiveFiles(release.archive), release.artifact.sha256, '平台 ZIP 随包摘要与候选不符')
-  const pluginMedia = await verifyJourneyPluginArchives(release, archive)
+  const pluginMedia = await verifyJourneyPluginArchives(root, release, archive)
   const agent = await metadata(archive, 'manifest.json')
   const commit = manifest.repositories.business_agents.commit
   const sourceId = `business:${journeyAgentId}@${commit}`

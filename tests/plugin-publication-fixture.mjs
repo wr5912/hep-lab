@@ -146,7 +146,7 @@ export function makeTaggedFixture(root, fixture, repositories) {
   const scratch = testScratch(root)
   try {
     for (const { domain, directory, manifest: legacy } of fixture.proofs) {
-      const signed = gitTagFixture(scratch, repositories[domain], domain)
+      const signed = gitTagFixture(scratch, repositories[domain], domain, legacy.commit)
       const report = { schemaVersion: 3, result: 'passed', source: signed.source, sourceTests: 'passed',
         archiveTests: 'passed', archiveInstall: 'offline', node: pluginNodeVersion, pnpm: pluginPnpmVersion,
         lockSha256: digest(readFileSync(join(repositories[domain], 'pnpm-lock.yaml'))), packages: legacy.packages }

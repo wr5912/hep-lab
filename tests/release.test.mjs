@@ -64,7 +64,7 @@ function pluginFixtureCommit(directory) {
   return git('rev-parse', 'HEAD')
 }
 
-function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
+function fixture(t, { directoryLayoutVersion, plugins = false, advanceBusinessPlugin = false } = {}) {
   const root = temporaryDirectory(t, 'hep-release-')
   const release = join(root, '.hep/releases/candidate')
   const manifestPath = join(release, 'release.manifest.yaml')
@@ -82,8 +82,15 @@ function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
   const repositoryPaths = { workspace: '.', ...repositoryPathsForLayout(directoryLayoutVersion, plugins) }
   const repositories = Object.fromEntries(Object.entries(repositoryPaths)
     .map(([name, path], index) => [name, { commit: String(index + 1).repeat(40), ...(directoryLayoutVersion && { path }) }]))
-  if (plugins) for (const name of ['platform_plugins', 'business_plugins']) {
-    repositories[name].commit = pluginFixtureCommit(join(root, repositoryPaths[name]))
+  const publishedCommits = {}
+  if (plugins) for (const [domain, name] of [['platform', 'platform_plugins'], ['business', 'business_plugins']]) {
+    const path = join(root, repositoryPaths[name])
+    repositories[name].commit = publishedCommits[domain] = pluginFixtureCommit(path)
+    if (domain === 'business' && advanceBusinessPlugin) {
+      execFileSync('git', ['-C', path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+        'commit', '--quiet', '--allow-empty', '-m', 'advance without changing publishable sources'])
+      repositories[name].commit = execFileSync('git', ['-C', path, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    }
   }
   const revisions = Object.fromEntries(Object.entries(repositories).map(([name, value]) => [name, value.commit]))
   const installedRevisions = Object.fromEntries(Object.entries(revisions).filter(([name]) => !name.endsWith('_plugins')))
@@ -155,7 +162,7 @@ function fixture(t, { directoryLayoutVersion, plugins = false } = {}) {
       }),
     })) }
   const save = () => { write(reportPath, bytes(report)); write(archive, bytes(report)) }
-  const fixture = { release, manifestPath, manifest, media, zipPath, reportPath, archive, evidence, receiptPath, report, save, repositoryPaths,
+  const fixture = { release, manifestPath, manifest, media, zipPath, reportPath, archive, evidence, receiptPath, report, save, repositoryPaths, publishedCommits,
     run: (dryRun = !plugins, historical = !plugins) => acceptRelease({ root, release, report: reportPath, dryRun, historical }) }
   save()
   return fixture
@@ -331,15 +338,17 @@ test('七仓候选拒绝缺失的插件来源、互换的根和缺失的边界�
 async function bindPluginPublication(f) {
   const root = dirname(f.reportPath), evidence = join(f.release, 'evidence')
   const { platform_plugins, business_plugins } = f.manifest.repositories
-  const originals = publicationFixture(root, { evidence, platformCommit: platform_plugins.commit, businessCommit: business_plugins.commit })
+  const { publishedCommits } = f
+  const originals = publicationFixture(root, { evidence, platformCommit: publishedCommits.platform, businessCommit: publishedCommits.business })
   const signed = makeTaggedFixture(root, originals, { platform: join(root, platform_plugins.path), business: join(root, business_plugins.path) })
   originals.configuration.pluginPublicationTrust.sshSigningKeys = signed.keys
   originals.saveTrust()
-  originals.lock = signed.lock
+  originals.lock = { ...signed.lock, platform: { ...signed.lock.platform, commit: platform_plugins.commit },
+    business: { ...signed.lock.business, commit: business_plugins.commit } }
   const [platform, business] = originals.lock.published.map(item => item.name)
   originals.lock.publicPlatformPackages = [platform]
   originals.lock.consumers = { platform: [platform], management: [platform], [`business:${journeyAgentId}`]: [business] }
-  const published = await verifyPluginPublications(root, evidence, originals.lock, originals.packages)
+  const published = await verifyPluginPublications(root, evidence, originals.lock, originals.packages, publishedCommits)
   const binding = bindPluginConsumers(published, originals.lock, originals.packages)
   const snapshotPath = join(f.release, 'config.snapshot.json'), lockPath = join(f.release, 'workspace.lock.yaml')
   const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8')), locked = JSON.parse(readFileSync(lockPath, 'utf8'))
@@ -362,7 +371,7 @@ async function bindPluginPublication(f) {
   writeFileSync(lockPath, lockedBytes)
   f.manifest.buildCheckEvidence.workspaceLockSha256 = digest(lockedBytes)
   const scanPath = join(evidence, `${workspaceDirectoryReport}.json`), scan = JSON.parse(readFileSync(scanPath, 'utf8'))
-  scan.pluginSources.packages = originals.packages
+  Object.assign(scan.pluginSources, { packages: originals.packages, publishedCommits })
   writeFileSync(scanPath, bytes(scan))
   f.manifest.directoryCheckEvidence.reports[workspaceDirectoryReport] = digest(bytes(scan))
   f.manifest.configSnapshotSha256 = digest(bytes(snapshot))
@@ -481,16 +490,23 @@ test('七仓签发核对安装工作树、双仓签名标签和归档原件', as
   await assert.rejects(preview(), /归档字节与已测 SHA-256 不符/)
 })
 
-test('七仓旅程预检核对双仓来源与两种 ZIP，现场留存归档缺损时拒绝', async t => {
-  const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
-  const release = () => selectRelease(dirname(f.reportPath), f.release, 'amd64')
-  await assert.rejects(verifyJourneyPluginArchives(release(), f.zipPath), /固定双插件仓来源/)
-  await bindPluginPublication(f)
-  assert.deepEqual(await verifyJourneyPluginArchives(release(), f.standaloneZip), f.installedPluginRelease)
-  await assert.rejects(verifyJourneyPluginArchives(release(), f.zipPath), /未选装或路径错误的插件/)
-  const mismatched = release()
-  mismatched.manifest.repositories.business_plugins.commit = 'f'.repeat(40)
-  await assert.rejects(verifyJourneyPluginArchives(mismatched, f.standaloneZip), /双仓来源提交不符/)
+test('七仓旅程接受同源码的已签发祖先，拒绝来源未获证明或选装不符的 ZIP', async t => {
+  const f = fixture(t, { directoryLayoutVersion: 3, plugins: true, advanceBusinessPlugin: true })
+  const root = dirname(f.reportPath)
+  const verify = archive => verifyJourneyPluginArchives(root, selectRelease(root, f.release, 'amd64'), archive)
+  await assert.rejects(verify(f.zipPath), /缺少两仓正式发布的插件原件/)
+  const { evidence } = await bindPluginPublication(f)
+  assert.notEqual(f.publishedCommits.business, f.manifest.repositories.business_plugins.commit)
+  assert.deepEqual(await verify(f.standaloneZip), f.installedPluginRelease)
+  await assert.rejects(verify(f.zipPath), /未选装或路径错误的插件/)
+
+  const scanPath = join(evidence, `${workspaceDirectoryReport}.json`)
+  const scan = JSON.parse(readFileSync(scanPath, 'utf8'))
+  delete scan.pluginSources.publishedCommits
+  writeFileSync(scanPath, bytes(scan))
+  f.manifest.directoryCheckEvidence.reports[workspaceDirectoryReport] = digest(bytes(scan))
+  writeFileSync(f.manifestPath, bytes(f.manifest))
+  await assert.rejects(verify(f.standaloneZip), /插件制品须对应冻结源仓、命名空间及提交：business/)
 
   const { program, data } = f.installedPluginPaths
   const item = f.installedPluginRelease.packages[0]
