@@ -16,7 +16,7 @@ tools/hep-lab workspace verify --fast
 
 `business-agents` 同时登记 GitHub `url` 和 GitLab `internal_url`。本机存在非回环的 `172.16.*.*` IPv4 地址时，初始化和拉取优先使用 GitLab；其他环境优先使用 GitHub。优先来源连接失败时尝试另一端，保留现有远端名称。两端使用同一份 Harness 和固定提交，合并后的内容保持同步。
 
-在 `172.16.*.*` 环境中，`init` 和实际 `pull` 会将仓库的 Git 提交邮箱设为 `luopeng@123.com`，保留提交者姓名。其他环境沿用原有 Git 身份，`show` 和 `--dry-run` 不改配置。
+从 GitLab 镜像首次检出业务仓时，默认提交身份为 `luopeng`。其他新仓库使用本机 Git 默认身份，已有仓库在 `init` 和 `pull` 时沿用各自的 Git 配置。
 
 目录布局如下，四个仓库分别独立维护 Git：
 

@@ -96,9 +96,6 @@ export function isInternalNetwork(interfaces = os.networkInterfaces()) {
     !/^(?:lo\d*$|docker|veth|br-|cni|virbr|lxcbr|lxdbr|podman|flannel|cali|kube)/i.test(name)
     && (addresses ?? []).some(item => item && !item.internal && item.family === 'IPv4' && item.address.startsWith('172.16.')))
 }
-export function configureCommitIdentity(path: string) {
-  if (isInternalNetwork() && exists(join(path, '.git'))) git(path, ['config', '--local', 'user.email', 'luopeng@123.com'])
-}
 export function sourceUrls(repo: Pick<Repo, 'url' | 'internal_url'>, interfaces = os.networkInterfaces()): string[] {
   if (!repo.internal_url) return [repo.url]
   return [...new Set(isInternalNetwork(interfaces) ? [repo.internal_url, repo.url] : [repo.url, repo.internal_url])]
@@ -337,13 +334,12 @@ export async function initialize(root: string, allowFloating = false, mode?: 'sy
       sourceRemote(path, repo)
     }
   }
-  configureCommitIdentity(root)
   console.error(`hep-lab: 开始初始化工作区 ${root}，准备 ${Object.keys(repositoryPaths).length} 个子仓库`)
   let index = 0
   for (const [key, name] of Object.entries(repositoryPaths)) {
     const repo = config.repositories[key], path = join(root, name)
     index++
-    if (exists(path)) { registerMirrors(path, repo); configureCommitIdentity(path); console.error(`hep-lab: [${index}/4] 复用已有仓库 ${name}，保留当前工作树`); continue }
+    if (exists(path)) { registerMirrors(path, repo); console.error(`hep-lab: [${index}/4] 复用已有仓库 ${name}，保留当前工作树`); continue }
     const temporary = join(root, `.hep-lab/clone-${key}-${randomUUID()}.tmp`)
     let lastError: unknown
     const urls = cloneUrls(repo)
@@ -356,7 +352,10 @@ export async function initialize(root: string, allowFloating = false, mode?: 'sy
         console.error(`hep-lab: 检出 ${name}：${target}`)
         git(temporary, ['checkout', '--detach', target])
         registerMirrors(temporary, repo)
-        configureCommitIdentity(temporary)
+        if (repo.internal_url && originIdentity(url) === originIdentity(repo.internal_url)) {
+          git(temporary, ['config', '--local', 'user.name', 'luopeng'])
+          git(temporary, ['config', '--local', 'user.email', 'luopeng@123.com'])
+        }
         mkdirSync(dirname(path), { recursive: true })
         renameSync(temporary, path)
         console.error(`hep-lab: [${index}/4] 仓库已就绪 ${name}（${git(path, ['rev-parse', '--short', 'HEAD'])}）`)

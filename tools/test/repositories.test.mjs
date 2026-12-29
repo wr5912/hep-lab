@@ -215,11 +215,14 @@ test('拉取按环境选择双端，优先端失败时回退，不覆盖非快�
   git(f.root, 'add', '.hep-lab/sources.json')
   git(f.root, 'commit', '-qm', 'configure mirrors')
   const interfaces = t.mock.method(os, 'networkInterfaces', () => ({}))
-  git(business, 'config', 'user.email', 'outside@example.invalid')
+  const githubEmail = 'github@example.invalid'
+  const gitlabEmail = 'gitlab@example.invalid'
+  git(f.root, 'config', 'user.email', githubEmail)
+  git(business, 'config', 'user.email', gitlabEmail)
   assert.equal(pullRepositories(f.root, true).results.at(-1).remote, 'github')
   interfaces.mock.mockImplementation(() => ({ eth0: [{ address: '172.16.1.10', family: 'IPv4', internal: false }] }))
   assert.equal(pullRepositories(f.root, true).results.at(-1).remote, 'gitlab')
-  assert.equal(git(business, 'config', 'user.email'), 'outside@example.invalid')
+  assert.equal(git(business, 'config', 'user.email'), gitlabEmail)
 
   writeFileSync(join(source, 'internal.txt'), 'internal\n')
   git(source, 'add', '.')
@@ -228,7 +231,8 @@ test('拉取按环境选择双端，优先端失败时回退，不覆盖非快�
   assert.equal(internal.ok, true)
   assert.equal(internal.remote, 'gitlab')
   assert.equal(commit(business), commit(source))
-  for (const path of [f.root, ...Object.values(repositoryPaths).map(name => join(f.root, name))]) assert.equal(git(path, 'config', '--local', 'user.email'), 'luopeng@123.com')
+  assert.equal(git(f.root, 'config', 'user.email'), githubEmail)
+  assert.equal(git(business, 'config', 'user.email'), gitlabEmail)
 
   // GitHub 可连通但历史分歧，不能静默改用 GitLab 把这次拉取报告为成功。
   writeFileSync(join(mirror, 'outside.txt'), 'outside\n')

@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { names, repositoryPaths, sourceRemotes, originIdentity, configureCommitIdentity, gitCommandArgs, type Repo } from './hep-lab-space.mts'
+import { names, repositoryPaths, sourceRemotes, originIdentity, gitCommandArgs, type Repo } from './hep-lab-space.mts'
 import { applyWorkspaceLock } from './workspace-lock.mts'
 
 type RepoConfig = Repo
@@ -127,7 +127,6 @@ function pullOne(repository: Repository, dryRun: boolean) {
   const preferred = sources[0]
   if (dryRun) return { ...state, url: preferred.url, remote: preferred.remote ?? undefined, action: 'would-pull', message: `将快进到 ${preferred.remote ?? preferred.url}/${repository.ref}`, ok: true }
   try {
-    configureCommitIdentity(repository.path)
     let fetched: { remote: string | null, url: string } | undefined
     let lastError: unknown
     for (const source of sources) {
