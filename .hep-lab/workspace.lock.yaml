@@ -29,7 +29,7 @@
       "path": "manager-workspace/business-agents",
       "url": "http://172.16.138.233/ai-soc/business-agents.git",
       "ref": "chore/PLATFORM-legacy-dev",
-      "commit": "56d85da2200414b8fa38c2d439ba4a2885ba6df9"
+      "commit": "42307e327ae9ec471d4f26b601df1c1ebe4a0800"
     }
   },
   "controlCommit": "base; release snapshot records exact HEAD",
