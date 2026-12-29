@@ -45,19 +45,19 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
-      "commit": "f74ee960afdb3e461e9dd6ba6deb780941bf5f22"
+      "commit": "b2e4966ea82be6771e2ef5bad9349ac05664eaeb"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
-      "commit": "679cebe5bbeaecf5f1a15df54dd269602831b3ce"
+      "commit": "ab0f7848fddcd48b04d5a5f8c76ea803c8b6b0cc"
     },
     "data": {
       "path": "harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
-      "commit": "dcc5de1a7828cc88feff36bcf1f17c1aa5d9f989"
+      "commit": "935489f88d414a81e8df7152d5827446c973b5e9"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
@@ -69,7 +69,7 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
-      "commit": "1e89d6f3b93d83d9f693ecb2a7e65f86d14e610a"
+      "commit": "f0936207d9c3f5f4b74116115c8697f993e41662"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",
@@ -86,7 +86,7 @@
   },
   "directoryLayoutVersion": 3,
   "assetContract": {
-    "range": "^2.0.0 || ^3.0.0",
+    "range": "^3.0.0",
     "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/3.0.0/schema.json",
     "sha256": "8449df798114fd34f0925b017cee920f5c0d98269fbb052b9bd11b03dbfe72d3",
     "path": "contract/asset-contract.v3.schema.json",
