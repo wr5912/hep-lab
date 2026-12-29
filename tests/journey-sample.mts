@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, posix } from 'node:path'
+import { businessSourceSelector } from '../harness-engineering-platform/packages/host/hep-assets/src/source.ts'
 import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
 import { groupedAssetTool, journeyAgentId as agent } from './journey-contract.mts'
 import { persist } from './journey-stage.mts'
@@ -113,13 +114,14 @@ export function apply(ctx: any) {
 }
 `
 
-async function prepareVariantDraft(platform: Platform, repository: string, data: string, directory: string, parent: any) {
+async function prepareVariantDraft(platform: Platform, data: string, directory: string, parent: any) {
   const temp = mkdtempSync(join(workspaceScratchDirectory(data, 'work'), 'operation-journey-variant-'))
   try {
     const detail = await platform('agents/business/detail', { source: parent.sourceId })
     assert.ok(detail.source_id === parent.sourceId && detail.commit === parent.commit && detail.dirty === false
       && detail.digest === parent.platformDigest && Array.isArray(detail.files))
-    assert.ok(realpathSync(detail.path) === detail.path && detail.path.startsWith(dirname(repository) + '/'))
+    assert.ok(realpathSync(detail.path) === detail.path && businessSourceSelector(data, working, detail.path) === parent.sourceId,
+      '父版来源须位于本工作区的固定 Git 快照')
     for (const file of detail.files) {
       assert.ok(typeof file === 'string' && file.split('/').every(part => part && part !== '.' && part !== '..')
         && !file.startsWith('variants/'), '父版文件超出允许的 Harness 路径')
@@ -140,10 +142,10 @@ async function prepareVariantDraft(platform: Platform, repository: string, data:
     matrix.runtime_capabilities.local_tools.push('zz_test_asset')
     matrix.runtime_capabilities.local_model_routes = [{ provider: codeOnlyModel.provider, model: codeOnlyModel.model }]
     writeFileSync(matrixPath, yaml.dump(matrix, { lineWidth: -1, noRefs: true }))
-    const guardPath = join(temp, plugins, 'security-operations-guard.mjs')
-    const guard = readFileSync(guardPath, 'utf8'), readonlyGroup = '  readonly: Object.freeze([\n'
-    assert.equal(guard.split(readonlyGroup).length, 2, '隔离样例须保留父版 Guard 的主会话只读工具集合')
-    writeFileSync(guardPath, guard.replace(readonlyGroup, readonlyGroup + "    'zz_test_asset',\n"))
+    const guardPath = join(temp, plugins, harness.loadable_assets.guard)
+    const guard = readFileSync(guardPath, 'utf8'), evidenceTools = 'securityOperationsRoutes(['
+    assert.equal(guard.split(evidenceTools).length, 2, '隔离样例须使用父版 Guard 的主会话只读入口')
+    writeFileSync(guardPath, guard.replace(evidenceTools, evidenceTools + "'zz_test_asset', "))
     const profile = join(temp, bundlePatch)
     const text = readFileSync(profile, 'utf8')
     const insert = '\n- insert:\n'
@@ -180,7 +182,7 @@ export async function registerVariant(platform: Platform, repository: string, da
     git('reset', '--mixed', parent.commit)
   }
   if (git('rev-parse', 'HEAD') === parent.commit) {
-    if (!existsSync(directory)) await prepareVariantDraft(platform, repository, data, directory, parent)
+    if (!existsSync(directory)) await prepareVariantDraft(platform, data, directory, parent)
     const { plugins } = webHarnessLayout(yaml.load(readFileSync(join(directory, 'harness.yaml'), 'utf8')))
     const input = { experiment_id: target, entry_path: join(plugins, 'zz-test-asset.ts') }
     const preview = await platform('agents/assets/build-preview', input)

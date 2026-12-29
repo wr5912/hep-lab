@@ -1,6 +1,6 @@
 import { workspaceDirectoryLayout } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 import { readStatus } from './journey-status.mts'
-import { directAssetTool, journeyAgentId, journeyAssetGroup, journeyAssetOperation as rawTool,
+import { directAssetTool, groupedAssetTool, journeyAgentId, journeyAssetGroup, journeyAssetOperation as rawTool,
   journeyAssetTemplate, journeyMockAssetSpec, type JourneyAssetTool } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { assessMockReply, mockAsset, finalMessage, requestHistory, targetInvocation } from './journey-answer.mts'
@@ -360,7 +360,7 @@ export async function probeInstanceSession({ platform, target, instance, modelSe
     && entry.pathname === `/agents/${agentId}/instances/${name}/`
     && !entry.username && !entry.password && !entry.search && !entry.hash, '实例接入地址与私有业务网关或登记路径不符')
   const configuration = await readMcpConfiguration(platform)
-  verifyMockConnectivity(configuration, mock)
+  verifyMockConnectivity(configuration, mock, toolName === groupedAssetTool)
   const runtimeProjectionRevision = verifyRuntimeProjection(target.data, configuration)
   const verifyMcpUnchanged = async () => {
     const finalMcp = await readMcpConfiguration(platform)
