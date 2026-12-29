@@ -13,10 +13,10 @@ import { switchHostedDeliveryVersions } from './delivery-journey-hosted.mts'
 import { runParentDeliveryRecovery } from './delivery-journey-recovery.mts'
 import { installedRepositoryLayout } from './journey-layout.mts'
 import { journeyModel as model } from './configuration-settings.mts'
+import { directAssetTool, groupedAssetTool } from './journey-contract.mts'
 import { testScratch } from '../tools/storage.mts'
 
 const endpoint = 'http://172.17.0.1:18087/mcp/'
-const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 const request = 'test-request'
 
 test('10 自动导出向正式入口传递固定变体、离线种子和原始镜像摘要', async t => {
@@ -52,10 +52,19 @@ console.log(JSON.stringify({ archive, size: 7, sha256: '3'.repeat(64), agentId: 
 })
 
 test('独立启动之前只连接本机固定 Mock，保留并禁用声明中的其它来源', () => {
+  const direct = { id: 'ai-soc-master', url: endpoint, enabled: true, headers: [], tools: { mode: 'selected', names: ['get_soc_asset_by_asset_id'] } }
   assert.deepEqual(standaloneMockMcp(['soc-readonly', 'ai-soc-master', 'other', 'other'], endpoint), {
     servers: [
-      { id: 'ai-soc-master', url: endpoint, enabled: true, headers: [], tools: { mode: 'selected', names: ['get_soc_asset_by_asset_id'] } },
+      direct,
       { id: 'other', enabled: false, tools: { mode: 'selected', names: [] } },
+    ],
+    groups: [{ id: 'soc-readonly', members: [
+      { serverId: 'ai-soc-master', names: ['get_soc_asset_by_asset_id'], resourceUris: [], resourceTemplates: [] },
+    ] }],
+    mountServerIds: ['soc-readonly'], sharedToken: '',
+  })
+  assert.deepEqual(standaloneMockMcp(['soc-readonly', 'ai-soc-master'], endpoint, true), {
+    servers: [direct,
       { id: 'soc-readonly', enabled: false, tools: { mode: 'selected', names: [] } },
     ],
     groups: [], mountServerIds: ['ai-soc-master'], sharedToken: '',
@@ -68,8 +77,8 @@ function events() {
   const receipt = { code: 200, data: { assetId: 9106, hostname: 'mock-app' }, simulated: true, sideEffect: false }
   return [
     { type: 'user/message', data: { source: { rpcId: request } } },
-    { type: 'request/header', data: { header: { config: { ...model }, tools: [{ name: 'builtin' }, { name: tool }] } } },
-    { type: 'tool/call', data: { name: tool, callId: 'call-1', arguments: '{"assetId":9106}' } },
+    { type: 'request/header', data: { header: { config: { ...model }, tools: [{ name: 'builtin' }, { name: groupedAssetTool }] } } },
+    { type: 'tool/call', data: { name: groupedAssetTool, callId: 'call-1', arguments: '{"assetId":9106}' } },
     { type: 'tool/result', data: { message: { toolCallId: 'call-1', content: [{ type: 'text', text: JSON.stringify(receipt) }] } } },
     { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '模拟资产 9106 的主机名为 mock-app。' }] } } },
     { type: 'turn/end', data: { reason: { kind: 'completed' } } },
@@ -115,8 +124,8 @@ test('回退资格绑定旧版本实际业务回执，引用或原始文件变�
     qualifyPredecessor: true, workspaceId, source, sourceDigest: `sha256:${sourceSha256}`, loadedDigest, containerId, image,
     business: { sourceId: source, imageId: image, harnessContainerId: containerId, harnessDigest: loadedDigest,
       sessionId: 'session-test', requestId: request, turnEnd: 'completed', replyVerified: true, modelError: false,
-      modelRoutes: [model], calls: [{ name: tool, callId: 'call-1' }],
-      tool: { name: tool, callId: 'call-1', arguments: { assetId: 9106 }, assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false } },
+      modelRoutes: [model], calls: [{ name: directAssetTool, callId: 'call-1' }],
+      tool: { name: directAssetTool, callId: 'call-1', arguments: { assetId: 9106 }, assetId: 9106, hostname: 'mock-app', simulated: true, sideEffect: false } },
   }
   const write = () => {
     const serialized = JSON.stringify(current)
