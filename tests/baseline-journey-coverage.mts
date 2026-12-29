@@ -12,7 +12,7 @@ import { nativePatchSchema } from '../harness-engineering-platform/packages/runt
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { journeyMockUrl } from './journey-mcp-addresses.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
-import { verifyRuntimeProjection } from './instance-journey-native.mts'
+import { verifyMockConnectivity, verifyRuntimeProjection } from './instance-journey-native.mts'
 
 const agentId = journeyAgentId
 const mockSourceId = 'ai-soc-master'
@@ -205,7 +205,14 @@ export function verifyLiveMcp(config: any, data: string, bridge: string, revisio
   return verifyRuntimeProjection(data, config)
 }
 
-export function verifyMcpAssetPublication(config: any, data: string, bridge: string, revision: string, independent = false) {
+export function verifyMcpAssetPublication(config: any, data: string, bridge: string, revision: string, independent = false, grouped = false) {
+  if (grouped) {
+    assert.ok(!independent && config.revision === revision, '托管业务只读分组修订已变化')
+    const mock = new URL(journeyMockUrl)
+    mock.hostname = bridge
+    verifyMockConnectivity(config, mock, true)
+    return verifyRuntimeProjection(data, config)
+  }
   const projectionRevision = verifyLiveMcp(config, data, bridge, revision, independent)
   const allowed = new Set(config.value.servers.filter((server: any) => server.enabled !== false).map((server: any) => server.id))
   for (const group of config.value.groups) {

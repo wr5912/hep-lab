@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { judgeInvocationEvidence } from '../harness-engineering-platform/packages/host/hep-evaluation/contracts/model-attempts.ts'
 import { measureModelUsage, type UsageTrace } from '../harness-engineering-platform/packages/host/hep-evaluation/src/model-usage.ts'
 import { assessMockReply, mockAsset, targetInvocation, targetMessageCalls } from './journey-answer.mts'
+import { directAssetTool as tool, type JourneyAssetTool } from './journey-contract.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 
 type EvidenceKind = 'trace' | 'tools' | 'answer' | 'judge' | 'judgeTrace' | 'checks'
@@ -37,7 +38,6 @@ type BaselineReviewInput = {
 }
 type Check = { id: string; state: ReviewState; reason?: string }
 
-const tool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
 // U-ASSET-003 已冻结的标题、输入和预期正文按此顺序计算摘要。
 const authoredAssetCaseSha256 = '52516b99e6c70f16743521358de4da3d91bdf04bea72cd8fbee0e4f14a066305'
 const verdicts = ['passed', 'failed', 'inconclusive'] as const
@@ -132,8 +132,6 @@ function mockResult(message: any, matches: (result: any) => boolean) {
     result?.simulated === true && result.sideEffect === false && matches(result)))
 }
 
-const isAssetCall = (event: TraceEvent) => event.data?.name === tool
-  && isDeepStrictEqual(parse(event.data.arguments), { assetId: mockAsset.assetId })
 const validCallId = (id: unknown): id is string => typeof id === 'string' && /^[-a-zA-Z0-9_:.]{1,256}$/.test(id)
 
 function pairScopedCalls(calls: TraceEvent[], results: TraceEvent[], native: TraceEvent[], answerSequence: number | undefined) {
@@ -171,7 +169,7 @@ function emptyReadOnlySupport(call: TraceEvent, result: TraceEvent | undefined, 
   return false
 }
 
-function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, support?: ReadOnlySupport) {
+function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, support?: ReadOnlySupport, assetTool: JourneyAssetTool = tool) {
   const sessions = rows.filter(row => row.event.type === 'session')
   const root = sessions.find(row => row.event.id === authorizedSession)
   const events = rows.filter(row => row.session_log === root?.session_log && row.event.type !== 'session').map(row => row.event)
@@ -190,6 +188,8 @@ function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, 
   }) : []
   const called = rows.filter(row => row.event.type === 'tool/call').map(row => row.event)
   const results = rows.filter(row => row.event.type === 'tool/result').map(row => row.event)
+  const isAssetCall = (event: TraceEvent) => event.data?.name === assetTool
+    && isDeepStrictEqual(parse(event.data.arguments), { assetId: mockAsset.assetId })
   const assetCalls = support ? called.filter(isAssetCall) : called
   const first = turns[0]
   const pairs = support ? pairScopedCalls(called, results, first?.native ?? [], first?.reply?.sequence) : undefined
@@ -214,7 +214,7 @@ function nativeCase(rows: TraceRow[], authorizedSession: string, count: number, 
     decision: { inputSequence: input[0]?.seq, requestSequence: header?.seq, callSequence: call?.seq, callId,
       resultSequence: receipt?.seq, answerSequence: first?.reply?.sequence, endSequence: first?.end.seq,
       turnEndSequences: turns.map(turn => turn.end.seq) },
-    toolVisible: Array.isArray(header?.data?.header?.tools) && header!.data!.header.tools.some((item: any) => item?.name === tool),
+    toolVisible: Array.isArray(header?.data?.header?.tools) && header!.data!.header.tools.some((item: any) => item?.name === assetTool),
     mockMatched: assetCalls.length === 1 && (support ? Boolean(pairs) : results.length === 1)
       && receipt !== undefined && first?.native.includes(call) && first.native.includes(receipt)
       && callId !== null && (message?.toolCallId ?? message?.source?.callId) === callId
@@ -309,7 +309,7 @@ function nativeJudge(judge: unknown, rows: TraceRow[] | undefined, targetId: str
   return { verdict: result, route, complete, sameRouteAsTarget: judge.checks.same_route_as_target === true }
 }
 
-export function reviewBaselineCase(item: CaseEvidence, selectedRoute: ModelRoute, readOnlySupport?: ReadOnlySupport) {
+export function reviewBaselineCase(item: CaseEvidence, selectedRoute: ModelRoute, readOnlySupport?: ReadOnlySupport, assetTool: JourneyAssetTool = tool) {
   const { sources, checks } = evidenceRefs(item)
   const rows = sources.trace && readTrace(item.files.trace)
   const toolRows = sources.tools && readTrace(item.files.tools)
@@ -330,7 +330,7 @@ export function reviewBaselineCase(item: CaseEvidence, selectedRoute: ModelRoute
     && (!followup || isDeepStrictEqual(inputs, mockAssetFollowup.inputs)) ? inputs as string[] : undefined
   const support = item.caseId === 'U-ASSET-003' && frozen?.case_id === item.caseId && original
     && hash(JSON.stringify([frozen.title, original, frozen.expected_behavior])) === authoredAssetCaseSha256 ? readOnlySupport : undefined
-  const actual = rows && rootIdentity ? nativeCase(rows, answer!.session_id, turns, support) : undefined
+  const actual = rows && rootIdentity ? nativeCase(rows, answer!.session_id, turns, support, assetTool) : undefined
   const matchingTools = Boolean(rows && toolRows && isDeepStrictEqual(toolRows,
     rows.filter(row => row.event.type === 'tool/call' || row.event.type === 'tool/result')))
   const answerMatches = Boolean(answer && actual && isDeepStrictEqual(answer.assistant_texts, actual.replies)

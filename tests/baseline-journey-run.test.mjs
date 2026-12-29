@@ -10,6 +10,7 @@ import { testScratch } from '../tools/storage.mts'
 import { verifyConfirmedMockCases, verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
 import { checkProgramOrigin, executeBaselineRun, executionProgram, freezeBaselineRun, publishedAssetTool } from './baseline-journey-run.mts'
 import { firstRequiredToolsProof, verifyBaselineToolSource } from './journey-checks.mts'
+import { groupedAssetTool, journeyAssetGroup, journeyAssetTemplate, journeyMockAssetSpec } from './journey-contract.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { mockAssetFollowup } from './mock-asset-followup.mts'
 import { journeyModel } from './configuration-settings.mts'
@@ -348,8 +349,8 @@ test('首轮必需工具回读同次原始输入锁，终止时优先保留已�
 test('首轮就绪证据覆盖每个实际会话并绑定封存的原始轨迹摘要', () => {
   const runId = 'run-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
   const requiredMcpTools = [publishedAssetTool]
-  const source = (caseId, sessionId, visible) => {
-    const request = visible => ({ type: 'request/header', data: { header: { tools: visible ? [{ name: publishedAssetTool }] : [] } } })
+  const source = (caseId, sessionId, visible, name = publishedAssetTool) => {
+    const request = visible => ({ type: 'request/header', data: { header: { tools: visible ? [{ name }] : [] } } })
     const trace = [{ type: 'session', id: sessionId }, request(visible), request(true)]
       .map(event => JSON.stringify({ session_log: 'root', event })).join('\n')
     const traceSha256 = createHash('sha256').update(trace).digest('hex')
@@ -362,6 +363,9 @@ test('首轮就绪证据覆盖每个实际会话并绑定封存的原始轨迹�
       sessionId: row.runtime.load_observation.session_id, traceSha256: row.sources.trace.sha256 })),
   })
   assert.throws(() => firstRequiredToolsProof({ runId, cases: [first, source('U-ASSET-003', 'session-b', false)] }, requiredMcpTools), /U-ASSET-003/)
+  assert.equal(firstRequiredToolsProof({ runId, cases: [source('U-ASSET-002', 'session-a', true, groupedAssetTool)] },
+    [groupedAssetTool]).cases.length, 1)
+  assert.throws(() => firstRequiredToolsProof({ runId, cases: [first] }, [groupedAssetTool]), /U-ASSET-002/)
   second.sources.trace.sha256 = '0'.repeat(64)
   assert.throws(() => firstRequiredToolsProof({ runId, cases: [first, second] }, requiredMcpTools), /完整原生轨迹/)
 })
@@ -416,8 +420,8 @@ test('托管基线检查分组发布的工具，拒绝虚拟编排入口', t => 
   }]
   const sharedToken = 'fixture-token'
   const config = { revision, value: { servers, groups: [], sharedToken } }
-  function saveGroup(member) {
-    config.value.groups = [{ id: 'fixture-group', members: [member] }]
+  function saveGroup(member, id = 'fixture-group') {
+    config.value.groups = [{ id, members: [member] }]
     writeFileSync(runtime, JSON.stringify({
       schemaVersion: 'runtime', revision: projectionRevision,
       servers: servers.map(({ headers, ...server }) => server),
@@ -428,6 +432,15 @@ test('托管基线检查分组发布的工具，拒绝虚拟编排入口', t => 
   assert.throws(() => verifyMcpAssetPublication(config, data, '172.17.0.1', revision), /fixture-group/)
   saveGroup({ serverId: 'ai-soc-master', names: [tool] })
   assert.equal(verifyMcpAssetPublication(config, data, '172.17.0.1', revision), projectionRevision)
+
+  servers[0].specUrl = journeyMockAssetSpec
+  delete servers[0].url
+  const member = { serverId: 'ai-soc-master', names: [], resourceUris: [], resourceTemplates: [journeyAssetTemplate] }
+  saveGroup(member, journeyAssetGroup)
+  const verifyGroup = () => verifyMcpAssetPublication(config, data, '172.17.0.1', revision, false, true)
+  assert.equal(verifyGroup(), projectionRevision)
+  saveGroup({ ...member, names: [tool] }, journeyAssetGroup)
+  assert.throws(verifyGroup, /固定资产查询以外/)
 })
 
 test('05 两种镜像都核验固定资产来源，独立实例必须对应唯一只读投影与实际规范', () => {

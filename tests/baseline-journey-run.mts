@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { idleWatch, readStatus, transient } from './journey-status.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { verifyMcpAssetPublication } from './baseline-journey-coverage.mts'
+import { directAssetTool, groupedAssetTool } from './journey-contract.mts'
 
 type PlatformCall = (method: string, payload?: unknown, signal?: AbortSignal) => Promise<any>
 type Save = (filename: string, value: unknown) => void
@@ -45,7 +46,7 @@ const adapter = 'packages/runtime/hep-business-runtime/adapter'
 const evaluationPackage = 'packages/host/hep-evaluation'
 const evaluationContractFiles = ['evaluation_asset.py', 'packages/host/hep-compute-variants/tools/evaluation_contract.mts',
   `${evaluationPackage}/src/contract.ts`, `${evaluationPackage}/lib/contract.js`] as const
-export const publishedAssetTool = 'mcp__ai-soc-master__get_soc_asset_by_asset_id'
+export const publishedAssetTool = directAssetTool
 const implementationFiles = [
   'dsh-eval', 'dsh-eval-api.mjs', 'dsh-eval-common.mjs', 'evaluation-wait.mts', 'mcp-fixture.mts',
   'run_record.py', 'scenario_analysis.py', 'harness-runtime.mts', 'workspace_paths.py', 'business.ts',
@@ -158,7 +159,8 @@ export async function freezeBaselineRun(platform: PlatformCall, input: BaselineS
   checkFixture(input)
   const requiredMcpTools = input.requiredMcpTools
   if (requiredMcpTools !== undefined) {
-    assert.deepEqual(requiredMcpTools, [publishedAssetTool], '首轮工具就绪只接受已确认的固定资产查询工具')
+    assert.ok(requiredMcpTools.length === 1 && (requiredMcpTools[0] === directAssetTool
+      || (!input.mcpFixture && requiredMcpTools[0] === groupedAssetTool)), '首轮工具就绪只接受已确认的固定资产查询工具')
   }
   const program = input.programRoot === undefined ? undefined : executionProgram(input.programRoot, input.programCommit ?? '')
   const request = { source: input.source, source_ref: input.sourceRef, evaluation_source: input.evaluationSource ?? 'source',
@@ -346,8 +348,9 @@ export async function executeBaselineRun(platform: PlatformCall, frozen: Frozen,
     assert.ok(publication, '托管评测须绑定 04 私有平台发布的只读 Mock')
     const bridge = dockerBridgeAddress()
     const config = await platform('mcp/configuration')
-    assert.equal(verifyMcpAssetPublication(config, publication.data, bridge, publication.mcpRevision), publication.runtimeProjectionRevision,
-      '托管评测的实际 MCP 投影已变化')
+    const projectionRevision = verifyMcpAssetPublication(config, publication.data, bridge, publication.mcpRevision,
+      false, frozen.preview.requiredMcpTools?.[0] === groupedAssetTool)
+    assert.equal(projectionRevision, publication.runtimeProjectionRevision, '托管评测的实际 MCP 投影已变化')
   }
   await options.verifyEnvironment()
   const program = frozen.preview.executionProgram

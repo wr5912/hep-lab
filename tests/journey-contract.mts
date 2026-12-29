@@ -11,6 +11,13 @@ export type JourneyDefinition = {
 export const journeyContractVersion = 3
 export const journeyAgentId = 'security-operations-expert'
 export const journeyMockUrl = 'http://127.0.0.1:18087/mcp/'
+export const journeyMockAssetSpec = 'http://127.0.0.1:18087/v3/api-docs/mcp'
+export const journeyAssetTemplate = 'http://127.0.0.1:18087/soc/asset/{assetId}'
+export const journeyAssetGroup = 'soc-readonly'
+export const journeyAssetOperation = 'get_soc_asset_by_asset_id'
+export const directAssetTool = `mcp__ai-soc-master__${journeyAssetOperation}`
+export const groupedAssetTool = `mcp__${journeyAssetGroup}__${journeyAssetOperation}`
+export type JourneyAssetTool = typeof directAssetTool | typeof groupedAssetTool
 
 type FeedbackService = { id: string; enabled?: boolean; url?: string; specUrl?: string; loginUrl?: string;
   managementUrl?: string; headers?: unknown[]; tools?: { mode: string; names: string[] } }

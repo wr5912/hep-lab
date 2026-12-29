@@ -6,12 +6,12 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { createRequire } from 'node:module'
 import { basename, dirname, join, posix } from 'node:path'
 import { workspaceScratchDirectory } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
-import { journeyAgentId as agent } from './journey-contract.mts'
+import { groupedAssetTool, journeyAgentId as agent } from './journey-contract.mts'
 import { persist } from './journey-stage.mts'
 import { saved } from './journey-operations.mts'
 import { freezeCandidate } from './harness-journey.mts'
 import { webHarnessLayout } from './harness-journey-assets.mts'
-import { publishedAssetTool, executeBaselineRun, freezeBaselineRun } from './baseline-journey-run.mts'
+import { executeBaselineRun, freezeBaselineRun } from './baseline-journey-run.mts'
 import { firstRequiredToolsProof } from './journey-checks.mts'
 import { reviewBaselineCase } from './baseline-journey-review.mts'
 import { verifyBaselineMockService } from './baseline-journey-mock.mts'
@@ -65,6 +65,7 @@ export async function evaluate(client: Client, input: { requireDisclosure: boole
   if (frozen) {
     assert.ok(frozen.request.source === source && frozen.preview.evaluationDocumentSha256 === evaluation.sha256)
     assert.deepEqual(frozen.caseIds, [caseId])
+    assert.deepEqual(frozen.preview.requiredMcpTools, [groupedAssetTool])
     const status = await readStatus(() => platform('agents/eval/status', { run_id: frozen.preview.runId }))
     assert.equal(status.run_id, frozen.preview.runId)
     if (status.process_finished === true && ['failed', 'cancelled'].includes(status.status)) frozen = undefined
@@ -72,14 +73,14 @@ export async function evaluate(client: Client, input: { requireDisclosure: boole
   const submission = frozen ? 'resume' : 'once'
   frozen ??= await freezeBaselineRun(platform, { source, sourceRef: 'git:' + detail.commit, candidateDigest: detail.digest,
     evaluationSha256: evaluation.sha256, evaluationSource: 'current', imageId: release.image.id, imageFingerprint: release.image.fingerprint,
-    cases: [caseId], model, requiredMcpTools: [publishedAssetTool], sourceDiagnosis: 'on-failure' }, () => {})
+    cases: [caseId], model, requiredMcpTools: [groupedAssetTool], sourceDiagnosis: 'on-failure' }, () => {})
   progress(`${submission === 'once' ? '提交' : '接续'} ${caseId} · ${frozen.preview.runId}`)
   const result = await executeBaselineRun(platform, frozen, name => {
     if (name === 'baseline-operation.json') persist(path, frozen)
   }, { publishedMock, verifyEnvironment: verifyBaselineMockService, timeoutMs, submission,
     onProgress: progress, downloadEvidence: downloadRunEvidence })
-  const first = firstRequiredToolsProof(result, [publishedAssetTool])
-  const review = reviewBaselineCase(result.cases[0], model)
+  const first = firstRequiredToolsProof(result, [groupedAssetTool])
+  const review = reviewBaselineCase(result.cases[0], model, undefined, groupedAssetTool)
   if (!validSample(review) || !review.actual || input.requireDisclosure && !review.actual.disclosed) {
     rmSync(path, { force: true })
     throw Error(`用例 ${caseId} 的实际 Mock 查询或答复未通过，请核对 Run ${result.runId}`)
@@ -104,7 +105,7 @@ export function apply(ctx: any) {
       inputSchema: { type: 'object', properties: { request: { type: 'string' } }, required: ['request'], additionalProperties: false },
       async run(context) {
         if (!String(context.input.request).includes('9106')) throw Error('只接受当前样例')
-        return context.callTool('${publishedAssetTool}', { assetId: 9106 })
+        return context.callTool('${groupedAssetTool}', { assetId: 9106 })
       }
     }),
     renderResult: value => '模拟服务资产详情 ' + JSON.stringify(value)
