@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { lstatSync, statSync } from 'node:fs'
+import { lstatSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { verifyWorkspaceLayout } from './hep-lab-space.mts'
 import { capacityProblem, volumeBudgets } from '../harness-engineering-platform/packages/tooling/hep-deploy/storage-capacity.mts'
 import { readBusinessManifest, verifyBusinessAssetCatalog } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
+import { dataPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/asset-files.ts'
+import { readHarnessDeclaration } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
 import type { releasePlan } from '../harness-engineering-platform/packages/tooling/hep-deploy/release-config.mts'
 
 export function assertActiveBusinessConsumers(business: string, consumers: Record<string, unknown>) {
@@ -12,6 +16,25 @@ export function assertActiveBusinessConsumers(business: string, consumers: Recor
   const current = new Set(agents.filter(item => item.status === 'active').map(item => 'business:' + item.agent_id))
   for (const target of Object.keys(consumers)) {
     if (target.startsWith('business:') && !current.has(target)) throw Error(`插件消费方未登记为现役业务智能体：${target}`)
+  }
+}
+
+export async function assertActiveBuildCompilers(program: string, business: string) {
+  const agents = readBusinessManifest(business)?.agents ?? []
+  let expected: unknown
+  for (const agent of agents.filter(item => item.status === 'active')) {
+    const file = `${agent.path}/harness.yaml`
+    const harness = readHarnessDeclaration(readFileSync(dataPath(business, file), 'utf8'))
+    for (const [entry, receipt] of Object.entries<{ compiler: unknown }>(harness.asset_builds ?? {})) {
+      if (!expected) {
+        const module = pathToFileURL(join(program, 'packages/host/hep-engineering/src/asset-compiler.ts')).href
+        const { assetCompiler } = await import(module) as typeof import('../harness-engineering-platform/packages/host/hep-engineering/src/asset-compiler.ts')
+        expected = assetCompiler(program).receipt
+      }
+      if (!isDeepStrictEqual(receipt.compiler, expected)) {
+        throw Error(`${file} 的构建回执 ${entry} 与当前编译器或平台依赖锁不符，请重新受控构建`)
+      }
+    }
   }
 }
 
