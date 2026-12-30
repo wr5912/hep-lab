@@ -4,11 +4,11 @@
   "arch": "amd64",
   "warnings": [],
   "image": {
-    "id": "sha256:70eef3875fdb98d7eb8b573716a77d43cf9acc44862515eb7d26f8869e33784a",
+    "id": "sha256:11fdcc5fbb62017d627f5e08b42f1c757e69730357d22aa9c1501b6f51eb5038",
     "arch": "amd64",
     "fingerprint": "sha256:2710b96e23c44beb41ddea285640c885499d6796bff1a084875395468f6cd81d",
-    "archiveSha256": "6fc8700d3f1749fcdbf6da434bd7203bf8e414b4e894de00978cf65a28e40501",
-    "buildEvidenceSha256": "06d3b80399ffde860773f638b96071b5b8078a89fee0b3848a22df204efc5400"
+    "archiveSha256": "c26bbc2babc05a9febc0f7efa8dab9cb30ccb557f2fdef47b9516ab50be62561",
+    "buildEvidenceSha256": "15132f65920010f66a008afda3e8fa988313a7852bfb447eca3010462f948610"
   },
   "runtime": {
     "ref": "program:packages/runtime/hep-business-runtime/adapter/source.lock.json",
@@ -45,31 +45,31 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": null,
-      "commit": "3cbd45aef961a638ebba0091dcff20c0de9bc1d9"
+      "commit": "7dd8d5d4a5a6411712059698f8b2bd8ab0eb9674"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
-      "ref": null,
-      "commit": "52c112020cbe014bd11ac84e6591953b1ca8877b"
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "commit": "a06a3f314de616b2c22e27784cc19c1f1fad477a"
     },
     "data": {
       "path": "harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
-      "ref": null,
-      "commit": "2a2373066ab96aa7912e2bee1fee904c3af66098"
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "commit": "74982f3a66f70b4c361b5bd93ba8468a890f50b4"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
-      "ref": null,
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
       "commit": "8c151ee1ed15faecae88b493c9bc0b29954d73cf"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
-      "ref": null,
-      "commit": "a4d8dfb5f2847d91ca29ff442d4fb3de01cbef22"
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "commit": "99746fad6e9b7584d5cb16e9000725c069ee1a81"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",

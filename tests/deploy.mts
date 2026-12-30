@@ -26,7 +26,7 @@ import { beginOperation, reconcileOperations } from '../tools/operation-registry
 import { postgresAuditEntry, postgresCoreEntry, postgresStoreEntry } from './deploy-tool-path.mts'
 import { journeyModel, journeyModelEnvironment } from './configuration-settings.mts'
 import { writeWorkspaceFile } from '../harness-engineering-platform/packages/host/hep-context/contracts/paths.ts'
-import { bundlePaths, cliApplicationEntries, cliDataImport, deployToolDirectory, deployToolDirectoryForManifest, legacyDeployToolDirectory, platformLifecycleEntry } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
+import { bundlePaths, cliApplicationEntries, dataReconciliationCliLayout, deployToolDirectory, deployToolDirectoryForManifest, legacyDeployToolDirectory, platformLifecycleEntry } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
 import { installationPayload } from '../harness-engineering-platform/packages/tooling/hep-deploy/installation-preflight.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -38,7 +38,7 @@ const installerStages = new Map([
   ['install: 正在安装随包 Node、Python、Git 和 DSH', 'install-runtime'],
   ['install: 正在导入或复用随包标准 Runtime 镜像', 'install-image'],
   ['install: 正在使用随包制品离线配置平台', 'install-prepare'],
-  ['install: 正在启动和迁移工作区 PostgreSQL', 'install-database'],
+  ['install: 正在启动并初始化工作区 PostgreSQL', 'install-database'],
 ])
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
 const blocked = (message: string) => Object.assign(new Error(message), { blocked: true })
@@ -194,11 +194,12 @@ export async function inspectZip(archive: string, target: string, signal = new A
   const zip = await zipLibrary('yauzl').openPromise(archive, { strictFileNames: true })
   const names = new Set<string>()
   const files = new Map<string, number>()
+  const regularFiles = new Set<string>()
   const metadata = new Map<string, Buffer>()
   const program = bundlePaths.program + '/'
   const environments = [program + '.hep/state/config/hep-platform.env', program + 'config/hep-platform.env']
-  const cliManifest = program + 'apps/cli/package.json'
-  const inspected = new Set([bundlePaths.manifest, ...environments, cliManifest])
+  const cliLauncher = program + 'apps/cli/hep.mts'
+  const inspected = new Set([bundlePaths.manifest, ...environments, cliLauncher])
   let uncompressedBytes = 0
   try {
     for await (const entry of zip.eachEntry()) {
@@ -212,8 +213,9 @@ export async function inspectZip(archive: string, target: string, signal = new A
       uncompressedBytes += entry.uncompressedSize
       if (entry.fileName.endsWith('/')) continue
       files.set(name, entry.uncompressedSize)
-      if (!inspected.has(name)) continue
       const type = (entry.externalFileAttributes >>> 16) & constants.S_IFMT
+      if (!type || type === constants.S_IFREG) regularFiles.add(name)
+      if (!inspected.has(name)) continue
       assert.ok(!type || type === constants.S_IFREG, 'ZIP 的配置和清单须为普通文件')
       const chunks: Buffer[] = []
       const stream = await zip.openReadStreamPromise(entry)
@@ -245,15 +247,14 @@ export async function inspectZip(archive: string, target: string, signal = new A
   const cli = manifest.package.cliLayout
   if (cli !== undefined || hasPrefix(program + 'apps/cli/')) {
     assert.ok(['apps-cli-v1', 'apps-cli-v2'].includes(cli)
-      && cliApplicationEntries.every(entry => files.has(program + entry)), 'ZIP 缺少完整 apps/cli 入口和布局声明')
-    assert.ok(!files.has(program + 'platform/hep.mts'), 'ZIP 含旧 CLI 分派实现')
-    const hasImport = files.has(program + cliDataImport)
-    assert.equal(cli === 'apps-cli-v2', hasImport, 'ZIP 的 CLI 布局与数据迁移入口不一致')
-    if (hasImport) {
-      assert.ok(files.has(program + 'apps/cli/instance-io.mts'), 'ZIP 的实例登记 CLI 入口缺失')
-      assert.equal(JSON.parse(metadata.get(cliManifest)!.toString()).exports?.['./instance-io'],
-        './instance-io.mts', 'ZIP 的实例登记 CLI 入口未声明')
-    }
+      && cliApplicationEntries.every(entry => regularFiles.has(program + entry)), 'ZIP 缺少完整 apps/cli 入口和布局声明')
+    assert.ok(!names.has(program + 'platform/hep.mts'), 'ZIP 含旧 CLI 分派实现')
+    const actual = dataReconciliationCliLayout(metadata.get(cliLauncher)!.toString(), entry => {
+      const path = program + entry
+      if (!names.has(path)) return undefined
+      return regularFiles.has(path) ? 'file' : 'other'
+    })
+    assert.equal(cli, actual, 'ZIP 的 CLI 布局与数据对账入口不一致')
   }
   for (const prefix of ['install/offline/node/', 'install/offline/python/', 'install/offline/dsh/',
     'install/offline/standard-node/node_modules/', 'install/repositories/', 'install/images/', 'install/host-resources/']) {

@@ -203,7 +203,7 @@ async function inspectFixture(t, changes = {}) {
   return { ...result, manifestBytes: Buffer.byteLength(manifest) }
 }
 
-test('ZIP 检查接受解压根五仓相对布局及集中安装材料', async t => {
+test('ZIP 检查接受安装介质的相对路径和集中安装材料', async t => {
   const hostResources = '已核验的宿主资源清单'
   const result = await inspectFixture(t, { contents: { 'install/host-resources/manifest.json': hostResources } })
   assert.equal(result.package.arch, 'amd64')
@@ -235,14 +235,13 @@ test('ZIP 新 CLI 布局须含应用入口、清单标记和单一分派实现',
   await assert.rejects(inspectFixture(t, { ...current, add: add.slice(0, -1) }), /缺少完整 apps\/cli/)
   await assert.rejects(inspectFixture(t, { ...current, cli: '' }), /缺少完整 apps\/cli/)
   await assert.rejects(inspectFixture(t, { ...current, add: [...add, prefix + 'platform/hep.mts'] }), /旧 CLI 分派/)
-  const v2 = { ...current, cli: 'apps-cli-v2', add: [...add, prefix + 'apps/cli/data-import.mts'],
-    contents: { [manifest]: '{"exports":{"./instance-io":"./instance-io.mts"}}', [dispatcher]: "import './data-import.mts'" } }
-  await assert.rejects(inspectFixture(t, v2), /实例登记 CLI 入口缺失/)
-  const complete = { ...v2, add: [...v2.add, prefix + 'apps/cli/instance-io.mts'] }
-  assert.equal((await inspectFixture(t, complete)).package.cliLayout, 'apps-cli-v2')
-  await assert.rejects(inspectFixture(t, { ...complete, contents: { ...complete.contents, [manifest]: '{"exports":{}}' } }),
-    /实例登记 CLI 入口未声明/)
-  await assert.rejects(inspectFixture(t, { ...v2, cli: 'apps-cli-v1' }), /布局与数据迁移入口不一致/)
+  const v2 = { ...current, cli: 'apps-cli-v2', add: [...add, prefix + 'apps/cli/data-reconcile.mts'],
+    contents: { ...current.contents, [dispatcher]: "import './data-reconcile.mts'" } }
+  assert.equal((await inspectFixture(t, v2)).package.cliLayout, 'apps-cli-v2')
+  await assert.rejects(inspectFixture(t, { ...v2, add }), /数据对账入口缺失/)
+  await assert.rejects(inspectFixture(t, { ...v2, contents: current.contents }), /声明不一致/)
+  await assert.rejects(inspectFixture(t, { ...v2, cli: 'apps-cli-v1' }), /布局与数据对账入口不一致/)
+  await assert.rejects(inspectFixture(t, { ...v2, add: [...v2.add, prefix + 'apps/cli/data-import.mts'] }), /已退役的数据导入入口/)
 })
 
 test('ZIP 依据介质声明核对新部署工具，缺项、未知版本和新旧目录混合均拒绝', async t => {
