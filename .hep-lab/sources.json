@@ -16,7 +16,7 @@
     },
     "business_agents": {
       "url": "https://github.com/wr5912/business-agents.git",
-      "internal_url": "http://172.16.138.233/ai-soc/business-agents.git",
+      "internal_url": "ssh://git@172.16.138.233:2222/ai-soc/business-agents.git",
       "ref": "chore/PLATFORM-legacy-dev"
     }
   },
