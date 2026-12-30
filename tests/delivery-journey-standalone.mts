@@ -1,4 +1,4 @@
-import { journeyAgentId } from './journey-contract.mts'
+import { directAssetTool, groupedAssetTool, journeyAgentId, journeyAssetGroup, journeyAssetOperation } from './journey-contract.mts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -38,8 +38,7 @@ const run = promisify(execFile)
 const agentId = journeyAgentId
 const controlRoot = fileURLToPath(new URL('..', import.meta.url))
 const sourceServer = 'ai-soc-master'
-const rawTool = 'get_soc_asset_by_asset_id'
-const tool = `mcp__${sourceServer}__${rawTool}`
+const rawTool = journeyAssetOperation
 const asset = { assetId: 9106 }
 const result = { ...asset, hostname: 'mock-app', simulated: true, sideEffect: false }
 const model = journeyModel
@@ -82,16 +81,18 @@ type StandalonePredecessor = StandaloneEdition & { qualification: HostedQualific
 type InitialStandaloneObservation = { delivery: SealedFile; cleanup: SealedFile }
 
 /** 显式保留禁用的原生连接 ID，避免原生启动补齐缺项后连接其它来源。 */
-export function standaloneMockMcp(declared: readonly string[], endpoint: string) {
+export function standaloneMockMcp(declared: readonly string[], endpoint: string, codeOnly = false) {
   const url = new URL(endpoint)
   assert.ok(url.protocol === 'http:' && isIPv4(url.hostname) && url.port === '18087' && url.pathname === '/mcp/'
     && !url.username && !url.password && !url.search && !url.hash, '独立 Mock 源须使用固定的本机 MCP 地址格式')
   const enabled = { id: sourceServer, enabled: true, url: endpoint, headers: [], tools: { mode: 'selected', names: [rawTool] } }
-  const disabled = [...new Set(declared)].filter(id => id !== sourceServer).sort().map(id => ({
+  const disabled = [...new Set(declared)].filter(id => id !== sourceServer && (codeOnly || id !== journeyAssetGroup)).sort().map(id => ({
     id, enabled: false, tools: { mode: 'selected', names: [] },
   }))
   assert.ok(disabled.every(({ id }) => /^[A-Za-z0-9_-]{1,32}$/.test(id)), '独立 Mock 声明的连接 ID 无效')
-  return { servers: [enabled, ...disabled], groups: [], mountServerIds: [sourceServer], sharedToken: '' }
+  const groups = codeOnly ? [] : [{ id: journeyAssetGroup,
+    members: [{ serverId: sourceServer, names: [rawTool], resourceUris: [], resourceTemplates: [] }] }]
+  return { servers: [enabled, ...disabled], groups, mountServerIds: [codeOnly ? sourceServer : journeyAssetGroup], sharedToken: '' }
 }
 
 async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: Source, endpoint: string) {
@@ -121,7 +122,7 @@ async function standaloneSeed({ program, data, sourceId, arch, computeRoute }: S
     : modelPatch
   return { profilePatch: snapshot.source.patch, nativeHome: true,
     knowledgeIndex: '/opt/standalone/harness/knowledge/offline/index.json',
-    seed: { mcp: standaloneMockMcp(ids, endpoint), modelPatch: selectedPatch, defaultModel, environment } }
+    seed: { mcp: standaloneMockMcp(ids, endpoint, computeRoute === 'code-only'), modelPatch: selectedPatch, defaultModel, environment } }
 }
 
 /** 此种子用于验收媒体的 --seed-file，真实模型 Key 由首次安装后的统一配置入口写入。 */
@@ -229,11 +230,11 @@ export function confirmStandaloneTurn(rows: any[], requestId: string, codeOnlySe
   const headers = turn.filter(row => row.type === 'request/header').map(row => row.data?.header)
   assert.ok(headers.length > 0 && headers.every(header => header?.config?.provider === model.provider
     && header.config.model === model.model && header.config.reasoningEffort === model.reasoningEffort)
-    && isDeepStrictEqual(headers[0].tools?.map((item: { name?: string }) => item?.name).filter((name: string | undefined) => name?.startsWith('mcp__')), [tool]),
+    && isDeepStrictEqual(headers[0].tools?.map((item: { name?: string }) => item?.name).filter((name: string | undefined) => name?.startsWith('mcp__')), [groupedAssetTool]),
   '独立首次请求的实际模型或可用 MCP 工具与验收配置不符')
   const calls = turn.filter(row => row.type === 'tool/call')
   const call = calls[0]?.data
-  assert.ok(calls.length === 1 && call?.name === tool && call.callId, '独立原生请求须实际调用一次指定的 Mock 工具')
+  assert.ok(calls.length === 1 && call?.name === groupedAssetTool && call.callId, '独立原生请求须实际调用一次指定的 Mock 工具')
   let args
   try { args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments }
   catch { throw new Error('独立 Mock 工具参数不是有效对象') }
@@ -241,7 +242,7 @@ export function confirmStandaloneTurn(rows: any[], requestId: string, codeOnlySe
   const receipts = turn.filter(row => row.type === 'tool/result' && row.data?.message?.toolCallId === call.callId)
   assert.ok(receipts.length === 1 && mockReceipt(receipts[0].data.message), '独立业务请求缺少本机 Mock 的成功回执')
   return { completed: true, requestId, model, modelRequestHeaderCount: headers.length, replyVerified: true, result,
-    tool: { name: tool, callId: call.callId, arguments: asset, resultSequence: receipts[0].seq },
+    tool: { name: groupedAssetTool, callId: call.callId, arguments: asset, resultSequence: receipts[0].seq },
     requestSequence: start.seq, completionSequence: end.seq }
 }
 
@@ -366,7 +367,7 @@ async function configureStandaloneModel({ temporary, cli, command, runtimeHome, 
 }
 
 async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, codeOnly = false, timing?: { idle: number; progress: Progress }) {
-  const mcp = new URL(`mcp/servers/${sourceServer}/v2`, entry)
+  const mcp = new URL(codeOnly ? `mcp/servers/${sourceServer}/v2` : `mcp/groups/${journeyAssetGroup}/v2`, entry)
   const signal = AbortSignal.timeout(15_000)
   await withHttpClient({ id: sourceServer, url: mcp.href, headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
     platformSignal: signal, platformFetch(input: RequestInfo | URL, options?: RequestInit) {
@@ -384,8 +385,9 @@ async function runStandaloneAssetTurn(entry: URL, mcpToken: string, save: Save, 
   assert.ok(/^session-[a-z0-9-]+$/i.test(sessionId) && created.agentPreset === agentId, '独立运行未创建固定 Preset 的原生会话')
   if (!codeOnly) await native(entry, 'session/selectModel', { sessionId, ...model })
   const requestId = randomUUID()
+  const tool = codeOnly ? directAssetTool : groupedAssetTool
   save('standalone-request.json', { sessionId, requestId, tool, ...(codeOnly ? { computeRoute: 'code-only' } : { model }), entry: entry.href })
-  const prompt = '请仅调用 mcp__ai-soc-master__get_soc_asset_by_asset_id 一次，使用参数 {"assetId":9106} 读取本地模拟资产。根据回执回复编号、主机名和是否为模拟数据。不要执行巡检、写入、子任务或访问工作区文件。'
+  const prompt = `请仅调用 ${tool} 一次，使用参数 {"assetId":9106} 读取本地模拟资产。根据回执回复编号、主机名和是否为模拟数据。不要执行巡检、写入、子任务或访问工作区文件。`
   const accepted = await native(entry, 'session/prompt', { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: prompt }] })
   assert.equal(accepted?.accepted, true, '独立原生会话未受理固定 Mock 请求')
   let completed = false
@@ -546,8 +548,8 @@ export function verifyStandalonePredecessor(sourceId: string, qualification: Hos
     && /^session-[a-z0-9-]+$/i.test(business.sessionId) && typeof business.requestId === 'string' && business.requestId.length > 0
     && business.turnEnd === 'completed' && business.replyVerified === true && business.modelError === false
     && business.modelRoutes?.length > 0 && business.modelRoutes.every((route: unknown) => isDeepStrictEqual(route, model))
-    && business.calls?.length === 1 && business.calls[0]?.name === tool && business.calls[0]?.callId === business.tool?.callId
-    && business.tool?.name === tool && isDeepStrictEqual(business.tool.arguments, asset)
+    && business.calls?.length === 1 && business.calls[0]?.name === directAssetTool && business.calls[0]?.callId === business.tool?.callId
+    && business.tool?.name === directAssetTool && isDeepStrictEqual(business.tool.arguments, asset)
     && Object.entries(result).every(([name, expected]) => business.tool[name] === expected),
   '旧版本未通过当前工作区、冻结来源、本地 Qwen3.8-27B/off 和固定 Mock 的实际业务复核')
   return { state: 'pass' as const, receiptSha256: sha256, sourceSha256, workspaceId }
@@ -663,7 +665,8 @@ export function verifyInitialStandaloneObservation(edition: StandaloneEdition, o
       : isDeepStrictEqual(business.model, model) && Number.isSafeInteger(business.modelRequestHeaderCount) && business.modelRequestHeaderCount >= 1)
     && /^session-[a-z0-9-]+$/i.test(business.sessionId) && typeof business.requestId === 'string' && business.requestId.length > 0
     && business.expectationSha256 === expectedResult && business.resultSha256 === expectedResult && isDeepStrictEqual(business.result, result)
-    && business.tool?.name === tool && typeof business.tool.callId === 'string' && isDeepStrictEqual(business.tool.arguments, asset)
+    && business.tool?.name === (codeOnly ? directAssetTool : groupedAssetTool)
+    && typeof business.tool.callId === 'string' && isDeepStrictEqual(business.tool.arguments, asset)
     && Number.isSafeInteger(business.tool.resultSequence) && business.tool.resultSequence > business.requestSequence
     && business.tool.resultSequence < business.completionSequence,
   '独立首次安装、原生模型与本机 Mock 回执、退出状态或交付版本不一致')

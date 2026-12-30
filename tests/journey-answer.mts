@@ -75,7 +75,7 @@ export function validSample(item: any) {
     && actual?.mockMatched === true && actual.callCount === 1 && actual.route?.model && actual.route.provider
     && actual.invocation === 'invoked' && Number.isSafeInteger(usage?.targetCalls) && usage.targetCalls > 0
     && Number.isSafeInteger(usage.calls) && usage.calls >= usage.targetCalls && usage.unknownReasons?.length === 0
-    && item.nativeJudge?.complete === true && item.nativeJudge.verdict === 'passed'
+    && item.nativeJudge?.complete === true && ['passed', 'failed', 'inconclusive'].includes(item.nativeJudge.verdict)
     && validMockAnswer(actual, actual.outputSha256)
 }
 

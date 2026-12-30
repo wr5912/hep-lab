@@ -725,6 +725,26 @@ test('旅程终验要求独立只读 Web 回执', t => {
     /缺少同一独立安装重新启动的只读 Web/)
 })
 
+test('评测旅程采用完整独立复核并核对原生机器初评', t => {
+  const f = fixture(t)
+  const verify = () => verifyCoreProof(f.evidence, f.report.journeyChain, f.report.batch.release, f.report.online.workspace)
+  bindSameBatch(f, results => {
+    results['05'].nativeJudge = { complete: true, verdict: 'inconclusive' }
+    results['08'].nativeJudge = { complete: true, verdict: 'inconclusive' }
+  })
+  assert.doesNotThrow(verify)
+  for (const change of [
+    sample => { sample.nativeJudge.complete = false },
+    sample => { delete sample.nativeJudge.verdict },
+    sample => { sample.independentVerdict = 'failed' },
+    sample => { sample.platformVerdict = 'inconclusive' },
+    sample => { sample.actual.mockMatched = false },
+  ]) {
+    bindSameBatch(f, results => change(results['05']))
+    assert.throws(verify, /未通过完整复核或模拟来源判定/)
+  }
+})
+
 test('正式发布复核同批单项原件与检查摘要，拒绝替换任一单项报告', async t => {
   const f = fixture(t)
   const { restorationFile, restored } = bindSameBatch(f)
