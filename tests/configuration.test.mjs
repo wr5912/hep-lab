@@ -61,7 +61,7 @@ test('02 提前只读检查反馈存储，不把实际反馈写入证据', async
   const unavailable = await probeFeedbackReadiness(async () => { throw new Error('反馈存储未启用，请先完成评测 PostgreSQL 迁移') })
   assert.equal(unavailable.state, 'warning')
   assert.match(unavailable.reason, /反馈存储未启用/)
-  assert.match(unavailable.action, /备份并迁移评测数据/)
+  assert.match(unavailable.action, /核对当前私有安装的评测 PostgreSQL 启用回执/)
   const malformed = await probeFeedbackReadiness(async () => ({ records: [] }))
   assert.equal(malformed.state, 'warning')
 })

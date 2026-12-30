@@ -40,7 +40,7 @@ export async function probeFeedbackReadiness(platform: Awaited<ReturnType<typeof
   } catch (error) {
     const reason = publicOutput(error instanceof Error ? error.message : String(error)).split('\n', 1)[0]
     const action = reason.includes('反馈存储未启用')
-      ? '请在当前私有安装备份并迁移评测数据，启用评测 PostgreSQL 后重启平台，再回读反馈列表。'
+      ? '请核对当前私有安装的评测 PostgreSQL 启用回执和连接配置，再回读反馈列表。'
       : '请先核对当前私有平台的认证与评测数据库连接，再回读反馈列表。'
     return { state: 'warning' as const, reason, action }
   }
@@ -72,7 +72,7 @@ async function installedPlatform(installation: string, home: string, args: strin
   return stdout
 }
 
-/** 离线包保存旧 Run 时，在私有验收安装内按正式顺序启用反馈依赖的数据库域。 */
+/** 旅程 02 回读离线全新安装的数据库权威。 */
 export async function prepareJourneyDatabase(target: Awaited<ReturnType<typeof activateHandoff>>, directory: string) {
   const installation = dirname(target.program), home = dirname(installation)
   const cli = async (...args: string[]) => JSON.parse(await installedPlatform(installation, home, args))
@@ -82,40 +82,22 @@ export async function prepareJourneyDatabase(target: Awaited<ReturnType<typeof a
     ['evaluation', 'HEP_EVALUATION_PG_ENABLED'],
   ] as const
   const settings = await cli('config', 'explain', '--json')
-  const pending = domains.filter(([, key]) => !settings.keys.some((entry: { key: string; value: unknown }) =>
-    entry.key === key && (entry.value === true || entry.value === 'true')))
-  if (!pending.length) return { changed: false, domains: domains.map(([domain]) => domain) }
-
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   assert.equal(realpathSync(directory), directory)
   const save = (name: string, value: unknown) => writeFileSync(join(directory, name + '.json'),
     JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
-  await installedPlatform(installation, home, ['platform', 'stop'])
-  assert.equal((await cli('platform', 'status', '--json')).status, 'stopped')
-  for (const [domain, key] of pending) {
-    const command = ['data', 'migrate-domain', domain]
-    const plan = await cli(...command, '--dry-run', '--json')
-    assert.match(plan.source_digest, /^[a-f0-9]{64}$/)
-    assert.equal(plan.issues.length, 0)
-    save(domain + '-plan', plan)
-    const file = join(directory, domain + '.dump')
-    if (!existsSync(file)) save(domain + '-backup', await cli('db', 'backup', '--file', file, '--json'))
-    const proof = ['--source-digest', plan.source_digest, '--backup-file', file, '--json']
-    if (domain === 'business-control') {
-      assert.match(plan.instance_binding_digest, /^[a-f0-9]{64}$/)
-      proof.push('--instance-binding-digest', plan.instance_binding_digest)
-    }
-    save(domain + '-apply', await cli(...command, '--apply', ...proof))
-    save(domain + '-activate', await cli(...command, '--activate', ...proof))
-    if (domain === 'business-control') await cli(...command, '--refresh-projection', '--json')
-    assert.ok((await cli('config', 'set', key + '=true', '--json')).ok)
+  for (const [domain, key] of domains) {
+    assert.ok(settings.keys.some((entry: { key: string; value: unknown }) =>
+      entry.key === key && (entry.value === true || entry.value === 'true')), `新安装尚未启用 ${domain} PostgreSQL 权威`)
     const verified = await cli('data', 'reconcile', domain, '--json')
     assert.equal(verified.issues.length, 0)
     save(domain + '-reconcile', verified)
   }
-  await installedPlatform(installation, home, ['platform', 'start', '--host', target.base.hostname, '--port',
-    target.base.port, '--public-url', target.base.href])
-  return { changed: true, domains: domains.map(([domain]) => domain) }
+  const audit = await cli('data', 'reconcile', 'audit', '--json')
+  assert.equal(audit.active, true)
+  assert.equal(audit.issues.length, 0)
+  save('audit-reconcile', audit)
+  return { changed: false, domains: [...domains.map(([domain]) => domain), 'audit'] }
 }
 
 export async function activateHandoff(handoff: ReturnType<typeof readConfigurationHandoff>) {
