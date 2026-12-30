@@ -60,4 +60,10 @@ function recoveryIssue(recovery: { recoveryMs: number; healthRecoveryMs: number 
       checkpoints[1]?.elapsedMs !== recovery.recoveryMs || checkpoints[2]?.elapsedMs !== recovery.healthRecoveryMs) {
     return '故障注入、进程恢复及 HTTP 就绪记录与结果不一致'
   }
+  const [kill, , http] = checkpoints
+  const cleanup = steps.at(-1)
+  if (http!.atMs - kill!.atMs + 1 < recovery.healthRecoveryMs ||
+      !Number.isSafeInteger(cleanup?.atMs) || cleanup!.atMs < http!.atMs) {
+    return 'HTTP 恢复耗时与单调时钟或清理顺序不一致'
+  }
 }

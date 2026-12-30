@@ -17,7 +17,8 @@ export async function runPackageCommand(root: string, args: string[], options: {
   return runPackageProcess(root, join(root, 'harness-engineering-platform/packages/tooling/hep-deploy/platform-support/dsh-deploy'), args, options)
 }
 
-export async function runPackageProcess(root: string, executable: string, args: string[], options: { log?: string; capture?: boolean; heartbeatMs?: number } = {}) {
+export async function runPackageProcess(root: string, executable: string, args: string[],
+  options: { log?: string; capture?: boolean; heartbeatMs?: number; terminationGraceMs?: number } = {}) {
   const fd = options.log ? openSync(options.log, 'wx', 0o600) : undefined
   try {
     return await new Promise<string>((done, fail) => {
@@ -25,7 +26,7 @@ export async function runPackageProcess(root: string, executable: string, args: 
       const started = Date.now()
       const captured = new StringDecoder('utf8')
       let lastOutput = started, stdout = '', failure: Error | undefined
-      const processGroup = superviseProcess(child)
+      const processGroup = superviseProcess(child, options.terminationGraceMs)
       const publish = (value: string) => {
         const text = publicOutput(value)
         process.stderr.write(text)

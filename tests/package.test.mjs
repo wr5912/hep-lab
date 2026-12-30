@@ -286,6 +286,35 @@ setInterval(()=>{},1000);
   })
 })
 
+test('打包包装器等待韧性子命令清理再报告取消', { skip: process.platform === 'win32', timeout: 12_000 }, async t => {
+  const root = temporaryDirectory(t, 'hep-package-resilience-cancel-')
+  const fixture = join(root, 'resilience.mjs')
+  const ready = join(root, 'ready')
+  const cleaned = join(root, 'cleaned')
+  write(fixture, [
+    "import { writeFileSync } from 'node:fs'",
+    "process.once('SIGTERM', () => setTimeout(() => {",
+    "  writeFileSync(" + JSON.stringify(cleaned) + ", 'complete')",
+    "  process.exit(143)",
+    "}, 2400))",
+    "writeFileSync(" + JSON.stringify(ready) + ", 'ready')",
+    "setInterval(() => {}, 1000)",
+  ].join('\n'))
+  const modulePath = new URL('../tools/package-process.mts', import.meta.url).href
+  const source = [
+    "import { runPackageProcess } from " + JSON.stringify(modulePath),
+    "try { await runPackageProcess(process.argv[1], process.execPath, [process.argv[2]], { terminationGraceMs: 6000 }) }",
+    "catch (error) { process.exitCode = error.cause?.code === 'ABORT_ERR' ? 143 : 1 }",
+  ].join('\n')
+  const child = spawn(process.execPath, ['--input-type=module', '-e', source, root, fixture], { stdio: 'ignore' })
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+  const closed = new Promise(done => child.once('close', code => done(code)))
+  await until(() => existsSync(ready))
+  assert.equal(child.kill('SIGTERM'), true)
+  assert.equal(await closed, 143)
+  assert.equal(readFileSync(cleaned, 'utf8'), 'complete')
+})
+
 test('七仓统一入口冻结正式来源，开发打包记录漂移与执行结果且不回写资产仓', async t => {
   const root = temporaryDirectory(t, 'hep-release-test-')
   const repositories = {}
@@ -773,6 +802,8 @@ test('C-ISO-03 只接受同一轮八项验收，定向、超时、清理失败�
     r => { recoverySteps(r)[1].elapsedMs = 6000 },
     r => { recoverySteps(r)[1].step = 'recovery-over-budget' },
     r => { recoverySteps(r)[2].atMs = 800 },
+    r => { recoverySteps(r)[2].atMs = 18_700; recoverySteps(r)[1].atMs = 18_700 },
+    r => { recoverySteps(r).at(-1).atMs = 18_800 },
     r => { recoverySteps(r).splice(0, 1) },
     r => { r.stages.pop() }, r => { r.schemaVersion = 1 },
     r => { r.stages = r.stages.filter(stage => stage.name !== 'runtime-image') },

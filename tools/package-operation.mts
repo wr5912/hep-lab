@@ -131,8 +131,10 @@ async function automaticResilience(root: string, frozen: FrozenSources, operatio
   }
   await ensureRuntimeAvailable(root, frozen, operation)
   const file = operation.log('resilience-report')
+  const { resilienceCancellationGraceMs } = await import('../harness-engineering-platform/tests/support/resilience-program.mts')
   await runPackageProcess(root, join(root, 'tools/hep-lab'), ['platform', 'test', 'resilience',
-    '--runtime-image', image, '--json', '--report', file], { log: operation.log('resilience') })
+    '--runtime-image', image, '--json', '--report', file],
+  { log: operation.log('resilience'), terminationGraceMs: resilienceCancellationGraceMs })
   return requireResilienceReport(root, file, image)
 }
 

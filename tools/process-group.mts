@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 
 /** 同一命令的 SIGINT、SIGTERM 和超时均终止它的进程组。 */
-export function superviseProcess(child: ChildProcess) {
+export function superviseProcess(child: ChildProcess, terminationGraceMs = 2000) {
   const group = process.platform !== 'win32' && child.pid ? -child.pid : undefined
   let interrupted: NodeJS.Signals | undefined
   let escalation: ReturnType<typeof setTimeout> | undefined
@@ -11,7 +11,7 @@ export function superviseProcess(child: ChildProcess) {
   }
   const stop = () => {
     signalGroup('SIGTERM')
-    escalation ??= setTimeout(() => signalGroup('SIGKILL'), 2000)
+    escalation ??= setTimeout(() => signalGroup('SIGKILL'), terminationGraceMs)
   }
   const interrupt = (signal: NodeJS.Signals) => {
     interrupted = signal
