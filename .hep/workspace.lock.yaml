@@ -45,13 +45,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
-      "commit": "c13d36b5158635cc4b8159030f068764d3b1fe04"
+      "commit": "68adeeaef81dd8dabbd917abf53e4d3c9465764c"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
-      "commit": "3888e062865b7a29c4c41187ee63f40587524bea"
+      "commit": "e99b5965e80912f8d87e26512d1d952b90d2123c"
     },
     "data": {
       "path": "harness-engineering-platform-data",
