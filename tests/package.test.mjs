@@ -286,17 +286,21 @@ setInterval(()=>{},1000);
   })
 })
 
-test('打包包装器等待韧性子命令清理再报告取消', { skip: process.platform === 'win32', timeout: 12_000 }, async t => {
+test('重复中断仍等到韧性子命令清理再报告取消', { skip: process.platform === 'win32', timeout: 12_000 }, async t => {
   const root = temporaryDirectory(t, 'hep-package-resilience-cancel-')
   const fixture = join(root, 'resilience.mjs')
   const ready = join(root, 'ready')
+  const stopping = join(root, 'stopping')
   const cleaned = join(root, 'cleaned')
   write(fixture, [
     "import { writeFileSync } from 'node:fs'",
-    "process.once('SIGTERM', () => setTimeout(() => {",
+    "process.once('SIGTERM', () => {",
+    "  writeFileSync(" + JSON.stringify(stopping) + ", 'stopping')",
+    "  setTimeout(() => {",
     "  writeFileSync(" + JSON.stringify(cleaned) + ", 'complete')",
     "  process.exit(143)",
-    "}, 2400))",
+    "  }, 2400)",
+    "})",
     "writeFileSync(" + JSON.stringify(ready) + ", 'ready')",
     "setInterval(() => {}, 1000)",
   ].join('\n'))
@@ -310,6 +314,8 @@ test('打包包装器等待韧性子命令清理再报告取消', { skip: proces
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
   const closed = new Promise(done => child.once('close', code => done(code)))
   await until(() => existsSync(ready))
+  assert.equal(child.kill('SIGINT'), true)
+  await until(() => existsSync(stopping))
   assert.equal(child.kill('SIGTERM'), true)
   assert.equal(await closed, 143)
   assert.equal(readFileSync(cleaned, 'utf8'), 'complete')

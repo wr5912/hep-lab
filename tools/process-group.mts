@@ -10,15 +10,16 @@ export function superviseProcess(child: ChildProcess, terminationGraceMs = 2000)
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
   }
   const stop = () => {
+    if (escalation) return
     signalGroup('SIGTERM')
-    escalation ??= setTimeout(() => signalGroup('SIGKILL'), terminationGraceMs)
+    escalation = setTimeout(() => signalGroup('SIGKILL'), terminationGraceMs)
   }
   const interrupt = (signal: NodeJS.Signals) => {
-    interrupted = signal
+    interrupted ??= signal
     stop()
   }
-  process.once('SIGINT', interrupt)
-  process.once('SIGTERM', interrupt)
+  process.on('SIGINT', interrupt)
+  process.on('SIGTERM', interrupt)
   return {
     stop,
     get interrupted() { return interrupted },
