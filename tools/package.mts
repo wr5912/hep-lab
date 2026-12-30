@@ -467,10 +467,14 @@ async function developmentPlan(root: string, kind: string, environment: string) 
 async function prepareCandidatePackage(root: string, kind: string, values: PackageArguments, frozen: FrozenSources, operation?: PackageOperation) {
   if (operation) {
     const automation = await import('./package-operation.mts')
+    // 显式原件必须在依赖准备前通过核验，后续只使用这次读出的字节。
+    const supplied = values['resilience-report'] === undefined ? undefined : await operation.step('resilience-input',
+      () => automation.requireResilienceReport(root, values['resilience-report']!, frozen.lock.image.id))
     operation.bind({ repositories: frozen.repositories, inputs: frozen.lock, options: { kind, agent: values.agent,
+      resilienceSha256: supplied?.result.sha256,
       target: values['target-platform-url'], journey: Boolean(values['journey-standalone']) } })
     await automation.preparePackageCheckSources(root, frozen, operation)
-    return automation
+    return { automation, supplied }
   }
   if (!values.preflight) return
   const { packageCheckSourceReady } = await import('./package-preflight.mts')
@@ -495,7 +499,7 @@ async function packageWorkspace(root: string, kind: string, environment: string,
   const freeze = () => freezeCandidateSources(root, values['plugin-publications'])
   const frozen = values['release-candidate'] ? await (operation ? operation.step('frozen-sources', freeze) : freeze()) : undefined
   const opts = { ...values, environment, 'target-platform-url': target }
-  const automation = frozen && await prepareCandidatePackage(root, kind, opts, frozen, operation)
+  const prepared = frozen && await prepareCandidatePackage(root, kind, opts, frozen, operation)
   if (frozen) {
     const { assertActiveBuildCompilers } = await import('./package-preflight.mts')
     await assertActiveBuildCompilers(join(root, frozen.repositories.platform.path), join(root, frozen.repositories.business_agents.path))
@@ -505,7 +509,7 @@ async function packageWorkspace(root: string, kind: string, environment: string,
     console.log(JSON.stringify(await checkPackageInputs(root, plan, kind, values, frozen!), null, 2))
     return
   }
-  if (operation && automation) return automation.automaticPackage(root, kind, opts, plan, frozen!, operation)
+  if (operation && prepared) return prepared.automation.automaticPackage(root, kind, opts, plan, frozen!, operation, prepared.supplied)
   const evidence = resilienceEvidence(root, values['resilience-report'], values['accept-risk'], frozen?.lock.image.id)
   if (evidence.result.status === 'required' && !values['dry-run']) {
     throw Error(`C-ISO-03 ${evidence.result.reason}；请提供 --resilience-report <文件>${frozen ? '' : '，或显式 --accept-risk'}`)

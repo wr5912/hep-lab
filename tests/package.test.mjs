@@ -1,3 +1,4 @@
+import { resilienceFixture } from './resilience-fixture.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -14,7 +15,8 @@ import { branch as pluginBranch, repositories as pluginRepositories } from '../t
 import { makeTaggedFixture, publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
 import { parsePackageArguments, validatePackageExecution } from '../tools/package-arguments.mts'
 import { assertActiveBuildCompilers, assertActiveBusinessConsumers } from '../tools/package-preflight.mts'
-import { runPackageOperation } from '../tools/package-operation.mts'
+import { resilienceReportIssue } from '../tools/resilience-evidence.mts'
+import { requireResilienceReport, runPackageOperation } from '../tools/package-operation.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
 const write = (path, value) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, value) }
@@ -65,6 +67,7 @@ test('自动流程中断后保留已通过的阶段，来源变化需要新批�
   await assert.rejects(runPackageOperation(root, options, safe, async (_values, work) => {
     preparedPlatform = work.output
     work.bind(input)
+    await work.step('resilience', () => undefined)
     await work.step('platform', () => undefined)
     await work.step('agent', () => { throw Error('独立包装配失败') })
   }), /独立包装配失败/u)
@@ -73,14 +76,15 @@ test('自动流程中断后保留已通过的阶段，来源变化需要新批�
     assert.equal(values.environment, options.environment)
     assert.equal(work.previousPlatform, preparedPlatform)
     work.bind(input)
-    await work.step('input-preflight', () => { throw Error('暂时无可用空间') })
+    await work.step('resilience', () => { throw Error('暂时无可用空间') })
   }), /暂时无可用空间/u)
   const report = await runPackageOperation(root, { resume }, safe, async (_values, work) => {
     work.bind(input)
     assert.equal(work.previousPlatform, preparedPlatform)
     assert.ok(work.previousResilienceReports.includes(join(root, '.hep/operations', resume, '1-resilience-report.log')))
+    assert.ok(!work.previousResilienceReports.includes(join(root, '.hep/operations', resume, '2-resilience-report.log')))
   })
-  assert.deepEqual(report.attempts[0].stages.map(row => [row.name, row.status]), [['platform', 'passed'], ['agent', 'failed']])
+  assert.deepEqual(report.attempts[0].stages.map(row => [row.name, row.status]), [['resilience', 'passed'], ['platform', 'passed'], ['agent', 'failed']])
   await assert.rejects(runPackageOperation(root, { resume }, safe, async (_values, work) => {
     work.bind({ image: 'sha256:' + 'b'.repeat(64) })
   }), /建立新批次/u)
@@ -340,22 +344,25 @@ export function releasePlan(program, data, environment, { strictImage, runtimeBu
   return { ...plan, environment }
 }
 `)
+  const journeyCandidate = join(root, repositoryPaths.business_agents, 'agents', journeyAgentId)
   write(join(program, 'packages/tooling/hep-deploy/agent/snapshot.mts'), `
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 export function inspectAgentSnapshot({ programRoot, assetRoot, agentId, experimentId }) {
   assert.ok(existsSync(join(programRoot, 'prepared')), '离线种子读取前须准备业务构建产物')
-  return { candidate: assetRoot, git: { commit: experimentId.split('@')[1], dirty: false },
-    source: { preset_id: agentId, optional_env_names: [], patch: [] } }
+  return { candidate: ${JSON.stringify(journeyCandidate)}, git: { commit: experimentId.split('@')[1], dirty: false },
+    source: { harness_schema_version: '3.0', profile: 'web', preset_id: agentId, optional_env_names: [], patch: [] } }
 }
 `)
   write(join(program, 'packages/host/hep-mcp/package.json'), '{"name":"@harness-engineering-platform/hep-mcp"}\n')
   write(join(program, 'packages/host/hep-mcp/contracts/harness-connections.ts'),
-    "export const harnessMcpConnections = () => ({ servers: [{ id: 'fixture-secondary' }] })\n")
+    `export { mcpConnectionsFromPatches } from ${JSON.stringify(new URL('../harness-engineering-platform/packages/host/hep-mcp/contracts/harness-connections.ts', import.meta.url).href)}\n`)
   write(join(program, 'packages/runtime/hep-business-runtime/package.json'), '{"name":"@harness-engineering-platform/hep-business-runtime"}\n')
   write(join(program, 'packages/runtime/hep-business-runtime/adapter/standalone/source.mts'),
-    'export const standalonePathsForSource = () => undefined\n')
+    `export { standalonePathsForSource } from ${JSON.stringify(new URL('../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/standalone/source.mts', import.meta.url).href)}\n`)
+  write(join(journeyCandidate, 'dsh-home/profiles/web/harness-bundle/cordis.patch.yml'),
+    JSON.stringify([{ id: 'mcp-session-manager', config: { servers: [{ id: 'fixture-secondary' }] } }]))
   const checkerVersion = '1.1.0'
   write(join(program, 'packages/host/hep-context/package.json'), '{"name":"@harness-engineering-platform/hep-context"}\n')
   write(join(program, 'packages/host/hep-context/resources/directory-layout.json'), '{"schemaVersion":2}\n')
@@ -469,9 +476,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   const packageArgs = ['package', '--root', root, '--environment', 'lab']
   const needsEvidence = [...packageArgs, '--output', externalOutput]
   const report = join(external, 'platform-resilience.json')
-  const evidence = { schemaVersion: 1, commit: lock.repositories.platform.commit, dirty: false, complete: true,
-    results: ['module-start', 'async-reject', 'mcp-upstream', 'optional-plugin', 'model-429', 'supervisor-restart', 'evidence-disk', 'postgres-offline']
-      .map(id => ({ id, status: 'passed', passed: 1 })) }
+  const evidence = resilienceFixture(lock.repositories.platform.commit, plan.image.id)
   await assert.rejects(main(needsEvidence), /C-ISO-03.*缺少/)
   assert.equal(existsSync(externalOutput), false)
   assert.equal(existsSync(join(program, 'prepared')), false)
@@ -685,6 +690,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
       const seed = join(ready, 'evidence/standalone-journey-seed.json')
       const argumentsUsed = json(join(ready, 'agent-bundles/arguments.json'))
       assert.equal(argumentsUsed[argumentsUsed.indexOf('--seed-file') + 1], seed)
+      assert.equal(json(seed).mcp.servers.find(row => row.id === 'fixture-secondary')?.enabled, false)
       assert.equal(json(seed).mcp.servers[0].url, `http://${address}:18087/mcp/`)
       assert.equal(json(join(ready, 'release.manifest.yaml')).status, 'completed')
 
@@ -746,4 +752,53 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   await assert.rejects(main(['package', '--root', root, '--environment', 'lab', '--output', failed, '--accept-risk']), /平台打包失败/)
   assert.equal(json(join(failed, 'release.manifest.yaml')).status, 'failed')
   assert.equal(existsSync(join(failed, 'logs/prepare.log')), true)
+})
+
+test('C-ISO-03 只接受同一轮八项验收，定向、超时、清理失败和旧证据不能签发', () => {
+  const image = 'sha256:' + 'a'.repeat(64)
+  const commit = 'b'.repeat(40)
+  const verified = resilienceFixture(commit, image)
+  assert.equal(verified.results.length, 8)
+  assert.equal(resilienceReportIssue(verified, commit, image), undefined)
+  const recoverySteps = report => report.stages.find(row => row.name === 'supervisor-restart').steps
+  for (const invalidate of [
+    r => { r.status = 'cancelled' }, r => { r.mode = 'quick' }, r => { r.mode = 'targeted' },
+    r => { r.results[1].runId = 'another-run' }, r => { r.results[1].passed = 0 },
+    r => { r.results[0] = r.results[1] }, r => { r.dirty = true }, r => { r.results.pop() },
+    r => { r.runtimeImage += '1' }, r => { r.commit += '1' }, r => { r.complete = false },
+    r => { r.stages[0].status = 'running' }, r => { r.stages[1].status = 'failed' },
+    r => { r.stages.find(row => row.name === 'postgres-offline').steps.pop() },
+    r => { r.results.find(row => row.id === 'supervisor-restart').recoveryMs = 5001 },
+    r => { r.results.find(row => row.id === 'supervisor-restart').healthRecoveryMs = 1000 },
+    r => { recoverySteps(r)[1].elapsedMs = 6000 },
+    r => { recoverySteps(r)[1].step = 'recovery-over-budget' },
+    r => { recoverySteps(r)[2].atMs = 800 },
+    r => { recoverySteps(r).splice(0, 1) },
+    r => { r.stages.pop() }, r => { r.schemaVersion = 1 },
+    r => { r.stages = r.stages.filter(stage => stage.name !== 'runtime-image') },
+  ]) {
+    const row = structuredClone(verified)
+    invalidate(row)
+    assert.ok(resilienceReportIssue(row, commit, image), String(invalidate))
+  }
+  assert.equal(resilienceReportIssue({ ...verified, schemaVersion: 1 }, commit, image, true), undefined)
+})
+
+test('C-ISO-03 显式报告错误立即终止，同一份字节用于校验与交付', t => {
+  const root = temporaryDirectory(t, 'hep-resilience-input-')
+  const program = join(root, 'harness-engineering-platform')
+  mkdirSync(program)
+  git(program, 'init', '-q')
+  git(program, '-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false',
+    '-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'fixture')
+  const commit = git(program, 'rev-parse', 'HEAD')
+  const report = join(root, 'report.json')
+  assert.throws(() => requireResilienceReport(root, report, 'image'), /C-ISO-03/)
+  const original = JSON.stringify(resilienceFixture(commit, 'image'))
+  write(report, original)
+  assert.throws(() => requireResilienceReport(root, report, 'other-image'), /Runtime Image ID/)
+  const evidence = requireResilienceReport(root, report, 'image')
+  write(report, 'null')
+  assert.equal(evidence.bytes.toString(), original)
+  assert.throws(() => requireResilienceReport(root, report, 'image'), /C-ISO-03/)
 })

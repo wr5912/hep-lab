@@ -7,7 +7,11 @@ import { publicOutput, runPackageProcess } from './package-process.mts'
 import { releaseResilienceReport } from './resilience-evidence.mts'
 import type { PackageArguments } from './package-arguments.mts'
 
-type Stage = { name: string; startedAt: string; durationMs?: number; status: 'running' | 'passed' | 'failed'; error?: string }
+type Stage = { name: string; startedAt: string; startMs?: number; endMs?: number; durationMs?: number
+  status: 'running' | 'passed' | 'failed' | 'cancelled' | 'interrupted'; error?: string }
+function failureStatus(cause: unknown) {
+  return (cause as { cause?: { code?: string } })?.cause?.code === 'ABORT_ERR' ? 'cancelled' : 'failed'
+}
 type Attempt = { output: string; stages: Stage[] }
 type Journal = { version: 1; options: PackageArguments; input?: unknown; attempts: Attempt[] }
 const kind = 'release-package'
@@ -47,8 +51,9 @@ export async function runPackageOperation(root: string, values: PackageArguments
     return report
   } catch (cause) {
     const error = safe((cause as Error).message)
-    operation.close('failed', { reason: error })
-    if (values.json || journal?.options.json) console.log(JSON.stringify({ ...progress(), status: 'failed', error }, null, 2))
+    const status = failureStatus(cause)
+    operation.close(status, { reason: error })
+    if (values.json || journal?.options.json) console.log(JSON.stringify({ ...progress(), status, error }, null, 2))
     throw cause
   }
 }
@@ -64,6 +69,10 @@ function previousOutputs(attempts: Attempt[]) {
 async function runAttempt(root: string, journal: Journal, operation: ReturnType<typeof beginOperation>, safe: (message: string) => string,
   run: (options: PackageArguments, progress: PackageOperation) => Promise<unknown>) {
   const previous = journal.attempts.slice().reverse()
+  // resumeOperation 已确认旧进程的租约失效。禁止把中断后的文件当成已验证阶段。
+  for (const item of previous) for (const stage of item.stages) {
+    if (stage.status === 'running') stage.status = 'interrupted'
+  }
   const index = journal.attempts.length + 1
   const base = resolve(root, journal.options.output ?? join(root, '.hep/releases', operation.id))
   const output = previous.length ? join(dirname(base), `${basename(base)}-retry-${index}`) : base
@@ -74,8 +83,9 @@ async function runAttempt(root: string, journal: Journal, operation: ReturnType<
   operation.recordRetained(output, '自动打包候选及后续预检')
   return run({ ...journal.options, output }, {
     output, ...previousOutputs(previous),
-    previousResilienceReports: previous.flatMap((attempt, offset) => [join(attempt.output, releaseResilienceReport),
-      join(operation.directory, `${index - offset - 1}-resilience-report.log`)]),
+    previousResilienceReports: previous.flatMap((attempt, offset) => attempt.stages.some(
+      stage => stage.name === 'resilience' && stage.status === 'passed')
+      ? [join(attempt.output, releaseResilienceReport), join(operation.directory, `${index - offset - 1}-resilience-report.log`)] : []),
     log: name => join(operation.directory, `${index}-${name}.log`),
     bind(input) {
       const normalized = JSON.parse(JSON.stringify(input))
@@ -85,7 +95,7 @@ async function runAttempt(root: string, journal: Journal, operation: ReturnType<
     },
     async step(name, action) {
       const started = performance.now()
-      const stage: Stage = { name, startedAt: new Date().toISOString(), status: 'running' }
+      const stage: Stage = { name, startMs: started, startedAt: new Date().toISOString(), status: 'running' }
       attempt.stages.push(stage)
       write()
       console.error(`hep-lab package ${name}`)
@@ -94,20 +104,27 @@ async function runAttempt(root: string, journal: Journal, operation: ReturnType<
         stage.status = 'passed'
         return result
       } catch (cause) {
-        stage.status = 'failed'
+        stage.status = failureStatus(cause)
         stage.error = safe((cause as Error).message)
         throw cause
       } finally {
-        stage.durationMs = Math.round(performance.now() - started)
+        stage.endMs = performance.now()
+        stage.durationMs = Math.round(stage.endMs - started)
         write()
       }
     },
   })
 }
 
-async function automaticResilience(root: string, values: PackageArguments, frozen: FrozenSources, operation: PackageOperation) {
+export function requireResilienceReport(root: string, file: string, image: string) {
+  const evidence = resilienceEvidence(root, file, false, image)
+  if (evidence.result.status !== 'verified') throw Error('C-ISO-03 ' + evidence.result.reason)
+  return evidence
+}
+
+async function automaticResilience(root: string, frozen: FrozenSources, operation: PackageOperation) {
   const image = frozen.lock.image.id
-  for (const file of [values['resilience-report'], ...operation.previousResilienceReports]) {
+  for (const file of operation.previousResilienceReports) {
     if (!file) continue
     const evidence = resilienceEvidence(root, file, false, image)
     if (evidence.result.status === 'verified') return evidence
@@ -116,9 +133,7 @@ async function automaticResilience(root: string, values: PackageArguments, froze
   const file = operation.log('resilience-report')
   await runPackageProcess(root, join(root, 'tools/hep-lab'), ['platform', 'test', 'resilience',
     '--runtime-image', image, '--json', '--report', file], { log: operation.log('resilience') })
-  const evidence = resilienceEvidence(root, file, false, image)
-  if (evidence.result.status !== 'verified') throw Error(evidence.result.reason)
-  return evidence
+  return requireResilienceReport(root, file, image)
 }
 
 async function ensureRuntimeAvailable(root: string, frozen: FrozenSources, operation: PackageOperation) {
@@ -145,7 +160,8 @@ export async function preparePackageCheckSources(root: string, frozen: FrozenSou
   }
 }
 
-export async function automaticPackage(root: string, kind: string, values: PackageOptions & PackageArguments, plan: any, frozen: FrozenSources, operation: PackageOperation) {
+export async function automaticPackage(root: string, kind: string, values: PackageOptions & PackageArguments, plan: any, frozen: FrozenSources, operation: PackageOperation,
+  supplied?: ReturnType<typeof requireResilienceReport>) {
   await operation.step('input-preflight', () => checkPackageInputs(root, plan, kind, values, frozen))
   await operation.step('installation-contracts', () => runPackageProcess(root, process.execPath, ['--test',
     'harness-engineering-platform/packages/tooling/hep-deploy/test/verify.test.mjs',
@@ -156,11 +172,11 @@ export async function automaticPackage(root: string, kind: string, values: Packa
   const { preflightRelease } = await import('./release.mts')
   const verify = (path: string) => preflightRelease(root, path, message => console.error(message))
   const { previousBundles, previousPlatform } = operation
-  if (previousBundles) {
+  if (previousBundles && !supplied) {
     try { return await operation.step('recheck-bundles', () => verify(previousBundles)) }
     catch (error) { console.error(publicOutput((error as Error).message)) }
   }
-  const evidence = await operation.step('resilience', () => automaticResilience(root, values, frozen, operation))
+  const evidence = supplied ?? await operation.step('resilience', () => automaticResilience(root, frozen, operation))
   const out = await packageWithPlan(root, values, plan, evidence, frozen, operation, previousPlatform)
   return operation.step('verify-bundles', () => verify(out!))
 }

@@ -1,3 +1,4 @@
+import { resilienceFixture } from './resilience-fixture.mjs'
 import assert from 'node:assert/strict'
 import { feedbackSha256, instructionSha256 } from './journey-answer.mts'
 import { execFileSync } from 'node:child_process'
@@ -354,11 +355,7 @@ async function bindPluginPublication(f) {
   const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8')), locked = JSON.parse(readFileSync(lockPath, 'utf8'))
   f.runtimeMedia = Buffer.from('same Runtime archive fixture')
   const image = { ...snapshot.image, archiveSha256: digest(f.runtimeMedia), buildEvidenceSha256: digest('runtime build receipt') }
-  const resilience = bytes({
-    schemaVersion: 1, commit: f.manifest.repositories.platform.commit, dirty: false, complete: true, runtimeImage: image.id,
-    results: ['module-start', 'async-reject', 'mcp-upstream', 'optional-plugin', 'model-429', 'supervisor-restart', 'evidence-disk', 'postgres-offline']
-      .map(id => ({ id, status: 'passed', passed: 1 })),
-  })
+  const resilience = bytes(resilienceFixture(f.manifest.repositories.platform.commit, image.id))
   writeFileSync(join(f.release, releaseResilienceReport), resilience, { mode: 0o600 })
   Object.assign(f.manifest.resilience, { report: releaseResilienceReport, sha256: digest(resilience) })
   snapshot.schemaVersion = 2

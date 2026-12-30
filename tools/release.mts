@@ -378,7 +378,7 @@ export async function verifyCandidateEvidence(root: string, directory: string, c
     buildChecks.identities.push([path, fileIdentity(regularFile(path))])
     const bytes = readReport(path)
     assert.equal(digest(bytes), receipt.sha256, '候选韧性报告原件摘要不一致')
-    const issue = resilienceReportIssue(JSON.parse(bytes.toString('utf8')), candidate.commits.platform, candidate.snapshot.image.id)
+    const issue = resilienceReportIssue(JSON.parse(bytes.toString('utf8')), candidate.commits.platform, candidate.snapshot.image.id, historical)
     assert.equal(issue, undefined, issue)
   }
   const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks, historical)
