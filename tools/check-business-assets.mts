@@ -21,10 +21,11 @@ function checkAssets(root: string, business: string, activeOnly: boolean) {
   return publicOutput(result.stdout)
 }
 
-export async function checkWorkspaceBusinessAssets(root: string, activeOnly = false, expectedCommit?: string) {
+export async function withWorkspaceBusinessAssets<T>(root: string, { activeOnly = false, expectedCommit }: { activeOnly?: boolean; expectedCommit?: string },
+  useAssets: (business: string) => T | Promise<T>): Promise<T> {
   const { paths, installed } = repositoryLayoutFor(root)
   const business = join(root, paths.business_agents)
-  if (installed || !paths.platform_plugins) return checkAssets(root, business, activeOnly)
+  if (installed || !paths.platform_plugins) return useAssets(business)
 
   const lockedCommit = () => readWorkspaceLock(root)?.repositories?.business_agents?.commit
   const commit = expectedCommit ?? lockedCommit()
@@ -35,11 +36,15 @@ export async function checkWorkspaceBusinessAssets(root: string, activeOnly = fa
   const scratch = testScratch(root)
   try {
     const { target, assertSource } = stageWorkspaceBusinessAssets(scratch, business, join(root, paths.data), commit, activeOnly)
-    const report = checkAssets(root, target, activeOnly)
+    const report = await useAssets(target)
     assertSource()
     if (lockedCommit() !== commit) throw new Error('业务来源锁在目录校验期间发生变化')
     return report
   } finally { rmSync(scratch, { recursive: true, force: true }) }
+}
+
+export function checkWorkspaceBusinessAssets(root: string, activeOnly = false, expectedCommit?: string) {
+  return withWorkspaceBusinessAssets(root, { activeOnly, expectedCommit }, business => checkAssets(root, business, activeOnly))
 }
 
 if (import.meta.main) {

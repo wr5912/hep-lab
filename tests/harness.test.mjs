@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { freezeInstanceBaseline, runHarnessCommand } from './harness-support.mts'
 import { workflowEvidence } from './harness-journey-runtime.mts'
 import { createEphemeralAgent } from './ephemeral-agent.mts'
+import { currentHarnessContractPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
 import { businessSource } from '../harness-engineering-platform/packages/host/hep-assets/src/source.ts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 
@@ -40,7 +41,10 @@ test('临时业务源可固定到独立提交，原分支及索引保持', t => 
   mkdirSync(join(repo, 'agents'), { recursive: true })
   git('init', '-q', '-b', 'main')
   writeFileSync(join(repo, 'manifest.yaml'), 'schema_version: 1\nagents: []\n')
-  git('add', 'manifest.yaml')
+  const contract = join(repo, currentHarnessContractPath)
+  mkdirSync(dirname(contract), { recursive: true })
+  copyFileSync(new URL('../manager-workspace/business-agents/' + currentHarnessContractPath, import.meta.url), contract)
+  git('add', 'manifest.yaml', currentHarnessContractPath)
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', '临时业务源测试')
   const previous = git('rev-parse', 'HEAD')
   const fixture = createEphemeralAgent(repo, { pin: true })

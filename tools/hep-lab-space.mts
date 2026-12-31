@@ -758,7 +758,7 @@ async function main() {
   const command = positionals[0]
   if (values.restart && command !== 'test') throw Error('--restart 仅用于 test journeys --chain')
   if (values.help || !command) {
-    const { suiteNames } = await import('../tests/runner.mts')
+    const { suiteNames } = await import('../tests/suite-names.mts')
     printUsage(suiteNames)
     return
   }

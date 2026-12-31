@@ -4,8 +4,9 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import test from 'node:test'
+import test, { before } from 'node:test'
 import { testScratch } from '../tools/storage.mts'
+import { prepareNativeBusinessTestResources, withNativeBusinessTestAssets } from './native-business-fixture.mts'
 import { repositoryPathsFor } from '../tools/hep-lab-space.mts'
 import { readCompositions, publishedCompositionService } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/composition-catalog.ts'
 import { compositionResultReader } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/composition-results.ts'
@@ -27,6 +28,8 @@ const asset = 'asset-discovery'
 const agentId = 'security-operations-expert'
 const accesses = ['get_composition_run', 'get_composition_artifact', 'get_composition_details']
 await isolateAssetState()
+let nativeResources
+before(async () => { nativeResources = await prepareNativeBusinessTestResources(lab) })
 
 function runtimeFiles(t) {
   const root = testScratch()
@@ -134,8 +137,8 @@ async function fixture(t, agentId) {
   return { root, owner, other, dispatch, backend, target, published, readResult, writes, reads, calls, starts, readbacks }
 }
 
-async function loadAgent(agentId, backend, sid) {
-  const base = join(lab, paths.business_agents, 'agents', agentId, 'dsh-home/profiles/web/harness-bundle/plugins')
+async function loadAgent(business, agentId, backend, sid) {
+  const base = join(business, 'agents', agentId, 'dsh-home/profiles/web/harness-bundle/plugins')
   const { runtimeRequire } = await import(join(base, 'runtime-require.mjs'))
   const { markAgentLoopRequest } = runtimeRequire()('@deepseek-ai/dsh-llm')
   const preset = readFileSync(join(base, '../presets', agentId, 'agent.cordis.yml'), 'utf8')
@@ -166,9 +169,12 @@ async function loadAgent(agentId, backend, sid) {
   return { step, show: text => events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text }] } }) }
 }
 
-test(agentId + ' 使用真实发布目录、原 Run 和分页产物，确认后只登记一次', { timeout: 60_000 }, async t => {
+test(agentId + ' 使用真实发布目录、原 Run 和分页产物，确认后只登记一次', { timeout: 60_000 }, t =>
+  withNativeBusinessTestAssets(lab, nativeResources, business => verifyAssetPublication(t, business)))
+
+async function verifyAssetPublication(t, business) {
   const f = await fixture(t, agentId)
-  const { step, show } = await loadAgent(agentId, f.backend, f.owner.scope.sessionId)
+  const { step, show } = await loadAgent(business, agentId, f.backend, f.owner.scope.sessionId)
   const directory = await f.backend.mcpSessionManager.listGroupTools(targetGroup, 2)
   assert.ok(directory.tools.some(t => t.name === 'discover_assets'), JSON.stringify(directory.tools.map(t => t.name)))
   const readonly = await businessToolsFor(f.target, () => true)
@@ -218,4 +224,4 @@ test(agentId + ' 使用真实发布目录、原 Run 和分页产物，确认后�
   assert.equal(f.starts.length, 1)
   assert.equal(f.calls.filter(([name]) => name === op.start).length, 1)
   t.diagnostic(JSON.stringify({ ...observed, starts: f.starts.length, writes: f.writes.length, readbacks: f.readbacks.length }))
-})
+}

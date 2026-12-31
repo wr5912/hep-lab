@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { before } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { runtimeModule, runtimeRequire } from '../harness-engineering-platform/packages/host/hep-context/contracts/dsh-runtime.ts'
 import { allocateCommandScratch } from '../harness-engineering-platform/packages/host/hep-context/contracts/temporary-gc.ts'
+import { prepareNativeBusinessTestResources, withNativeBusinessTestAssets } from './native-business-fixture.mts'
 
 const workspace = resolve(import.meta.dirname, '..')
-const runtime = process.env.HEP_DSH
+const runtime = process.env.HARNESS_DSH_ENTRY
 const load = name => runtimeModule('@deepseek-ai/' + name, runtime)
 const runtimeHome = '/var/lib/dsh/profiles/web/harness-bundle/'
 const agentId = 'security-operations-expert'
+let nativeResources
+before(async () => { nativeResources = await prepareNativeBusinessTestResources(workspace) })
 
 function hostServices() {
   return {
@@ -19,7 +22,7 @@ function hostServices() {
   }
 }
 
-async function mountPresets(t, agentId, isolateProvider = true) {
+async function mountPresets(t, business, isolateProvider) {
   const boot = await load('dsh-app-boot')
   const resolveNative = name => pathToFileURL(runtimeRequire(name, runtime).resolve(name)).href
   const { parseEntryYaml } = await load('cordis-plugin-include')
@@ -31,7 +34,7 @@ async function mountPresets(t, agentId, isolateProvider = true) {
   const scratch = allocateCommandScratch(workspace, workspace)
   const root = mkdtempSync(join(scratch.path, 'preset-'))
   t.after(() => rmSync(scratch.path, { recursive: true, force: true }))
-  const bundle = join(workspace, 'manager-workspace/business-agents/agents', agentId, 'dsh-home/profiles/web/harness-bundle')
+  const bundle = join(business, 'agents', agentId, 'dsh-home/profiles/web/harness-bundle')
   const patches = boot.loadOverlayPatches('dsh', join(bundle, 'cordis.patch.yml'))
   const entries = boot.composeEntries([patches], () => {})
     .filter(row => row.name === '@deepseek-ai/dsh-agent-preset')
@@ -54,7 +57,6 @@ async function mountPresets(t, agentId, isolateProvider = true) {
     for (const [name, service] of Object.entries(hostServices())) ctx.provide(name, service)
     for (const entry of modules) await ctx.plugin(entry.default ?? entry)
   })
-  t.after(() => ctx.fiber.dispose())
   return { ctx, entries }
 }
 
@@ -66,8 +68,15 @@ function resolvePresetModules(rows, resolveNative) {
   return rows
 }
 
-test(`${agentId} 的主 Preset 与子角色可由 DSH 原生 Loader 装载`, async t => {
-  const { ctx, entries } = await mountPresets(t, agentId)
+function withMountedPresets(t, isolateProvider, run) {
+  return withNativeBusinessTestAssets(workspace, nativeResources, async business => {
+    const { ctx, entries } = await mountPresets(t, business, isolateProvider)
+    try { return await run(ctx, entries) }
+    finally { await ctx.fiber.dispose() }
+  })
+}
+
+test(`${agentId} 的主 Preset 与子角色可由 DSH 原生 Loader 装载`, t => withMountedPresets(t, true, async (ctx, entries) => {
   for (const entry of entries) {
     const row = await ctx.agentPresets.resolve(entry.config.id)
     assert.equal(row.broken, undefined, row.broken)
@@ -77,9 +86,8 @@ test(`${agentId} 的主 Preset 与子角色可由 DSH 原生 Loader 装载`, asy
   for (const row of compositions) assert.deepEqual(row.leakedServices, [], row.id)
   assert.equal(ctx.get('policyDispatchAdmission'), undefined)
   assert.equal(ctx.get('assetDiscoveryAdmission'), undefined)
-})
+}))
 
-test('主 Preset 的业务服务泄漏到根级时，DSH 拒绝装载', async t => {
-  const { ctx } = await mountPresets(t, agentId, false)
+test('主 Preset 的业务服务泄漏到根级时，DSH 拒绝装载', t => withMountedPresets(t, false, async ctx => {
   assert.match((await ctx.agentPresets.resolve(agentId)).broken ?? '', /Preset services require isolate realms: assetDiscoveryAdmission/u)
-})
+}))

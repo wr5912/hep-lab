@@ -218,8 +218,8 @@ test('07 和 08 仅认可与当前私有入口绑定的空资源组', t => {
   const base = new URL('http://172.17.0.1:43499/hep/')
   const entry = { schemaVersion: 1, workspaceId: identity.workspaceId, publicUrl: base.href }
   write('.hep/state/platform-service/public/entry.json', entry)
-  write('candidate/harness.yaml', { schema_version: '2.0', loadable_assets: { home: 'dsh', profile: 'web' } })
-  const profile = 'candidate/dsh/profiles/web/cordis.patch.yml'
+  write('candidate/harness.yaml', { schema_version: '3.0', loadable_assets: { home: 'dsh-home', profile: 'web' } })
+  const profile = 'candidate/dsh-home/profiles/web/cordis.patch.yml'
   const reference = { id: 'soc-readonly', serverName: 'soc-readonly', url: '/mcp/groups/soc-readonly/v2' }
   const writeServers = servers => write(profile, [{ id: 'mcp-session-manager', config: { servers } }])
   writeServers([reference])

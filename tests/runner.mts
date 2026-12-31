@@ -28,7 +28,9 @@ import type { ChainPhase } from './journey-chain-resume.mts'
 import { dockerBridgeAddress } from './local-docker-bridge.mts'
 import { readJourneyMcpSnapshot, switchJourneyMcpAddresses } from './journey-mcp-addresses.mts'
 
-export const suiteNames = ['smoke', 'unit', 'voice', 'store', 'python', 'node', 'deploy', 'image', 'instance', 'harness', 'export', 'gui', 'browser', 'mock', 'mcp', 'compositions', 'composition-runtime', 'assistant', 'agents', 'resilience', 'evaluation-feedback', 'research-journeys'] as const
+import { suiteNames } from './suite-names.mts'
+
+export { suiteNames }
 type SuiteName = (typeof suiteNames)[number] | 'core' | 'journeys'
 const researchJourneyIds = ['05', '06', '07', '08', '09'] as const
 type ResearchReceipt = { state: ResultState; reason?: string; checkpoints: CheckpointReceipt[] }
