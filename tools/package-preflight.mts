@@ -10,7 +10,6 @@ import { capacityProblem, volumeBudgets } from '../harness-engineering-platform/
 import { readBusinessManifest, verifyBusinessAssetCatalog } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
 import { dataPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/asset-files.ts'
 import { readHarnessDeclaration } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
-import { readCompositions } from '../harness-engineering-platform/packages/host/hep-mcp/contracts/composition-catalog.ts'
 import type { releasePlan } from '../harness-engineering-platform/packages/tooling/hep-deploy/release-config.mts'
 
 export function verifyPackageWorkspaceEnvironment(root: string, env = process.env) {
@@ -39,15 +38,7 @@ export function assertActiveBusinessConsumers(business: string, consumers: Recor
 
 export async function assertCandidateReportSources(program: string, data: string, business: string, commit: string) {
   const entry = join(data, 'mcp/shared/fault-report-v3/verify-wiring.mjs')
-  if (!lstatSync(entry, { throwIfNoEntry: false })?.isFile()) {
-    const report = ['inspection', 'diagnostic'].some(domain => lstatSync(join(data, 'mcp/shared', domain, 'report.py'), { throwIfNoEntry: false }))
-    const catalog = join(data, 'mcp/compositions.json')
-    const reportIds = new Set(['inspection-routine', 'inspection-deep', 'troubleshooting-device-offline', 'troubleshooting-business-access'])
-    const published = lstatSync(catalog, { throwIfNoEntry: false })?.isFile()
-      && readCompositions(catalog).catalog.compositions.some(item => item.published && reportIds.has(item.id))
-    assert.ok(!report && !published, '正式候选缺少数据仓的报告模板核验入口')
-    return
-  }
+  assert.ok(lstatSync(entry, { throwIfNoEntry: false })?.isFile(), '正式候选缺少数据仓的报告模板核验入口')
   const { verifyReportPublications } = await import(pathToFileURL(entry).href)
   await verifyReportPublications(data, program, business, commit)
 }

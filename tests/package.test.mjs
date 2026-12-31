@@ -11,8 +11,8 @@ import { loadSources, repositoryPathsForLayout } from '../tools/hep-lab-space.mt
 import { candidateDirectoryRulesFor, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { journeyAgentId } from './journey-contract.mts'
-import { branch as pluginBranch, repositories as pluginRepositories } from '../tools/plugin-release-contract.mts'
-import { makeTaggedFixture, publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
+import { archiveFile, branch as pluginBranch, repositories as pluginRepositories } from '../tools/plugin-release-contract.mts'
+import { makeTaggedFixture, publicationFixture, writeBusinessCopies, writePluginSource } from './plugin-publication-fixture.mjs'
 import { parsePackageArguments, validatePackageExecution } from '../tools/package-arguments.mts'
 import { assertActiveBuildCompilers, assertActiveBusinessConsumers, assertCandidateReportSources, verifyPackageWorkspaceEnvironment } from '../tools/package-preflight.mts'
 import { resilienceReportIssue, resilienceSourcePath } from '../tools/resilience-evidence.mts'
@@ -63,7 +63,6 @@ test('正式候选的现行报告须经过数据仓核对并使用该批业务�
   const data = temporaryDirectory(t, 'hep-current-report-sources-')
   const business = join(data, 'business')
   const commit = 'a'.repeat(40)
-  write(join(data, 'mcp/shared/inspection/report.py'), '# 现行巡检报告\n')
   await assert.rejects(assertCandidateReportSources(data, data, business, commit), /缺少数据仓的报告模板核验入口/u)
   write(join(data, 'mcp/shared/fault-report-v3/verify-wiring.mjs'), `export function verifyReportPublications(_root, _program, _business, commit) {
     if (commit !== ${JSON.stringify(commit)}) throw new Error('报告模板与同批业务提交不一致')
@@ -374,6 +373,7 @@ test('七仓统一入口冻结正式来源，开发打包记录漂移与执行�
   const program = join(root, repositoryPaths.platform)
   const assetRoot = join(root, repositoryPaths.data)
   write(join(assetRoot, '.gitignore'), '/.hep/state/\n/.tmp/\n')
+  write(join(assetRoot, 'mcp/shared/fault-report-v3/verify-wiring.mjs'), 'export async function verifyReportPublications() {}\n')
   const candidateDrift = join(program, 'candidate-drift')
   const changedConfig = join(program, 'changed-config')
   const preparedPath = join(program, 'prepared'), offlineJourney = join(program, 'offline-journey')
@@ -448,7 +448,7 @@ import { join } from 'node:path'
 const [rootFlag, root, pointFlag, point, idFlag, id, ...flags] = process.argv.slice(2)
 assert.deepEqual([rootFlag, pointFlag, idFlag], ['--root', '--point', '--id'])
 assert.deepEqual(flags, point === 'B' ? ['--strict','--json'] : ['--strict','--inventory','--json'])
-assert.match(id, point === 'B' ? /^(C-CFG-0[234]|C-DEP-07|C-CON-02|C-DOC-04)$/ : /^(C-SSOT-06|C-LFX-01|C-EXT-01)$/)
+assert.match(id, point === 'B' ? /^(C-CFG-0[234]|C-DEP-07|C-CON-02|C-DOC-04|C-EXT-02)$/ : /^(C-SSOT-06|C-LFX-01|C-EXT-01)$/)
 const startedAt = new Date().toISOString()
 const commit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 const program = new URL('../../', import.meta.url)
@@ -503,14 +503,20 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
     businessCommit: git(join(root, repositoryPaths.business_plugins), 'rev-parse', 'HEAD'),
   })
   const { pluginPublicationTrust } = pluginProof.configuration
+  const [platformPlugin, businessPlugin] = pluginProof.lock.published
+  const businessRepository = join(root, repositoryPaths.business_agents)
+  const businessArchive = { name: businessPlugin.name, path: join(pluginProof.evidence, archiveFile(businessPlugin.sha256)) }
+  pluginPublicationTrust.businessCopies = Object.fromEntries(['alpha', journeyAgentId].flatMap(agent =>
+    Object.entries(writeBusinessCopies(businessRepository, agent, businessArchive).rules)))
+  git(businessRepository, 'add', 'agents')
+  git(businessRepository, 'commit', '--amend', '--no-edit', '-q')
   write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, directory_layout_version: 3,
     skills: [], repositories, pluginPublicationTrust }))
   chmodSync(join(root, '.hep/sources.json'), 0o600)
-  const [platformPlugin, businessPlugin] = pluginProof.lock.published.map(item => item.name)
   write(join(root, '.hep/workspace.lock.yaml'), JSON.stringify({ schemaVersion: 1, environment: 'lab', image: plan.image, agentImage: plan.agentImage, pluginSources: { ...pluginProof.lock,
-    publicPlatformPackages: [platformPlugin],
-    consumers: { platform: [platformPlugin], management: [platformPlugin], 'business:alpha': [businessPlugin],
-      [`business:${journeyAgentId}`]: [businessPlugin] },
+    publicPlatformPackages: [platformPlugin.name],
+    consumers: { platform: [platformPlugin.name], management: [platformPlugin.name], 'business:alpha': [businessPlugin.name],
+      [`business:${journeyAgentId}`]: [businessPlugin.name] },
   } }))
   git(root, 'add', '.'); git(root, 'commit', '-qm', 'control')
   await main(['lock', '--root', root, '--environment', 'lab'])
@@ -719,7 +725,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   rmSync(join(program, 'checks-run'))
   await main(candidateArgs)
   assert.deepEqual(readFileSync(join(program, 'checks-run'), 'utf8').trim().split('\n'),
-    ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'C-DEP-07', ...candidateDirectoryRules.map(rule => rule.id)])
+    ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'C-EXT-02', 'C-DEP-07', ...candidateDirectoryRules.map(rule => rule.id)])
   const official = json(join(candidate, 'release.manifest.yaml'))
   const officialConfig = json(join(candidate, 'config.snapshot.json'))
   const platformArgs = json(join(candidate, 'platform-bundle/arguments.json'))
@@ -733,7 +739,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(official.buildCheckEvidence.sourceSha256, official.sourceSha256)
   assert.equal(official.buildCheckEvidence.checkerVersion, checkerVersion)
   assert.equal(official.buildCheckEvidence.workspaceLockSha256, createHash('sha256').update(readFileSync(join(candidate, 'workspace.lock.yaml'))).digest('hex'))
-  for (const id of ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'data-C-DEP-07']) {
+  for (const id of ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'C-EXT-02', 'data-C-DEP-07']) {
     const original = readFileSync(join(candidate, 'evidence', `${id}.json`))
     assert.equal(official.buildCheckEvidence.reports[id], createHash('sha256').update(original).digest('hex'))
     assert.equal(JSON.parse(original).repositories[0].source.commit, official.repositories[id.startsWith('data-') ? 'data' : 'platform'].commit)
