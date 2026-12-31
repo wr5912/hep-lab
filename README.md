@@ -61,12 +61,12 @@ mkdir -p .tmp/work
 
 平台和业务插件仓各自用 `plugins-vX.Y.Z` 签发源码。维护者给通过 `verify / build` 并已合入目标分支的提交创建 SSH 签名附注标签，成功推送即完成签发。仓库规则限制标签创建者并禁止移动和删除。受信任的签名公钥由控制仓登记。
 
-在所属插件仓签发时，将仓库名和已合入的提交作为输入。以下以平台插件为例。
+从 hep-lab 根目录创建签名标签并推送。签发入口核对已登记公钥和主线归档检查，仅推送通过核验的标签对象。以下以平台插件为例。
 
 ```bash
-git -c gpg.format=ssh -c user.signingkey=<签名密钥路径> tag -s plugins-v1.0.0 \
+git -C dsh-platform-plugins -c gpg.format=ssh -c user.signingkey=<签名密钥路径> tag -s plugins-v1.2.0 \
   -m repository=wr5912/dsh-platform-plugins <合入提交>
-git push origin refs/tags/plugins-v1.0.0
+./tools/hep-lab plugin publish-tag platform plugins-v1.2.0
 ```
 
 七仓首次选用时验证签名与合入记录，制包并通过离线装载检查后才更新工作区锁。业务插件仓的 `.github/platform-plugin-tag.json` 锁定测试用的平台标签及 Git 标签对象。仅更新业务版本时可省略 `--platform-tag`。

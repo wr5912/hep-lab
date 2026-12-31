@@ -13,5 +13,5 @@ export function gitTagFixture(scratch, repo, domain, revision = 'HEAD') {
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'gpg.format=ssh',
     '-c', 'user.signingkey=' + file, 'tag', '-s', tag, '-m', 'repository=' + repositories[domain].name, commit)
   const objectId = git('rev-parse', 'refs/tags/' + tag).toString().trim()
-  return { source: { tag, objectId, commit }, raw: git('cat-file', 'tag', objectId), key }
+  return { source: { tag, objectId, commit }, raw: git('cat-file', 'tag', objectId), key, signingKeyPath: file }
 }

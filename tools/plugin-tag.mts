@@ -33,8 +33,9 @@ export function pluginTagBranch(domain: Domain, source: TagSource) {
 }
 
 const gitEnvironment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
-export function pluginGit(root: string, args: string[], input?: Buffer) {
-  return execFileSync('git', ['-C', root, '-c', 'core.hooksPath=/dev/null', ...args], {
+export function pluginGit(root: string, args: string[], input?: Buffer, { preserveHooks = false } = {}) {
+  const configuration = preserveHooks ? [] : ['-c', 'core.hooksPath=/dev/null']
+  return execFileSync('git', ['-C', root, ...configuration, ...args], {
     input, env: gitEnvironment, timeout: 120_000, maxBuffer: 4 * 1024 * 1024,
   })
 }
@@ -113,8 +114,9 @@ export function verifyPluginTag(domain: Domain, source: TagSource, raw: Buffer, 
   validateTagSource(source)
   const body = raw.toString('utf8')
   assert.ok(raw.length <= 64 * 1024 && body.startsWith(`object ${source.commit}\ntype commit\ntag ${source.tag}\ntagger `)
-    && body.split('\n\n', 2)[1]?.split('\n')[0] === `repository=${repositories[domain].name}`
     && body.includes('\n-----BEGIN SSH SIGNATURE-----\n'), '标签必须是绑定登记仓库和提交的 Git SSH 签名附注标签')
+  const binding = `repository=${repositories[domain].name}`
+  assert.ok(body.split('\n\n', 2)[1]?.split('\n')[0] === binding, `标签必须绑定登记仓库，附注首行应为 ${binding}`)
   assert.ok(keys.length && keys.every(key => publicKey.test(key)), '插件 SSH 签名信任配置无效')
   const scratch = mkdtempSync(join(tmpdir(), 'hep-plugin-tag-'))
   try {
@@ -274,6 +276,18 @@ export async function verifyMainPluginSigningSource(root: string, domain: Domain
   } finally { rmSync(staging, { recursive: true, force: true }) }
 }
 
+export function readVerifiedPluginTag(domain: Domain, tag: string, repository: string, keys: string[], expected?: TagExpectation) {
+  assert.match(tag, versionTag, '正式插件标签须为 plugins-vX.Y.Z')
+  const ref = `refs/tags/${tag}`
+  const objectId = pluginGit(repository, ['--no-replace-objects', 'rev-parse', '--verify', ref + '^{tag}']).toString().trim()
+  if (expected) assert.equal(objectId, expected.objectId, '插件标签与锁定对象不同')
+  const commit = pluginGit(repository, ['--no-replace-objects', 'rev-parse', '--verify', objectId + '^{commit}']).toString().trim()
+  const source = { tag, objectId, commit }
+  const raw = pluginGit(repository, ['--no-replace-objects', 'cat-file', 'tag', objectId])
+  verifyPluginTag(domain, source, raw, keys)
+  return { source, raw }
+}
+
 export async function fetchPluginTag(root: string, domain: Domain, tag: string, checkout: string, expected?: TagExpectation) {
   assert.match(tag, versionTag, '正式插件标签须为 plugins-vX.Y.Z')
   const repo = repositories[domain]
@@ -282,13 +296,9 @@ export async function fetchPluginTag(root: string, domain: Domain, tag: string, 
   pluginGit(checkout, ['init', '--quiet', '--object-format=sha1'])
   pluginGit(checkout, ['remote', 'add', 'origin', remote])
   pluginGit(checkout, ['fetch', '--quiet', '--no-tags', 'origin', `${tagRef}:${tagRef}`])
-  const objectId = pluginGit(checkout, ['rev-parse', tagRef + '^{tag}']).toString().trim()
-  const commit = pluginGit(checkout, ['rev-parse', tagRef + '^{commit}']).toString().trim()
-  if (expected) assert.equal(objectId, expected.objectId, '远端插件标签与锁定对象不同')
-  const source = { tag, objectId, commit }
-  const raw = pluginGit(checkout, ['cat-file', 'tag', objectId])
-  const trust = readPluginSigningTrust(root)
-  verifyPluginTag(domain, source, raw, pluginSigningKeys(trust, domain))
+  const keys = pluginSigningKeys(readPluginSigningTrust(root), domain)
+  const { source, raw } = readVerifiedPluginTag(domain, tag, checkout, keys, expected)
+  const { commit, objectId } = source
   const publishedOn = pluginTagBranch(domain, source)
   if (publishedOn === branch) fetchProtectedMain(checkout, commit)
   const registered = readWorkspaceLock(root)?.pluginSources?.tags?.[domain] as TagPin | undefined
