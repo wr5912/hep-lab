@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
-import { acceptRelease, preflightRelease, readReleaseCandidate } from '../tools/release.mts'
+import { acceptRelease, preflightRelease, readReleaseCandidate, verifyCandidateEvidence } from '../tools/release.mts'
 import { candidateBuildChecks, frozenSourceDigest } from '../tools/package.mts'
 import { releaseResilienceReport, resilienceSourcePath } from '../tools/resilience-evidence.mts'
 import { bindPluginConsumers, verifyPluginPublications } from '../tools/plugin-publication.mts'
@@ -349,16 +349,17 @@ async function bindPluginPublication(f) {
   const [platform, business] = originals.lock.published.map(item => item.name)
   originals.lock.publicPlatformPackages = [platform]
   originals.lock.consumers = { platform: [platform], management: [platform], [`business:${journeyAgentId}`]: [business] }
-  const published = await verifyPluginPublications(root, evidence, originals.lock, originals.packages, publishedCommits)
-  const binding = bindPluginConsumers(published, originals.lock, originals.packages)
-  const businessPackage = published.archives.find(item => item.domain === 'business')
+  const archived = await verifyPluginPublications(root, evidence, originals.lock, originals.packages, publishedCommits)
+  const businessPackage = archived.archives.find(item => item.domain === 'business')
   const platformMedia = join(root, 'platform-media')
   const copy = writeBusinessCopies(join(platformMedia, bundlePaths.business), journeyAgentId, businessPackage)
   const standalonePlugin = join(root, 'agent-media', 'harness', copy.plugin)
   mkdirSync(standalonePlugin, { recursive: true })
-  for (const name of ['cordis.patch.yml', 'index.js']) writeFileSync(join(standalonePlugin, name), readFileSync(join(copy.directory, name)))
+  for (const name of copy.files) writeFileSync(join(standalonePlugin, name), readFileSync(join(copy.directory, name)))
   originals.configuration.pluginPublicationTrust.businessCopies = copy.rules
   originals.saveTrust()
+  const published = await verifyPluginPublications(root, evidence, originals.lock, originals.packages, publishedCommits)
+  const binding = bindPluginConsumers(published, originals.lock, originals.packages)
   const snapshotPath = join(f.release, 'config.snapshot.json'), lockPath = join(f.release, 'workspace.lock.yaml')
   const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8')), locked = JSON.parse(readFileSync(lockPath, 'utf8'))
   f.runtimeMedia = Buffer.from('same Runtime archive fixture')
@@ -444,21 +445,28 @@ test('平台签发预检拒绝在实际介质中混入打包机的目录登记�
   }
 })
 
-test('签发预检拒绝外层 ZIP 摘要正确但替换了业务插件的介质', async t => {
+test('签发预检核对介质中的业务插件和已登记生成入口', async t => {
   const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
   await bindPluginPublication(f)
   const root = dirname(f.reportPath)
   const media = join(root, 'platform-media')
-  const plugin = join(media, bundlePaths.business, 'agents', journeyAgentId,
-    'dsh-home/profiles/web/harness-bundle/plugins/index.js')
-  const original = readFileSync(plugin)
-  writeFileSync(plugin, Buffer.alloc(original.length, 0x61))
-  await zipCommand(['create', media, f.zipPath])
-  const bytesOnDisk = readFileSync(f.zipPath), sha256 = digest(bytesOnDisk)
-  Object.assign(f.manifest.artifacts[0], { size: bytesOnDisk.length, sha256 })
-  writeFileSync(f.manifestPath, bytes(f.manifest))
-  writeFileSync(f.zipPath + '.sha256', sha256 + '  platform.zip\n')
-  await assert.rejects(preflightRelease(root, f.release), /介质中的业务插件与签名归档不同/)
+  const business = join(media, bundlePaths.business)
+  const plugins = join(business, 'agents', journeyAgentId, 'dsh-home/profiles/web/harness-bundle/plugins')
+  for (const [file, error] of [
+    [join(plugins, 'index.js'), /介质中的业务插件与签名归档不同/],
+    [join(plugins, 'client.js'), /介质中的业务插件与签名归档不同/],
+    [join(business, 'tools/build-client.mjs'), /业务插件生成入口与受信摘要不同/],
+  ]) {
+    const original = readFileSync(file)
+    writeFileSync(file, Buffer.alloc(original.length, 0x61))
+    await zipCommand(['create', media, f.zipPath])
+    const bytesOnDisk = readFileSync(f.zipPath), sha256 = digest(bytesOnDisk)
+    Object.assign(f.manifest.artifacts[0], { size: bytesOnDisk.length, sha256 })
+    writeFileSync(f.manifestPath, bytes(f.manifest))
+    writeFileSync(f.zipPath + '.sha256', sha256 + '  platform.zip\n')
+    await assert.rejects(preflightRelease(root, f.release), error)
+    writeFileSync(file, original)
+  }
 })
 
 test('七仓签发核对安装工作树、双仓签名标签和归档原件', async t => {
@@ -470,7 +478,21 @@ test('七仓签发核对安装工作树、双仓签名标签和归档原件', as
   assert.equal(checked.status, 'passed')
   assert.equal(checked.artifacts[0].sha256, digest(readFileSync(f.zipPath)))
   assert.equal(existsSync(f.receiptPath), false)
-  const { snapshot } = readReleaseCandidate(dirname(f.reportPath), f.release)
+  const trustPath = join(dirname(f.reportPath), '.hep/sources.json')
+  const trustBytes = readFileSync(trustPath)
+  const changedTrust = JSON.parse(trustBytes)
+  changedTrust.pluginPublicationTrust.businessCopies[journeyAgentId]['client.SHA256SUMS'].generator.sha256 = 'a'.repeat(64)
+  writeFileSync(trustPath, bytes(changedTrust))
+  await assert.rejects(preview(), /候选业务插件消费规则与打包时不同/)
+  writeFileSync(trustPath, trustBytes)
+  const candidate = readReleaseCandidate(dirname(f.reportPath), f.release)
+  const { snapshot } = candidate
+  const { businessCopiesSha256, ...historicalBinding } = snapshot.pluginPublications
+  assert.match(businessCopiesSha256, /^[a-f0-9]{64}$/u)
+  const historicalCandidate = { ...candidate, snapshot: { ...snapshot, pluginPublications: historicalBinding } }
+  const verify = (historical) => verifyCandidateEvidence(dirname(f.reportPath), f.release, historicalCandidate, historical)
+  await assert.rejects(verify(false), /候选业务插件消费规则与打包时不同/)
+  assert.deepEqual((await verify(true)).pluginPublications, historicalBinding)
   const expected = { repositories: f.manifest.repositories, kind: f.manifest.kind, agent: f.manifest.agent,
     agentPlatformUrl: f.manifest.agentPlatformUrl, journeyStandalone: Boolean(f.manifest.journeyStandalone),
     environment: snapshot.environment, arch: snapshot.arch, config: snapshot.config, runtime: snapshot.runtime,

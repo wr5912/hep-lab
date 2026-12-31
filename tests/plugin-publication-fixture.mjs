@@ -190,7 +190,25 @@ export function writeBusinessCopies(root, agent, publication) {
   }
   const manifest = join(directory, 'artifacts.json')
   const sums = join(directory, 'fixture.SHA256SUMS')
-  writeFileSync(manifest, json({ schemaVersion: 1, groups: [{ checksums: `${plugin}/fixture.SHA256SUMS`, files: names }] }))
+  const generator = 'tools/build-client.mjs'
+  const script = `import { execFileSync } from 'node:child_process'
+if (process.env.HEP_PLUGIN_TEST_CONTEXT) throw new Error('继承了调用方环境')
+process.stdout.write('// 浏览器入口\\n')
+process.stdout.write(execFileSync('tar', ['-xOzf', process.argv[2], '--', 'package/index.js']))
+`
+  mkdirSync(join(root, 'tools'), { recursive: true })
+  writeFileSync(join(root, generator), script)
+  const client = Buffer.concat([Buffer.from('// 浏览器入口\n'), readFileSync(join(directory, 'index.js'))])
+  writeFileSync(join(directory, 'client.js'), client)
+  writeFileSync(join(directory, 'client.SHA256SUMS'), `${digest(client)}  client.js\n`)
+  writeFileSync(manifest, json({ schemaVersion: 1, groups: [
+    { checksums: `${plugin}/fixture.SHA256SUMS`, files: names },
+    { checksums: `${plugin}/client.SHA256SUMS`, files: ['client.js'] },
+  ] }))
   writeFileSync(sums, checksums.join('\n') + '\n')
-  return { directory, manifest, sums, plugin, rules: { [agent]: { 'fixture.SHA256SUMS': { package: publication.name, directory: '.' } } } }
+  return { directory, manifest, sums, plugin, generator, files: [...names, 'client.js'], rules: { [agent]: {
+    'fixture.SHA256SUMS': { package: publication.name, directory: '.' },
+    'client.SHA256SUMS': { package: publication.name, member: 'index.js', output: 'client.js',
+      generator: { path: generator, sha256: digest(script) } },
+  } } }
 }

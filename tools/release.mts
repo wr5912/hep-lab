@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createReadStream, lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
-import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { verifyCoreProof } from '../tests/journey-proof.mts'
@@ -222,16 +222,20 @@ function verifyCandidateDirectories(directory: string, { manifest, commits, path
 }
 
 async function verifyCandidatePluginPublications(root: string, directory: string, candidate: ReturnType<typeof readReleaseCandidate>,
-  buildChecks: ReturnType<typeof verifyCandidateBuildChecks>, directoryChecks: ReturnType<typeof verifyCandidateDirectories>) {
+  buildChecks: ReturnType<typeof verifyCandidateBuildChecks>, directoryChecks: ReturnType<typeof verifyCandidateDirectories>, historical?: boolean) {
   if (!candidate.paths.platform_plugins) return undefined
   const expected = candidate.snapshot.pluginPublications
   assert.ok(expected?.schemaVersion === 1 && directoryChecks.pluginSources, '七仓候选缺少两仓正式发布的插件原件')
   const published = await verifyPluginPublications(root, join(directory, 'evidence'), buildChecks.locked.pluginSources,
     directoryChecks.pluginSources.packages, directoryChecks.pluginSources.publishedCommits)
   const binding = bindPluginConsumers(published, buildChecks.locked.pluginSources, directoryChecks.pluginSources.packages)
-  assert.deepEqual(binding, expected, '七仓候选插件发布原件与预检时的信任、制品、测试或选装绑定不同')
+  const { businessCopiesSha256, ...previousBinding } = binding
+  const historicalCopyPolicy = historical && !Object.hasOwn(expected, 'businessCopiesSha256')
+  if (!historicalCopyPolicy) assert.equal(businessCopiesSha256, expected.businessCopiesSha256, '候选业务插件消费规则与打包时不同')
+  const frozenBinding = historicalCopyPolicy ? previousBinding : binding
+  assert.deepEqual(frozenBinding, expected, '七仓候选插件发布原件与预检时的信任、制品、测试或选装绑定不同')
   buildChecks.identities.push(...published.identities)
-  return { binding, published }
+  return { binding: frozenBinding, published }
 }
 
 function readJourneyReport(reportPath: string, candidate: ReturnType<typeof readReleaseCandidate>, pluginMedia?: PluginReleaseMedia) {
@@ -392,7 +396,7 @@ export async function verifyCandidateEvidence(root: string, directory: string, c
     }
   }
   const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks, historical)
-  const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks)
+  const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks, historical)
   return { buildChecks, directoryChecks, pluginPublications: pluginPublications?.binding, signedPlugins: pluginPublications?.published }
 }
 
@@ -415,19 +419,21 @@ async function checkCandidateArchive(directory: string, artifact: { path: string
 
 type ConsumedPlugins = ReturnType<typeof verifyBusinessPluginConsumption>
 
-async function businessConsumptionSource(root: string, archive: string): Promise<BusinessPluginSource> {
+async function businessConsumptionSource(archive: string, publication: VerifiedPublication): Promise<BusinessPluginSource> {
   const prefix = bundlePaths.business + '/'
   const metadata = new Map<string, Buffer>()
   const harness = /^agents\/([a-z0-9]+(?:-[a-z0-9]+)*)\/harness\.yaml$/u
-  const pluginFiles = new Map(Object.entries(businessPluginCopyRules(root)).map(([agent, groups]) =>
-    [agent, new Set(Object.entries(groups).flatMap(([file, rule]) =>
-      rule && 'template' in rule ? [file, posix.join(posix.dirname(file), rule.template)] : [file]))]))
+  const rules = Object.entries(businessPluginCopyRules(publication))
+  const pluginFiles = new Map(rules.map(([agent, groups]) => [agent, new Set(Object.keys(groups))]))
+  const generators = new Set(rules.flatMap(([, groups]) => Object.values(groups).flatMap(rule =>
+    rule && 'generator' in rule ? [rule.generator.path] : [])))
   const declaration = /^agents\/([^/]+)\/dsh-home\/profiles\/(?:web|sdk)\/harness-bundle\/plugins\/(.+)$/u
   await readSelectedZipFiles(archive, name => {
     if (!name.startsWith(prefix)) return
     const path = name.slice(prefix.length)
     const match = declaration.exec(path)
-    if (harness.test(path) || match && (match[2] === 'artifacts.json' || pluginFiles.get(match[1])?.has(match[2]))) return 1024 * 1024
+    if (generators.has(path) || harness.test(path)
+      || match && (match[2] === 'artifacts.json' || pluginFiles.get(match[1])?.has(match[2]))) return 1024 * 1024
   }, async (name, stream) => {
     const bytes: Buffer[] = []
     for await (const chunk of stream) bytes.push(chunk)
@@ -456,7 +462,7 @@ async function verifyConsumedPluginFiles(archive: string, files: ConsumedPlugins
 }
 
 export async function verifyPlatformPluginConsumption(root: string, path: string, signed: VerifiedPublication) {
-  const source = await businessConsumptionSource(root, path)
+  const source = await businessConsumptionSource(path, signed)
   const files = verifyBusinessPluginConsumption(root, source, signed)
   await verifyConsumedPluginFiles(path, files)
   return files

@@ -108,7 +108,10 @@
           "package": "@hep-business/security-operations-common",
           "member": "security-report-download/runtime.js",
           "output": "client.js",
-          "template": "client.js.in"
+          "generator": {
+            "path": "tools/build-report-download-client.mjs",
+            "sha256": "2c20d8e47a059b55c2df43c6964ac53950a848bde1d2ce7bacb08151a14a2413"
+          }
         },
         "dsh-voice-hub/assets/kws/SHA256SUMS": null,
         "dsh-think-zh/upstream-artifacts.SHA256SUMS": null,

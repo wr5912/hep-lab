@@ -508,7 +508,7 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   const businessArchive = { name: businessPlugin.name, path: join(pluginProof.evidence, archiveFile(businessPlugin.sha256)) }
   pluginPublicationTrust.businessCopies = Object.fromEntries(['alpha', journeyAgentId].flatMap(agent =>
     Object.entries(writeBusinessCopies(businessRepository, agent, businessArchive).rules)))
-  git(businessRepository, 'add', 'agents')
+  git(businessRepository, 'add', 'agents', 'tools/build-client.mjs')
   git(businessRepository, 'commit', '--amend', '--no-edit', '-q')
   write(join(root, '.hep/sources.json'), JSON.stringify({ schema_version: 1, directory_layout_version: 3,
     skills: [], repositories, pluginPublicationTrust }))

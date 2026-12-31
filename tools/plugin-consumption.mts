@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { globSync, lstatSync, readFileSync } from 'node:fs'
-import { posix, resolve } from 'node:path'
+import { globSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, posix, resolve } from 'node:path'
 import { repositoryPathsFor, verifyWorkspacePluginSources } from './hep-lab-space.mts'
 import { pluginOriginalsPath } from './plugin-intake.mts'
 import { bindPluginConsumers, verifyPluginPublications, type VerifiedPublication } from './plugin-publication.mts'
-import { digest } from './plugin-release-contract.mts'
+import { digest, hex } from './plugin-release-contract.mts'
 import { pluginGit } from './plugin-tag.mts'
+import { readFixedFile } from './plugin-publication-files.mts'
+import { testScratch } from './storage.mts'
 import { readWorkspaceLock } from './workspace-lock.mts'
 import { readBusinessArtifactLocks } from '../harness-engineering-platform/packages/tooling/hep-deploy/agent/artifact-locks.mts'
 import { assertCandidateFile, harnessRelativePath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/candidate-path.ts'
@@ -14,17 +16,16 @@ import { atomicWrite } from '../harness-engineering-platform/packages/host/hep-a
 import { businessPluginDirectory } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
 
 type DirectoryCopy = { package: string; directory: string }
-type RenderedCopy = { package: string; member: string; output: string; template: string }
-type Rules = Record<string, Record<string, DirectoryCopy | RenderedCopy | null>>
+type GeneratedCopy = { package: string; member: string; output: string; generator: { path: string; sha256: string } }
+type Rules = Record<string, Record<string, DirectoryCopy | GeneratedCopy | null>>
 type Reader = (path: string) => Buffer | undefined
 export type BusinessPluginSource = { agents: string[]; read: Reader }
 type Archive = VerifiedPublication['archives'][number]
 const agentPath = /^agents\/([a-z0-9]+(?:-[a-z0-9]+)*)\/harness\.yaml$/u
-const marker = '@SIGNED_PLUGIN_CONTENT@'
 
 export function businessPluginGitSource(repository: string, commit: string): BusinessPluginSource {
   assert.match(commit, /^[a-f0-9]{40}$/u)
-  const tree = pluginGit(repository, ['--no-replace-objects', 'ls-tree', '-r', '-z', commit, '--', 'agents']).toString().split('\0')
+  const tree = pluginGit(repository, ['--no-replace-objects', 'ls-tree', '-r', '-z', commit, '--', 'agents', 'tools']).toString().split('\0')
   const blobs = new Map(tree.filter(Boolean).map(row => {
     const split = row.indexOf('\t')
     const [mode, type, object] = row.slice(0, split).split(' ')
@@ -49,13 +50,15 @@ export function businessPluginWorktreeSource(repository: string, snapshot: Busin
   } }
 }
 
+const commandEnvironment = { PATH: process.env.PATH, LC_ALL: 'C.UTF-8' }
+
 function tar(args: string[], bytes: Buffer) {
-  return execFileSync('tar', args, { input: bytes, env: { PATH: process.env.PATH, LC_ALL: 'C' },
+  return execFileSync('tar', args, { input: bytes, env: commandEnvironment,
     timeout: 30_000, maxBuffer: 32 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] })
 }
 
 function openArchive(archive: Archive) {
-  const bytes = readFileSync(archive.path)
+  const bytes = readFixedFile(archive.path)
   assert.equal(digest(bytes), archive.sha256, `已核验插件归档发生变化：${archive.name}`)
   const members = new Set<string>()
   for (const line of tar(['-tvzf', '-', '--full-time', '--quoting-style=literal'], bytes).toString().trimEnd().split('\n')) {
@@ -66,17 +69,32 @@ function openArchive(archive: Archive) {
     assert.ok(!members.has(name), `签名插件归档含重复文件：${archive.name}/${name}`)
     members.add(name)
   }
-  return { members, read: (name: string) => {
+  return { bytes, members, read: (name: string) => {
     assert.ok(members.has(name), `签名插件归档缺少文件：${archive.name}/${name}`)
     return tar(['-xOzf', '-', '--', 'package/' + name], bytes)
   } }
 }
 
-function renderCopy(raw: Buffer, template: Buffer | undefined, file: string) {
-  assert.ok(template, `业务插件缺少生成模板：${file}`)
-  const parts = template.toString().split(marker)
-  assert.equal(parts.length, 2, `业务插件模板须包含唯一的签名内容位置：${file}`)
-  return Buffer.concat([Buffer.from(parts[0]), raw, Buffer.from(parts[1])])
+function generateCopy(root: string, source: BusinessPluginSource, rule: GeneratedCopy, archive: Buffer, member: Buffer) {
+  const generator = rule.generator
+  assert.ok(generator && typeof generator.path === 'string' && generator.path.startsWith('tools/')
+    && generator.path.endsWith('.mjs') && hex.test(generator.sha256), '业务插件生成入口须登记路径及受信摘要')
+  const script = source.read(harnessRelativePath(generator.path))
+  assert.ok(script?.length && digest(script) === generator.sha256, `业务插件生成入口与受信摘要不同：${generator.path}`)
+  assert.ok(member.length, `业务插件签名归档成员为空：${rule.member}`)
+  const scratch = testScratch(root)
+  try {
+    const entry = join(scratch, 'generate.mjs'), input = join(scratch, 'signed.tgz')
+    writeFileSync(entry, script, { mode: 0o400, flag: 'wx' })
+    writeFileSync(input, archive, { mode: 0o400, flag: 'wx' })
+    const output = execFileSync(process.execPath, [entry, input], {
+      cwd: scratch, env: commandEnvironment, timeout: 30_000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const position = output.indexOf(member)
+    assert.ok(position >= 0 && output.indexOf(member, position + 1) < 0,
+      `业务插件生成结果须原样包含一份签名归档成员：${rule.member}`)
+    return output
+  } finally { rmSync(scratch, { recursive: true, force: true }) }
 }
 
 function publicCopies(directory: string, members: ReadonlySet<string>) {
@@ -86,10 +104,10 @@ function publicCopies(directory: string, members: ReadonlySet<string>) {
     .map(path => [posix.basename(path), path]))
 }
 
-export function businessPluginCopyRules(root: string): Rules {
-  const rules = JSON.parse(readFileSync(resolve(root, '.hep/sources.json'), 'utf8')).pluginPublicationTrust?.businessCopies
-  assert.ok(rules && Object.keys(rules).length, '缺少受信的业务插件制品来源规则')
-  return rules
+export function businessPluginCopyRules({ businessCopies }: Pick<VerifiedPublication, 'businessCopies'>): Rules {
+  assert.ok(businessCopies && typeof businessCopies === 'object' && !Array.isArray(businessCopies)
+    && Object.keys(businessCopies).length, '缺少受信的业务插件制品来源规则')
+  return businessCopies as Rules
 }
 
 type ArtifactLocks = ReturnType<typeof readBusinessArtifactLocks>
@@ -107,21 +125,20 @@ function businessCopyGroups(source: BusinessPluginSource, agent: string, rules: 
   const missing = Object.entries(rules).filter(([group, rule]) => rule && !groups.has(group)).map(([group]) => group)
   const unknown = [...groups.keys()].filter(group => !Object.hasOwn(rules, group))
   assert.ok(!missing.length && !unknown.length, `业务插件消费组与受信来源规则不同：${agent} 缺少 ${missing.join('、') || '无'}，未登记 ${unknown.join('、') || '无'}`)
-  return { agent, base, read, plugins, groups }
+  return { agent, base, read, groups }
 }
 
-function checkCopyGroup(context: ReturnType<typeof businessCopyGroups>, group: string, rule: DirectoryCopy | RenderedCopy,
+function checkCopyGroup(root: string, source: BusinessPluginSource, context: ReturnType<typeof businessCopyGroups>, group: string, rule: DirectoryCopy | GeneratedCopy,
   archive: Archive, reader: ReturnType<typeof openArchive>, derive: boolean) {
-  const { agent, base, read, plugins, groups } = context
+  const { agent, base, read, groups } = context
   const items = groups.get(group)!
   const members = 'directory' in rule ? publicCopies(rule.directory, reader.members) : new Map([[rule.output, rule.member]])
   const names = items.map(item => posix.basename(item.path)).sort()
   assert.deepEqual(names, [...members.keys()].sort(), `业务插件文件集合与签名归档不同：${agent}/${group}`)
-  const template = 'template' in rule ? harnessRelativePath(`${plugins}/${posix.join(posix.dirname(group), rule.template)}`) : undefined
   return items.map(item => {
     const member = members.get(posix.basename(item.path))!
     const raw = reader.read(member)
-    const bytes = template ? renderCopy(raw, read(template), template) : raw
+    const bytes = 'directory' in rule ? raw : generateCopy(root, source, rule, reader.bytes, raw)
     const sha256 = digest(bytes)
     if (!derive) {
       assert.equal(item.sha256, sha256, `业务插件声明摘要与签名归档不同：${agent}/${item.path}（${archive.name}@${archive.version}）`)
@@ -135,7 +152,7 @@ function checkCopyGroup(context: ReturnType<typeof businessCopyGroups>, group: s
 
 export function verifyBusinessPluginConsumption(root: string, source: BusinessPluginSource, publication: VerifiedPublication,
   { deriveAgent }: { deriveAgent?: string } = {}) {
-  const rules = businessPluginCopyRules(root)
+  const rules = businessPluginCopyRules(publication)
   for (const id of Object.keys(rules)) assert.ok(source.agents.includes(id), `缺少登记的插件消费方：${id}`)
   const archives = new Map(publication.archives.filter(item => item.domain === 'business').map(item => [item.name, item]))
   const readers = new Map<string, ReturnType<typeof openArchive>>()
@@ -148,7 +165,7 @@ export function verifyBusinessPluginConsumption(root: string, source: BusinessPl
       const archive = archives.get(rule.package)
       assert.ok(archive, `业务仓消费了尚未签发的插件：${rule.package}`)
       if (!readers.has(rule.package)) readers.set(rule.package, openArchive(archive))
-      return checkCopyGroup(context, group, rule, archive, readers.get(rule.package)!, Boolean(deriveAgent))
+      return checkCopyGroup(root, source, context, group, rule, archive, readers.get(rule.package)!, Boolean(deriveAgent))
     })
   })
   if (deriveAgent) assert.ok(results.length, `找不到有签名制品的业务智能体：${deriveAgent}`)

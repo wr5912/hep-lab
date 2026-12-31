@@ -8,7 +8,7 @@ import { fileIdentity, physicalFile, readFixedFile, type Identities } from './pl
 import { validateTaggedManifest, type TaggedManifest } from './plugin-tag-package.mts'
 import { originIdentity } from './workspace-lock.mts'
 import {
-  archiveFile, branch, bundleFile, digest, domains, hex, manifestFile, npmName, reportFile, repositories,
+  archiveFile, branch, bundleFile, digest, domains, hex, json, manifestFile, npmName, reportFile, repositories,
   sha, validateManifest, validateReleasePin, validateReport, verifyAttestation, version, type Domain, type Manifest, type ReleasePin,
 } from './plugin-release-contract.mts'
 
@@ -75,7 +75,7 @@ export function bindPluginConsumers({ binding, nativeBundles }: Pick<VerifiedPub
 
 function readHistoricalTrust(root: string, published: unknown, identities: Identities) {
   const sources = JSON.parse(readFixedFile(join(root, '.hep/sources.json'), identities).toString('utf8'))
-  const { workflowCommits: signers, historicalReleases } = sources.pluginPublicationTrust ?? {}
+  const { workflowCommits: signers, historicalReleases, businessCopies } = sources.pluginPublicationTrust ?? {}
   assert.deepEqual(published, historicalReleases, '历史 Release 仅受理已保留的两份签发原件')
   for (const domain of domains) {
     assert.ok(typeof signers?.[domain] === 'string' && sha.test(signers[domain]), `插件发布须登记受控工作流的完整提交：${domain}`)
@@ -83,7 +83,7 @@ function readHistoricalTrust(root: string, published: unknown, identities: Ident
     assert.ok(reference(source?.url) && originIdentity(source.url) === `https://github.com/${repositories[domain].name}`
       && source.ref === branch, `插件仓源或受保护分支不同：${domain}`)
   }
-  return signers as Record<Domain, string>
+  return { signers: signers as Record<Domain, string>, businessCopies: businessCopies as unknown }
 }
 
 function pinnedPackages(value: unknown, sourcePackages: SourcePackage[]) {
@@ -218,17 +218,18 @@ function publicationReader(root: string, data: any, lock: PluginSourceLocks, ide
   assert.deepEqual(publications, tagged ? lock.tags : lock.releases, '插件原件索引与工作区锁不同')
   if (tagged) {
     const trust = readPluginSigningTrust(root, identities)
-    return { publications, manifest: (dir: string, domain: Domain) =>
+    const businessCopies: unknown = JSON.parse(trust.toString('utf8')).pluginPublicationTrust?.businessCopies
+    return { publications, businessCopies, manifest: (dir: string, domain: Domain) =>
       verifiedTaggedManifest(dir, domain, publications[domain], identities, trust) }
   }
-  const signers = readHistoricalTrust(root, publications, identities)
+  const { signers, businessCopies } = readHistoricalTrust(root, publications, identities)
   const gh = join(root, pluginGithubCli), trustedRoot = join(root, pluginTrustedRoot)
   for (const path of [gh, trustedRoot]) {
     const stat = physicalFile(path)
     assert.equal(stat.mode & 0o022, 0, `历史验签工具和可信根不得由其他用户写入：${path}`)
     identities.push([path, fileIdentity(stat)])
   }
-  return { publications, manifest: (dir: string, domain: Domain) => {
+  return { publications, businessCopies, manifest: (dir: string, domain: Domain) => {
     const pin = publications[domain]
     validateReleasePin(pin)
     return verifiedManifest(dir, domain, pin, { identities, gh, trustedRoot, signer: signers[domain] })
@@ -266,8 +267,10 @@ export async function verifyPluginPublications(root: string, directory: string, 
   for (const [path, identity] of identities) {
     assert.deepEqual(fileIdentity(physicalFile(path)), identity, `插件发布材料核验期间发生变化：${path}`)
   }
-  return { binding: { schemaVersion: 1, indexSha256: digest(index), packages: packages.sort((a, b) => a.name.localeCompare(b.name)) },
-    identities: identities.filter(([path]) => path.startsWith(dir + '/')), archives, nativeBundles }
+  const businessCopiesSha256 = reader.businessCopies === undefined ? undefined : digest(Buffer.from(json(reader.businessCopies)))
+  return { binding: { schemaVersion: 1, indexSha256: digest(index), packages: packages.sort((a, b) => a.name.localeCompare(b.name)),
+    ...(businessCopiesSha256 && { businessCopiesSha256 }) },
+    identities: identities.filter(([path]) => path.startsWith(dir + '/')), archives, nativeBundles, businessCopies: reader.businessCopies }
 }
 
 export function copyPluginPublicationEvidence(input: string, output: string, verified: VerifiedPublication) {
