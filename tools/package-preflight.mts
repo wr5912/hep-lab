@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { repositoryPathsFor, verifyWorkspaceLayout } from './hep-lab-space.mts'
+import { runPackageProcess } from './package-process.mts'
 import { capacityProblem, volumeBudgets } from '../harness-engineering-platform/packages/tooling/hep-deploy/storage-capacity.mts'
 import { readBusinessManifest, verifyBusinessAssetCatalog } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
 import { dataPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/asset-files.ts'
@@ -65,15 +66,18 @@ function executable(argv: string[], label: string) {
   } catch { throw Error(`打包执行环境缺少可用的${label}`) }
 }
 
-function knownBytes(directory: string) {
+async function knownBytes(directory: string) {
   if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return 0
-  const size = execFileSync('du', ['--apparent-size', '--block-size=1', '--summarize', '--', directory], { timeout: 15_000, encoding: 'utf8' })
-  return Number(size.split(/\s/u)[0])
+  console.error('hep-lab package 正在测量平台离线资源目录体积')
+  const output = await runPackageProcess(directory, 'du', ['--apparent-size', '--block-size=1', '--summarize', '--', '.'], { capture: true })
+  const size = Number(output.match(/^(\d+)\s/u)?.[1])
+  assert.ok(Number.isSafeInteger(size) && size >= 0, '平台离线资源目录体积无效')
+  return size
 }
 
-function packageCapacity(program: string, output: string, plan: ReturnType<typeof releasePlan>, kind: string) {
+async function packageCapacity(program: string, output: string, plan: ReturnType<typeof releasePlan>, kind: string) {
   const archive = statSync(plan.platform.imageArchive)
-  const prepared = kind !== 'agent' ? knownBytes(plan.platform.assetsDir) : 0
+  const prepared = kind !== 'agent' ? await knownBytes(plan.platform.assetsDir) : 0
   const copies = kind === 'all' ? 2 : 1
   const budgets = volumeBudgets([
     { path: join(program, '.tmp/work'), bytes: archive.size + prepared, entries: 0 },
@@ -110,6 +114,6 @@ export async function packageInputPreflight(input: {
   const { verifyFrozenCompositionSources } = await import('../harness-engineering-platform/packages/tooling/hep-deploy/frozen-compositions.mts')
   verifyWorkspaceBusinessArtifacts(business, data)
   verifyFrozenCompositionSources(data)
-  const capacity = packageCapacity(program, output, plan, kind)
+  const capacity = await packageCapacity(program, output, plan, kind)
   return { status: 'passed', environment: plan.environment, image: plan.image, capacity }
 }
