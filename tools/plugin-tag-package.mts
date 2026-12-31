@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildPluginArchives, pluginNodeVersion, pluginPnpmVersion } from './plugin-build.mts'
-import { digest, hex, integer, json, manifestFile, npmName, reportFile, repositories, sha, version,
+import { branch, digest, hex, integer, json, manifestFile, npmName, reportFile, repositories, sha, version,
   type Archive, type Domain } from './plugin-release-contract.mts'
-import { fetchPluginTag, pluginTagBranch, tagObjectFile, validateTagPin, validateTagSource, versionTag,
+import { fetchPluginTag, platformDependencyPin, pluginTagBranch, tagObjectFile, validateTagPin, validateTagSource, versionTag,
   type MergeEvidence, type TagPin, type TagSource } from './plugin-tag.mts'
 import { testScratch } from './storage.mts'
 
@@ -42,6 +42,8 @@ export function validateTaggedManifest(manifest: TaggedManifest, report: TaggedT
     && manifest.repositoryId === repositories[domain].id && manifest.branch === pluginTagBranch(domain, pin)
     && integer(manifest.merge?.pull) && sha.test(manifest.merge?.head) && integer(manifest.merge?.check)
     && hex.test(manifest.testReportSha256), '插件归档缺少对应来源及合入检查')
+  if (manifest.branch === branch) assert.ok(pin.merge?.checkout, '主线签名标签缺少归档检出证据')
+  if (manifest.merge.checkout || pin.merge) assert.deepEqual(manifest.merge, pin.merge, '归档检查的检出证据与来源锁不同')
   assert.deepEqual(manifest.source, { tag: pin.tag, objectId: pin.objectId, commit: pin.commit }, '归档来源与签名标签不同')
   const names = manifest.packages.map(pkg => pkg.name)
   assert.ok(names.length && new Set(names).size === names.length && manifest.packages.every(pkg =>
@@ -57,10 +59,10 @@ export function validateTaggedManifest(manifest: TaggedManifest, report: TaggedT
 }
 
 export async function buildTagPackage(root: string, domain: Domain, tag: string, staging: string,
-  platform?: TaggedBatch, pinnedObject?: string): Promise<TaggedBatch> {
+  platform?: TaggedBatch, expected?: Pick<TagPin, 'objectId' | 'merge'>): Promise<TaggedBatch> {
   const checkout = join(staging, 'source')
   mkdirSync(checkout, { recursive: true, mode: 0o700 })
-  const tagged = await fetchPluginTag(root, domain, tag, checkout, pinnedObject)
+  const tagged = await fetchPluginTag(root, domain, tag, checkout, expected)
   validateTagSource(tagged.source)
   if (domain === 'business') {
     const dependency = platformTagDependency(checkout)
@@ -75,7 +77,7 @@ export async function buildTagPackage(root: string, domain: Domain, tag: string,
     branch: pluginTagBranch(domain, tagged.source), source: tagged.source, merge: tagged.merge,
     testReportSha256: digest(report), packages, ...(platform && { platform: platform.pin }) }
   const bytes = Buffer.from(json(manifest))
-  const pin = { ...tagged.source, manifestSha256: digest(bytes) }
+  const pin = { ...tagged.source, manifestSha256: digest(bytes), ...(tagged.merge.checkout && { merge: tagged.merge }) }
   for (const [file, raw] of [[tagObjectFile, tagged.raw], [manifestFile, bytes], [reportFile, report]] as const) {
     writeFileSync(join(directory, file), raw, { flag: 'wx', mode: 0o600 })
   }
@@ -93,7 +95,7 @@ if (import.meta.main) {
     else {
       assert.equal(domain, 'business', '未知插件仓')
       const dependency = platformTagDependency(checkout)
-      const platform = await buildTagPackage(root, 'platform', dependency.tag, join(output, '..', 'platform'), undefined, dependency.objectId)
+      const platform = await buildTagPackage(root, 'platform', dependency.tag, join(output, '..', 'platform'), undefined, platformDependencyPin(root, dependency))
       buildPluginArchives(domain, checkout, output, { directory: platform.directory, packages: platform.manifest.packages })
     }
   } catch (error) {

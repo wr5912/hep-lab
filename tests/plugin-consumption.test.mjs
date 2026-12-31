@@ -39,7 +39,7 @@ async function fixture(t) {
   }
   const good = commit()
   const verify = (head = good) => verifyBusinessPluginConsumption(root, businessPluginGitSource(business, head), publication)
-  return { archive, verifyPublications, copies, commit, verify, originals }
+  return { archive, verifyPublications, copies, commit, verify, originals, signed }
 }
 
 test('读取正式签名归档和业务提交的实际消费，拒绝被篡改的工作树登记与字节', async t => {
@@ -74,4 +74,19 @@ test('以本地临时归档替换正式原件会被阻断', async t => {
   writeFileSync(f.archive.path, Buffer.alloc(f.archive.bytes, 0x61))
   await assert.rejects(f.verifyPublications(), /归档字节与已测 SHA-256 不符/)
   assert.throws(() => f.verify(), /已核验插件归档发生变化/)
+})
+
+test('离线归档即使重新冻结清单摘要，也不能省略主线检出证明', async t => {
+  const f = await fixture(t)
+  const pin = f.signed.lock.tags.business
+  const dir = join(f.originals.evidence, 'business')
+  const path = join(dir, 'plugin-manifest.json')
+  const manifest = JSON.parse(readFileSync(path, 'utf8'))
+  delete pin.merge
+  delete manifest.merge.checkout
+  const bytes = JSON.stringify(manifest)
+  pin.manifestSha256 = digest(bytes)
+  writeFileSync(path, bytes)
+  writeFileSync(f.originals.indexPath, JSON.stringify({ schemaVersion: 3, tags: f.signed.lock.tags }))
+  await assert.rejects(f.verifyPublications(), /主线签名标签缺少归档检出证据/u)
 })

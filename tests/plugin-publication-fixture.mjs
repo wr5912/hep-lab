@@ -140,6 +140,17 @@ export function pluginTestWorkspace(t) {
   return root
 }
 
+function checkoutProof(repository, commit) {
+  const git = (...args) => execFileSync('git', ['-C', repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    ...args], { encoding: 'utf8' }).trim()
+  const tree = git('rev-parse', commit + '^{tree}')
+  const head = git('commit-tree', tree, '-m', 'PR 来源')
+  const checkout = git('commit-tree', tree, '-p', commit, '-p', head, '-m', 'PR 归档检出')
+  const raw = revision => execFileSync('git', ['-C', repository, 'cat-file', 'commit', revision]).toString('base64')
+  return { pull: 1, head, check: 1, checkout: { run: 1, attempt: 1, step: 2, workflow: 'a'.repeat(40),
+    commit: checkout, object: raw(checkout), sourceObject: raw(commit) } }
+}
+
 export function makeTaggedFixture(root, fixture, repositories) {
   const tags = {}
   const keys = {}
@@ -151,9 +162,9 @@ export function makeTaggedFixture(root, fixture, repositories) {
         archiveTests: 'passed', archiveInstall: 'offline', node: pluginNodeVersion, pnpm: pluginPnpmVersion,
         lockSha256: digest(readFileSync(join(repositories[domain], 'pnpm-lock.yaml'))), packages: legacy.packages }
       const manifest = { schemaVersion: 3, repository: legacy.repository, repositoryId: legacy.repositoryId, branch,
-        source: signed.source, merge: { pull: 1, head: signed.source.commit, check: 1 }, packages: legacy.packages,
+        source: signed.source, merge: checkoutProof(repositories[domain], signed.source.commit), packages: legacy.packages,
         testReportSha256: digest(Buffer.from(json(report))), ...(domain === 'business' && { platform: tags.platform }) }
-      tags[domain] = { ...signed.source, manifestSha256: digest(Buffer.from(json(manifest))) }
+      tags[domain] = { ...signed.source, manifestSha256: digest(Buffer.from(json(manifest))), merge: manifest.merge }
       keys[domain] = [signed.key]
       writeProof(join(directory, manifestFile), json(manifest))
       writeProof(join(directory, reportFile), json(report))

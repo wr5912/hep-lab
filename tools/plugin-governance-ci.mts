@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync }
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { domains, manifestFile, type Domain } from './plugin-release-contract.mts'
-import { fetchPluginTag, pluginGit, UnsignedPluginInputs, verifyTagWorkspaceSource } from './plugin-tag.mts'
+import { fetchPluginTag, pluginGit, pluginPolicyCommit, UnsignedPluginInputs, verifyTagWorkspaceSource } from './plugin-tag.mts'
 import { pluginOriginalsPath, restorePinnedPluginOriginals } from './plugin-intake.mts'
 import { originIdentity, readWorkspaceLock } from './workspace-lock.mts'
 
@@ -36,10 +36,10 @@ function prepareBusinessSources(root: string, fixturesOnly = false) {
   symlinkSync(join(deps, 'node_modules'), join(program, 'node_modules'), 'dir')
 }
 
-async function verifyLiveTag(root: string, domain: Domain, pin: ReturnType<typeof readWorkspaceLock>['pluginSources']['tags'][Domain], check?: number) {
+async function verifyLiveTag(root: string, domain: Domain, pin: ReturnType<typeof readWorkspaceLock>['pluginSources']['tags'][Domain]) {
   const scratch = mkdtempSync(join(tmpdir(), 'hep-live-plugin-tag-'))
   try {
-    const remote = await fetchPluginTag(root, domain, pin.tag, scratch, pin.objectId, check)
+    const remote = await fetchPluginTag(root, domain, pin.tag, scratch, pin)
     assert.equal(remote.source.commit, pin.commit, `远端插件签名与锁定的来源提交不同：${domain}`)
     return remote.merge
   } finally { rmSync(scratch, { recursive: true, force: true }) }
@@ -54,7 +54,7 @@ async function checkBusiness(root: string, repository: string) {
   if (!restored) {
     await Promise.all(domains.map(async domain => {
       const manifest = JSON.parse(readFileSync(join(originals, domain, manifestFile), 'utf8'))
-      const merge = await verifyLiveTag(root, domain, tags[domain], manifest.merge?.check)
+      const merge = await verifyLiveTag(root, domain, tags[domain])
       assert.deepEqual(merge, manifest.merge, `插件的实际合入检查与登记原件不同：${domain}`)
     }))
   }
@@ -82,17 +82,9 @@ async function checkPluginMain(root: string, domain: Domain, repository: string)
 }
 
 function selectPolicy(root: string) {
-  const pinned = pluginGit(root, ['rev-parse', 'HEAD']).toString().trim()
-  pluginGit(root, ['fetch', '--quiet', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/hep-policy'])
-  try {
-    pluginGit(root, ['merge-base', '--is-ancestor', pinned, 'refs/remotes/origin/hep-policy'])
-  } catch (error) {
-    if ((error as { status?: number }).status !== 1) throw error
-    console.log(`使用冻结的插件治理策略 ${pinned}`)
-    return
-  }
-  pluginGit(root, ['checkout', '--quiet', '--detach', 'refs/remotes/origin/hep-policy'])
-  console.log(`使用受保护的插件治理策略 ${pluginGit(root, ['rev-parse', 'HEAD']).toString().trim()}`)
+  const policy = pluginPolicyCommit(root)
+  pluginGit(root, ['checkout', '--quiet', '--detach', policy])
+  console.log(`使用插件治理策略 ${policy}`)
 }
 
 if (import.meta.main) {

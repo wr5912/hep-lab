@@ -157,7 +157,7 @@ export async function restorePinnedPluginOriginals(root: string, fields: Fields)
     let platform: TaggedBatch | undefined
     for (const domain of domains) {
       const pin = tags[domain]
-      const batch = await buildTagPackage(root, domain, pin.tag, join(stage, domain), platform, pin.objectId)
+      const batch = await buildTagPackage(root, domain, pin.tag, join(stage, domain), platform, pin)
       assert.deepEqual(batch.pin, pin, `从签名标签重建的归档与正式原件不同：${domain}`)
       stageBatch(index, domain, batch)
       if (domain === 'platform') platform = batch
