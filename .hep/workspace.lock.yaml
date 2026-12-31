@@ -45,7 +45,7 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-plugin-consumption",
-      "commit": "a0511dad986777b4ee5fe0dd2ac05ffd113fc317"
+      "commit": "b03d6d9cdba9cbded9d111fd63a3ab33efc555cd"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -69,19 +69,19 @@
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-plugin-consumption",
-      "commit": "968914e1ce86e9db4f9b65d7cca528c82e4a7ef8"
+      "commit": "e1d1ed9d48bf9243d47d536bb370a5b6d4700ad1"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",
       "url": "git@github.com:wr5912/dsh-platform-plugins.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-plugin-consumption",
-      "commit": "621e0316b1f798d3c7637685fa72fa53db5aa961"
+      "commit": "2234c362efe0c37e032bb1e30a21681321c1487f"
     },
     "business_plugins": {
       "path": "manager-workspace/dsh-business-plugins",
       "url": "git@github.com:wr5912/dsh-business-plugins.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-plugin-consumption",
-      "commit": "a1e7aeb7eb2dfc6083d7fda3c363860a8641322a"
+      "commit": "420f43d39162073b73f8e988b3b5c75fac0837f1"
     }
   },
   "directoryLayoutVersion": 3,
@@ -102,13 +102,13 @@
     "platform": {
       "path": "dsh-platform-plugins",
       "origin": "git@github.com:wr5912/dsh-platform-plugins.git",
-      "commit": "621e0316b1f798d3c7637685fa72fa53db5aa961",
+      "commit": "2234c362efe0c37e032bb1e30a21681321c1487f",
       "scope": "@hep-platform"
     },
     "business": {
       "path": "manager-workspace/dsh-business-plugins",
       "origin": "git@github.com:wr5912/dsh-business-plugins.git",
-      "commit": "a1e7aeb7eb2dfc6083d7fda3c363860a8641322a",
+      "commit": "420f43d39162073b73f8e988b3b5c75fac0837f1",
       "scope": "@hep-business"
     },
     "publicPlatformPackages": [
