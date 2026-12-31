@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pluginCheckoutFromLog, verifiedCheckoutTree, type CheckoutProof } from './plugin-checkout-proof.mts'
 import { readWorkspaceLock } from './workspace-lock.mts'
-import { testScratch } from './storage.mts'
+import { testScratch, writePersistentOutput } from './storage.mts'
 import { branch, hex, historicalReleaseBranch, integer, repositories, sha, type Domain } from './plugin-release-contract.mts'
 
 export const versionTag = /^plugins-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u
@@ -35,6 +35,18 @@ export function pluginGit(root: string, args: string[], input?: Buffer) {
   return execFileSync('git', ['-C', root, '-c', 'core.hooksPath=/dev/null', ...args], {
     input, env: gitEnvironment, timeout: 120_000, maxBuffer: 4 * 1024 * 1024,
   })
+}
+
+export function preparePluginSigningTrust(root: string): boolean {
+  const relative = '.hep/sources.json'
+  const path = join(root, relative)
+  const file = lstatSync(path)
+  assert.ok(file.isFile() && realpathSync(path) === path, '插件信任清单必须是实体文件')
+  if (!(file.mode & 0o022)) return false
+  const committed = pluginGit(root, ['--no-replace-objects', 'show', 'HEAD:' + relative])
+  assert.ok(readFileSync(path).equals(committed), '插件信任清单与当前提交不同，请先核对工作树中的修改')
+  writePersistentOutput(root, path, committed.toString('utf8'))
+  return true
 }
 
 export function pluginSigningKeys(root: string, domain: Domain): string[] {

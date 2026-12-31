@@ -10,7 +10,7 @@ import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { applyWorkspaceLock, originIdentity, readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
-import { verifyTagWorkspaceSource } from './plugin-tag.mts'
+import { preparePluginSigningTrust, verifyTagWorkspaceSource } from './plugin-tag.mts'
 export { originIdentity } from './workspace-lock.mts'
 
 export const names = { platform: 'harness-engineering-platform', data: 'harness-engineering-platform-data', platform_manager_dsh_home: 'platform-manager-dsh-home', business_agents: 'business-agents' }
@@ -372,6 +372,7 @@ export function plan(root: string) {
   return { desired, previous, changes, conflicts, context_issues: [...contextIssues(root), ...boundaryIssues(root), ...managerWorkspaceIssues(root)], manifest_changed: !equal(desired, previousContent) }
 }
 export function sync(root: string) {
+  const pluginTrustChanged = Boolean(readWorkspaceLock(root)?.pluginSources?.tags && preparePluginSigningTrust(root))
   directory(root, '.hep/state', true)
   ensureManagerWorkspaceMarker(root)
   const state = plan(root)
@@ -390,7 +391,7 @@ export function sync(root: string) {
   const runtime = { schema_version: 1, initializer_version: 2, created_at: previousRuntime?.created_at ?? new Date().toISOString(), repositories, paths: { dsh_home: join(root, names.platform_manager_dsh_home), business_agents_root: join(root, repositoryPaths.business_agents), manager_workspace_root: join(root, managerWorkspaceName) } }
   const runtime_changed = writeJson(root, runtimePath, runtime, 0o600)
   const checkPackage = cacheBusinessCheck(root)
-  return { command: 'sync', changed: state.manifest_changed || runtime_changed || state.changes.length > 0 || checkPackage?.changed === true,
+  return { command: 'sync', changed: pluginTrustChanged || state.manifest_changed || runtime_changed || state.changes.length > 0 || checkPackage?.changed === true,
     changes: state.changes, manager_workspace_root: join(root, managerWorkspaceName), repositories: state.desired.repositories,
     ...(checkPackage ? { business_check_package: checkPackage } : {}) }
 }

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync }
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { domains, manifestFile, type Domain } from './plugin-release-contract.mts'
-import { fetchPluginTag, pluginGit, pluginPolicyCommit, UnsignedPluginInputs, verifyTagWorkspaceSource } from './plugin-tag.mts'
+import { fetchPluginTag, pluginGit, pluginPolicyCommit, preparePluginSigningTrust, UnsignedPluginInputs, verifyTagWorkspaceSource } from './plugin-tag.mts'
 import { pluginOriginalsPath, restorePinnedPluginOriginals } from './plugin-intake.mts'
 import { originIdentity, readWorkspaceLock } from './workspace-lock.mts'
 
@@ -84,6 +84,7 @@ async function checkPluginMain(root: string, domain: Domain, repository: string)
 function selectPolicy(root: string) {
   const policy = pluginPolicyCommit(root)
   pluginGit(root, ['checkout', '--quiet', '--detach', policy])
+  preparePluginSigningTrust(root)
   console.log(`使用插件治理策略 ${policy}`)
 }
 

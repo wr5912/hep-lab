@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { branch, historicalReleaseBranch } from '../tools/plugin-release-contract.mts'
-import { pluginGit, pluginTagBranch, verifyTagWorkspaceSource } from '../tools/plugin-tag.mts'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { pluginGit, pluginTagBranch, preparePluginSigningTrust, verifyTagWorkspaceSource } from '../tools/plugin-tag.mts'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -41,4 +41,25 @@ test('插件来源提交可前进到文档和签发流程，制包变化仍需�
   git('checkout', '--quiet', '--detach', base)
   const diverged = commit('README.md', 'documentation\n')
   assert.throws(() => verifyTagWorkspaceSource(root, diverged, pin), /提交须包含于当前插件来源/u)
+})
+
+test('可信检出收紧来源清单权限，拒绝把未提交的可写内容转为信任配置', t => {
+  const root = mkdtempSync(join(tmpdir(), 'hep-plugin-trust-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, '.hep'))
+  const path = join(root, '.hep/sources.json')
+  const content = '{"pluginPublicationTrust":{}}\n'
+  writeFileSync(path, content)
+  pluginGit(root, ['init', '--quiet', '--initial-branch=main'])
+  pluginGit(root, ['add', '.hep/sources.json'])
+  pluginGit(root, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', '可信配置'])
+  chmodSync(path, 0o664)
+  writeFileSync(path, '{}\n')
+  assert.throws(() => preparePluginSigningTrust(root), /与当前提交不同/u)
+  assert.equal(readFileSync(path, 'utf8'), '{}\n')
+  writeFileSync(path, content)
+  assert.equal(preparePluginSigningTrust(root), true)
+  assert.equal(statSync(path).mode & 0o777, 0o600)
+  assert.equal(readFileSync(path, 'utf8'), content)
+  assert.equal(preparePluginSigningTrust(root), false)
 })
