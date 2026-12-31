@@ -176,6 +176,29 @@ test('验证步骤 stdout 超限时保留原始日志并拒绝 JSON 结果', asy
   assert.ok(statSync(join(root, verification.log)).size > bytes)
 })
 
+test('冒烟按登记的测试文件独立计时并保留后续结果', t => {
+  const root = workspace(t, '')
+  mkdirSync(join(root, 'tests/features'))
+  writeFileSync(join(root, 'tools/hep-lab-space.mts'), 'console.log(JSON.stringify({valid:true}))')
+  writeFileSync(join(root, 'tests/features/case.test.mjs'), 'throw new Error("failed-smoke-file")')
+  writeFileSync(join(root, 'tests/features_case.test.mjs'), 'console.log("passed-smoke-file")')
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  const cli = fileURLToPath(new URL('../tools/hep-lab-space.mts', import.meta.url))
+  const completed = spawnSync(process.execPath, [cli, 'test', 'smoke', '--root', root, '--report', 'report.json'],
+    { env, encoding: 'utf8', timeout: 15_000 })
+  assert.ifError(completed.error)
+  assert.equal(completed.status, 1, completed.stderr)
+  const steps = JSON.parse(completed.stdout).results[0].steps.filter(step => step.name.startsWith('control-tests/'))
+  assert.deepEqual(steps.map(step => [step.name, step.state, step.timeoutMs]), [
+    ['control-tests/tests/features/case.test.mjs', 'fail', 900_000],
+    ['control-tests/tests/features_case.test.mjs', 'pass', 900_000],
+  ])
+  assert.notEqual(steps[0].log, steps[1].log)
+  assert.match(readFileSync(join(root, steps[0].log), 'utf8'), /failed-smoke-file/)
+  assert.match(readFileSync(join(root, steps[1].log), 'utf8'), /passed-smoke-file/)
+})
+
 test('无 JSON 后缀时独立生成 JSON、HTML 和 Markdown 摘要', async t => {
   const root = workspace(t, 'console.log("done")')
   const result = await runTests({ root, suite: 'assistant', report: 'plain-report' })

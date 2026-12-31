@@ -202,7 +202,9 @@ async function environmentSnapshot(root: string) {
 
 async function runStep(root: string, step: Step, evidenceDir: string, defaultTimeoutMs: number, onProgress?: TestProgress): Promise<StepResult> {
   const started = Date.now()
-  const logPath = join(evidenceDir, `${step.name.replace(/[^a-zA-Z0-9._-]+/g, '_')}.log`)
+  const safeName = step.name.replace(/[^a-zA-Z0-9._-]+/g, '_')
+  const logName = safeName === step.name ? safeName : `${safeName}-${createHash('sha256').update(step.name).digest('hex').slice(0, 16)}`
+  const logPath = join(evidenceDir, `${logName}.log`)
   mkdirSync(evidenceDir, { recursive: true, mode: 0o700 })
   const command = commandText(step, root)
   const cwd = step.cwd ?? root
@@ -417,7 +419,9 @@ async function suiteSteps(root: string, suite: SuiteName, options: { environment
     steps.push(commandStep('workspace-verify', 'node', ['tools/hep-lab-space.mts', 'verify', '--fast'], { validateJson }))
     const registryPath = join(rootFromModule, '.hep/checks.json')
     const patterns: string[] = JSON.parse(readFileSync(registryPath, 'utf8')).test_suites.smoke
-    addNodeTests('control-tests', globSync(patterns, { cwd: root }).sort(), root, { timeoutMs: 900_000 })
+    const files = globSync(patterns, { cwd: root }).sort()
+    if (!files.length) blocked.push(blockedStep('control-tests', `未找到可执行测试文件：${patterns.join(', ')}`))
+    for (const file of files) addNodeTests(`control-tests/${file}`, [file], root, { timeoutMs: 900_000 })
     if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', 'node',
       [join(root, 'tools/check-business-assets.mts'), '--root', root, '--active-only', ...(businessCommit ? ['--commit', businessCommit] : [])]))
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))
