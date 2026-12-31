@@ -14,7 +14,7 @@ import { journeyAgentId } from './journey-contract.mts'
 import { branch as pluginBranch, repositories as pluginRepositories } from '../tools/plugin-release-contract.mts'
 import { makeTaggedFixture, publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
 import { parsePackageArguments, validatePackageExecution } from '../tools/package-arguments.mts'
-import { assertActiveBuildCompilers, assertActiveBusinessConsumers, verifyPackageWorkspaceEnvironment } from '../tools/package-preflight.mts'
+import { assertActiveBuildCompilers, assertActiveBusinessConsumers, assertCandidateReportSources, verifyPackageWorkspaceEnvironment } from '../tools/package-preflight.mts'
 import { resilienceReportIssue, resilienceSourcePath } from '../tools/resilience-evidence.mts'
 import { recordWorkspaceResilience } from '../tools/resilience-run.mts'
 import { requireResilienceReport, runPackageOperation } from '../tools/package-operation.mts'
@@ -57,6 +57,19 @@ test('正式候选拒绝现役 Harness 的旧工具链回执', async t => {
   await assertActiveBuildCompilers(program, business)
   write(harness, JSON.stringify({ asset_builds: { plugin: { compiler: { ...compiler, platform_lock_sha256: '0'.repeat(64) } } } }))
   await assert.rejects(assertActiveBuildCompilers(program, business), /agents\/active-agent\/harness.yaml.*重新受控构建/u)
+})
+
+test('正式候选的现行报告须经过数据仓核对并使用该批业务提交', async t => {
+  const data = temporaryDirectory(t, 'hep-current-report-sources-')
+  const business = join(data, 'business')
+  const commit = 'a'.repeat(40)
+  write(join(data, 'mcp/shared/inspection/report.py'), '# 现行巡检报告\n')
+  await assert.rejects(assertCandidateReportSources(data, business, commit), /缺少数据仓的报告模板核验入口/u)
+  write(join(data, 'mcp/sync-report-templates.mjs'), `export function syncReportTemplates(_root, _business, commit) {
+    if (commit !== ${JSON.stringify(commit)}) throw new Error('报告模板与同批业务提交不一致')
+  }`)
+  await assertCandidateReportSources(data, business, commit)
+  await assert.rejects(assertCandidateReportSources(data, business, 'b'.repeat(40)), /与同批业务提交不一致/u)
 })
 
 test('自动流程中断后保留已通过的阶段，来源变化需要新批次', async t => {

@@ -45,7 +45,7 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-plugin-consumption",
-      "commit": "2a14189551ba74e8b3577fd2f6a30a021c4e060f"
+      "commit": "8f182b954cd6c495349751d6305bb63fb7228107"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -57,7 +57,7 @@
       "path": "harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-data-operations",
-      "commit": "714395bc37d84b9c1ab9f4b9816c491b396c9b1b"
+      "commit": "8281b7705a7c9632c016a274bd7304310780638d"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",

@@ -36,6 +36,17 @@ export function assertActiveBusinessConsumers(business: string, consumers: Recor
   }
 }
 
+export async function assertCandidateReportSources(data: string, business: string, commit: string) {
+  const entry = join(data, 'mcp/sync-report-templates.mjs')
+  if (!lstatSync(entry, { throwIfNoEntry: false })?.isFile()) {
+    const report = ['inspection', 'diagnostic'].some(domain => lstatSync(join(data, 'mcp/shared', domain, 'report.py'), { throwIfNoEntry: false }))
+    assert.ok(!report, '正式候选缺少数据仓的报告模板核验入口')
+    return
+  }
+  const { syncReportTemplates } = await import(pathToFileURL(entry).href)
+  syncReportTemplates(data, business, commit)
+}
+
 export async function assertActiveBuildCompilers(program: string, business: string) {
   const agents = readBusinessManifest(business)?.agents ?? []
   let expected: unknown
