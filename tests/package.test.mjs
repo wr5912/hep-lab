@@ -64,12 +64,12 @@ test('正式候选的现行报告须经过数据仓核对并使用该批业务�
   const business = join(data, 'business')
   const commit = 'a'.repeat(40)
   write(join(data, 'mcp/shared/inspection/report.py'), '# 现行巡检报告\n')
-  await assert.rejects(assertCandidateReportSources(data, business, commit), /缺少数据仓的报告模板核验入口/u)
-  write(join(data, 'mcp/sync-report-templates.mjs'), `export function syncReportTemplates(_root, _business, commit) {
+  await assert.rejects(assertCandidateReportSources(data, data, business, commit), /缺少数据仓的报告模板核验入口/u)
+  write(join(data, 'mcp/shared/fault-report-v3/verify-wiring.mjs'), `export function verifyReportPublications(_root, _program, _business, commit) {
     if (commit !== ${JSON.stringify(commit)}) throw new Error('报告模板与同批业务提交不一致')
   }`)
-  await assertCandidateReportSources(data, business, commit)
-  await assert.rejects(assertCandidateReportSources(data, business, 'b'.repeat(40)), /与同批业务提交不一致/u)
+  await assertCandidateReportSources(data, data, business, commit)
+  await assert.rejects(assertCandidateReportSources(data, data, business, 'b'.repeat(40)), /与同批业务提交不一致/u)
 })
 
 test('自动流程中断后保留已通过的阶段，来源变化需要新批次', async t => {

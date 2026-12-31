@@ -212,7 +212,7 @@ async function freezeCandidateSources(root: string, publicationInput?: string) {
   if (existsSync(join(business, 'manifest.yaml'))) {
     assertActiveBusinessConsumers(business, lock.pluginSources.consumers)
   }
-  await assertCandidateReportSources(join(root, repositories.data.path), business, repositories.business_agents.commit)
+  await assertCandidateReportSources(join(root, repositories.platform.path), join(root, repositories.data.path), business, repositories.business_agents.commit)
   const originals = publicationInput ?? pluginOriginalsPath(root, lock.pluginSources.tags)
   if (!existsSync(resolve(root, originals))) throw Error('缺少七仓插件原件；请恢复原件或提供 --plugin-publications')
   const publication = await freezePluginPublication(root, originals, lock.pluginSources, business, repositories.business_agents.commit)
