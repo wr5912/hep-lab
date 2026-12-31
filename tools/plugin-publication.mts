@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, constants, copyFileSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, type Stats } from 'node:fs'
+import { closeSync, constants, copyFileSync, createReadStream, fstatSync, mkdirSync, openSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { pluginSigningKeys, tagObjectFile, verifyPluginTag, type TagPin } from './plugin-tag.mts'
+import { pluginSigningKeys, readPluginSigningTrust, tagObjectFile, verifyPluginTag, type TagPin } from './plugin-tag.mts'
+import { fileIdentity, physicalFile, readFixedFile, type Identities } from './plugin-publication-files.mts'
 import { validateTaggedManifest, type TaggedManifest } from './plugin-tag-package.mts'
 import { originIdentity } from './workspace-lock.mts'
 import {
@@ -16,13 +17,11 @@ type Pin = { name: string; version: string; sha256: string; domain: Domain }
 export type SourcePackage = { name: string; version: string; domain: Domain; dependencies?: Record<string, string>;
   sharedRuntime?: Record<string, string> }
 type SourceLock = { commit: string; origin: string; scope: string }
-type Identities = Array<[string, number[]]>
 type PluginSourceLocks = Record<Domain, SourceLock> & { published?: unknown; releases?: Partial<Record<Domain, ReleasePin>>; tags?: Record<Domain, TagPin> }
 
 export const pluginGithubCli = '.hep/toolchain/gh/2.108.0/gh'
 export const pluginTrustedRoot = '.hep/toolchain/gh/trusted-root.jsonl'
 const reference = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim())
-const bytesOf = (stat: Stats) => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]
 
 export type VerifiedPublication = Awaited<ReturnType<typeof verifyPluginPublications>>
 type PublicationPlan = { consumers?: unknown; publicPlatformPackages?: unknown }
@@ -72,30 +71,6 @@ export function bindPluginConsumers({ binding, nativeBundles }: Pick<VerifiedPub
   }))
   assert.deepEqual(new Set(Object.values(consumers).flatMap(target => target.packages)), names, '工作区锁中的发布包须有对应消费目标')
   return { ...binding, consumers, publicPlatformPackages: binding.packages.filter(item => publicPackages.has(item.name)).map(item => item.name) }
-}
-
-function physicalFile(path: string) {
-  const stat = lstatSync(path, { throwIfNoEntry: false })
-  assert.ok(stat?.isFile() && realpathSync(path) === path, `插件发布材料须为现有实体文件：${path}`)
-  return stat
-}
-
-function readFixedFile(path: string, identities: Identities) {
-  const stat = physicalFile(path), identity = bytesOf(stat)
-  assert.equal(stat.mode & 0o022, 0, `插件发布材料不得由其他用户写入：${path}`)
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
-  const data = readOpenedFile(fd, identity, path)
-  identities.push([path, identity])
-  return data
-}
-
-function readOpenedFile(fd: number, identity: number[], path: string) {
-  try {
-    assert.deepEqual(bytesOf(fstatSync(fd)), identity, `插件发布材料打开期间发生变化：${path}`)
-    const data = readFileSync(fd)
-    assert.deepEqual(bytesOf(physicalFile(path)), identity, `插件发布材料核验期间发生变化：${path}`)
-    return data
-  } finally { closeSync(fd) }
 }
 
 function readHistoricalTrust(root: string, published: unknown, identities: Identities) {
@@ -150,11 +125,11 @@ function archiveDependencies(manifest: Record<string, any>, source: SourcePackag
 }
 
 async function verifyNpmArchive(path: string, pin: Pin, size: number, identities: Identities, source: SourcePackage) {
-  const stat = physicalFile(path), original = bytesOf(stat)
+  const stat = physicalFile(path), original = fileIdentity(stat)
   assert.equal(stat.mode & 0o022, 0, `插件归档不得由其他用户写入：${pin.name}`)
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
-    assert.deepEqual(bytesOf(fstatSync(fd)), original, `插件制品打开期间发生变化：${pin.name}`)
+    assert.deepEqual(fileIdentity(fstatSync(fd)), original, `插件制品打开期间发生变化：${pin.name}`)
     assert.equal(original[2], size, `插件制品大小与已测归档不符：${pin.name}`)
     const hash = createHash('sha256')
     for await (const bytes of createReadStream(path, { fd, autoClose: false, start: 0 })) hash.update(bytes)
@@ -170,7 +145,7 @@ async function verifyNpmArchive(path: string, pin: Pin, size: number, identities
     archiveDependencies(manifest, source)
     const bundle = manifest.dsh?.bundle
     assert.ok(bundle === undefined || reference(bundle?.patch), `发布归档的原生 DSH Bundle 补丁声明无效：${pin.name}`)
-    assert.deepEqual(bytesOf(physicalFile(path)), original, `插件归档核验期间发生变化：${pin.name}`)
+    assert.deepEqual(fileIdentity(physicalFile(path)), original, `插件归档核验期间发生变化：${pin.name}`)
     identities.push([path, original])
     return bundle !== undefined
   } finally { closeSync(fd) }
@@ -204,14 +179,14 @@ function verifiedManifest(directory: string, domain: Domain, release: ReleasePin
   return manifest
 }
 
-function verifiedTaggedManifest(root: string, directory: string, domain: Domain, pin: TagPin, identities: Identities) {
+function verifiedTaggedManifest(directory: string, domain: Domain, pin: TagPin, identities: Identities, trust: Buffer) {
   const manifestBytes = readFixedFile(join(directory, manifestFile), identities)
   const manifest = JSON.parse(manifestBytes.toString('utf8')) as TaggedManifest
   assert.equal(digest(manifestBytes), pin.manifestSha256, `插件归档清单摘要与工作区锁不一致：${domain}`)
   const report = readFixedFile(join(directory, reportFile), identities)
   assert.equal(digest(report), manifest.testReportSha256, `插件制包回执摘要不同：${domain}`)
   validateTaggedManifest(manifest, JSON.parse(report.toString('utf8')), domain, pin)
-  verifyPluginTag(domain, pin, readFixedFile(join(directory, tagObjectFile), identities), pluginSigningKeys(root, domain))
+  verifyPluginTag(domain, pin, readFixedFile(join(directory, tagObjectFile), identities), pluginSigningKeys(trust, domain))
   return manifest
 }
 
@@ -242,16 +217,16 @@ function publicationReader(root: string, data: any, lock: PluginSourceLocks, ide
     && Object.keys(publications).length === domains.length, '插件原件索引版本或来源无效')
   assert.deepEqual(publications, tagged ? lock.tags : lock.releases, '插件原件索引与工作区锁不同')
   if (tagged) {
-    readFixedFile(join(root, '.hep/sources.json'), identities)
+    const trust = readPluginSigningTrust(root, identities)
     return { publications, manifest: (dir: string, domain: Domain) =>
-      verifiedTaggedManifest(root, dir, domain, publications[domain], identities) }
+      verifiedTaggedManifest(dir, domain, publications[domain], identities, trust) }
   }
   const signers = readHistoricalTrust(root, publications, identities)
   const gh = join(root, pluginGithubCli), trustedRoot = join(root, pluginTrustedRoot)
   for (const path of [gh, trustedRoot]) {
     const stat = physicalFile(path)
     assert.equal(stat.mode & 0o022, 0, `历史验签工具和可信根不得由其他用户写入：${path}`)
-    identities.push([path, bytesOf(stat)])
+    identities.push([path, fileIdentity(stat)])
   }
   return { publications, manifest: (dir: string, domain: Domain) => {
     const pin = publications[domain]
@@ -289,7 +264,7 @@ export async function verifyPluginPublications(root: string, directory: string, 
   }
   assert.equal(pins.size, 0, '选装包须出自已验证的发布')
   for (const [path, identity] of identities) {
-    assert.deepEqual(bytesOf(physicalFile(path)), identity, `插件发布材料核验期间发生变化：${path}`)
+    assert.deepEqual(fileIdentity(physicalFile(path)), identity, `插件发布材料核验期间发生变化：${path}`)
   }
   return { binding: { schemaVersion: 1, indexSha256: digest(index), packages: packages.sort((a, b) => a.name.localeCompare(b.name)) },
     identities: identities.filter(([path]) => path.startsWith(dir + '/')), archives, nativeBundles }
@@ -297,7 +272,7 @@ export async function verifyPluginPublications(root: string, directory: string, 
 
 export function copyPluginPublicationEvidence(input: string, output: string, verified: VerifiedPublication) {
   for (const [source, identity] of verified.identities) {
-    assert.deepEqual(bytesOf(physicalFile(source)), identity, `待保留插件原件发生变化：${source}`)
+    assert.deepEqual(fileIdentity(physicalFile(source)), identity, `待保留插件原件发生变化：${source}`)
     const target = join(output, relative(input, source))
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
     copyFileSync(source, target, constants.COPYFILE_EXCL)

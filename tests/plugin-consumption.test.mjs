@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pluginGit } from '../tools/plugin-tag.mts'
@@ -39,7 +39,7 @@ async function fixture(t) {
   }
   const good = commit()
   const verify = (head = good) => verifyBusinessPluginConsumption(root, businessPluginGitSource(business, head), publication)
-  return { archive, verifyPublications, copies, commit, verify, originals, signed }
+  return { root, archive, verifyPublications, copies, commit, verify, originals, signed }
 }
 
 test('读取正式签名归档和业务提交的实际消费，拒绝被篡改的工作树登记与字节', async t => {
@@ -74,6 +74,17 @@ test('以本地临时归档替换正式原件会被阻断', async t => {
   writeFileSync(f.archive.path, Buffer.alloc(f.archive.bytes, 0x61))
   await assert.rejects(f.verifyPublications(), /归档字节与已测 SHA-256 不符/)
   assert.throws(() => f.verify(), /已核验插件归档发生变化/)
+})
+
+test('直接核对正式归档时从当前提交确认来源清单并收紧权限', async t => {
+  const f = await fixture(t)
+  const path = join(f.root, '.hep/sources.json')
+  pluginGit(f.root, ['init', '--quiet'])
+  pluginGit(f.root, ['add', '.hep/sources.json'])
+  pluginGit(f.root, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', '可信配置'])
+  chmodSync(path, 0o664)
+  assert.equal((await f.verifyPublications()).archives.length, 2)
+  assert.equal(statSync(path).mode & 0o777, 0o600)
 })
 
 test('离线归档即使重新冻结清单摘要，也不能省略主线检出证明', async t => {

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { branch, historicalReleaseBranch } from '../tools/plugin-release-contract.mts'
 import { pluginGit, pluginTagBranch, preparePluginSigningTrust, verifyTagWorkspaceSource } from '../tools/plugin-tag.mts'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import fs, { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -62,4 +63,24 @@ test('可信检出收紧来源清单权限，拒绝把未提交的可写内容�
   assert.equal(statSync(path).mode & 0o777, 0o600)
   assert.equal(readFileSync(path, 'utf8'), content)
   assert.equal(preparePluginSigningTrust(root), false)
+
+  const next = join(root, '.hep/sources.pending.json')
+  const edit = '{"pluginPublicationTrust":{"changed":true}}\n'
+  writeFileSync(next, edit)
+  chmodSync(path, 0o664)
+  const fchmod = fs.fchmodSync
+  t.mock.method(fs, 'fchmodSync', (...args) => {
+    renameSync(next, path)
+    return fchmod(...args)
+  })
+  syncBuiltinESMExports()
+  try { assert.throws(() => preparePluginSigningTrust(root), /准备期间发生变化/u) }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports() }
+  assert.equal(readFileSync(path, 'utf8'), edit)
+
+  writeFileSync(path, content)
+  chmodSync(path, 0o664)
+  linkSync(path, next)
+  assert.throws(() => preparePluginSigningTrust(root), /必须是独立文件/u)
+  assert.equal(statSync(next).mode & 0o777, 0o664)
 })

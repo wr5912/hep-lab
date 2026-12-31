@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pluginCheckoutFromLog, verifiedCheckoutTree, type CheckoutProof } from './plugin-checkout-proof.mts'
+import { readFixedFile, type Identities } from './plugin-publication-files.mts'
 import { readWorkspaceLock } from './workspace-lock.mts'
-import { testScratch, writePersistentOutput } from './storage.mts'
+import { testScratch } from './storage.mts'
 import { branch, hex, historicalReleaseBranch, integer, repositories, sha, type Domain } from './plugin-release-contract.mts'
 
 export const versionTag = /^plugins-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u
 export const tagObjectFile = 'plugin-tag.git'
+const signingTrustFile = '.hep/sources.json'
 const publicKey = /^(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) [A-Za-z0-9+/]+={0,2}$/u
 export type TagSource = { tag: string; objectId: string; commit: string }
 export type MergeEvidence = { pull: number; head: string; check: number; checkout?: CheckoutProof }
@@ -38,19 +40,33 @@ export function pluginGit(root: string, args: string[], input?: Buffer) {
 }
 
 export function preparePluginSigningTrust(root: string): boolean {
-  const relative = '.hep/sources.json'
-  const path = join(root, relative)
-  const file = lstatSync(path)
-  assert.ok(file.isFile() && realpathSync(path) === path, '插件信任清单必须是实体文件')
-  if (!(file.mode & 0o022)) return false
-  const committed = pluginGit(root, ['--no-replace-objects', 'show', 'HEAD:' + relative])
-  assert.ok(readFileSync(path).equals(committed), '插件信任清单与当前提交不同，请先核对工作树中的修改')
-  writePersistentOutput(root, path, committed.toString('utf8'))
-  return true
+  const path = join(root, signingTrustFile)
+  assert.equal(realpathSync(path), path, '插件信任清单必须是实体文件')
+  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const file = fstatSync(descriptor)
+    assert.ok(file.isFile(), '插件信任清单必须是实体文件')
+    if (!(file.mode & 0o022)) return false
+    assert.equal(file.nlink, 1, '需要收紧权限的插件信任清单必须是独立文件')
+    const contents = readFileSync(descriptor)
+    const committed = pluginGit(root, ['--no-replace-objects', 'show', 'HEAD:' + signingTrustFile])
+    assert.ok(contents.equals(committed), '插件信任清单与当前提交不同，请先核对工作树中的修改')
+    fchmodSync(descriptor, 0o600)
+    const observed = lstatSync(path)
+    assert.ok(observed.dev === file.dev && observed.ino === file.ino && observed.size === contents.length && !(observed.mode & 0o022)
+      && readSync(descriptor, contents, 0, contents.length, 0) === contents.length && contents.equals(committed),
+      '插件信任清单在准备期间发生变化')
+    return true
+  } finally { closeSync(descriptor) }
 }
 
-export function pluginSigningKeys(root: string, domain: Domain): string[] {
-  const { pluginPublicationTrust } = JSON.parse(readFileSync(join(root, '.hep/sources.json'), 'utf8'))
+export function readPluginSigningTrust(root: string, identities?: Identities): Buffer {
+  preparePluginSigningTrust(root)
+  return readFixedFile(join(root, signingTrustFile), identities)
+}
+
+export function pluginSigningKeys(trust: Buffer, domain: Domain): string[] {
+  const { pluginPublicationTrust } = JSON.parse(trust.toString('utf8'))
   const keys = pluginPublicationTrust?.sshSigningKeys?.[domain]
   assert.ok(Array.isArray(keys) && keys.length > 0 && keys.every(key => typeof key === 'string' && publicKey.test(key)),
     `缺少 ${domain} 仓受信的 SSH 签名公钥`)
@@ -271,7 +287,8 @@ export async function fetchPluginTag(root: string, domain: Domain, tag: string, 
   if (expected) assert.equal(objectId, expected.objectId, '远端插件标签与锁定对象不同')
   const source = { tag, objectId, commit }
   const raw = pluginGit(checkout, ['cat-file', 'tag', objectId])
-  verifyPluginTag(domain, source, raw, pluginSigningKeys(root, domain))
+  const trust = readPluginSigningTrust(root)
+  verifyPluginTag(domain, source, raw, pluginSigningKeys(trust, domain))
   const publishedOn = pluginTagBranch(domain, source)
   if (publishedOn === branch) fetchProtectedMain(checkout, commit)
   const registered = readWorkspaceLock(root)?.pluginSources?.tags?.[domain] as TagPin | undefined
