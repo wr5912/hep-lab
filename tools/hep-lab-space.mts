@@ -687,7 +687,7 @@ function workspaceCheckRecorder(checks: WorkspaceCheckRow[], issues: string[]) {
   }
 }
 
-async function verifyStaticWorkspace(root: string, checks: WorkspaceCheckRow[], issues: string[]) {
+async function verifyStaticWorkspace(root: string, checks: WorkspaceCheckRow[], issues: string[], businessCommit?: string) {
   const { inventoryWorkspaceChecks } = await import('./check.mts')
   const inventory = await inventoryWorkspaceChecks(root)
   for (const report of inventory.repositories) {
@@ -697,9 +697,10 @@ async function verifyStaticWorkspace(root: string, checks: WorkspaceCheckRow[], 
   }
   const check = workspaceCheckRecorder(checks, issues)
   const paths = repositoryPathsFor(root)
-  const business = join(root, paths.business_agents)
-  await check('business-assets', paths.business_agents, () => execFileSync('bash',
-    [join(root, 'tests/python.sh'), '--run', 'python3', 'tools/check_agents.py'], { cwd: business, encoding: 'utf8', timeout: 120_000 }))
+  await check('business-assets', paths.business_agents, async () => {
+    const { checkWorkspaceBusinessAssets } = await import('./check-business-assets.mts')
+    return checkWorkspaceBusinessAssets(root, false, businessCommit)
+  })
   await check('repository-governance', paths.platform, () => execFileSync(process.execPath,
     [join(root, paths.platform, 'scripts/check/validate-repository.mts'), join(root, paths.data)], { encoding: 'utf8', timeout: 30_000 }))
   await check('frozen-lfx-sources', paths.data, async () => {
@@ -744,7 +745,7 @@ export async function verifyWorkspaceLayout(root: string, fast = false, historic
     { id: 'directory-layout', path: '.', status: layout.ok ? 'passed' : 'failed' },
   ]
   const plugins = await inspectWorkspacePlugins(root, result, checks, issues, fast)
-  if (!fast && result.valid) await verifyStaticWorkspace(root, checks, issues)
+  if (!fast && result.valid) await verifyStaticWorkspace(root, checks, issues, result.repositories.business_agents?.commit)
   else for (const id of ['hep-check', 'business-assets', 'repository-governance', 'frozen-lfx-sources']) {
     checks.push(disabledWorkspaceCheck(id, true, fast ? '快速模式' : '仓库来源未通过'))
   }

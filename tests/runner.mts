@@ -8,6 +8,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { repositoryPathsFor, status as workspaceStatus, verifyWorkspaceLayout } from '../tools/hep-lab-space.mts'
+import { readWorkspaceLock } from '../tools/workspace-lock.mts'
 import { publicOutput } from '../tools/package.mts'
 import { managerHome } from '../harness-engineering-platform/packages/host/hep-context/contracts/manager-home.ts'
 import { journeyAgentId, journeyContract as userJourneys, journeyContractVersion, type JourneyDefinition, type JourneyId } from './journey-deep.mts'
@@ -408,11 +409,15 @@ async function suiteSteps(root: string, suite: SuiteName, options: { environment
     steps.push(commandStep(name, 'node', [...imports.flatMap(path => ['--import', path]), '--test', '--test-concurrency=1', ...files], { cwd, ...options }))
   }
   if (suite === 'smoke') {
-    steps.push(commandStep('workspace-verify', 'node', ['tools/hep-lab-space.mts', 'verify', '--fast'], { validateJson: { field: 'valid', expected: true } }))
+    const businessCommit = readWorkspaceLock(root)?.repositories?.business_agents?.commit
+    const validateJson = businessCommit ? { field: 'repositories.business_agents.commit', expected: businessCommit }
+      : { field: 'valid', expected: true }
+    steps.push(commandStep('workspace-verify', 'node', ['tools/hep-lab-space.mts', 'verify', '--fast'], { validateJson }))
     const registryPath = join(rootFromModule, '.hep/checks.json')
     const patterns: string[] = JSON.parse(readFileSync(registryPath, 'utf8')).test_suites.smoke
     addNodeTests('control-tests', globSync(patterns, { cwd: root }).sort(), root, { timeoutMs: 900_000 })
-    if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', 'bash', [join(root, 'tests/python.sh'), '--run', 'python3', 'tools/check_agents.py', '--active-only'], { cwd: business }))
+    if (existsSync(join(business, 'tools/check_agents.py'))) steps.push(commandStep('business-check-agents', 'node',
+      [join(root, 'tools/check-business-assets.mts'), '--root', root, '--active-only', ...(businessCommit ? ['--commit', businessCommit] : [])]))
     else blocked.push(blockedStep('business-check-agents', 'business-agents/tools/check_agents.py 不存在'))
   } else if (suite === 'unit') {
     steps.push(commandStep('platform-unit-tests', join(platform, 'packages/tooling/hep-deploy/platform-support/test.sh'), ['test-unit'], { cwd: platform, timeoutMs: 600_000 }))
