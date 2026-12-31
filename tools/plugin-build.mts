@@ -146,6 +146,7 @@ function packPlugins(context: BuildContext, deps: Record<string, string>) {
       for (const name of ['workspace-boundary', 'policy-input', 'workbook-relationships', 'notification-actions', 'notification-feed']) {
         archiveTests.push(join(cwd, 'test', name + '.test.mjs'))
       }
+      archiveTests.push(...globSync(join(cwd, 'test/threat-admission.test.mjs')))
     }
     for (const [name, required] of Object.entries({ ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies })) {
       assert.ok(typeof required === 'string' && version.test(required), `插件运行依赖须固定版本：${name}`)
