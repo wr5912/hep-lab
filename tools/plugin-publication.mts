@@ -24,7 +24,7 @@ export const pluginTrustedRoot = '.hep/toolchain/gh/trusted-root.jsonl'
 const reference = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim())
 const bytesOf = (stat: Stats) => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]
 
-type VerifiedPublication = Awaited<ReturnType<typeof verifyPluginPublications>>
+export type VerifiedPublication = Awaited<ReturnType<typeof verifyPluginPublications>>
 type PublicationPlan = { consumers?: unknown; publicPlatformPackages?: unknown }
 
 function consumerDependencies(target: string, roots: string[], packages: Map<string, SourcePackage>, allowed: (item: SourcePackage) => boolean) {
@@ -217,19 +217,21 @@ function verifiedTaggedManifest(root: string, directory: string, domain: Domain,
 
 async function verifyArchives(directory: string, manifest: Pick<Manifest, 'commit' | 'packages'>, sources: Map<string, SourcePackage>,
   pins: Map<string, Pin>, identities: Identities, nativeBundles: Set<string>) {
-  const packages = []
+  const packages = [], archives = []
   for (const item of manifest.packages) {
     const source = sources.get(item.name)!
     const pin = { name: item.name, version: item.version, sha256: item.sha256, domain: source.domain }
     assert.equal(item.version, source.version, `发布包版本与冻结源码不同：${item.name}`)
-    const native = await verifyNpmArchive(join(directory, archiveFile(item.sha256)), pin, item.bytes, identities, source)
+    const path = join(directory, archiveFile(item.sha256))
+    const native = await verifyNpmArchive(path, pin, item.bytes, identities, source)
+    archives.push({ ...pin, commit: manifest.commit, bytes: item.bytes, path })
     if (!pins.has(item.name)) continue
     assert.deepEqual(pin, pins.get(item.name), `选装包与正式发布不同：${item.name}`)
     pins.delete(item.name)
     if (native) nativeBundles.add(item.name)
     packages.push({ ...pin, commit: manifest.commit, bytes: item.bytes, ...(source.sharedRuntime && { sharedRuntime: source.sharedRuntime }) })
   }
-  return packages
+  return { packages, archives }
 }
 
 function publicationReader(root: string, data: any, lock: PluginSourceLocks, identities: Identities) {
@@ -273,7 +275,7 @@ export async function verifyPluginPublications(root: string, directory: string, 
   const sources = new Map(sourcePackages.map(item => [item.name, item]))
   const dir = resolve(directory), index = readFixedFile(join(dir, pluginPublicationIndex), identities)
   const reader = publicationReader(root, JSON.parse(index.toString('utf8')), lock, identities)
-  const packages = [], nativeBundles = new Set<string>()
+  const packages = [], archives = [], nativeBundles = new Set<string>()
   for (const domain of domains) {
     const pin = reader.publications[domain]
     checkLockedSource(lock, domain, pin?.commit, publishedCommits?.[domain])
@@ -281,14 +283,16 @@ export async function verifyPluginPublications(root: string, directory: string, 
     if (domain === 'business') assert.deepEqual(manifest.platform, reader.publications.platform, '业务插件测试所用的平台批次与锁不同')
     assert.deepEqual(manifest.packages.map(item => item.name).sort(),
       sourcePackages.filter(item => item.domain === domain).map(item => item.name).sort(), `归档包集合与冻结源码不同：${domain}`)
-    packages.push(...await verifyArchives(dir, { packages: manifest.packages, commit: pin.commit }, sources, pins, identities, nativeBundles))
+    const checked = await verifyArchives(dir, { packages: manifest.packages, commit: pin.commit }, sources, pins, identities, nativeBundles)
+    packages.push(...checked.packages)
+    archives.push(...checked.archives)
   }
   assert.equal(pins.size, 0, '选装包须出自已验证的发布')
   for (const [path, identity] of identities) {
     assert.deepEqual(bytesOf(physicalFile(path)), identity, `插件发布材料核验期间发生变化：${path}`)
   }
   return { binding: { schemaVersion: 1, indexSha256: digest(index), packages: packages.sort((a, b) => a.name.localeCompare(b.name)) },
-    identities: identities.filter(([path]) => path.startsWith(dir + '/')), nativeBundles }
+    identities: identities.filter(([path]) => path.startsWith(dir + '/')), archives, nativeBundles }
 }
 
 export function copyPluginPublicationEvidence(input: string, output: string, verified: VerifiedPublication) {

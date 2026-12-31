@@ -9,6 +9,9 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  checks: read
+  pull-requests: read
 
 concurrency:
   group: plugin-build-${{ github.ref }}
@@ -16,10 +19,9 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -30,6 +32,7 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: plugin-tool
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -41,3 +44,30 @@ jobs:
           PLUGIN_DOMAIN: ${{ inputs.domain }}
           GH_TOKEN: ${{ github.token }}
         run: node plugin-tool/tools/plugin-tag-package.mts plugin-tool "$PLUGIN_DOMAIN" "$PWD/source" "$RUNNER_TEMP/batch"
+  publication:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: plugin-tool
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - name: 核对 main 的签名制包状态
+        env:
+          PLUGIN_DOMAIN: ${{ inputs.domain }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node plugin-tool/tools/plugin-governance-ci.mts policy plugin-tool
+          node plugin-tool/tools/plugin-governance-ci.mts main plugin-tool "$PWD/source" "$PLUGIN_DOMAIN"

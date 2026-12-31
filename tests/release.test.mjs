@@ -20,7 +20,7 @@ import { verifyJourneyPluginArchives } from './journey-media.mts'
 import { selectRelease } from './deploy.mts'
 import { verifyCoreProof, verifyFrozenCompositionDirectories } from './journey-proof.mts'
 import { journeyBusinessPluginMedia } from './journey-plugin-runtime.mts'
-import { makeTaggedFixture, publicationFixture } from './plugin-publication-fixture.mjs'
+import { makeTaggedFixture, publicationFixture, writeBusinessCopies } from './plugin-publication-fixture.mjs'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
 import { retainPluginReleaseMedia, stagePluginReleaseMedia } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
 import { pluginArchiveName } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
@@ -351,6 +351,14 @@ async function bindPluginPublication(f) {
   originals.lock.consumers = { platform: [platform], management: [platform], [`business:${journeyAgentId}`]: [business] }
   const published = await verifyPluginPublications(root, evidence, originals.lock, originals.packages, publishedCommits)
   const binding = bindPluginConsumers(published, originals.lock, originals.packages)
+  const businessPackage = published.archives.find(item => item.domain === 'business')
+  const platformMedia = join(root, 'platform-media')
+  const copy = writeBusinessCopies(join(platformMedia, bundlePaths.business), journeyAgentId, businessPackage)
+  const standalonePlugin = join(root, 'agent-media', 'harness', copy.plugin)
+  mkdirSync(standalonePlugin, { recursive: true })
+  for (const name of ['cordis.patch.yml', 'index.js']) writeFileSync(join(standalonePlugin, name), readFileSync(join(copy.directory, name)))
+  originals.configuration.pluginPublicationTrust.businessCopies = copy.rules
+  originals.saveTrust()
   const snapshotPath = join(f.release, 'config.snapshot.json'), lockPath = join(f.release, 'workspace.lock.yaml')
   const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8')), locked = JSON.parse(readFileSync(lockPath, 'utf8'))
   f.runtimeMedia = Buffer.from('same Runtime archive fixture')
@@ -434,6 +442,23 @@ test('平台签发预检拒绝在实际介质中混入打包机的目录登记�
     await assert.rejects(preflightRelease(root, f.release), /平台 ZIP 携带打包机的现场状态/)
     rmSync(local, { recursive: true })
   }
+})
+
+test('签发预检拒绝外层 ZIP 摘要正确但替换了业务插件的介质', async t => {
+  const f = fixture(t, { directoryLayoutVersion: 3, plugins: true })
+  await bindPluginPublication(f)
+  const root = dirname(f.reportPath)
+  const media = join(root, 'platform-media')
+  const plugin = join(media, bundlePaths.business, 'agents', journeyAgentId,
+    'dsh-home/profiles/web/harness-bundle/plugins/index.js')
+  const original = readFileSync(plugin)
+  writeFileSync(plugin, Buffer.alloc(original.length, 0x61))
+  await zipCommand(['create', media, f.zipPath])
+  const bytesOnDisk = readFileSync(f.zipPath), sha256 = digest(bytesOnDisk)
+  Object.assign(f.manifest.artifacts[0], { size: bytesOnDisk.length, sha256 })
+  writeFileSync(f.manifestPath, bytes(f.manifest))
+  writeFileSync(f.zipPath + '.sha256', sha256 + '  platform.zip\n')
+  await assert.rejects(preflightRelease(root, f.release), /介质中的业务插件与签名归档不同/)
 })
 
 test('七仓签发核对安装工作树、双仓签名标签和归档原件', async t => {

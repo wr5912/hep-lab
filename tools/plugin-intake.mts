@@ -144,3 +144,27 @@ export async function intakePluginTags(root: string, fields: Fields, previous: a
     return candidate
   } finally { rmSync(stage, { recursive: true, force: true }) }
 }
+
+/** CI 缓存缺失时重建登记的原件，回读锁定清单后才允许消费。 */
+export async function restorePinnedPluginOriginals(root: string, fields: Fields) {
+  const tags = fields.pluginSources.tags as Record<Domain, TagPin>
+  const target = pluginOriginalsPath(root, tags)
+  if (existsSync(target)) return target
+  const stage = mkdtempSync(join(directory(root, '.hep/operations', true), 'plugin-restore-'))
+  try {
+    const index = join(stage, 'originals')
+    mkdirSync(index, { mode: 0o700 })
+    let platform: TaggedBatch | undefined
+    for (const domain of domains) {
+      const pin = tags[domain]
+      const batch = await buildTagPackage(root, domain, pin.tag, join(stage, domain), platform, pin.objectId)
+      assert.deepEqual(batch.pin, pin, `从签名标签重建的归档与正式原件不同：${domain}`)
+      stageBatch(index, domain, batch)
+      if (domain === 'platform') platform = batch
+    }
+    writeFileSync(join(index, pluginPublicationIndex), json({ schemaVersion: 3, tags }), { mode: 0o600 })
+    await checkedOriginals(root, index, fields)
+    await retainIndex(root, index, target, fields)
+    return target
+  } finally { rmSync(stage, { recursive: true, force: true }) }
+}

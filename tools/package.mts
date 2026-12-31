@@ -14,6 +14,7 @@ export { repositorySnapshot } from './hep-lab-repos.mts'
 import { assetContractLock, readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, recordCandidateWorktree,
   type CandidatePaths } from './release-directory-evidence.mts'
+import { businessPluginGitSource, verifyBusinessPluginConsumption } from './plugin-consumption.mts'
 import { bindPluginConsumers, copyPluginPublicationEvidence, verifyPluginPublications } from './plugin-publication.mts'
 import { domains, json, type Domain, type ReleasePin } from './plugin-release-contract.mts'
 import { importPluginOriginals, intakePluginTags, pluginOriginalsPath } from './plugin-intake.mts'
@@ -35,7 +36,7 @@ const git = (root: string, args: string[]) => execFileSync('git', ['-C', root, .
 const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
 const sha256Pattern = /^[0-9a-f]{64}$/
 const packageInputKeys = ['environment', 'arch', 'image', 'runtime', 'config', 'assetContract'] as const
-export const candidateBuildChecks = ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'data-C-DEP-07'] as const
+export const candidateBuildChecks = ['C-CFG-02', 'C-CFG-03', 'C-CFG-04', 'C-CON-02', 'C-DEP-07', 'C-DOC-04', 'C-EXT-02', 'data-C-DEP-07'] as const
 type CandidateBuildCheck = typeof candidateBuildChecks[number]
 
 function platformSource(root: string) {
@@ -213,17 +214,18 @@ async function freezeCandidateSources(root: string, publicationInput?: string) {
   }
   const originals = publicationInput ?? pluginOriginalsPath(root, lock.pluginSources.tags)
   if (!existsSync(resolve(root, originals))) throw Error('缺少七仓插件原件；请恢复原件或提供 --plugin-publications')
-  const publication = await freezePluginPublication(root, originals, lock.pluginSources)
+  const publication = await freezePluginPublication(root, originals, lock.pluginSources, business, repositories.business_agents.commit)
   return { repositories, lock, paths, directoryLayoutVersion, publication, inspectArchive: imageArchiveInspection() }
 }
 
 async function freezePluginPublication(root: string, input: string,
-  lock: Parameters<typeof verifyPluginPublications>[2] & Parameters<typeof bindPluginConsumers>[1]) {
+  lock: Parameters<typeof verifyPluginPublications>[2] & Parameters<typeof bindPluginConsumers>[1], business: string, commit: string) {
   const sources = await verifyWorkspacePluginSources(root)
   assert.ok(sources, '七仓正式候选缺少插件仓冻结来源')
   const directory = resolve(root, input)
   const verified = await verifyPluginPublications(root, directory, lock, sources.packages, sources.publishedCommits)
   const binding = bindPluginConsumers(verified, lock, sources.packages)
+  verifyBusinessPluginConsumption(root, businessPluginGitSource(business, commit), verified)
   return { directory, sources, verified, binding }
 }
 
@@ -319,7 +321,7 @@ export function candidateChecker(program: string, platformCommit: string) {
 }
 
 function checkCandidateBuild(root: string, out: string, candidate: Pick<BuildScope, 'commits' | 'paths' | 'createdAt'>,
-  { runner, checkerVersion }: ReturnType<typeof candidateChecker>) {
+  { runner, checkerVersion }: ReturnType<typeof candidateChecker>, originals: string) {
   const workspaceRoot = realpathSync(root)
   const exitCodes: Record<string, number> = {}
   const worktrees = new Map<keyof CandidatePaths, string>()
@@ -327,7 +329,8 @@ function checkCandidateBuild(root: string, out: string, candidate: Pick<BuildSco
     const { path, id } = buildTarget(workspaceRoot, candidate.paths, label)
     assert.equal(realpathSync(path), path, `构建检查 ${label} 需要实体仓库`)
     const report = join(out, 'evidence', `${label}.json`)
-    const result = spawnSync(process.execPath, [runner, '--root', path, '--point', 'B', '--id', id, '--strict', '--json'], { stdio: ['ignore', 'pipe', 'inherit'] })
+    const result = spawnSync(process.execPath, [runner, '--root', path, '--point', 'B', '--id', id, '--strict', '--json'], { stdio: ['ignore', 'pipe', 'inherit'],
+      env: { ...process.env, HEP_LAB_PLUGIN_PUBLICATIONS: originals } })
     if (result.stdout?.length) writeFileSync(report, result.stdout, { mode: 0o600, flag: 'wx' })
     if (result.status !== 0 || result.error || !result.stdout?.length) throw new Error(`正式候选构建前检查 ${id} 未通过，检查原件 ${report}`, { cause: result.error })
     exitCodes[label] = result.status
@@ -824,7 +827,9 @@ async function captureSourceChecks(root: string, out: string, frozen: FrozenSour
   const checker = candidateChecker(join(root, paths.platform), repositories.platform.commit)
   const commits = Object.fromEntries(Object.entries(repositories).map(([id, repo]) => [id, repo.commit]))
   const candidate = { paths, commits, directoryLayoutVersion, createdAt }
-  const { evidence: build, worktrees } = checkCandidateBuild(root, out, candidate, checker)
+  const { verifyFrozenWorkspaceBusinessBuilds } = await import('../harness-engineering-platform/packages/tooling/hep-deploy/business-build.mts')
+  await verifyFrozenWorkspaceBusinessBuilds(join(root, paths.data), join(root, paths.business_agents), commits.business_agents, true)
+  const { evidence: build, worktrees } = checkCandidateBuild(root, out, candidate, checker, frozen.publication.directory)
   const directories = await captureCandidateDirectories(root, out, candidate, checker, worktrees)
   return { build, directories }
 }

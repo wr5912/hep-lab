@@ -66,6 +66,56 @@
   ],
   "directory_layout_version": 3,
   "pluginPublicationTrust": {
+    "businessCopies": {
+      "security-operations-expert": {
+        "security-operations-common.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "."
+        },
+        "attachment-reader/security-workbooks.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "attachment-reader"
+        },
+        "inspection-report-card/security-report-card.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "inspection-report-card"
+        },
+        "security-operations-ui/security-operations-ui.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "security-operations-ui"
+        },
+        "dsh-voice-hub/src/voice-controls.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "dsh-voice-hub/src"
+        },
+        "dsh-voice-hub/src/voice-model-assets.SHA256SUMS": {
+          "package": "@hep-business/voice-model-assets",
+          "directory": "src"
+        },
+        "dsh-voice-hub/src/voice-processing.SHA256SUMS": {
+          "package": "@hep-business/voice-processing",
+          "directory": "src"
+        },
+        "dsh-voice-hub/scripts/voice-processing.SHA256SUMS": {
+          "package": "@hep-business/voice-processing",
+          "directory": "scripts"
+        },
+        "dsh-voice-hub/src/voice-settings.SHA256SUMS": {
+          "package": "@hep-business/voice-settings",
+          "directory": "src"
+        },
+        "security-report-download/SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "member": "security-report-download/runtime.js",
+          "output": "client.js",
+          "template": "client.js.in"
+        },
+        "dsh-voice-hub/assets/kws/SHA256SUMS": null,
+        "dsh-think-zh/upstream-artifacts.SHA256SUMS": null,
+        "dsh-ui-html/upstream-artifacts.SHA256SUMS": null,
+        "dsh-voice-hub/vendor/SHA256SUMS": null
+      }
+    },
     "workflowCommits": {
       "platform": "1b3ac1af399926bada8ba75c9d3e709df05493df",
       "business": "1b3ac1af399926bada8ba75c9d3e709df05493df"

@@ -17,6 +17,11 @@ const historicalTagObjects = {
   business: 'ca098617328f6cf4b7bc73aef5c91c0e10401c61',
 }
 
+const historicalTagChecks = {
+  platform: 160406898879,
+  business: 160409281127,
+}
+
 export function pluginTagBranch(domain: Domain, source: TagSource) {
   return historicalTagObjects[domain] === source.objectId ? historicalReleaseBranch : branch
 }
@@ -45,6 +50,12 @@ export function validateTagPin(pin: TagPin) {
   assert.ok(hex.test(pin.manifestSha256), '插件归档清单摘要无效')
 }
 
+export class UnsignedPluginInputs extends Error {
+  constructor(paths: string[]) {
+    super(`插件制包输入已改变，请登记对应的签名标签：${paths.join('、')}`)
+  }
+}
+
 export function verifyTagWorkspaceSource(root: string, commit: string, pin: TagPin) {
   validateTagPin(pin)
   assert.match(commit, sha)
@@ -58,7 +69,7 @@ export function verifyTagWorkspaceSource(root: string, commit: string, pin: TagP
   const changed = pluginGit(root, ['--no-replace-objects', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
     '--ignore-submodules=none', '--name-only', '-z', pin.commit, commit, '--']).toString().split('\0').filter(Boolean)
   const inputs = changed.filter(path => !allowed.has(path))
-  assert.ok(!inputs.length, `插件制包输入已改变，请登记对应的签名标签：${inputs.join('、')}`)
+  if (inputs.length) throw new UnsignedPluginInputs(inputs)
   return pin.commit
 }
 
@@ -96,7 +107,39 @@ async function queryGitHub(path: string) {
   return response.json()
 }
 
-export async function fetchPluginTag(root: string, domain: Domain, tag: string, checkout: string, pinnedObject?: string) {
+function archiveCheck(check: any, head: string) {
+  return integer(check?.id) && check.app?.id === 15368 && check.name === 'verify / build'
+    && check.conclusion === 'success' && check.head_sha === head
+}
+
+async function checkRunProvenance(root: string, api: string, check: any, pull: any, historical: boolean) {
+  const job = await queryGitHub(`${api}/actions/jobs/${check.id}`)
+  if (job.id !== check.id || job.head_sha !== pull.head.sha || job.name !== 'verify / build' || job.conclusion !== 'success'
+    || job.check_run_url !== `https://api.github.com/${api}/check-runs/${check.id}` || !integer(job.run_id)) return false
+  const run = await queryGitHub(`${api}/actions/runs/${job.run_id}`)
+  if (run.event !== 'pull_request' || run.path !== '.github/workflows/plugins.yml' || run.head_sha !== pull.head.sha
+    || run.head_branch !== pull.head.ref || run.head_repository?.id !== pull.head.repo?.id || run.check_suite_id !== check.check_suite?.id
+    || (!historical && run.display_title !== `Plugin PR #${pull.number}`)) return false
+  const references = run.referenced_workflows?.filter((item: any) => sha.test(item.sha)
+    && item.path === `wr5912/hep-lab/.github/workflows/plugin-build.yml@${item.sha}`) ?? []
+  if (references.length !== 1) return false
+  try {
+    pluginGit(root, ['--no-replace-objects', 'merge-base', '--is-ancestor', references[0].sha, 'HEAD'])
+    return true
+  } catch { return false }
+}
+
+async function checkedArchiveRun(root: string, api: string, pull: any, checkId?: number, historical = false) {
+  assert.ok(checkId === undefined || integer(checkId), '插件归档检查 ID 无效')
+  const checks = checkId ? [await queryGitHub(`${api}/check-runs/${checkId}`)]
+    : (await queryGitHub(`${api}/commits/${pull.head.sha}/check-runs?filter=all&per_page=100`)).check_runs
+  for (const check of checks.filter((item: any) => archiveCheck(item, pull.head.sha)).sort((a: any, b: any) => a.id - b.id)) {
+    if (await checkRunProvenance(root, api, check, pull, historical)) return check.id
+  }
+  throw new Error('缺少与合入 PR 及受信归档工作流对应的通过检查')
+}
+
+export async function fetchPluginTag(root: string, domain: Domain, tag: string, checkout: string, pinnedObject?: string, pinnedCheck?: number) {
   assert.match(tag, versionTag, '正式插件标签须为 plugins-vX.Y.Z')
   const repo = repositories[domain]
   const remote = `https://github.com/${repo.name}.git`
@@ -106,7 +149,7 @@ export async function fetchPluginTag(root: string, domain: Domain, tag: string, 
   pluginGit(checkout, ['fetch', '--quiet', '--no-tags', 'origin', `${tagRef}:${tagRef}`])
   const objectId = pluginGit(checkout, ['rev-parse', tagRef + '^{tag}']).toString().trim()
   const commit = pluginGit(checkout, ['rev-parse', tagRef + '^{commit}']).toString().trim()
-  if (pinnedObject) assert.equal(objectId, pinnedObject, '远端平台标签与业务仓锁定对象不同')
+  if (pinnedObject) assert.equal(objectId, pinnedObject, '远端插件标签与锁定对象不同')
   const source = { tag, objectId, commit }
   const raw = pluginGit(checkout, ['cat-file', 'tag', objectId])
   verifyPluginTag(domain, source, raw, pluginSigningKeys(root, domain))
@@ -128,12 +171,11 @@ export async function fetchPluginTag(root: string, domain: Domain, tag: string, 
   assert.equal(merged.length, 1, '插件标签须指向经目标分支 PR 合入的提交')
   const pull = merged[0]
   assert.ok(integer(pull.number) && sha.test(pull.head?.sha), '插件 PR 记录不完整')
-  const { check_runs } = await queryGitHub(`${api}/commits/${pull.head.sha}/check-runs?filter=latest&per_page=100`)
-  const checks = check_runs.filter((check: any) => check.app?.id === 15368 && check.name === 'verify / build'
-    && check.conclusion === 'success' && check.head_sha === pull.head.sha)
-  assert.equal(checks.length, 1, '缺少针对合入 PR 源码的归档检查')
-  assert.ok(integer(checks[0].id), '缺少 GitHub 检查 ID')
-  const merge: MergeEvidence = { pull: pull.number, head: pull.head.sha, check: checks[0].id }
+  const historical = publishedOn !== branch
+  const historicalCheck = historical ? historicalTagChecks[domain] : undefined
+  if (historical && pinnedCheck !== undefined) assert.equal(pinnedCheck, historicalCheck, '存量签名标签的归档检查不同')
+  const check = await checkedArchiveRun(root, api, pull, pinnedCheck ?? historicalCheck, historical)
+  const merge: MergeEvidence = { pull: pull.number, head: pull.head.sha, check }
   pluginGit(checkout, ['checkout', '--quiet', '--detach', commit])
   return { source, raw, merge }
 }

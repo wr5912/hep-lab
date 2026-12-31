@@ -8,6 +8,7 @@ usage() {
   tools/hep-lab status|pull [参数]
   tools/hep-lab package|lock [参数]
   tools/hep-lab plugin platform-dependency <平台签名标签>
+  tools/hep-lab plugin sync-business <智能体 ID>
   tools/hep-lab runtime build|verify|export|import [参数]
   tools/hep-lab image-cache export|import [--arch amd64|arm64] [--directory <备份目录>]
   tools/hep-lab release --release <候选批次目录> --preflight
@@ -34,8 +35,12 @@ case "${1:-help}" in
   package|lock) exec "$HEP_NODE" "$tools_dir/package.mts" "$@" ;;
   plugin)
     shift
-    if [[ $# != 2 || "$1" != platform-dependency ]]; then usage >&2; exit 2; fi
-    exec "$HEP_NODE" "$tools_dir/plugin-tag-package.mts" "$HEP_LAB_ROOT" "$@"
+    if [[ $# != 2 ]]; then usage >&2; exit 2; fi
+    case "$1" in
+      platform-dependency) exec "$HEP_NODE" "$tools_dir/plugin-tag-package.mts" "$HEP_LAB_ROOT" "$@" ;;
+      sync-business) exec "$HEP_NODE" "$tools_dir/plugin-consumption.mts" "$HEP_LAB_ROOT" "$2" ;;
+      *) usage >&2; exit 2 ;;
+    esac
     ;;
   release) shift; exec "$HEP_NODE" "$tools_dir/release.mts" "$@" ;;
   image-cache) shift; exec "$HEP_NODE" "$tools_dir/image-cache-backup.mts" "$@" ;;

@@ -165,3 +165,21 @@ export function makeTaggedFixture(root, fixture, repositories) {
     return { tags, lock: { ...lock, tags }, keys }
   } finally { rmSync(scratch, { recursive: true, force: true }) }
 }
+
+export function writeBusinessCopies(root, agent, publication) {
+  const plugin = 'dsh-home/profiles/web/harness-bundle/plugins', base = join(root, 'agents', agent)
+  const directory = join(base, plugin)
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(base, 'harness.yaml'), 'schema_version: "3.0"\nloadable_assets: {home: dsh-home, profile: web}\n')
+  const names = ['cordis.patch.yml', 'index.js'], checksums = []
+  for (const name of names) {
+    const bytes = execFileSync('tar', ['-xOzf', publication.path, '--', 'package/' + name])
+    writeFileSync(join(directory, name), bytes)
+    checksums.push(`${digest(bytes)}  ${name}`)
+  }
+  const manifest = join(directory, 'artifacts.json')
+  const sums = join(directory, 'fixture.SHA256SUMS')
+  writeFileSync(manifest, json({ schemaVersion: 1, groups: [{ checksums: `${plugin}/fixture.SHA256SUMS`, files: names }] }))
+  writeFileSync(sums, checksums.join('\n') + '\n')
+  return { directory, manifest, sums, plugin, rules: { [agent]: { 'fixture.SHA256SUMS': { package: publication.name, directory: '.' } } } }
+}

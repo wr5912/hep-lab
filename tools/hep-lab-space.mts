@@ -712,12 +712,26 @@ function disabledWorkspaceCheck(id: string, applicable: boolean, reason: string)
   return { id, path: '.', status: applicable ? 'not_run' : 'not_applicable', reason }
 }
 
-async function inspectWorkspacePlugins(root: string, verification: ReturnType<typeof verify>, checks: WorkspaceCheckRow[], issues: string[]) {
-  if ('platform_plugins' in verification.repositories) {
-    return workspaceCheckRecorder(checks, issues)('plugin-sources', '.', () => verifyWorkspacePluginSources(root))
+async function inspectWorkspacePlugins(root: string, verification: ReturnType<typeof verify>, checks: WorkspaceCheckRow[], issues: string[], fast: boolean) {
+  if (!('platform_plugins' in verification.repositories)) {
+    checks.push(disabledWorkspaceCheck('plugin-sources', !verification.valid,
+      verification.valid ? '安装或历史工作区按原范围核对' : '仓库来源未通过'))
+    return
   }
-  checks.push(disabledWorkspaceCheck('plugin-sources', !verification.valid,
-    verification.valid ? '安装或历史工作区按原范围核对' : '仓库来源未通过'))
+  const check = workspaceCheckRecorder(checks, issues)
+  const sources = await check('plugin-sources', '.', () => verifyWorkspacePluginSources(root))
+  if (fast || !verification.valid || !sources) {
+    checks.push(disabledWorkspaceCheck('plugin-consumption', true, fast ? '快速模式只检查冻结的插件源码' : '来源检查未通过'))
+    return sources
+  }
+  await check('plugin-consumption', '.', async () => {
+    const { verifyWorkspacePluginConsumption, businessPluginWorktreeSource, businessPluginGitSource } = await import('./plugin-consumption.mts')
+    const lock = readWorkspaceLock(root)
+    const business = join(root, repositoryPathsFor(root).business_agents)
+    const source = businessPluginWorktreeSource(business, businessPluginGitSource(business, lock.repositories.business_agents.commit))
+    return verifyWorkspacePluginConsumption(root, { source, sources })
+  })
+  return sources
 }
 
 export async function verifyWorkspaceLayout(root: string, fast = false, historical = false) {
@@ -728,7 +742,7 @@ export async function verifyWorkspaceLayout(root: string, fast = false, historic
     { id: 'repository-sources', path: '.', status: result.valid ? 'passed' : 'failed' },
     { id: 'directory-layout', path: '.', status: layout.ok ? 'passed' : 'failed' },
   ]
-  const plugins = await inspectWorkspacePlugins(root, result, checks, issues)
+  const plugins = await inspectWorkspacePlugins(root, result, checks, issues, fast)
   if (!fast && result.valid) await verifyStaticWorkspace(root, checks, issues)
   else for (const id of ['hep-check', 'business-assets', 'repository-governance', 'frozen-lfx-sources']) {
     checks.push(disabledWorkspaceCheck(id, true, fast ? '快速模式' : '仓库来源未通过'))

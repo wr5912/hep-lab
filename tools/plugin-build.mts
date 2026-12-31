@@ -87,7 +87,9 @@ function installAndTest({ directory, run }: BuildContext, install: string, items
   const requirements = { ...deps }
   for (const item of items) requirements[item.name] = `file:${join(directory, archiveFile(item.sha256))}`
   writeFileSync(join(install, 'package.json'), json({ name: 'hep-plugin-archive-test', private: true, type: 'module', dependencies: requirements }))
-  run(pnpm, ['install', '--offline', '--ignore-scripts', '--no-frozen-lockfile'], install)
+  run(pnpm, ['install', '--lockfile-only', '--ignore-scripts', '--prefer-offline'], install)
+  run(pnpm, ['fetch', '--ignore-scripts', '--prefer-offline'], install)
+  run(pnpm, ['install', '--offline', '--ignore-scripts', '--frozen-lockfile'], install)
   const test = join(install, 'archive.test.mjs')
   writeFileSync(test, `
 import assert from 'node:assert/strict'

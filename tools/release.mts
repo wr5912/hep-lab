@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createReadStream, lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { verifyCoreProof } from '../tests/journey-proof.mts'
@@ -15,10 +15,12 @@ import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, veri
 import { releaseResilienceReport, resilienceReportIssue, resilienceSourcePath, verifyResilienceSourceReceipt } from './resilience-evidence.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleReport, recordCandidateWorktree, requireFrozenLfxDirectoryList, verifySourceDirectoryReport,
   verifyWorkspaceDirectoryReport, workspaceDirectoryReport, type CandidatePaths } from './release-directory-evidence.mts'
-import { bindPluginConsumers, verifyPluginPublications } from './plugin-publication.mts'
+import { bindPluginConsumers, verifyPluginPublications, type VerifiedPublication } from './plugin-publication.mts'
 import { verifyPluginReleaseArchive } from '../harness-engineering-platform/packages/tooling/hep-deploy/plugin-release-media.mts'
 import { readSelectedZipFiles } from '../harness-engineering-platform/packages/tooling/hep-deploy/zip.mts'
 import { bundlePaths } from '../harness-engineering-platform/packages/tooling/hep-deploy/bundle-layout.mts'
+import { businessPluginCopyRules, verifyBusinessPluginConsumption, type BusinessPluginSource } from './plugin-consumption.mts'
+import { businessArtifactMediaDirectory } from '../harness-engineering-platform/packages/tooling/hep-deploy/workspace-artifacts.mts'
 import { runtimeArchiveName } from '../harness-engineering-platform/packages/tooling/hep-deploy/runtime-bundle.mts'
 import { platformHostStatePaths } from '../harness-engineering-platform/packages/tooling/hep-deploy/state.mts'
 import { writePersistentOutput } from './storage.mts'
@@ -145,12 +147,13 @@ function assertCandidateLock(locked: any, manifest: any, snapshot: any, commits:
 
 }
 
-function verifyCandidateBuildChecks(directory: string, { manifest, commits, paths, snapshot }: ReturnType<typeof readReleaseCandidate>) {
+function verifyCandidateBuildChecks(directory: string, { manifest, commits, paths, snapshot }: ReturnType<typeof readReleaseCandidate>, historical?: boolean) {
   const binding = manifest.buildCheckEvidence
   assert.ok(binding?.schemaVersion === 1 && binding.sourceSha256 === manifest.sourceSha256, '候选缺少绑定本批次的构建前检查原件')
   assert.ok(typeof binding.checkerVersion === 'string' && binding.checkerVersion, '候选缺少构建前检查器版本')
-  assert.deepEqual(Object.keys(binding.reports ?? {}).sort(), [...candidateBuildChecks], '候选构建前检查原件集合不全')
-  assert.deepEqual(Object.keys(binding.exitCodes ?? {}).sort(), [...candidateBuildChecks], '候选构建前检查退出码集合不全')
+  const required = candidateBuildChecks.filter(id => id !== 'C-EXT-02' || !historical || Object.hasOwn(binding.reports ?? {}, id))
+  assert.deepEqual(Object.keys(binding.reports ?? {}).sort(), required, '候选构建前检查原件集合不全')
+  assert.deepEqual(Object.keys(binding.exitCodes ?? {}).sort(), required, '候选构建前检查退出码集合不全')
   assert.ok(typeof binding.workspaceRoot === 'string' && binding.workspaceRoot === resolve(binding.workspaceRoot), '构建检查缺少实体仓根')
   const lockPath = join(directory, 'workspace.lock.yaml')
   const lockIdentity = fileIdentity(regularFile(lockPath))
@@ -162,7 +165,7 @@ function verifyCandidateBuildChecks(directory: string, { manifest, commits, path
   const identities: Array<[string, number[]]> = [[lockPath, lockIdentity]]
   const worktrees = new Map<keyof CandidatePaths, string>()
   let checker: unknown
-  for (const id of candidateBuildChecks) {
+  for (const id of required) {
     assert.equal(binding.exitCodes[id], 0, `候选构建前检查 ${id} 退出码非零`)
     const path = join(directory, 'evidence', `${id}.json`)
     identities.push([path, fileIdentity(regularFile(path))])
@@ -228,7 +231,7 @@ async function verifyCandidatePluginPublications(root: string, directory: string
   const binding = bindPluginConsumers(published, buildChecks.locked.pluginSources, directoryChecks.pluginSources.packages)
   assert.deepEqual(binding, expected, '七仓候选插件发布原件与预检时的信任、制品、测试或选装绑定不同')
   buildChecks.identities.push(...published.identities)
-  return binding
+  return { binding, published }
 }
 
 function readJourneyReport(reportPath: string, candidate: ReturnType<typeof readReleaseCandidate>, pluginMedia?: PluginReleaseMedia) {
@@ -370,7 +373,7 @@ function issueReceipt(root: string, directory: string, binding: Record<string, u
 }
 
 export async function verifyCandidateEvidence(root: string, directory: string, candidate: ReturnType<typeof readReleaseCandidate>, historical?: boolean) {
-  const buildChecks = verifyCandidateBuildChecks(directory, candidate)
+  const buildChecks = verifyCandidateBuildChecks(directory, candidate, historical)
   if (candidate.snapshot.schemaVersion === 2) {
     const receipt = candidate.manifest.resilience
     assert.equal(receipt.report, releaseResilienceReport, '候选韧性报告路径不符')
@@ -390,11 +393,11 @@ export async function verifyCandidateEvidence(root: string, directory: string, c
   }
   const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks, historical)
   const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks)
-  return { buildChecks, directoryChecks, pluginPublications }
+  return { buildChecks, directoryChecks, pluginPublications: pluginPublications?.binding, signedPlugins: pluginPublications?.published }
 }
 
 async function checkCandidateArchive(directory: string, artifact: { path: string; size: number; sha256: string },
-  runtime: { entry: string; sha256: string }, plugins: PluginReleaseMedia, agent?: string) {
+  runtime: { entry: string; sha256: string }, plugins: PluginReleaseMedia, verifyBusiness: (path: string) => Promise<unknown>, agent?: string) {
   const path = resolve(directory, artifact.path)
   assert.ok(isWithin(directory, path), '候选 ZIP 须位于本批目录')
   const sidecar = path + '.sha256'
@@ -405,8 +408,58 @@ async function checkCandidateArchive(directory: string, artifact: { path: string
   assert.equal(measured.sha256, artifact.sha256, '候选 ZIP 实际摘要与清单不同')
   await verifyRuntimeZip(path, runtime.entry, runtime.sha256, agent === undefined)
   await verifyPluginReleaseArchive(path, plugins, agent)
+  await verifyBusiness(path)
   assert.deepEqual(fileIdentity(regularFile(path)), measured.identity, '预检期间候选 ZIP 发生变化')
   return { path: artifact.path, sha256: measured.sha256 }
+}
+
+type ConsumedPlugins = ReturnType<typeof verifyBusinessPluginConsumption>
+
+async function businessConsumptionSource(root: string, archive: string): Promise<BusinessPluginSource> {
+  const prefix = bundlePaths.business + '/'
+  const metadata = new Map<string, Buffer>()
+  const harness = /^agents\/([a-z0-9]+(?:-[a-z0-9]+)*)\/harness\.yaml$/u
+  const pluginFiles = new Map(Object.entries(businessPluginCopyRules(root)).map(([agent, groups]) =>
+    [agent, new Set(Object.entries(groups).flatMap(([file, rule]) =>
+      rule && 'template' in rule ? [file, posix.join(posix.dirname(file), rule.template)] : [file]))]))
+  const declaration = /^agents\/([^/]+)\/dsh-home\/profiles\/(?:web|sdk)\/harness-bundle\/plugins\/(.+)$/u
+  await readSelectedZipFiles(archive, name => {
+    if (!name.startsWith(prefix)) return
+    const path = name.slice(prefix.length)
+    const match = declaration.exec(path)
+    if (harness.test(path) || match && (match[2] === 'artifacts.json' || pluginFiles.get(match[1])?.has(match[2]))) return 1024 * 1024
+  }, async (name, stream) => {
+    const bytes: Buffer[] = []
+    for await (const chunk of stream) bytes.push(chunk)
+    metadata.set(name.slice(prefix.length), Buffer.concat(bytes))
+  })
+  return { agents: [...metadata.keys()].flatMap(path => harness.exec(path)?.[1] ?? []), read: path => metadata.get(path) }
+}
+
+async function verifyConsumedPluginFiles(archive: string, files: ConsumedPlugins, agent?: string) {
+  const selected = files.filter(file => !agent || file.agent === agent)
+  const requests = new Map<string, { bytes: number; sha256: string }>()
+  const inline = (file: ConsumedPlugins[number]) => agent ? 'harness/' + file.path.split('/').slice(2).join('/') : bundlePaths.business + '/' + file.path
+  const stored = (file: ConsumedPlugins[number]) => businessArtifactMediaDirectory + '/' + file.sha256
+  for (const file of selected) {
+    requests.set(inline(file), file)
+    if (!agent) requests.set(stored(file), file)
+  }
+  const seen = await readSelectedZipFiles(archive, name => requests.get(name)?.bytes, async (name, stream, size) => {
+    const expected = requests.get(name)!
+    assert.equal(size, expected.bytes, `介质中的业务插件大小与签名归档不同：${name}`)
+    const hash = createHash('sha256')
+    for await (const part of stream) hash.update(part)
+    assert.equal(hash.digest('hex'), expected.sha256, `介质中的业务插件与签名归档不同：${name}`)
+  })
+  for (const file of selected) assert.ok(seen.has(inline(file)) || !agent && seen.has(stored(file)), `介质缺少签名业务插件：${file.path}`)
+}
+
+export async function verifyPlatformPluginConsumption(root: string, path: string, signed: VerifiedPublication) {
+  const source = await businessConsumptionSource(root, path)
+  const files = verifyBusinessPluginConsumption(root, source, signed)
+  await verifyConsumedPluginFiles(path, files)
+  return files
 }
 
 type ExpectedCandidate = {
@@ -426,18 +479,21 @@ export async function preflightRelease(root: string, releaseDirectory: string, p
     config: snapshot.config, runtime: snapshot.runtime, assetContract: snapshot.assetContract, image: snapshot.image,
   }, expected), '候选双包与本次任务冻结的来源或打包选项不一致')
   progress?.('正在核对七仓来源和插件原件')
-  const { buildChecks, directoryChecks, pluginPublications } = await verifyCandidateEvidence(root, directory, candidate)
-  assert.ok(pluginPublications, '缺少已核验的插件原件')
+  const { buildChecks, directoryChecks, pluginPublications, signedPlugins } = await verifyCandidateEvidence(root, directory, candidate)
+  assert.ok(pluginPublications && signedPlugins, '缺少已核验的插件原件')
   const images = snapshot.image.archiveSha256
   progress?.('正在核对实际平台 ZIP')
-  const artifacts = [await checkCandidateArchive(directory, release.artifact, { entry: `${bundlePaths.images}/${runtimeArchiveName}`, sha256: images }, pluginPublications)]
+  let consumed: ConsumedPlugins = []
+  const artifacts = [await checkCandidateArchive(directory, release.artifact,
+    { entry: `${bundlePaths.images}/${runtimeArchiveName}`, sha256: images }, pluginPublications,
+    async path => { consumed = await verifyPlatformPluginConsumption(root, path, signedPlugins) })]
   if (manifest.kind === 'all') {
     const standalone = manifest.artifacts.filter((item: { path: string }) => /^agent-bundles\/[^/]+\.zip$/u.test(item.path))
     assert.equal(standalone.length, 1, '联合候选缺少唯一的独立 ZIP')
     assert.ok(typeof manifest.agent === 'string' && manifest.agent.length, '联合候选须声明独立智能体')
     progress?.('正在核对实际独立 ZIP')
     artifacts.push(await checkCandidateArchive(directory, standalone[0], { entry: `images/${runtimeArchiveName}`, sha256: images },
-      pluginPublications, manifest.agent))
+      pluginPublications, path => verifyConsumedPluginFiles(path, consumed, manifest.agent), manifest.agent))
   }
   assert.ok(manifestBytes.equals(readFileSync(manifestPath)) && snapshotBytes.equals(readFileSync(snapshotPath)), '候选清单在预检期间发生变化')
   for (const [path, identity] of buildChecks.identities) {
@@ -455,7 +511,7 @@ export async function acceptRelease(options: { root: string; release: string; re
   const candidate = readReleaseCandidate(root, directory, { historical: options.historical })
   const { release, manifest, manifestPath, manifestBytes, snapshot, snapshotPath, snapshotBytes, commits } = candidate
   if (snapshot.schemaVersion !== 2 && !options.dryRun) throw Error('历史候选仅供复核，当前签发需要新版工作区锁')
-  const { buildChecks, directoryChecks, pluginPublications } = await verifyCandidateEvidence(root, directory, candidate, options.historical)
+  const { buildChecks, directoryChecks, pluginPublications, signedPlugins } = await verifyCandidateEvidence(root, directory, candidate, options.historical)
   const reportPath = resolve(root, options.report)
   const journey = readJourneyReport(reportPath, candidate, pluginPublications)
   const { report, reportBytes, finished, manifestSha256, archiveSha256 } = journey
@@ -505,6 +561,11 @@ export async function acceptRelease(options: { root: string; release: string; re
   if (pluginPublications) {
     await verifyPluginReleaseArchive(release.archive, pluginPublications)
     await verifyPluginReleaseArchive(standalone.archive, pluginPublications, journeyAgentId)
+    if (!options.historical) {
+      assert.ok(signedPlugins, '缺少签名业务插件原件')
+      const consumed = await verifyPlatformPluginConsumption(root, release.archive, signedPlugins)
+      await verifyConsumedPluginFiles(standalone.archive, consumed, journeyAgentId)
+    }
   }
   options.progress?.('正在复核包与验收证据的发布绑定')
   assert.ok(sidecarBytes.equals(readFileSync(sidecar)), '签发过程中平台 ZIP 随包摘要发生变化')

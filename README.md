@@ -73,6 +73,8 @@ git push origin refs/tags/plugins-v1.0.0
 
 升级业务插件依赖的平台版本时，运行 `./tools/hep-lab plugin platform-dependency <平台签名标签>`。将验签后生成的 JSON 写入业务插件仓的版本锁。PR 的 `verify / build` 用该平台版本的实际归档完成兼容验证，合入后再给业务仓签发版本。
 
+签名标签登记后，运行 `./tools/hep-lab plugin sync-business <智能体 ID>`，从正式归档同步业务插件及 SHA-256 清单。业务 PR、完整工作区检查、正式构建和签发预检使用同一份消费规则。
+
 ```bash
 ./tools/hep-lab lock --platform-tag plugins-v1.0.0 --business-tag plugins-v1.0.0 --output .hep/evidence/<交接目录>
 ```
