@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createRequire } from 'node:module'
@@ -100,6 +100,16 @@ function inspect(repository: Repository, untrackedFiles: 'all' | 'normal' = 'all
 
 export function listRepositories(root: string, untrackedFiles: 'all' | 'normal' = 'all'): RepositoryState[] {
   return repositories(resolve(root)).map(repository => inspect(repository, untrackedFiles))
+}
+
+export function repositorySnapshot(root: string, requireClean = false) {
+  return Object.fromEntries(listRepositories(root, 'normal').map(repo => {
+    if (repo.error || !repo.commit) throw Error(repo.error ?? `${repo.name} 缺少提交`)
+    if (requireClean && repo.dirty) throw Error(`正式候选要求仓库工作树干净：${repo.name} 有未提交改动`)
+    const source = { path: relative(root, repo.path) || '.', url: repo.url, ref: repo.branch, commit: repo.commit }
+    const tree = requireClean ? commandGit(repo.path, ['rev-parse', `${repo.commit}^{tree}`], 5000) : undefined
+    return [repo.key, tree === undefined ? source : { ...source, tree }]
+  }))
 }
 
 function fetchSource(repository: Repository, sources: ReturnType<typeof sourceRemotes>, ref: string, progress?: Progress, preview = false) {

@@ -9,7 +9,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { loadSources, repositoryLayoutFor, repositoryPathsFor, sourceUrls, verifyWorkspacePluginSources } from './hep-lab-space.mts'
-import { listRepositories } from './hep-lab-repos.mts'
+import { listRepositories, repositorySnapshot } from './hep-lab-repos.mts'
+export { repositorySnapshot } from './hep-lab-repos.mts'
 import { assetContractLock, readWorkspaceLock, workspaceLockIssues } from './workspace-lock.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, captureCandidateDirectories, directoryRuleReport, recordCandidateWorktree,
   type CandidatePaths } from './release-directory-evidence.mts'
@@ -18,7 +19,8 @@ import { domains, json, type Domain, type ReleasePin } from './plugin-release-co
 import { importPluginOriginals, intakePluginTags, pluginOriginalsPath } from './plugin-intake.mts'
 import type { TagPin } from './plugin-tag.mts'
 import { runtimeBundlePath, workspaceRuntime } from './runtime.mts'
-import { releaseResilienceReport, resilienceReportIssue, type Resilience } from './resilience-evidence.mts'
+import { captureResilienceSources, readResilienceFile, releaseResilienceReport, resilienceReportIssue, resilienceSourcePath,
+  verifyResilienceSourceReceipt, type Resilience, type ResilienceSources } from './resilience-evidence.mts'
 import { checkLockArgs, packageKind, parsePackageArguments, validatePackageExecution, validateReleasePackage, validateSourceLockCommand,
   type PackageArguments } from './package-arguments.mts'
 import { openConfigLock, tryConfigLock } from '../harness-engineering-platform/packages/host/hep-context/contracts/config-lock.ts'
@@ -41,31 +43,49 @@ function platformSource(root: string) {
   return { commit: git(path, ['rev-parse', 'HEAD']), dirty: Boolean(git(path, ['--no-optional-locks', 'status', '--porcelain'])) }
 }
 
-export function resilienceEvidence(root: string, file: string | undefined, acceptRisk = false, runtimeImage?: string): { result: Resilience; bytes?: Buffer } {
+type ResilienceEvidence = { result: Resilience; bytes?: Buffer; sourceBytes?: Buffer }
+
+function readVerifiedResilienceReport(path: string, commit: string, image: string | undefined, committed: boolean) {
+  let bytes: Buffer, issue: string | undefined
+  try {
+    bytes = committed ? readResilienceFile(path) : readFileSync(path)
+    issue = resilienceReportIssue(JSON.parse(bytes.toString('utf8')), commit, image)
+  } catch { throw Error('resilience 报告无法读取或不是有效 JSON') }
+  if (issue) throw Error(issue)
+  return bytes
+}
+
+function readBoundResilienceSource(root: string, path: string, reportSha256: string, image: string, expected: ResilienceSources) {
+  const sourcePath = resilienceSourcePath(path)
+  assert.ok(existsSync(sourcePath), `缺少同批七仓韧性来源回执：${sourcePath}`)
+  const sourceBytes = readResilienceFile(sourcePath)
+  verifyResilienceSourceReceipt(sourceBytes, captureResilienceSources(root, expected), image, reportSha256)
+  return sourceBytes
+}
+
+export function resilienceEvidence(root: string, file: string | undefined, acceptRisk = false, runtimeImage?: string,
+  expected?: ResilienceSources): ResilienceEvidence {
   const { commit, dirty } = platformSource(root)
-  let reason = dirty ? '程序仓包含未提交改动' : file ? undefined : '缺少当前程序的 resilience 报告'
-  if (!reason && file) {
-    try {
-      const bytes = readFileSync(resolve(root, file))
-      reason = resilienceReportIssue(JSON.parse(bytes.toString('utf8')), commit, runtimeImage)
-      if (!reason) return { result: { status: 'verified', commit, report: releaseResilienceReport, sha256: createHash('sha256').update(bytes).digest('hex') }, bytes }
-    } catch { reason = 'resilience 报告无法读取或不是有效 JSON' }
+  try {
+    if (dirty) throw Error('程序仓包含未提交改动')
+    if (!file) throw Error('缺少当前程序的 resilience 报告')
+    const path = resolve(root, file)
+    const bytes = readVerifiedResilienceReport(path, commit, runtimeImage, Boolean(expected))
+    const sha256 = digest(bytes)
+    const result: Resilience = { status: 'verified', commit, report: releaseResilienceReport, sha256 }
+    if (!expected) return { result, bytes }
+    assert.ok(runtimeImage, '七仓韧性验收缺少锁定的 Runtime')
+    const sourceBytes = readBoundResilienceSource(root, path, sha256, runtimeImage, expected)
+    return { result: { ...result, sourceReceiptSha256: digest(sourceBytes) }, bytes, sourceBytes }
+  } catch (error) {
+    return { result: { status: acceptRisk ? 'risk-accepted' : 'required', commit, reason: (error as Error).message } }
   }
-  return { result: { status: acceptRisk ? 'risk-accepted' : 'required', commit, reason } }
 }
 
 function verifyPackageSource(root: string, result: Resilience) {
   if (result.status !== 'verified') return
   const current = platformSource(root)
   if (current.dirty || current.commit !== result.commit) throw Error('C-ISO-03 打包期间程序提交或工作树发生变化，已有报告失效')
-}
-
-export function repositorySnapshot(root: string, requireClean = false) {
-  return Object.fromEntries(listRepositories(root, 'normal').map(repo => {
-    if (repo.error || !repo.commit) throw Error(repo.error ?? `${repo.name} 缺少提交`)
-    if (requireClean && repo.dirty) throw Error(`正式候选要求仓库工作树干净：${repo.name} 有未提交改动`)
-    return [repo.key, { path: relative(root, repo.path) || '.', url: repo.url, ref: repo.branch, commit: repo.commit }]
-  }))
 }
 
 async function readPackagePlan(root: string, environment: string, strictImage = false, bundle?: string, lockedImage?: any,
@@ -128,16 +148,32 @@ export async function reusePlatformBundle(directory: string, out: string, expect
     || readFileSync(checksum, 'utf8').trim().split(/\s+/u)[0] !== artifact.sha256) {
     throw Error('原批次的平台 ZIP 大小或随包摘要不一致')
   }
-  const output = join(out, artifact.path)
-  mkdirSync(dirname(output), { mode: 0o700 })
-  for (const file of [input, checksum, installer]) {
-    copyFileSync(file, join(dirname(output), basename(file)), constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+  const output = dirname(join(out, artifact.path))
+  assert.ok(!lstatSync(output, { throwIfNoEntry: false }), '复用的平台输出目录已存在')
+  mkdirSync(out, { recursive: true, mode: 0o700 })
+  const stage = mkdtempSync(join(out, '.platform-reuse-'))
+  try {
+    for (const file of [input, checksum, installer]) {
+      copyFileSync(file, join(stage, basename(file)), constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+    }
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(join(stage, basename(input)), { highWaterMark: 1_048_576 })) hash.update(chunk)
+    if (hash.digest('hex') !== artifact.sha256) throw Error('复用的平台 ZIP 实际摘要不一致')
+    renameSync(stage, output)
+  } finally {
+    rmSync(stage, { force: true, recursive: true })
   }
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(output, { highWaterMark: 1_048_576 })) hash.update(chunk)
-  if (hash.digest('hex') !== artifact.sha256) throw Error('复用的平台 ZIP 实际摘要不一致')
   return { artifact: { path: artifact.path, size: artifact.size, sha256: artifact.sha256 },
     origin: { id: original.id, manifestSha256: digest(originalBytes), archiveSha256: artifact.sha256 } }
+}
+
+export async function reuseOrBuildPlatform(previous: string, out: string, expected: Parameters<typeof reusePlatformBundle>[2],
+  build: () => Promise<unknown>) {
+  try { return await reusePlatformBundle(previous, out, expected) }
+  catch (error) {
+    console.error(`hep-lab warning: 续跑将重新构建平台包：${publicOutput((error as Error).message)}`)
+  }
+  await build()
 }
 
 function candidateLock(root: string, repositories: ReturnType<typeof repositorySnapshot>) {
@@ -465,22 +501,23 @@ async function developmentPlan(root: string, kind: string, environment: string) 
 }
 
 async function prepareCandidatePackage(root: string, kind: string, values: PackageArguments, frozen: FrozenSources, operation?: PackageOperation) {
+  const automation = await import('./package-operation.mts')
+  const report = values['resilience-report']
+  const readEvidence = () => automation.requireResilienceReport(root, report!, frozen.lock.image.id, frozen.repositories)
+  // 提供的回执在任何依赖准备或构建前核验，交付沿用同一次读取的字节。
+  const supplied = report === undefined ? undefined : operation ? await operation.step('resilience-input', readEvidence) : readEvidence()
   if (operation) {
-    const automation = await import('./package-operation.mts')
-    // 显式原件必须在依赖准备前通过核验，后续只使用这次读出的字节。
-    const supplied = values['resilience-report'] === undefined ? undefined : await operation.step('resilience-input',
-      () => automation.requireResilienceReport(root, values['resilience-report']!, frozen.lock.image.id))
     operation.bind({ repositories: frozen.repositories, inputs: frozen.lock, options: { kind, agent: values.agent,
-      resilienceSha256: supplied?.result.sha256,
+      resilienceSha256: supplied?.result.sha256, resilienceSourceReceiptSha256: supplied?.result.sourceReceiptSha256,
       target: values['target-platform-url'], journey: Boolean(values['journey-standalone']) } })
     await automation.preparePackageCheckSources(root, frozen, operation)
-    return { automation, supplied }
+  } else if (values.preflight) {
+    const { packageCheckSourceReady } = await import('./package-preflight.mts')
+    if (!packageCheckSourceReady(join(root, frozen.repositories.platform.path))) {
+      throw Error('平台源码构建尚未准备；请使用 --auto 构建，或先运行平台原生离线源码构建')
+    }
   }
-  if (!values.preflight) return
-  const { packageCheckSourceReady } = await import('./package-preflight.mts')
-  if (!packageCheckSourceReady(join(root, frozen.repositories.platform.path))) {
-    throw Error('平台源码构建尚未准备；请使用 --auto 构建，或先运行平台原生离线源码构建')
-  }
+  return { automation, supplied }
 }
 
 async function planPackage(root: string, kind: string, environment: string, values: PackageArguments, frozen?: FrozenSources) {
@@ -510,7 +547,7 @@ async function packageWorkspace(root: string, kind: string, environment: string,
     return
   }
   if (operation && prepared) return prepared.automation.automaticPackage(root, kind, opts, plan, frozen!, operation, prepared.supplied)
-  const evidence = resilienceEvidence(root, values['resilience-report'], values['accept-risk'], frozen?.lock.image.id)
+  const evidence = prepared?.supplied ?? resilienceEvidence(root, values['resilience-report'], values['accept-risk'], frozen?.lock.image.id)
   if (evidence.result.status === 'required' && !values['dry-run']) {
     throw Error(`C-ISO-03 ${evidence.result.reason}；请提供 --resilience-report <文件>${frozen ? '' : '，或显式 --accept-risk'}`)
   }
@@ -618,6 +655,7 @@ function saveCandidateLock(root: string, out: string, snapshot: object, reposito
 }
 
 async function initializePackageOutput(root: string, out: string, plan: any, evidence: ReturnType<typeof resilienceEvidence>, frozen?: FrozenSources) {
+  if (frozen) assert.ok(evidence.sourceBytes && evidence.result.sourceReceiptSha256, '正式候选缺少同批七仓韧性来源回执')
   await autoClean(root)
   mkdirSync(join(out, 'logs'), { recursive: true, mode: 0o700 })
   mkdirSync(join(out, 'evidence'), { mode: 0o700 })
@@ -631,6 +669,7 @@ async function initializePackageOutput(root: string, out: string, plan: any, evi
   saveCandidateLock(root, out, snapshot, repositories, frozen)
   save(snapshotPath, snapshot)
   if (evidence.bytes) writeFileSync(join(out, releaseResilienceReport), evidence.bytes, { flag: 'wx', mode: 0o600 })
+  if (evidence.sourceBytes) writeFileSync(join(out, resilienceSourcePath(releaseResilienceReport)), evidence.sourceBytes, { flag: 'wx', mode: 0o600 })
   return { repositories, snapshot, configSnapshotSha256: digest(readFileSync(snapshotPath)) }
 }
 
@@ -720,8 +759,8 @@ async function buildRelease(build: PackageBuild, steps: ReturnType<typeof comman
     const run = () => runPackageCommand(root, bundleStepArgs(step, build), { log })
     if (operation) await operation.step(step.name, async () => {
       if (step.name === 'platform' && reuse) {
-        const restored = await reusePlatformBundle(reuse, out, manifest)
-        manifest.reusedPlatformBuild = restored.origin
+        const restored = await reuseOrBuildPlatform(reuse, out, manifest, run)
+        if (restored) manifest.reusedPlatformBuild = restored.origin
         return
       }
       await run()
@@ -812,6 +851,7 @@ export async function packageWithPlan(root: string, values: PackageOptions, plan
   if (kind === 'all' && frozen) assertCandidateIdentity(snapshot, true)
   const manifest: any = { schemaVersion: 1, id: basename(out), status: 'building', createdAt: new Date().toISOString(), kind, agent: values.agent, sourceMode,
     ...(values['target-platform-url'] && { agentPlatformUrl: values['target-platform-url'] }),
+    ...(seed && { journeyStandalone: true }),
     repositories, resilience, warnings, configSnapshotSha256, image: plan.image, artifacts: [],
     ...(frozen ? { sourceSha256: frozenSourceDigest(repositories, configSnapshotSha256) } : {}) }
   await completePackage({ root, out, environment: values.environment, manifest, snapshot, frozen, operation, reuse }, steps, checkSource, seed)

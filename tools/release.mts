@@ -12,7 +12,7 @@ import { journeyAgentId, journeyContract, journeyContractVersion } from '../test
 import { directoryContractSha256, verifyJourneyInstallationSources } from '../tests/journey-layout.mts'
 import type { PluginReleaseMedia } from '../harness-engineering-platform/packages/host/hep-context/contracts/plugin-release-media.ts'
 import { assertCandidateIdentity, candidateBuildChecks, frozenSourceDigest, verifyBuildCheck } from './package.mts'
-import { releaseResilienceReport, resilienceReportIssue } from './resilience-evidence.mts'
+import { releaseResilienceReport, resilienceReportIssue, resilienceSourcePath, verifyResilienceSourceReceipt } from './resilience-evidence.mts'
 import { candidateDirectoryRulesFor, candidateRepositoryPaths, directoryRuleReport, recordCandidateWorktree, requireFrozenLfxDirectoryList, verifySourceDirectoryReport,
   verifyWorkspaceDirectoryReport, workspaceDirectoryReport, type CandidatePaths } from './release-directory-evidence.mts'
 import { bindPluginConsumers, verifyPluginPublications } from './plugin-publication.mts'
@@ -380,6 +380,13 @@ export async function verifyCandidateEvidence(root: string, directory: string, c
     assert.equal(digest(bytes), receipt.sha256, '候选韧性报告原件摘要不一致')
     const issue = resilienceReportIssue(JSON.parse(bytes.toString('utf8')), candidate.commits.platform, candidate.snapshot.image.id, historical)
     assert.equal(issue, undefined, issue)
+    if (!historical) {
+      const sourcePath = resilienceSourcePath(path)
+      buildChecks.identities.push([sourcePath, fileIdentity(regularFile(sourcePath))])
+      const sourceBytes = readReport(sourcePath)
+      assert.equal(digest(sourceBytes), receipt.sourceReceiptSha256, '候选韧性来源回执原件摘要不一致')
+      verifyResilienceSourceReceipt(sourceBytes, candidate.manifest.repositories, candidate.snapshot.image.id, receipt.sha256)
+    }
   }
   const directoryChecks = verifyCandidateDirectories(directory, candidate, buildChecks, historical)
   const pluginPublications = await verifyCandidatePluginPublications(root, directory, candidate, buildChecks, directoryChecks)
@@ -402,14 +409,25 @@ async function checkCandidateArchive(directory: string, artifact: { path: string
   return { path: artifact.path, sha256: measured.sha256 }
 }
 
-export async function preflightRelease(root: string, releaseDirectory: string, progress?: (message: string) => void) {
+type ExpectedCandidate = {
+  repositories: unknown; kind: string; agent?: string; agentPlatformUrl?: string; journeyStandalone: boolean
+  environment: string; arch: string; config: unknown; runtime: unknown; assetContract: unknown; image: unknown
+}
+
+export async function preflightRelease(root: string, releaseDirectory: string, progress?: (message: string) => void,
+  expected?: ExpectedCandidate) {
   const directory = resolve(root, releaseDirectory)
   const candidate = readReleaseCandidate(root, directory)
   assert.equal(candidate.snapshot.schemaVersion, 2, '候选预检须使用新版 Runtime 和插件来源锁')
+  const { manifest, snapshot, release, manifestPath, manifestBytes, snapshotPath, snapshotBytes } = candidate
+  if (expected) assert.ok(isDeepStrictEqual({
+    repositories: manifest.repositories, kind: manifest.kind, agent: manifest.agent, agentPlatformUrl: manifest.agentPlatformUrl,
+    journeyStandalone: Boolean(manifest.journeyStandalone), environment: snapshot.environment, arch: snapshot.arch,
+    config: snapshot.config, runtime: snapshot.runtime, assetContract: snapshot.assetContract, image: snapshot.image,
+  }, expected), '候选双包与本次任务冻结的来源或打包选项不一致')
   progress?.('正在核对七仓来源和插件原件')
   const { buildChecks, directoryChecks, pluginPublications } = await verifyCandidateEvidence(root, directory, candidate)
   assert.ok(pluginPublications, '缺少已核验的插件原件')
-  const { manifest, snapshot, release, manifestPath, manifestBytes, snapshotPath, snapshotBytes } = candidate
   const images = snapshot.image.archiveSha256
   progress?.('正在核对实际平台 ZIP')
   const artifacts = [await checkCandidateArchive(directory, release.artifact, { entry: `${bundlePaths.images}/${runtimeArchiveName}`, sha256: images }, pluginPublications)]

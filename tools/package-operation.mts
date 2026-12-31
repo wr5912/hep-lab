@@ -4,7 +4,7 @@ import { beginOperation, resumeOperation } from './operation-registry.mts'
 import { checkPackageInputs, packageWithPlan, resilienceEvidence,
   type FrozenSources, type PackageOptions } from './package.mts'
 import { publicOutput, runPackageProcess } from './package-process.mts'
-import { releaseResilienceReport } from './resilience-evidence.mts'
+import { releaseResilienceReport, type ResilienceSources } from './resilience-evidence.mts'
 import type { PackageArguments } from './package-arguments.mts'
 
 type Stage = { name: string; startedAt: string; startMs?: number; endMs?: number; durationMs?: number
@@ -116,8 +116,8 @@ async function runAttempt(root: string, journal: Journal, operation: ReturnType<
   })
 }
 
-export function requireResilienceReport(root: string, file: string, image: string) {
-  const evidence = resilienceEvidence(root, file, false, image)
+export function requireResilienceReport(root: string, file: string, image: string, sources?: ResilienceSources) {
+  const evidence = resilienceEvidence(root, file, false, image, sources)
   if (evidence.result.status !== 'verified') throw Error('C-ISO-03 ' + evidence.result.reason)
   return evidence
 }
@@ -126,16 +126,18 @@ async function automaticResilience(root: string, frozen: FrozenSources, operatio
   const image = frozen.lock.image.id
   for (const file of operation.previousResilienceReports) {
     if (!file) continue
-    const evidence = resilienceEvidence(root, file, false, image)
+    const evidence = resilienceEvidence(root, file, false, image, frozen.repositories)
     if (evidence.result.status === 'verified') return evidence
   }
   await ensureRuntimeAvailable(root, frozen, operation)
   const file = operation.log('resilience-report')
   const { resilienceCancellationGraceMs } = await import('../harness-engineering-platform/tests/support/resilience-program.mts')
-  await runPackageProcess(root, join(root, 'tools/hep-lab'), ['platform', 'test', 'resilience',
-    '--runtime-image', image, '--json', '--report', file],
-  { log: operation.log('resilience'), terminationGraceMs: resilienceCancellationGraceMs })
-  return requireResilienceReport(root, file, image)
+  const { recordWorkspaceResilience } = await import('./resilience-run.mts')
+  await recordWorkspaceResilience(root, file, image, () =>
+    runPackageProcess(root, join(root, 'tools/hep-lab'), ['platform', 'test', 'resilience',
+      '--runtime-image', image, '--json', '--report', file],
+    { log: operation.log('resilience'), terminationGraceMs: resilienceCancellationGraceMs }), frozen.repositories)
+  return requireResilienceReport(root, file, image, frozen.repositories)
 }
 
 async function ensureRuntimeAvailable(root: string, frozen: FrozenSources, operation: PackageOperation) {
@@ -149,12 +151,8 @@ async function ensureRuntimeAvailable(root: string, frozen: FrozenSources, opera
 
 export async function preparePackageCheckSources(root: string, frozen: FrozenSources, operation: PackageOperation) {
   const program = join(root, frozen.repositories.platform.path)
-  const data = join(root, frozen.repositories.data.path)
-  if ([[process.env.HEP_LAB_ROOT, root], [process.env.HARNESS_PROGRAM_ROOT, program], [process.env.HARNESS_ASSET_ROOT, data]]
-    .some(([configured, expected]) => configured && resolve(configured) !== expected)) {
-    throw Error('当前环境绑定到另一工作区，请在目标七仓检出的独立命令环境中加载 tools/hep-env.sh')
-  }
-  const { packageCheckSourceReady } = await import('./package-preflight.mts')
+  const { packageCheckSourceReady, verifyPackageWorkspaceEnvironment } = await import('./package-preflight.mts')
+  verifyPackageWorkspaceEnvironment(root)
   if (!packageCheckSourceReady(program)) {
     await operation.step('prepare-check-dependencies', () => runPackageProcess(root, process.execPath,
       [join(program, 'packages/tooling/hep-deploy/build/source-build.mts'), '--platform-only', '--offline'],
@@ -172,7 +170,10 @@ export async function automaticPackage(root: string, kind: string, values: Packa
   await operation.step('workspace-check', () => runPackageProcess(root, join(root, 'tools/hep-lab'),
     ['check', '--strict', '--inventory', '--json'], { log: operation.log('workspace-check') }))
   const { preflightRelease } = await import('./release.mts')
-  const verify = (path: string) => preflightRelease(root, path, message => console.error(message))
+  const expected = { repositories: frozen.repositories, kind, agent: values.agent, agentPlatformUrl: values['target-platform-url'],
+    journeyStandalone: Boolean(values['journey-standalone']), environment: plan.environment, arch: plan.arch,
+    config: plan.config, runtime: plan.runtime, assetContract: plan.assetContract, image: plan.image }
+  const verify = (path: string) => preflightRelease(root, path, message => console.error(message), expected)
   const { previousBundles, previousPlatform } = operation
   if (previousBundles && !supplied) {
     try { return await operation.step('recheck-bundles', () => verify(previousBundles)) }

@@ -47,6 +47,13 @@ case "${1:-help}" in
   status|pull) exec "$tools_dir/hep-lab-repos" "$@" ;;
   platform)
     shift
+    if [[ "${1:-}:${2:-}" == test:resilience ]]; then
+      for option in "${@:3}"; do
+        if [[ "$option" == --release-evidence ]]; then
+          exec "$HEP_NODE" "$tools_dir/resilience-run.mts" "${@:3}"
+        fi
+      done
+    fi
     platform_entry="$HEP_LAB_ROOT/harness-engineering-platform/apps/cli/hep"
     [ -x "$platform_entry" ] || { echo "hep-lab: 缺少平台统一入口：$platform_entry" >&2; exit 2; }
     exec "$platform_entry" "$@"

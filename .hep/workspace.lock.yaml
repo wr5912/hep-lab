@@ -44,31 +44,31 @@
     "workspace": {
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
-      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
-      "commit": "a4a8299afbc22c4fa0160321056c08ce47ce263e"
+      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-resilience-source",
+      "commit": "f6f1deb1e2f0cd77f4e46c9fea9db17215116c10"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
-      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
-      "commit": "7721a88545f22539655b9d9f81e72cfce8c27446"
+      "ref": null,
+      "commit": "b8bbcebf1d115083a108a680b118a017d366557b"
     },
     "data": {
       "path": "harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
-      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "ref": null,
       "commit": "0942ed06275a5e777f5b997a91af2bf97db250d3"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
       "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
-      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "ref": null,
       "commit": "8c151ee1ed15faecae88b493c9bc0b29954d73cf"
     },
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
-      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8",
+      "ref": null,
       "commit": "99746fad6e9b7584d5cb16e9000725c069ee1a81"
     },
     "platform_plugins": {

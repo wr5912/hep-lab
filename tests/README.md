@@ -26,6 +26,7 @@ source ./tools/hep-env.sh --inherit
 
 ```bash
 source ./tools/hep-env.sh --inherit
+./tools/hep-lab platform test resilience --release-evidence --report <通过的报告.json>
 ./tools/hep-lab package --release-candidate --environment <离线环境> \
   --resilience-report <通过的报告.json> --kind all \
   --agent security-operations-expert --journey-standalone

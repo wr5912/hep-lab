@@ -1,15 +1,31 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
-import { verifyWorkspaceLayout } from './hep-lab-space.mts'
+import { repositoryPathsFor, verifyWorkspaceLayout } from './hep-lab-space.mts'
 import { capacityProblem, volumeBudgets } from '../harness-engineering-platform/packages/tooling/hep-deploy/storage-capacity.mts'
 import { readBusinessManifest, verifyBusinessAssetCatalog } from '../harness-engineering-platform/packages/host/hep-assets/contracts/business-asset-contract.ts'
 import { dataPath } from '../harness-engineering-platform/packages/host/hep-assets/contracts/asset-files.ts'
 import { readHarnessDeclaration } from '../harness-engineering-platform/packages/host/hep-assets/contracts/harness-runtime-config.ts'
 import type { releasePlan } from '../harness-engineering-platform/packages/tooling/hep-deploy/release-config.mts'
+
+export function verifyPackageWorkspaceEnvironment(root: string, env = process.env) {
+  const paths = repositoryPathsFor(root)
+  const program = join(root, paths.platform), data = join(root, paths.data)
+  const sources = { HEP_LAB_ROOT: root, HARNESS_PROGRAM_ROOT: program, HEP_PROGRAM_ROOT: program, HEP_ROOT: program,
+    HARNESS_ASSET_ROOT: data, HEP_ASSET_ROOT: data, HEP_DATA_ROOT: data,
+    HARNESS_MANAGER_DSH_HOME: join(root, paths.platform_manager_dsh_home),
+    HARNESS_BUSINESS_AGENTS_ROOT: join(root, paths.business_agents),
+    HARNESS_MANAGER_WORKSPACE_ROOT: dirname(join(root, paths.business_agents)) }
+  for (const [key, expected] of Object.entries(sources)) {
+    const configured = env[key]
+    if (configured && resolve(configured) !== expected) {
+      throw Error(`当前环境绑定到另一工作区（${key}），请在目标七仓检出的独立命令环境中加载 tools/hep-env.sh`)
+    }
+  }
+}
 
 export function assertActiveBusinessConsumers(business: string, consumers: Record<string, unknown>) {
   const agents = readBusinessManifest(business)?.agents ?? []

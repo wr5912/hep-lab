@@ -1,6 +1,14 @@
+import assert from 'node:assert/strict'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { repositorySnapshot } from './hep-lab-repos.mts'
+import { candidateRepositoryPaths } from './release-directory-evidence.mts'
 import { resilienceSchemaVersion, scenarioIds, targetFor } from '../harness-engineering-platform/tests/support/resilience-contract.mts'
 
 export const releaseResilienceReport = 'evidence/platform-resilience.json'
+
+type ResilienceSource = { path: string; commit: string; tree?: string }
+export type ResilienceSources = Readonly<Record<string, ResilienceSource>>
+const sourceId = /^[a-f0-9]{40}$/u
 
 export type Resilience = {
   status: 'verified' | 'required' | 'risk-accepted'
@@ -8,6 +16,40 @@ export type Resilience = {
   reason?: string
   report?: string
   sha256?: string
+  sourceReceiptSha256?: string
+}
+
+export const resilienceSourcePath = (report: string) => report + '.source.json'
+
+export function readResilienceFile(path: string) {
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  assert.ok(info?.isFile() && realpathSync(path) === path && (info.mode & 0o022) === 0,
+    `韧性验收原件须为其他用户不可写的普通文件：${path}`)
+  return readFileSync(path)
+}
+
+export function captureResilienceSources(root: string, expected?: ResilienceSources) {
+  const sources = Object.fromEntries(Object.entries(repositorySnapshot(root, true)).map(([key, { path, commit, tree }]) => {
+    if (expected) assert.ok(expected[key]?.path === path && expected[key]?.commit === commit
+      && (expected[key]?.tree === undefined || expected[key]?.tree === tree), `韧性验收来源与冻结候选不符：${key}`)
+    return [key, { path, commit, tree }]
+  }))
+  candidateRepositoryPaths(sources, 3, true)
+  return sources
+}
+
+export function verifyResilienceSourceReceipt(bytes: Buffer, sources: ResilienceSources, runtimeImage: string, reportSha256: string) {
+  candidateRepositoryPaths(sources, 3, true)
+  const receipt = JSON.parse(bytes.toString('utf8'))
+  assert.equal(receipt?.schemaVersion, 1, '七仓韧性来源回执版本无效')
+  assert.equal(receipt.reportSha256, reportSha256, '七仓韧性来源回执与报告摘要不一致')
+  assert.equal(receipt.runtimeImage, runtimeImage, '七仓韧性来源回执与候选 Runtime 不一致')
+  assert.deepEqual(Object.keys(receipt.sources ?? {}).sort(), Object.keys(sources).sort(), '七仓韧性来源回执的仓库集合不一致')
+  for (const [key, source] of Object.entries(sources)) {
+    const actual = receipt.sources[key]
+    assert.ok(actual?.path === source.path && actual.commit === source.commit && typeof source.tree === 'string' && sourceId.test(source.tree)
+      && actual.tree === source.tree, `七仓韧性来源与候选不一致：${key}`)
+  }
 }
 
 export function resilienceReportIssue(report: any, commit: string, runtimeImage?: string, historical = false) {

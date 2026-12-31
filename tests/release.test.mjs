@@ -8,7 +8,7 @@ import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { acceptRelease, preflightRelease, readReleaseCandidate } from '../tools/release.mts'
 import { candidateBuildChecks, frozenSourceDigest } from '../tools/package.mts'
-import { releaseResilienceReport } from '../tools/resilience-evidence.mts'
+import { releaseResilienceReport, resilienceSourcePath } from '../tools/resilience-evidence.mts'
 import { bindPluginConsumers, verifyPluginPublications } from '../tools/plugin-publication.mts'
 import { repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { candidateDirectoryRulesFor, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
@@ -357,14 +357,19 @@ async function bindPluginPublication(f) {
   const image = { ...snapshot.image, archiveSha256: digest(f.runtimeMedia), buildEvidenceSha256: digest('runtime build receipt') }
   const resilience = bytes(resilienceFixture(f.manifest.repositories.platform.commit, image.id))
   writeFileSync(join(f.release, releaseResilienceReport), resilience, { mode: 0o600 })
-  Object.assign(f.manifest.resilience, { report: releaseResilienceReport, sha256: digest(resilience) })
+  for (const [id, source] of Object.entries(f.manifest.repositories)) source.tree = digest(id).slice(0, 40)
+  const sources = Object.fromEntries(Object.entries(f.manifest.repositories)
+    .map(([id, { path, commit, tree }]) => [id, { path, commit, tree }]))
+  const receipt = bytes({ schemaVersion: 1, sources, runtimeImage: image.id, reportSha256: digest(resilience) })
+  writeFileSync(join(f.release, resilienceSourcePath(releaseResilienceReport)), receipt, { mode: 0o600 })
+  Object.assign(f.manifest.resilience, { report: releaseResilienceReport, sha256: digest(resilience), sourceReceiptSha256: digest(receipt) })
   snapshot.schemaVersion = 2
   snapshot.image = f.manifest.image = f.report.batch.release.image = image
   snapshot.pluginPublications = binding
   writeFileSync(snapshotPath, bytes(snapshot))
   locked.pluginSources = { ...originals.lock, platform: { ...originals.lock.platform, path: platform_plugins.path },
     business: { ...originals.lock.business, path: business_plugins.path } }
-  const lockedBytes = bytes({ ...locked, ...snapshot })
+  const lockedBytes = bytes({ ...locked, ...snapshot, repositories: f.manifest.repositories })
   writeFileSync(lockPath, lockedBytes)
   f.manifest.buildCheckEvidence.workspaceLockSha256 = digest(lockedBytes)
   const scanPath = join(evidence, `${workspaceDirectoryReport}.json`), scan = JSON.parse(readFileSync(scanPath, 'utf8'))
@@ -440,6 +445,17 @@ test('七仓签发核对安装工作树、双仓签名标签和归档原件', as
   assert.equal(checked.status, 'passed')
   assert.equal(checked.artifacts[0].sha256, digest(readFileSync(f.zipPath)))
   assert.equal(existsSync(f.receiptPath), false)
+  const { snapshot } = readReleaseCandidate(dirname(f.reportPath), f.release)
+  const expected = { repositories: f.manifest.repositories, kind: f.manifest.kind, agent: f.manifest.agent,
+    agentPlatformUrl: f.manifest.agentPlatformUrl, journeyStandalone: Boolean(f.manifest.journeyStandalone),
+    environment: snapshot.environment, arch: snapshot.arch, config: snapshot.config, runtime: snapshot.runtime,
+    assetContract: snapshot.assetContract, image: snapshot.image }
+  const recheck = scope => preflightRelease(dirname(f.reportPath), f.release, undefined, scope)
+  assert.equal((await recheck(expected)).status, 'passed')
+  const changedSources = structuredClone(expected.repositories)
+  changedSources.data.commit = '0'.repeat(40)
+  await assert.rejects(recheck({ ...expected, repositories: changedSources }), /与本次任务冻结的来源或打包选项不一致/)
+  await assert.rejects(recheck({ ...expected, agent: 'another-agent' }), /与本次任务冻结的来源或打包选项不一致/)
   const resiliencePath = join(f.release, releaseResilienceReport)
   const originalResilience = readFileSync(resiliencePath)
   const wrongRuntime = bytes({ ...JSON.parse(originalResilience), runtimeImage: 'sha256:' + '9'.repeat(64) })
@@ -450,6 +466,26 @@ test('七仓签发核对安装工作树、双仓签名标签和归档原件', as
   await assert.rejects(preview(), /韧性报告的 Runtime Image ID 与候选镜像/)
   writeFileSync(resiliencePath, originalResilience)
   f.manifest.resilience.sha256 = digest(originalResilience)
+  writeFileSync(f.manifestPath, bytes(f.manifest))
+  const sourcePath = resilienceSourcePath(resiliencePath)
+  const originalSource = readFileSync(sourcePath)
+  const stale = JSON.parse(originalSource)
+  stale.sources.business_agents.commit = '0'.repeat(40)
+  const staleSource = bytes(stale)
+  writeFileSync(sourcePath, staleSource)
+  await assert.rejects(preview(), /韧性来源回执原件摘要不一致/)
+  f.manifest.resilience.sourceReceiptSha256 = digest(staleSource)
+  writeFileSync(f.manifestPath, bytes(f.manifest))
+  await assert.rejects(preview(), /七仓韧性来源与候选不一致：business_agents/)
+  stale.sources.business_agents.commit = f.manifest.repositories.business_agents.commit
+  stale.sources.business_agents.tree = '0'.repeat(40)
+  const wrongTree = bytes(stale)
+  writeFileSync(sourcePath, wrongTree)
+  f.manifest.resilience.sourceReceiptSha256 = digest(wrongTree)
+  writeFileSync(f.manifestPath, bytes(f.manifest))
+  await assert.rejects(preview(), /七仓韧性来源与候选不一致：business_agents/)
+  writeFileSync(sourcePath, originalSource)
+  f.manifest.resilience.sourceReceiptSha256 = digest(originalSource)
   writeFileSync(f.manifestPath, bytes(f.manifest))
   bindSameBatch(f)
   await assert.rejects(f.run(true), /实际安装的插件发布制品与候选不符/)

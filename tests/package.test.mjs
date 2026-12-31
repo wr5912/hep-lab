@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { assertLocked, candidateChecker, frozenSourceDigest, inspectPackageInputs, main, repositorySnapshot, reusePlatformBundle } from '../tools/package.mts'
+import { assertLocked, candidateChecker, frozenSourceDigest, inspectPackageInputs, main, repositorySnapshot, reuseOrBuildPlatform, reusePlatformBundle } from '../tools/package.mts'
 import { loadSources, repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { candidateDirectoryRulesFor, directoryRuleReport, workspaceDirectoryReport } from '../tools/release-directory-evidence.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
@@ -14,8 +14,9 @@ import { journeyAgentId } from './journey-contract.mts'
 import { branch as pluginBranch, repositories as pluginRepositories } from '../tools/plugin-release-contract.mts'
 import { makeTaggedFixture, publicationFixture, writePluginSource } from './plugin-publication-fixture.mjs'
 import { parsePackageArguments, validatePackageExecution } from '../tools/package-arguments.mts'
-import { assertActiveBuildCompilers, assertActiveBusinessConsumers } from '../tools/package-preflight.mts'
-import { resilienceReportIssue } from '../tools/resilience-evidence.mts'
+import { assertActiveBuildCompilers, assertActiveBusinessConsumers, verifyPackageWorkspaceEnvironment } from '../tools/package-preflight.mts'
+import { resilienceReportIssue, resilienceSourcePath } from '../tools/resilience-evidence.mts'
+import { recordWorkspaceResilience } from '../tools/resilience-run.mts'
 import { requireResilienceReport, runPackageOperation } from '../tools/package-operation.mts'
 
 const git = (path, ...args) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
@@ -119,10 +120,22 @@ test('合包仅独立包失败后复用已完成的平台 ZIP，重新校验文�
   write(manifestPath, JSON.stringify({ ...manifest, error: '平台打包失败：pack（1）' }))
   await assert.rejects(reusePlatformBundle(original, output, expected), /平台构建/)
   write(manifestPath, JSON.stringify(manifest))
+  const rebuilt = join(root, 'new-resilience')
+  const newEvidence = { ...expected, resilience: { ...resilience, sourceReceiptSha256: 'c'.repeat(64) } }
+  assert.equal(await reuseOrBuildPlatform(original, rebuilt, newEvidence, async () => {
+    write(join(rebuilt, archive), '本批重建的平台包')
+  }), undefined)
+  assert.equal(readFileSync(join(rebuilt, archive), 'utf8'), '本批重建的平台包')
   write(join(original, archive), '制品改动')
   const tampered = join(root, 'tampered')
   mkdirSync(tampered)
   await assert.rejects(reusePlatformBundle(original, tampered, expected), /实际摘要不一致/)
+  assert.deepEqual(readdirSync(tampered), [])
+  await reuseOrBuildPlatform(original, tampered, expected, async () => {
+    assert.equal(existsSync(join(tampered, archive)), false)
+    write(join(tampered, archive), '回收到的构建结果')
+  })
+  assert.equal(readFileSync(join(tampered, archive), 'utf8'), '回收到的构建结果')
   assert.equal(readFileSync(join(output, archive), 'utf8'), zip)
 })
 
@@ -616,8 +629,42 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   await assert.rejects(main(candidateArgs), /正式候选要求仓库工作树干净/)
   rmSync(join(assetRoot, 'dirty'))
   write(report, JSON.stringify({ ...evidence, runtimeImage: 'sha256:' + '9'.repeat(64) }))
+  chmodSync(report, 0o600)
   await assert.rejects(main(candidateArgs), /韧性报告的 Runtime Image ID 与候选镜像/)
   write(report, JSON.stringify({ ...evidence, runtimeImage: image.id }))
+  await assert.rejects(main(candidateArgs), /缺少同批七仓韧性来源回执/)
+  assert.equal(existsSync(candidate), false)
+  assert.throws(() => verifyPackageWorkspaceEnvironment(root, { HEP_LAB_ROOT: root, HARNESS_PROGRAM_ROOT: external }),
+    /绑定到另一工作区（HARNESS_PROGRAM_ROOT）/)
+  verifyPackageWorkspaceEnvironment(root, { HEP_LAB_ROOT: root, HARNESS_PROGRAM_ROOT: program, HARNESS_ASSET_ROOT: assetRoot })
+  const dirtyReport = join(root, 'untracked-resilience.json')
+  let ran = false
+  await assert.rejects(recordWorkspaceResilience(root, dirtyReport, image.id, async () => { ran = true }), /工作树干净/)
+  assert.equal(ran || existsSync(dirtyReport), false)
+  const interrupted = join(external, 'interrupted-resilience.json')
+  await assert.rejects(recordWorkspaceResilience(root, interrupted, image.id, async () => { throw Error('本轮被取消') }), /取消/)
+  assert.equal(existsSync(resilienceSourcePath(interrupted)), false)
+  rmSync(report)
+  await recordWorkspaceResilience(root, report, image.id, async () => {
+    write(report, JSON.stringify({ ...evidence, runtimeImage: image.id }))
+  })
+  const sourceFilePath = resilienceSourcePath(report)
+  const sourceBytes = readFileSync(sourceFilePath)
+  const stale = JSON.parse(sourceBytes)
+  stale.sources.data.commit = '0'.repeat(40)
+  write(sourceFilePath, JSON.stringify(stale))
+  await assert.rejects(main(candidateArgs), /七仓韧性来源与候选不一致：data/)
+  assert.equal(existsSync(candidate), false)
+  write(sourceFilePath, sourceBytes)
+  const changedDuringRun = join(external, 'data-moved-during-resilience.json')
+  try {
+    await assert.rejects(recordWorkspaceResilience(root, changedDuringRun, image.id, async () => {
+      write(changedDuringRun, JSON.stringify({ ...evidence, runtimeImage: image.id }))
+      git(assetRoot, 'switch', '-q', '--detach')
+      git(assetRoot, 'commit', '--allow-empty', '-qm', '验收期间更新数据仓')
+    }), /八项验收期间七仓来源发生变化/)
+    assert.equal(existsSync(resilienceSourcePath(changedDuringRun)), false)
+  } finally { git(assetRoot, 'switch', '-q', 'main') }
   await assert.rejects(main([...candidateArgs, '--environment', 'different']), /尚未冻结环境 different/)
   await assert.rejects(main([...candidateArgs, '--accept-risk']), /正式候选要求通过 resilience/)
   write(join(program, 'stale-image'), '')
@@ -666,6 +713,8 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
   assert.equal(official.status, 'completed')
   assert.equal(official.sourceMode, 'committed')
   assert.equal(officialConfig.sourceMode, 'committed')
+  assert.equal(official.resilience.sourceReceiptSha256, sha256(sourceBytes))
+  assert.deepEqual(readFileSync(join(candidate, resilienceSourcePath(official.resilience.report))), sourceBytes)
   assert.deepEqual(officialConfig.assetContract, lock.assetContract)
   assert.equal(official.sourceSha256, frozenSourceDigest(official.repositories, official.configSnapshotSha256))
   assert.equal(official.buildCheckEvidence.sourceSha256, official.sourceSha256)
@@ -765,6 +814,11 @@ fs.writeFileSync(path.join(out, 'arguments.json'), JSON.stringify(args));
     /platform 当前提交 [a-f0-9]{40} 与来源锁 [a-f0-9]{40} 不一致/)
   await main(['lock', '--root', root, '--sources-only'])
   git(root, 'add', '.hep/workspace.lock.yaml'); git(root, 'commit', '-qm', 'locked fixture source')
+  rmSync(report)
+  rmSync(sourceFilePath)
+  await recordWorkspaceResilience(root, report, image.id, async () => {
+    write(report, JSON.stringify({ ...evidence, commit: git(program, 'rev-parse', 'HEAD'), runtimeImage: image.id }))
+  })
   await assert.rejects(main([...candidateArgs, '--output', candidateHeadDrift]), /正式候选打包期间仓库来源提交发生变化/)
   assert.equal(json(join(candidateHeadDrift, 'release.manifest.yaml')).status, 'failed')
   assert.equal(existsSync(join(candidateHeadDrift, 'platform-bundle')), false)
