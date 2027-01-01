@@ -85,7 +85,7 @@ git -C dsh-platform-plugins -c gpg.format=ssh -c user.signingkey=<签名密钥�
 
 ## 标准 Runtime 原件
 
-工作区锁将 Image ID、构建指纹及原件摘要绑定到一个环境和架构。用 `runtime build --environment <环境> --directory <新目录>` 在隔离 Docker 环境构建，再换空白 Docker 环境运行 `lock --runtime-bundle <新目录> --environment <环境>`，完成归档恢复、断网检查和显式登记。普通 Git 来源更新沿用已登记的镜像。
+工作区锁将 Image ID、构建指纹及原件摘要绑定到一个环境和架构。在隔离 Docker 环境运行 `runtime build --environment <环境> --directory <新目录>`。构建机需要使用宿主网络时加 `--build-network host`。在空白 Docker 环境运行 `lock --runtime-bundle <新目录> --environment <环境>`，完成归档恢复、断网检查和显式登记。普通 Git 来源更新沿用已登记的镜像。
 
 用 `runtime export --directory <交接目录>` 导出同字节归档与构建回执，其他打包机执行 `runtime import --directory <交接目录> --load` 验证并恢复。平台和联合候选从该原件出包，独立导出现场则使用已安装平台登记的原件。
 
