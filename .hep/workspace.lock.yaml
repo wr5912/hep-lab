@@ -45,13 +45,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-amd64-runtime-lock",
-      "commit": "68db041d830fa7e84af4014531bf6f4937b2d37f"
+      "commit": "527966226f64cdd68f301b22986c77b9f3c86688"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-task-files",
-      "commit": "a5e6e06f561a824f7ee394d875569fc02c211a63"
+      "commit": "c2630e480e5712c77a0010cb5272cdd902da920f"
     },
     "data": {
       "path": "harness-engineering-platform-data",
