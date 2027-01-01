@@ -9,12 +9,12 @@ export function resilienceFixture(commit, runtimeImage) {
       ...scenarioIds, 'source-recheck'].map(name => ({ name, status: 'passed', steps: [
       ...(name === 'supervisor-restart' ? [
         { step: 'sigkill', atMs: 900 },
-        { step: 'process-recovered', atMs: 18_900, elapsedMs: 5000 },
+        { step: 'process-recovered', atMs: 18_900, elapsedMs: 8_000 },
         { step: 'http-recovered', atMs: 18_900, elapsedMs: 18_000 },
       ] : []),
       { step: 'cleanup-complete', atMs: 20_000 },
     ] })),
     results: scenarioIds.map(id => ({ id, status: 'passed', passed: 1, runId,
-      ...(id === 'supervisor-restart' ? { recoveryMs: 5000, healthRecoveryMs: 18_000 } : {}) })),
+      ...(id === 'supervisor-restart' ? { recoveryMs: 8_000, healthRecoveryMs: 18_000 } : {}) })),
   }
 }

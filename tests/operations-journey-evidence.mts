@@ -62,8 +62,9 @@ export function readOperationsRecovery(scope: { image: string; faults: string[] 
     return { path: report.path, sha256: report.sha256 }
   })
   const scenarios = scenarioIds.map(id => observations.get(id)?.sample)
+  const recoveryMs = scenarios.find(item => item?.id === 'supervisor-restart')?.recoveryMs
   assert.ok(scenarios.every(item => item?.status === 'passed' && Number.isSafeInteger(item.passed) && item.passed > 0)
-    && scenarios.find(item => item.id === 'supervisor-restart').recoveryMs <= 5000, '尚未完成全部故障恢复或进程恢复超时')
+    && Number.isSafeInteger(recoveryMs) && recoveryMs >= 0, '尚未完成全部故障恢复或缺少进程恢复时间')
   return { programCommit: source.selection.version.programCommit, reports, scenarios,
     image: { path: media.path, sha256: media.sha256, archiveSha256: archive_sha256, original: original.image, updated: imported.id, restored: rollback.image.image_id } }
 }

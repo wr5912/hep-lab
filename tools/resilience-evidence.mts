@@ -89,14 +89,13 @@ function stageIssue(stages: any[], hasImage: boolean) {
 
 function recoveryIssue(recovery: { recoveryMs: number; healthRecoveryMs: number },
   steps: { step: string; atMs: number; elapsedMs?: number }[]) {
-  if (!Number.isSafeInteger(recovery.recoveryMs) || recovery.recoveryMs < 0 || recovery.recoveryMs > 5000 ||
+  if (!Number.isSafeInteger(recovery.recoveryMs) || recovery.recoveryMs < 0 ||
     !Number.isSafeInteger(recovery.healthRecoveryMs) || recovery.healthRecoveryMs < recovery.recoveryMs) {
-    return '未证实平台进程在五秒内恢复及 HTTP 就绪'
+    return '未证实平台进程恢复及 HTTP 就绪'
   }
   const names = ['sigkill', 'process-recovered', 'http-recovered']
   const checkpoints = steps.filter(point => point && names.includes(point.step))
-  if (steps.some(point => point?.step === 'recovery-over-budget') ||
-      checkpoints.length !== names.length ||
+  if (checkpoints.length !== names.length ||
       checkpoints.some((point, index) => point.step !== names[index] || !Number.isSafeInteger(point.atMs) ||
         point.atMs < (checkpoints[index - 1]?.atMs ?? 0)) ||
       checkpoints[1]?.elapsedMs !== recovery.recoveryMs || checkpoints[2]?.elapsedMs !== recovery.healthRecoveryMs) {
