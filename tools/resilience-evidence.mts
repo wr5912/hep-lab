@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { repositorySnapshot } from './hep-lab-repos.mts'
 import { candidateRepositoryPaths } from './release-directory-evidence.mts'
-import { resilienceSchemaVersion, scenarioIds, targetFor } from '../harness-engineering-platform/tests/support/resilience-contract.mts'
+import { nativeManagementToolsStep, resilienceSchemaVersion, scenarioIds, targetFor } from '../harness-engineering-platform/tests/support/resilience-contract.mts'
 
 export const releaseResilienceReport = 'evidence/platform-resilience.json'
 
@@ -65,13 +65,13 @@ export function resilienceReportIssue(report: any, commit: string, runtimeImage?
   if (report.results.length !== scenarioIds.length || !scenarioIds.every(id => ids.has(id))) return '报告须包含八个完整通过的故障场景'
   if (archived) return
   if (passed.some((row: any) => row.runId !== report.runId)) return '不得拼接不同运行的验收结果'
-  return stageIssue(report.stages, Boolean(runtimeImage)) ?? recoveryIssue(
+  return stageIssue(report.stages, Boolean(runtimeImage), !historical) ?? recoveryIssue(
     passed.find((row: any) => row.id === 'supervisor-restart'),
     report.stages.find((stage: any) => stage.name === 'supervisor-restart').steps,
   )
 }
 
-function stageIssue(stages: any[], hasImage: boolean) {
+function stageIssue(stages: any[], hasImage: boolean, requireNativeTools: boolean) {
   if (!Array.isArray(stages) || stages.some((stage: any) => stage?.status !== 'passed' || stage.error)) {
     return '存在失败、中断或尚未完成的阶段'
   }
@@ -83,6 +83,13 @@ function stageIssue(stages: any[], hasImage: boolean) {
     if (rule.ownsResources) {
       const stage = stages.find((stage: any) => stage.name === id)
       if (!Array.isArray(stage.steps) || stage.steps.at(-1)?.step !== 'cleanup-complete') return '缺少清理完成记录 ' + id
+    }
+  }
+  if (requireNativeTools) {
+    const steps = stages.find(stage => stage.name === 'model-429').steps
+    const tools = steps.findIndex((point: { step?: string } | null) => point?.step === nativeManagementToolsStep)
+    if (tools < 1 || !/^native-sandbox-(?:bwrap-full|landlock-(?:full|partial))$/u.test(steps[tools - 1]?.step ?? '')) {
+      return '缺少原生管理工具、终端或沙箱后端和等级的实测记录'
     }
   }
 }

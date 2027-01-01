@@ -99,6 +99,8 @@ git -C dsh-platform-plugins -c gpg.format=ssh -c user.signingkey=<签名密钥�
 
 用 `./tools/hep-lab platform test resilience --level quick --scenario supervisor-restart` 定位单元和工具配置错误。去掉 `--level quick` 执行对应的完整故障注入。两种定向结果都不能签发。自动打包接收明确指定的报告时先验证原件，失败即停止。不指定时由打包任务直接调度并检查同批验收，失败后可按批次续跑。
 
+工程检查、DSH 原生集成、平台故障注入和安装更新旅程分别核验各自的行为。完整八项中的 `model-429` 还会在同一隔离平台上新建会话，验证原生文件工具、命令、审批和两类终端。`supervisor-restart` 记录进程和 HTTP 恢复耗时。
+
 恢复锁定的 Runtime 后，用 `./tools/hep-lab platform test resilience --release-evidence --report <报告文件>` 执行完整八项。通过后保留报告和同路径加 `.source.json` 的七仓来源回执，两份原件一起用于出包和预检。平台安装在 `~/hep-lab`，新装独立智能体位于 `~/standalone/<agent-id>`。安装、单仓更新与回退见[离线安装说明](https://github.com/wr5912/harness-engineering-platform/blob/main/docs/platform-design/23_离线一键打包与安装.md)。
 
 正式签发用 `./tools/hep-lab release` 复核七份来源及[同一候选的 01–12 旅程证据](tests/README.md#0112-核心用户旅程)。旧批次可用 `--historical --dry-run` 复核。

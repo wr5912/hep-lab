@@ -4,11 +4,11 @@
   "arch": "amd64",
   "warnings": [],
   "image": {
-    "id": "sha256:69a835c49b15226a38c3665c7d54c19523d319d8fef4745e37d5ee749887ef23",
+    "id": "sha256:c64581bdfc1c97414bae6201a3f63e6f517802c7a90014f23cb9dfbc85a4280d",
     "arch": "amd64",
-    "fingerprint": "sha256:54dae82cc58cf72499e8e8619043d411c0fb8e07f2b736071a76cf3a95124c11",
-    "archiveSha256": "e04575f91100cffa5ea35c28adc497faaeeaed8582fcf6d7a95bd481fc6add73",
-    "buildEvidenceSha256": "bd9dd95c5133c259ae458c93d9dd65967e408a1c96f695a0821fbac838d6a328"
+    "fingerprint": "sha256:bcbaa6b897a6238b54050e0fbc2aea74741183a75650326aab7975b4ce259e88",
+    "archiveSha256": "65d0b0e33e218d9307fa22432e16d0eac3126cd5d1afb7f022d5158d8c9b5118",
+    "buildEvidenceSha256": "6421f66ef1e1ac7a39db8fcd2bea8dc09cb400fa8a8ccbdb24a0408cafba0e5b"
   },
   "runtime": {
     "ref": "program:packages/runtime/hep-business-runtime/adapter/source.lock.json",
@@ -44,19 +44,19 @@
     "workspace": {
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
-      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-amd64-runtime-lock",
-      "commit": "527966226f64cdd68f301b22986c77b9f3c86688"
+      "ref": "codex/manager-native-sandbox",
+      "commit": "6e0b76efcc456e27866e6946fe4c049d1a1009d1"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
-      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-task-files",
-      "commit": "c2630e480e5712c77a0010cb5272cdd902da920f"
+      "ref": "codex/manager-native-sandbox",
+      "commit": "ea890623052b04eebadbf547b621472ff3f54845"
     },
     "data": {
       "path": "harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
-      "ref": "codex/platform-architecture-cutover-20261229.i59x5ua8-report-client-data",
+      "ref": null,
       "commit": "7b84987b71fdedc48bbcc61fc34e015c58a58122"
     },
     "platform_manager_dsh_home": {

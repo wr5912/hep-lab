@@ -869,7 +869,10 @@ test('C-ISO-03 只接受同一轮八项验收，定向、超时、清理失败�
   assert.equal(verified.results.length, 8)
   assert.equal(resilienceReportIssue(verified, commit, image), undefined)
   const recoverySteps = report => report.stages.find(row => row.name === 'supervisor-restart').steps
+  const nativeSteps = report => report.stages.find(row => row.name === 'model-429').steps
   for (const invalidate of [
+    r => { nativeSteps(r).splice(1, 1) },
+    r => { nativeSteps(r)[0].step = 'native-sandbox-landlock-unavailable' },
     r => { r.status = 'cancelled' }, r => { r.mode = 'quick' }, r => { r.mode = 'targeted' },
     r => { r.results[1].runId = 'another-run' }, r => { r.results[1].passed = 0 },
     r => { r.results[0] = r.results[1] }, r => { r.dirty = true }, r => { r.results.pop() },
