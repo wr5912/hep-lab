@@ -14,4 +14,8 @@ case "$1" in
   pnpm) [ -n "${HEP_PNPM:-}" ] || { echo "hep-lab: 未找到已生效的 pnpm" >&2; exit 2; }; set -- "$HEP_PNPM" "${@:2}" ;;
   dsh) [ -n "${HEP_DSH:-}" ] || { echo "hep-lab: 未找到已生效的 DSH" >&2; exit 2; }; set -- "$HEP_DSH" "${@:2}" ;;
 esac
+if declare -F hep_command_storage >/dev/null; then
+  hep_owner="$(git rev-parse --show-toplevel 2>/dev/null || printf '%s\n' "$HEP_LAB_ROOT")"
+  hep_command_storage "$hep_owner"
+fi
 exec "$@"

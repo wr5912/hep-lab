@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "repositories": {
+    "platform": {
+      "url": "git@github.com:wr5912/harness-engineering-platform.git",
+      "ref": "main"
+    },
+    "data": {
+      "url": "https://github.com/wr5912/harness-engineering-platform-data.git",
+      "ref": "main"
+    },
+    "platform_manager_dsh_home": {
+      "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
+      "ref": "main"
+    },
+    "business_agents": {
+      "url": "https://github.com/wr5912/business-agents.git",
+      "ref": "main"
+    },
+    "platform_plugins": {
+      "url": "git@github.com:wr5912/dsh-platform-plugins.git",
+      "ref": "main"
+    },
+    "business_plugins": {
+      "url": "git@github.com:wr5912/dsh-business-plugins.git",
+      "ref": "main"
+    }
+  },
+  "skills": [
+    {
+      "name": "hep-cross-repo-change",
+      "repository": "workspace",
+      "path": ".agents/skills/hep-cross-repo-change",
+      "scope": "七仓职责与跨仓实现交付"
+    },
+    {
+      "name": "hep-lab-space",
+      "repository": "workspace",
+      "path": ".agents/skills/hep-lab-space",
+      "scope": "工作区准备、来源诊断与核验"
+    },
+    {
+      "name": "hep-skill-governance",
+      "repository": "workspace",
+      "path": ".agents/skills/hep-skill-governance",
+      "scope": "共享开发技能归属、触发与维护"
+    },
+    {
+      "name": "hep-code-review",
+      "repository": "workspace",
+      "path": ".agents/skills/hep-code-review",
+      "scope": "七仓代码、实现方案、文档及研发技能审查"
+    },
+    {
+      "name": "reframe",
+      "repository": "workspace",
+      "path": ".agents/skills/reframe",
+      "scope": "七仓研发问题重构与关键歧义核实"
+    },
+    {
+      "name": "sharpen",
+      "repository": "workspace",
+      "path": ".agents/skills/sharpen",
+      "scope": "七仓研发任务深化、实施方法与验收依据"
+    }
+  ],
+  "directory_layout_version": 3,
+  "pluginPublicationTrust": {
+    "businessCopies": {
+      "security-operations-expert": {
+        "security-operations-common.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "."
+        },
+        "attachment-reader/security-workbooks.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "attachment-reader"
+        },
+        "inspection-report-card/security-report-card.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "inspection-report-card"
+        },
+        "security-operations-ui/security-operations-ui.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "security-operations-ui"
+        },
+        "dsh-voice-hub/src/voice-controls.SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "directory": "dsh-voice-hub/src"
+        },
+        "dsh-voice-hub/src/voice-model-assets.SHA256SUMS": {
+          "package": "@hep-business/voice-model-assets",
+          "directory": "src"
+        },
+        "dsh-voice-hub/src/voice-processing.SHA256SUMS": {
+          "package": "@hep-business/voice-processing",
+          "directory": "src"
+        },
+        "dsh-voice-hub/scripts/voice-processing.SHA256SUMS": {
+          "package": "@hep-business/voice-processing",
+          "directory": "scripts"
+        },
+        "dsh-voice-hub/src/voice-settings.SHA256SUMS": {
+          "package": "@hep-business/voice-settings",
+          "directory": "src"
+        },
+        "security-report-download/SHA256SUMS": {
+          "package": "@hep-business/security-operations-common",
+          "member": "security-report-download/runtime.js",
+          "output": "client.js",
+          "generator": {
+            "path": "tools/build-report-download-client.mjs",
+            "sha256": "2c20d8e47a059b55c2df43c6964ac53950a848bde1d2ce7bacb08151a14a2413"
+          }
+        },
+        "dsh-voice-hub/assets/kws/SHA256SUMS": null,
+        "dsh-think-zh/upstream-artifacts.SHA256SUMS": null,
+        "dsh-ui-html/upstream-artifacts.SHA256SUMS": null,
+        "dsh-voice-hub/vendor/SHA256SUMS": null
+      }
+    },
+    "workflowCommits": {
+      "platform": "1b3ac1af399926bada8ba75c9d3e709df05493df",
+      "business": "1b3ac1af399926bada8ba75c9d3e709df05493df"
+    },
+    "sshSigningKeys": {
+      "platform": [
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDZCOiGmpUbZnn6ySYj0IxyZElrqmiXb3Gnl2X279MTgfnwTY3VgIgO6MLor0PcijYK3Ef8lHnCb4Ii8zom66ySmPzjkDJi2bl71THgy2OeVVrl840+5ODGyllD5eLYdTySoVmprDXqtaiVdbM3tZAcUIcYgjQLfA3ehXKR0tjzHYg3QXu/qBS3hlTDdpp7wAiA7bxXU/jGUvNAQQtYNbshJC2KaemopArrLFdVs4BaSidBsLTCOsxJ+fRvzoZtsJ8YPqY8K5qrw3GLk4gT1e9ad8D0VCZKtvP9aAmwKszlRRcM2dvhEN9A/LXvrA/NGxsXgzgUGa+kD6/sbSX/3BZFxC3WywvEZ+DYxQW4k0teS7eFs9N4GY691bE4uE9txW23DL7+OkGFwIhZGyIZYc00ALRbzskdYUPYwFFBp06dhDsyH3MuItYjxk0P8vQ/G6a9u324lsPUKNIwVj4O7/FoRWzjfx7u2CCdtOS6/lXOjXf/Cmu4+3UyVpnw6xUVuK8="
+      ],
+      "business": [
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDZCOiGmpUbZnn6ySYj0IxyZElrqmiXb3Gnl2X279MTgfnwTY3VgIgO6MLor0PcijYK3Ef8lHnCb4Ii8zom66ySmPzjkDJi2bl71THgy2OeVVrl840+5ODGyllD5eLYdTySoVmprDXqtaiVdbM3tZAcUIcYgjQLfA3ehXKR0tjzHYg3QXu/qBS3hlTDdpp7wAiA7bxXU/jGUvNAQQtYNbshJC2KaemopArrLFdVs4BaSidBsLTCOsxJ+fRvzoZtsJ8YPqY8K5qrw3GLk4gT1e9ad8D0VCZKtvP9aAmwKszlRRcM2dvhEN9A/LXvrA/NGxsXgzgUGa+kD6/sbSX/3BZFxC3WywvEZ+DYxQW4k0teS7eFs9N4GY691bE4uE9txW23DL7+OkGFwIhZGyIZYc00ALRbzskdYUPYwFFBp06dhDsyH3MuItYjxk0P8vQ/G6a9u324lsPUKNIwVj4O7/FoRWzjfx7u2CCdtOS6/lXOjXf/Cmu4+3UyVpnw6xUVuK8=",
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQCmvf75pNke5u8QEJsrg9esV+7THis25giJuGo3btTzZPdjSAgYQIwKApgNjauT95qC/mmlob/fzgZ6U9o999vfBg2/75XdVu77/wFZ3qk+OgoeNmlI14pvSP9MMQTpPZvD32QbsuyFxMYXcr6s5V+fS7d7MQ31JNFM+k10HGmf8XOKJbM+Q43svsFx9LBLyyHFijK/YkQwvdahSGqU13pMEb5aGUNggZOyRXHAQIVCrkRwTV6yyvR8O6ae4yWkK2n7UrMK+ZFpyU1Ihl8+fcYa9bmQspnGAKUoAs5ffIPzQBUaXd/26aora1D+pHekvuu0EtBwHuDWpB88Kbn8Hx9km+9xDvTcFrWKH+k2G66vspp/Ddb/HuHwbKtlGnY1IY/DSvzWmpat2mAq2wvRu+Cs0W3H52qKpmpoPqSDeybaFYKFAPj37U2+JUPTmImdyVllTTeVwTAS4f2oNg6BUB8OGyM9liLhnrHmpaYsCSYzHdNbPKo0kKXHG2YlQYwqaJsF9ylT5ceSMeln7ulnB7iZq72CT3J0Dtu7NToPjSrrjK5BDDEjoP0CGvI0EKo5JZBq1jrK7B8pBfWPZiEy3hz2qt2wur3RUFRCkvwCiYrT0FHmGh6G7eKl4HJTKdQnfVHhiOMrot04SED8dS7O9J4T6H0KGV6U9CHapsonJtdRvw=="
+      ]
+    },
+    "historicalReleases": {
+      "platform": {
+        "id": 497486979,
+        "tag": "plugins-8fe83ae4234441e60abecefa2e7cc97c7dec1263",
+        "commit": "8fe83ae4234441e60abecefa2e7cc97c7dec1263",
+        "manifestSha256": "23e52abf95f207fbd9ae265f0113038beb076d59a0c39f448fcca4041d7a18be"
+      },
+      "business": {
+        "id": 497513384,
+        "tag": "plugins-f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0",
+        "commit": "f0b5fb87d2be7ff4bf48b9ec6013a1de2fc8c6d0",
+        "manifestSha256": "2526b78deac863df1a1a9ef2aaff1985b28382da22ed89630cd08800b54e6b1b"
+      }
+    }
+  }
+}

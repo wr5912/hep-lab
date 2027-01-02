@@ -1,5 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-. "$tools_dir/hep-env.sh" --inherit
+positionals=()
+skip_value=0
+for arg in "$@"; do
+  if ((skip_value)); then skip_value=0; continue; fi
+  case "$arg" in
+    --help|-h) positionals=(help); break ;;
+    --*=*|--fast|--allow-floating-ref|--chain|--restart) ;;
+    --*) skip_value=1 ;;
+    *) positionals+=("$arg") ;;
+  esac
+done
+if [[ "${positionals[0]:-}" == test && "${positionals[1]:-}" != unit ]]; then
+  . "$tools_dir/hep-env.sh" --inherit
+else
+  . "$tools_dir/hep-env.sh" --node-only --inherit
+fi
 exec "$HEP_NODE" "$tools_dir/hep-lab-space.mts" "$@"

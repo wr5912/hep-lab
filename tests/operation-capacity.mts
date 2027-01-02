@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import { isAbsolute } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { capacityProblem, filesystemCapacity, volumeBudgets, type VolumeBudget } from '../harness-engineering-platform/packages/tooling/hep-deploy/storage-capacity.mts'
+
+type ZipSize = {
+  uncompressed_bytes: number
+  zip_entries: number
+  installed_bytes?: number
+  installed_entries?: number
+}
+type DockerStorage = { path: string; bytes: number; archives: string[] }
+type Paths = { scratch: string; installation: string; docker?: DockerStorage }
+type ImageArchive = { id: string; archive: string }
+type Command = (label: string, executable: string, args: string[]) => Promise<{ stdout: string }>
+
+export const offlineInstallMeasurement = 'zip-and-docker-estimate'
+
+export class OfflineInstallCapacityError extends Error {
+  readonly budgets: VolumeBudget[]
+
+  constructor(message: string, budgets: VolumeBudget[]) {
+    super(message)
+    this.name = 'OfflineInstallCapacityError'
+    this.budgets = budgets
+  }
+}
+
+export async function dockerInstallStorage(zip: string, images: ImageArchive[], command: Command, storageRoot?: string): Promise<DockerStorage | undefined> {
+  const { stdout } = await command('docker-image-inventory', 'docker', ['image', 'ls', '--all', '--quiet', '--no-trunc'])
+  const existing = new Set(stdout.trim().split(/\s+/))
+  const archives = [...new Set(images.filter(image => !existing.has(image.id)).map(image => image.archive))]
+  if (!archives.length) return undefined
+
+  const reported = storageRoot ?? (await command('docker-storage-root', 'docker', ['info', '--format', '{{.DockerRootDir}}'])).stdout.trim()
+  assert.ok(isAbsolute(reported), 'Docker 镜像存储须是本机绝对路径')
+  const script = fileURLToPath(new URL('./docker-archive-capacity.mts', import.meta.url))
+  const estimate = await command('docker-archive-capacity', process.execPath, [script, zip, ...archives])
+  const { bytes } = JSON.parse(estimate.stdout)
+  assert.ok(Number.isSafeInteger(bytes) && bytes > 0, 'Docker 冷镜像容量记录无效')
+  return { path: reported, bytes, archives }
+}
+
+/** 解包、安装副本和冷镜像导入按各自所在文件系统累计。 */
+export function assertOfflineInstallCapacity(zip: ZipSize, paths: Paths, inspect: Parameters<typeof volumeBudgets>[1] = filesystemCapacity) {
+  const demands = [
+    { path: paths.scratch, bytes: zip.uncompressed_bytes, entries: zip.zip_entries },
+    { path: paths.installation, bytes: zip.installed_bytes ?? zip.uncompressed_bytes, entries: zip.installed_entries ?? zip.zip_entries },
+  ]
+  if (!demands.every(({ bytes, entries }) => Number.isSafeInteger(bytes) && bytes > 0 && Number.isSafeInteger(entries) && entries > 0)) {
+    throw Error('ZIP 容量记录缺失或无效')
+  }
+  if (paths.docker) {
+    const { path, bytes } = paths.docker
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) throw Error('Docker 冷镜像容量记录无效')
+    demands.push({ path, bytes, entries: 0 })
+  }
+  const volumes = volumeBudgets(demands, inspect)
+  for (const budget of volumes) {
+    const problem = capacityProblem(budget)
+    const resource = budget.requiredBytes > budget.availableBytes ? '空间' : '文件节点'
+    if (problem) throw new OfflineInstallCapacityError(`离线安装${resource}不足：${problem}`, volumes)
+  }
+  // 按归档和展开内容估算，未抵扣镜像共享层或估算 Docker 元数据的 inode。
+  return { measurement: offlineInstallMeasurement, volumes }
+}

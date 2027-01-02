@@ -1,19 +1,39 @@
 /harness-engineering-platform/
 /manager-workspace/harness-engineering-platform-data/
+/harness-engineering-platform-data/
+/dsh-platform-plugins/
+/manager-workspace/dsh-business-plugins/
 /platform-manager-dsh-home/
 /manager-workspace/business-agents/
-/hep-lab.yaml
-/.agents/skills/
-/.hep-lab/manifest.json
-/.hep-lab/evidence/
-/.hep-lab/operations/
-/.hep-lab/state/
-/.hep-lab/releases
+/.tmp/
+# Migrating machines can still have private working copies and local state here.
+/.hep-lab/
 /.local/
-# Manager sessions, probes, user attachments and one-off exports stay local.
+/.pytest_cache/
+/hep-lab.yaml
+/.hep/state/
+/.hep/cache/
+/.hep/evidence/
+/.hep/operations/
+/.hep/releases/
+/.hep/toolchain/
+/.hep/workspace.lock.previous.yaml
+node_modules/
+# Disposable management task files.
+/manager-workspace/.tmp/
+# Legacy task files and other local files.
 /manager-workspace/.local/
 /manager-workspace/.soc-probe/
 /manager-workspace/*.csv
 /manager-workspace/威胁研判输出格式示例.json
 /manager-workspace/threat-finetune-export.py
 *.tmp
+
+# 准生产生成产物和本地证据
+dist/
+lib/
+artifacts/
+evidence/
+screenshots/
+*.log
+*.tsbuildinfo

@@ -11,55 +11,74 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  checks: read
+  pull-requests: read
 
 jobs:
   repository:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      DOMAIN: ${{ inputs.domain || 'control' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
+          path: source
       - name: 检查合入差异
+        working-directory: source
         env:
           BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
-        run: |
-          case "$DOMAIN" in
-            program) restored=884392d79f79d773650b8c80c6663878d3a8d8e3 ;;
-            business) restored=bbf3ce3ef0dc2d4a78fa8c96d64d7fcc64aca3a5 ;;
-            *) restored= ;;
-          esac
-          # 只有完整恢复到已知基线时，才以该基线的历史字节为准。
-          if [[ -n "$restored" ]] &&
-             git merge-base --is-ancestor "$restored" "$BASE_COMMIT" &&
-             git diff --quiet "$restored" HEAD -- . ':(exclude).github/workflows/repository-pr.yml'; then
-            BASE_COMMIT="$restored"
-          fi
-          git diff --check "$BASE_COMMIT" HEAD
+        run: git diff --check "$BASE_COMMIT" HEAD
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: ${{ !inputs.domain || inputs.domain == 'program' }}
+        if: ${{ !inputs.domain || inputs.domain == 'program' || inputs.domain == 'business' }}
         with:
           node-version: 24.22.3
-      - name: 准备基线测试的 Python 环境
-        if: ${{ inputs.domain == 'program' || inputs.domain == 'business' }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: ${{ inputs.domain == 'business' || inputs.domain == 'program' }}
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: verification
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 准备程序合同测试依赖
+        if: ${{ inputs.domain == 'program' }}
+        run: node verification/tools/plugin-governance-ci.mts prepare-program verification "$PWD/source"
+      - name: 准备插件验收来源
+        if: ${{ inputs.domain == 'business' }}
+        id: plugin-inputs
         run: |
-          python3 -m venv "$RUNNER_TEMP/hep-check"
-          "$RUNNER_TEMP/hep-check/bin/python" -m pip install PyYAML==6.0.3
-          echo "$RUNNER_TEMP/hep-check/bin" >> "$GITHUB_PATH"
+          node verification/tools/plugin-governance-ci.mts policy verification
+          key=$(node verification/tools/plugin-governance-ci.mts cache-key verification)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          node verification/tools/plugin-governance-ci.mts prepare verification
+          npm install --global --ignore-scripts pnpm@11.28.5
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: ${{ inputs.domain == 'business' }}
+        with:
+          path: verification/.hep/state/plugin-originals
+          key: hep-signed-plugin-originals-v3-${{ steps.plugin-inputs.outputs.key }}
+      - name: 校验实际业务插件消费
+        if: ${{ inputs.domain == 'business' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node verification/tools/plugin-governance-ci.mts business verification "$PWD/source"
       - name: 检查各仓合同
+        working-directory: source
+        env:
+          DOMAIN: ${{ inputs.domain || 'control' }}
         run: |
           case "$DOMAIN" in
             control)
               export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/hep-check.gitconfig"
               git config --global user.name 'HEP CI Test'
               git config --global user.email 'hep-ci@example.invalid'
-              node --experimental-transform-types --test tools/test/workspace.test.mjs tools/test/repositories.test.mjs
+              node tools/plugin-governance-ci.mts prepare-fixtures "$PWD"
+              node --experimental-transform-types --test tests/plugin-main-branch.test.mjs tests/plugin-tag.test.mjs tests/plugin-publication.test.mjs tests/plugin-consumption.test.mjs tests/repository-git-identity.test.mjs
               ;;
             program)
-              PYTHONPATH="$PWD/runtime/research" node --experimental-transform-types --test platform/deploy/test/git.test.mjs platform/deploy/test/repository.test.mjs
+              node --experimental-transform-types --test tests/platform/hep-web/developer-account.test.mjs tests/platform/hep-web/platform-update-catalog.test.mjs
               ;;
             data)
               python3 - <<'PY'
@@ -90,8 +109,8 @@ jobs:
           PY
               ;;
             business)
-              python3 -m pip install pytest==9.2.0
-              python3 -m pytest -q tools/test_check_agents.py
+              python3 -m pip install -r tools/requirements-check.txt
+              python3 -m pytest -q tools/test_check_agents.py::test_asset_contract_fixtures
               ;;
             *) exit 2 ;;
           esac

@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 2,
+  "environment": "acceptance-amd64",
+  "arch": "amd64",
+  "warnings": [],
+  "image": {
+    "id": "sha256:f5047433b73949d2a4e669b49ec79c1e31abe38699e794d9b30a58b65f154726",
+    "arch": "amd64",
+    "fingerprint": "sha256:855c99fc9149be20375b716f199bc8282c640d225f223b6c55bb61e18660a00a",
+    "archiveSha256": "7788ec478cf312f6cb01644f827bacc1aa34cb044371fa07c44e41a215656802",
+    "buildEvidenceSha256": "c99b3b0945c8e8fb2cd718e19520d8bc43d11dd8262dd15d7266da3905a32008"
+  },
+  "runtime": {
+    "ref": "program:packages/runtime/hep-business-runtime/adapter/source.lock.json",
+    "sha256": "5714e8497b91603864590db93ac4d4e40e165e297b36122b38541b298fc67d35"
+  },
+  "config": {
+    "path": "harness-engineering-platform-data/config/deployment.yaml",
+    "sha256": "d4c0b0e9f82bcbe0759e16bc65029774011f8ce21c8400078c2521fb1570d9e8",
+    "references": [
+      {
+        "name": "businessModel",
+        "ref": "data:config/acceptance-business-model.json",
+        "sha256": "62984271441aa3bc962774241dedc02992bc7ac02b704f3493b6a815369d2538"
+      },
+      {
+        "name": "businessAccess",
+        "ref": "data:config/business-access.json",
+        "sha256": "fba5e01f9306a7d2260cb84e935328fa099819075cf88100368302b24ea03eab"
+      },
+      {
+        "name": "repositories",
+        "ref": "data:config/repositories.json",
+        "sha256": "73b8fe4d04c42dd96984b0ebe43ccf0ce4a53da939388d36c70071d8df7b461d"
+      },
+      {
+        "name": "managerProfile",
+        "ref": "home:profiles/harness-platform/cordis.patch.yml",
+        "sha256": "4caa6b05a9500412d0fc9af40946db4e0b13e3e934cbfce318d76930e1f3b239"
+      }
+    ]
+  },
+  "repositories": {
+    "workspace": {
+      "path": ".",
+      "url": "git@github.com:wr5912/hep-lab.git",
+      "ref": "codex/platform-architecture-cutover-main-batch-20270102",
+      "commit": "bc55071a79dca0e07b8c3497b050b050431474d9"
+    },
+    "platform": {
+      "path": "harness-engineering-platform",
+      "url": "git@github.com:wr5912/harness-engineering-platform.git",
+      "ref": "codex/platform-architecture-cutover-main-batch-20270102",
+      "commit": "2af43eaa2ce27a113459c3f2cf94cda696302a12"
+    },
+    "data": {
+      "path": "harness-engineering-platform-data",
+      "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
+      "ref": "codex/platform-architecture-cutover-main-batch-20270102",
+      "commit": "c9d236dcc4f5664a5cf510636f8e6ee4c7dc25f1"
+    },
+    "platform_manager_dsh_home": {
+      "path": "platform-manager-dsh-home",
+      "url": "git@github.com:wr5912/platform-manager-dsh-home.git",
+      "ref": null,
+      "commit": "8c151ee1ed15faecae88b493c9bc0b29954d73cf"
+    },
+    "business_agents": {
+      "path": "manager-workspace/business-agents",
+      "url": "git@github.com:wr5912/business-agents.git",
+      "ref": null,
+      "commit": "d5be134df0ea7a48f21ace9ab8f4a12fa9171048"
+    },
+    "platform_plugins": {
+      "path": "dsh-platform-plugins",
+      "url": "git@github.com:wr5912/dsh-platform-plugins.git",
+      "ref": null,
+      "commit": "fe698a018787bd6563a1ac7231f3d2694d096b2b"
+    },
+    "business_plugins": {
+      "path": "manager-workspace/dsh-business-plugins",
+      "url": "git@github.com:wr5912/dsh-business-plugins.git",
+      "ref": null,
+      "commit": "b60740ef48e0c913b8db6c5909989555ee2e6381"
+    }
+  },
+  "directoryLayoutVersion": 3,
+  "assetContract": {
+    "range": "^3.0.0",
+    "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/3.0.0/schema.json",
+    "sha256": "8449df798114fd34f0925b017cee920f5c0d98269fbb052b9bd11b03dbfe72d3",
+    "path": "contract/asset-contract.v3.schema.json",
+    "catalog": {
+      "range": "^1.0.0",
+      "schemaId": "https://schemas.hep-lab.invalid/business/asset-contract/1.4.0/schema.json",
+      "sha256": "239914224b3a95202bb463bd87d77088334888e3b0ad5d5fbda8df1e4087de94",
+      "path": "contract/asset-contract.v1.schema.json"
+    }
+  },
+  "controlCommit": "base; release snapshot records exact HEAD",
+  "pluginSources": {
+    "platform": {
+      "path": "dsh-platform-plugins",
+      "origin": "git@github.com:wr5912/dsh-platform-plugins.git",
+      "commit": "fe698a018787bd6563a1ac7231f3d2694d096b2b",
+      "scope": "@hep-platform"
+    },
+    "business": {
+      "path": "manager-workspace/dsh-business-plugins",
+      "origin": "git@github.com:wr5912/dsh-business-plugins.git",
+      "commit": "b60740ef48e0c913b8db6c5909989555ee2e6381",
+      "scope": "@hep-business"
+    },
+    "publicPlatformPackages": [
+      "@hep-platform/release-info"
+    ],
+    "consumers": {
+      "platform": [
+        "@hep-platform/release-info"
+      ],
+      "management": [
+        "@hep-platform/release-info"
+      ],
+      "business:security-operations-expert": [
+        "@hep-business/release-info"
+      ]
+    },
+    "tags": {
+      "platform": {
+        "tag": "plugins-v1.0.0",
+        "objectId": "ebcd008f0ed5627fea6e656a7abfd2dc629d8928",
+        "commit": "7f15da0bb93f82c5dd2fc2b66b77381a7754ec08",
+        "manifestSha256": "474c0e0dac431014a85bb61808427f107c6d159a17ba51fe8ec89987ea90b135"
+      },
+      "business": {
+        "tag": "plugins-v1.1.2",
+        "objectId": "e84c68aac4963b55b548a3399f55d4082aafb323",
+        "commit": "b60740ef48e0c913b8db6c5909989555ee2e6381",
+        "manifestSha256": "b7b842693691e45d117affc2edb59ac640b6eaadf90362299b20246a1cf57c7a",
+        "merge": {
+          "pull": 10,
+          "head": "f8120d1275fd16ff21bd3602338d97ca22fafe5f",
+          "check": 163861621174,
+          "checkout": {
+            "run": 52927372271,
+            "attempt": 1,
+            "step": 2,
+            "workflow": "40eba9c614a37293b71ebdc02f0a218e23da63fe",
+            "commit": "815924ee409d27eb8e8b7d67e5c0484ee9d744de",
+            "object": "dHJlZSAwYzBhNDJjMWVlMjE0MDgyZjFhZjJiNTUyODQ4N2UzYzMwZWY2MzEzCnBhcmVudCAxOGE3NDQyOWE2NmQwNDZmMzNiNmExMGNjZTlhMmQ0MmFjOTZiM2I3CnBhcmVudCBmODEyMGQxMjc1ZmQxNmZmMjFiZDM2MDIzMzhkOTdjYTIyZmFmZTVmCmF1dGhvciBTQ1dSIDwxODQyODM4ODg2OEAxNjMuY29tPiAxNzk4NzAzODYzICswODAwCmNvbW1pdHRlciBHaXRIdWIgPG5vcmVwbHlAZ2l0aHViLmNvbT4gMTc5ODcwMzg2MyArMDgwMApncGdzaWcgLS0tLS1CRUdJTiBQR1AgU0lHTkFUVVJFLS0tLS0KIAogd3NGY0JBQUJDQUFRQlFKck5ncjNDUkMxYVE3dXU1VWhsQUFBYytvUUFBSWhtOVBDMi9pdVZnMVpiMTloTmxlNwogbm03eG4yWEFOTHNsMXpTRDltamlkZ1ZFZEM4TXJhVTgyNjVVVFRtSFFibkt4UFMvanNTb2RLUXA2ZFlxM3d5SwogL1M2c05HUEJ2QUc4a2FnaUFhUnladlRQWURGSGI2NzVOK0JlQWVSaEw1TjJ3ZWFVeTRISDlBR1RjR2o2cC9uUAogSXV1ZTI0bDY2N2hPMEtRYlhJU0hpRTJKTVZhdGRiVmpNR09lUGxrTWdGOWNvZTh3eUt0c1FZa1dDTkNvTDM1QQogdTFER3oxRkZkZlJYbkdscmphWXE5aDR0ZERCZkdUcFROOHV2WU1DNjZ4Mk40TDRCRUlsN0E4cVZVMnhHSWtodgogNC9xb0huVThmSHRjRmhPUG1CSUVNZE44SmRySjB0SlU3b0xPWHY1QjYyYWZ3K2dQR0xhQmRDb25FaEZZSDh1Qwogb2tBb0JrTGpJS3dDWllXRXdZNDE0TTRkZ2FVREgzMXBjUVNLK1NEQUNsMkhTdDE0cGx5STU4RGF1b2VsSGtnYQogV01nUTFlbW5tdUE4ZmpRWVhiM0JwNHNqTlJhNDdLSmEvTCtDME5nYzdtR01EdG5ZV1VDUVJEcDExNkhRVzBEbwogM05ycnlFQ1FxNW5wVFJRUzhkS0NYdnc0ZFZ0Rzl2YWp3a2tMWVpnQXhDY1lwTlllS0FrN21IU01kQWJFZGF1Mwogek10MTNnYjRmUUlpNk1rVFoyZElkaUlneXlvSkd0bVYyTk5PL2JlYmNYemQrSmJhTGxlREl4ZGNTaTZmeUJpLwogT3pZelFMMTVrTDBST0hXeXhJS2JaU0J0TE5OWElCcFFJK0FIaHhJMzg1S3Rzd0pPSENHdHJTbEhtTnBXSmg1WQogNWdnY3h0dGMyQUZQMGw5dTkrN3cKID1rb1k2CiAtLS0tLUVORCBQR1AgU0lHTkFUVVJFLS0tLS0KIAoKTWVyZ2UgZjgxMjBkMTI3NWZkMTZmZjIxYmQzNjAyMzM4ZDk3Y2EyMmZhZmU1ZiBpbnRvIDE4YTc0NDI5YTY2ZDA0NmYzM2I2YTEwY2NlOWEyZDQyYWM5NmIzYjcK",
+            "sourceObject": "dHJlZSAwYzBhNDJjMWVlMjE0MDgyZjFhZjJiNTUyODQ4N2UzYzMwZWY2MzEzCnBhcmVudCAxOGE3NDQyOWE2NmQwNDZmMzNiNmExMGNjZTlhMmQ0MmFjOTZiM2I3CmF1dGhvciBTQ1dSIDwxODQyODM4ODg2OEAxNjMuY29tPiAxNzk4NzA0MDM1ICswODAwCmNvbW1pdHRlciBHaXRIdWIgPG5vcmVwbHlAZ2l0aHViLmNvbT4gMTc5ODcwNDAzNSAtMDgwMApncGdzaWcgLS0tLS1CRUdJTiBQR1AgU0lHTkFUVVJFLS0tLS0KIAogd3NGY0JBQUJDQUFRQlFKck5ndWpDUkMxYVE3dXU1VWhsQUFBa3F3UUFHb3JZc0c1bnlQRjAxSTBrNEova1JIdwogcksyQ2szbWplZmZDUkRDNTI2U2dwampYVlZyMW5HQVZORlFTdVRmbFJHOS9YWVlhNDI1UTI4a1ZZdkpnL3NUYgogaXoyaVNNWmF1N1hNbDFwY2xKSWxSTVg5cXFYK0ovNUliZ1pZdFdlVml5UjE2R2IzTGE0dENrbm5PMDNkT0RUNwogaUNSUUtTU0hjZGswTkVTbTBKdUl6NUFmYVRQWURBV3EwS2NES3pHV1ljL0tseHljOGMxQWFDSXZPUHlGVXZkZwogbThqQ0RqbERhaHpCb3RxUzlqSVhsVHg3TGJ1U2d6Z21GZHprZnZqNkRzSk92QXNmY042YzRyVjdIUnBoZmFWcQogUjB6amovUUNNcTNUSzhsQ3hoa3J5aTFFcHNheXJGYjNReGxDOGxCMTd3UUFRb1NFcmx3NDM2L1JSanpaN3M1UAogcWliVkdQQjhZSmZnZ0szNWhEeHRMZC9rODMxQ25aRGdWRkFRR3RxMWRYN2Z6UXdVNG9YdUJQVHFvaFRQVkg5SwogUyt1Z0FROXkrY1o5Yk11K0ZMMlAzWWVKSFdvc3Vlell0Vi9iTnp6elBmQU5TM05BUWJsckViKy9jR2h1aUtZNgogYXMwbkg3bEUrRGwvRDVyZS9iRFFnaUsyOHliWHlTQmNrSVFEVnNhWWpWdVdEVStHcjZTcXNOMnNtWHJFYmFWVAogSUVKcUJoN1BFU1ZJY3RtYW1vYVEwWjFCRkJjVkQvQlhrN1d4c3ZndUtkL1JWYkZKNGY5ZGQ5Y2FJZ3dlczQ3eAogUmJRNGhKQzRDNThzZGQ1emtIMnkyK3N6cnZuTkc5cDE2aDFtRlBHNmZNZDZKRUxHOGt6ZnZCWHJoUjArNUQ5WgogbFlxZVRNRjJCOTdlcVc1Syt5WmUKID1SUW93CiAtLS0tLUVORCBQR1AgU0lHTkFUVVJFLS0tLS0KIAoK5aSN55So5qCH5YeGIFJ1bnRpbWUg55qE5aiB6IOB56CU5Yik5qCh6aqM5L6d6LWWICgjMTApCgrlqIHog4HnoJTliKTlnKjlhazlvIDmqKHlnZfkuK3nm7TmjqXlvJXnlKggWm9k77yM5rqQ56CB5L6d6LWW5LiO5Y+R5biD5b2S5qGj6ISx6IqC77yM5LiD5LuT55m76K6w5peg5rOV5qC45a+544CC5YWx55So5YyFIDAuMi4xIOebtOaOpeWjsOaYjuagh+WHhiBSdW50aW1lIOS4reW3sumUgeWumueahCBab2QgNC42LjbvvIznp7vpmaTljZXni6zlhoXogZTmnoTlu7rjgILkuJrliqHoo4XphY3pmo/lvZLmoaPmoKHpqozmlofku7bmkZjopoHjgILlhrvnu5Pkvp3otZblronoo4Xlj4rkuJrliqHmj5Lku7YgODMg6aG55rWL6K+V6YCa6L+H44CC"
+          }
+        }
+      }
+    },
+    "published": [
+      {
+        "name": "@hep-platform/release-info",
+        "version": "0.1.0",
+        "sha256": "08781558f8ca00819df5316d9501ef2006e33979ab40cb3facf606b0fa022d35"
+      },
+      {
+        "name": "@hep-business/release-info",
+        "version": "0.1.0",
+        "sha256": "71c00884f9fe5ef5822ffb3e6213d0eda114b409cea518867c98f10af3a3fe88"
+      }
+    ]
+  }
+}
