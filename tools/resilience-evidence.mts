@@ -85,14 +85,13 @@ function stageIssue(stages: any[], hasImage: boolean, requireNativeTools: boolea
       if (!Array.isArray(stage.steps) || stage.steps.at(-1)?.step !== 'cleanup-complete') return '缺少清理完成记录 ' + id
     }
   }
-  if (requireNativeTools) {
-    const steps = stages.find(stage => stage.name === 'model-429').steps
-    const tools = steps.findIndex((point: { step?: string } | null) => point?.step === nativeManagementToolsStep)
-    if (tools < 1 || !/^native-sandbox-(?:bwrap-full|landlock-(?:full|partial))$/u.test(steps[tools - 1]?.step ?? '')) {
-      return '缺少原生管理工具、终端或沙箱后端和等级的实测记录'
-    }
-    if (steps[tools - 2]?.step !== nativeManagementApprovalStep) return '缺少管理会话原生审批的实测记录'
+  if (!requireNativeTools) return
+  const steps = stages.find(stage => stage.name === 'model-429').steps
+  const tools = steps.findIndex((point: { step?: string } | null) => point?.step === nativeManagementToolsStep)
+  if (tools < 1 || !/^native-sandbox-(?:bwrap-full|landlock-(?:full|partial))$/u.test(steps[tools - 1]?.step ?? '')) {
+    return '缺少原生管理工具、终端或沙箱后端和等级的实测记录'
   }
+  if (steps[tools - 2]?.step !== nativeManagementApprovalStep) return '缺少管理会话原生审批的实测记录'
 }
 
 function recoveryIssue(recovery: { recoveryMs: number; healthRecoveryMs: number },
