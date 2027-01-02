@@ -4,11 +4,11 @@
   "arch": "amd64",
   "warnings": [],
   "image": {
-    "id": "sha256:c64581bdfc1c97414bae6201a3f63e6f517802c7a90014f23cb9dfbc85a4280d",
+    "id": "sha256:f5047433b73949d2a4e669b49ec79c1e31abe38699e794d9b30a58b65f154726",
     "arch": "amd64",
-    "fingerprint": "sha256:bcbaa6b897a6238b54050e0fbc2aea74741183a75650326aab7975b4ce259e88",
-    "archiveSha256": "65d0b0e33e218d9307fa22432e16d0eac3126cd5d1afb7f022d5158d8c9b5118",
-    "buildEvidenceSha256": "6421f66ef1e1ac7a39db8fcd2bea8dc09cb400fa8a8ccbdb24a0408cafba0e5b"
+    "fingerprint": "sha256:855c99fc9149be20375b716f199bc8282c640d225f223b6c55bb61e18660a00a",
+    "archiveSha256": "7788ec478cf312f6cb01644f827bacc1aa34cb044371fa07c44e41a215656802",
+    "buildEvidenceSha256": "c99b3b0945c8e8fb2cd718e19520d8bc43d11dd8262dd15d7266da3905a32008"
   },
   "runtime": {
     "ref": "program:packages/runtime/hep-business-runtime/adapter/source.lock.json",
@@ -45,13 +45,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "codex/manager-native-sandbox",
-      "commit": "6e0b76efcc456e27866e6946fe4c049d1a1009d1"
+      "commit": "8e53b23640d9d639ab5e6a893b47a076b4681bea"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "codex/manager-native-sandbox",
-      "commit": "ea890623052b04eebadbf547b621472ff3f54845"
+      "commit": "726d1d4167267668831cf5afc4a79d7580135fc2"
     },
     "data": {
       "path": "harness-engineering-platform-data",
