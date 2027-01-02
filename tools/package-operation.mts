@@ -37,7 +37,7 @@ export type PackageOperation = {
 
 export async function runPackageOperation(root: string, values: PackageArguments, safe: (message: string) => string,
   run: (options: PackageArguments, progress: PackageOperation) => Promise<unknown>) {
-  const operation = values.resume ? resumeOperation(root, values.resume, kind) : beginOperation(root, { kind })
+  const operation = values.resume ? resumeOperation(root, values.resume, kind, true) : beginOperation(root, { kind, exclusive: true })
   let journal: Journal | undefined
   const progress = () => ({ version: 1, operationId: operation.id, ...(journal && { input: journal.input, attempts: journal.attempts }) })
   console.error(`hep-lab package 批次 ${operation.id}`)

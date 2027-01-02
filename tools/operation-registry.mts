@@ -177,12 +177,29 @@ function scratchPath(root: string, directory: string, manifest: Manifest, scratc
 }
 
 function retainedReason(manifest: Manifest, now: number) {
+  return activeReason(manifest) ?? (manifest.state === 'held' && manifest.retainUntil! > now
+    ? manifest.reason || '同批交接仍在保留期' : undefined)
+}
+
+function activeReason(manifest: Manifest) {
   const boot = bootId()
   if (manifest.state === 'active' && boot === manifest.lease.boot && processStart(manifest.lease.pid) === manifest.lease.start) return '批次进程仍在运行'
   const running = manifest.children?.find(child => child.boot === boot && processStart(child.pid) === child.start)
   if (running) return `已登记子进程仍在运行：${running.name}（PID ${running.pid}）`
-  if (manifest.state === 'held' && manifest.retainUntil! > now) return manifest.reason || '同批交接仍在保留期'
-  return undefined
+}
+
+function admitOperation<T>(base: string, kind: string, exclusive: boolean, action: () => T, current?: string) {
+  if (!exclusive) return action()
+  return withBatchLock(base, () => {
+    for (const id of readdirSync(base)) {
+      const directory = join(base, id)
+      if (id === current || !batchName.test(id) || !optionalStat(join(directory, manifestName))) continue
+      const manifest = readManifest(directory, id)
+      const reason = manifest.kind === kind ? activeReason(manifest) : undefined
+      if (reason) throw Error(`同类验收批次 ${id} 正在占用资源：${reason}`)
+    }
+    return action()
+  })
 }
 
 function checkedScratch(scratch: Scratch, named: string, tomb: string) {
@@ -455,32 +472,35 @@ export function recoverOperationForReport(root: string, id: string, report: stri
   return apply ? withBatchLock(directory, recover) : recover()
 }
 
-export function beginOperation(root: string, options: { kind: string; archiveSha256?: string; release?: string; report?: string }) {
+export function beginOperation(root: string, options: { kind: string; exclusive?: boolean; archiveSha256?: string; release?: string; report?: string }) {
   root = resolve(root)
   if (!resourceName.test(options.kind) || options.archiveSha256 && !/^[0-9a-f]{64}$/.test(options.archiveSha256)) throw Error('验收批次类型或候选摘要无效')
   const begin = processStart(process.pid)
   if (!begin) throw Error('无法登记当前进程身份')
-  const id = 'hep-operation-' + randomUUID(), directory = join(operationsDirectory(root, true)!, id)
-  mkdirSync(directory, { mode: 0o700 })
+  const id = 'hep-operation-' + randomUUID(), base = operationsDirectory(root, true)!, directory = join(base, id)
   const release = options.release && resolve(root, options.release)
   const media = release && optionalStat(release)
-  writeManifest(directory, {
-    schemaVersion: 1, id, kind: options.kind, lease: { pid: process.pid, start: begin, boot: bootId() },
-    createdAt: Date.now(), state: 'active', scratch: [], references: [],
-    archiveSha256: options.archiveSha256, release, releaseIdentity: media ? identity(media) : undefined,
-    report: options.report && resolve(root, options.report),
-  })
+  const register = () => {
+    mkdirSync(directory, { mode: 0o700 })
+    writeManifest(directory, {
+      schemaVersion: 1, id, kind: options.kind, lease: { pid: process.pid, start: begin, boot: bootId() },
+      createdAt: Date.now(), state: 'active', scratch: [], references: [],
+      archiveSha256: options.archiveSha256, release, releaseIdentity: media ? identity(media) : undefined,
+      report: options.report && resolve(root, options.report),
+    })
+  }
+  admitOperation(base, options.kind, Boolean(options.exclusive), register)
   return operationHandle(root, directory, id)
 }
 
-export function resumeOperation(root: string, id: string, kind: string) {
+export function resumeOperation(root: string, id: string, kind: string, exclusive = false) {
   root = resolve(root)
   const base = operationsDirectory(root, false)
   if (!base || !batchName.test(id)) throw Error('待恢复批次 ID 无效')
   const directory = join(base, id)
   const start = processStart(process.pid)
   if (!start) throw Error('无法登记恢复进程身份')
-  withBatchLock(directory, () => {
+  const resume = () => withBatchLock(directory, () => {
     const manifest = readManifest(directory, id)
     if (manifest.kind !== kind || retainedReason(manifest, Date.now())) throw Error('批次类型不匹配或仍由原进程持有')
     Object.assign(manifest, { state: 'active', lease: { pid: process.pid, start, boot: bootId() }, children: [] })
@@ -489,6 +509,7 @@ export function resumeOperation(root: string, id: string, kind: string) {
     delete manifest.reason
     writeManifest(directory, manifest)
   })
+  admitOperation(base, kind, exclusive, resume, id)
   return operationHandle(root, directory, id)
 }
 

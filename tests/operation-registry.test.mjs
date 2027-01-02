@@ -48,7 +48,7 @@ test('验收控制进程退出后仍保护登记的子进程，退出后同批�
     import { spawn } from 'node:child_process'
     import { once } from 'node:events'
     import { beginOperation } from ${JSON.stringify(entry)}
-    const batch = beginOperation(process.argv[1], { kind: 'release-package' })
+    const batch = beginOperation(process.argv[1], { kind: 'release-package', exclusive: true })
     const child = spawn('/bin/sleep', ['30'], { detached: true, stdio: 'ignore' })
     await once(child, 'spawn')
     batch.registerChild(child.pid, 'package-command')
@@ -58,19 +58,21 @@ test('验收控制进程退出后仍保护登记的子进程，退出后同批�
   t.after(() => { if (!controller.signalCode && controller.exitCode === null) controller.kill() })
   const message = once(controller, 'message')
   const [proof] = await message
+  assert.throws(() => beginOperation(root, { kind: 'release-package', exclusive: true }), /正在占用资源/u)
   let live = true
   t.after(() => { if (live) { try { process.kill(proof.child, 'SIGTERM') } catch {} } })
   const closed = once(controller, 'exit')
   controller.kill('SIGKILL')
   await closed
   assert.throws(() => resumeOperation(root, proof.id, 'release-package'), /仍由原进程持有/)
+  assert.throws(() => beginOperation(root, { kind: 'release-package', exclusive: true }), /子进程仍在运行/u)
   const cleanup = reconcileOperations(root, { apply: true })
   assert.ok(cleanup.retained.some(item => item.path === proof.scratch && item.reason.includes('子进程仍在运行')))
   process.kill(proof.child, 'SIGTERM')
   const deadline = performance.now() + 3_000
   while (performance.now() < deadline) {
     try {
-      const resumed = resumeOperation(root, proof.id, 'release-package')
+      const resumed = resumeOperation(root, proof.id, 'release-package', true)
       live = false
       assert.equal(resumed.close('cancelled').deleted.length, 1)
       return

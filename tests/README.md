@@ -14,6 +14,13 @@ source ./tools/hep-env.sh --inherit
 
 手工复核时保存同批源码、配置、运行身份与回执，分别标注静态、Mock、真实模型和外部业务结果。
 
+| 验证点 | 执行入口 |
+| --- | --- |
+| Cordis 插件和业务合同 | `./tools/hep-lab check --changed --strict`，结合下方功能索引执行受影响的 Node 测试 |
+| 原生 DSH 集成 | 程序仓的 `packages/tooling/hep-deploy/test/profile/prepare.test.mts` 核对原生合成。用 `./tools/hep-lab platform test resilience --scenario model-429` 执行真实 DSH 会话、模拟上游和原生审批 |
+| 系统故障 | `./tools/hep-lab platform test resilience --scenario <场景>` 定向回归。正式候选统一执行下面的完整八项 |
+| 正式介质与站点恢复 | 从同批正式 ZIP 安装，记录实际进程、HTTP、systemd、Git 与数据库。在同一 DSH Session 核对历史、继续推理和工具副作用 |
+
 - 写入、升级、恢复只用隔离目标。先确认备份可恢复，记录切换前的对象、引用、配置与新增数据处理方式。重跑不能重复写入，拒绝后无部分写入。回退后验证原数据与关联仍可读。
 - 关联会话、工具调用、原 Run 与业务回读。验证跨账号、跨实例和过期授权被拒绝，丢失回执时先核对原操作。模型参与查实际请求，标明无模型执行。
 - 对照制品、实际镜像和加载版本，分别核验托管、独立、离线及重启后状态。恢复测试授权、地址和绑定，只清理本批资源。续跑材料标明用途与回收日期。
