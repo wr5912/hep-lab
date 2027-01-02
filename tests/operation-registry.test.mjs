@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { beginOperation, reconcileOperations, requireOperationScratch, resumeOperation } from '../tools/operation-registry.mts'
 import { temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
@@ -24,6 +25,47 @@ test('已失败的打包批次可续接，活跃租约和错误批次类型拒�
   const resumed = resumeOperation(root, first.id, 'release-package')
   assert.deepEqual(resumed.progress(), { version: 1, completed: ['platform'] })
   resumed.close('succeeded')
+})
+
+test('验收控制进程退出后仍保护登记的子进程，退出后同批可续跑', async t => {
+  const { root } = fixture(t)
+  const entry = new URL('../tools/operation-registry.mts', import.meta.url).href
+  const controller = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { spawn } from 'node:child_process'
+    import { once } from 'node:events'
+    import { beginOperation } from ${JSON.stringify(entry)}
+    const batch = beginOperation(process.argv[1], { kind: 'release-package' })
+    const child = spawn('/bin/sleep', ['30'], { detached: true, stdio: 'ignore' })
+    await once(child, 'spawn')
+    batch.registerChild(child.pid, 'package-command')
+    const scratch = batch.createScratch('image-load')
+    process.send({ id: batch.id, child: child.pid, scratch })
+  `, root], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  t.after(() => { if (!controller.signalCode && controller.exitCode === null) controller.kill() })
+  const message = once(controller, 'message')
+  const [proof] = await message
+  let live = true
+  t.after(() => { if (live) { try { process.kill(proof.child, 'SIGTERM') } catch {} } })
+  const closed = once(controller, 'exit')
+  controller.kill('SIGKILL')
+  await closed
+  assert.throws(() => resumeOperation(root, proof.id, 'release-package'), /仍由原进程持有/)
+  const cleanup = reconcileOperations(root, { apply: true })
+  assert.ok(cleanup.retained.some(item => item.path === proof.scratch && item.reason.includes('子进程仍在运行')))
+  process.kill(proof.child, 'SIGTERM')
+  const deadline = performance.now() + 3_000
+  while (performance.now() < deadline) {
+    try {
+      const resumed = resumeOperation(root, proof.id, 'release-package')
+      live = false
+      assert.equal(resumed.close('cancelled').deleted.length, 1)
+      return
+    } catch (error) {
+      assert.match(error.message, /仍由原进程持有/)
+      await delay(25)
+    }
+  }
+  assert.fail('已终止的批次子进程未释放续跑条件')
 })
 
 test('完成或失败后只回收登记暂存并保留原始证据', t => {

@@ -9,6 +9,17 @@ export const releaseResilienceReport = 'evidence/platform-resilience.json'
 type ResilienceSource = { path: string; commit: string; tree?: string }
 export type ResilienceSources = Readonly<Record<string, ResilienceSource>>
 const sourceId = /^[a-f0-9]{40}$/u
+type TraceStep = { step: string; atMs: number; elapsedMs?: number }
+type Stage = { name: string; status: string; error?: unknown; steps?: TraceStep[] }
+
+const requiredEvents = {
+  'optional-plugin': ['optional-failure-isolation', 'native-session', 'plugin-apply-request', 'second-instance',
+    'duplicate-rejection', 'rollback-request', 'rollback-readback', 'required-dependency', 'required-start', 'instance-readback'],
+  'model-429': ['session-create', 'prompt-submit', 'upstream-429', 'upstream-retry', 'upstream-200',
+    nativeManagementApprovalStep, nativeManagementToolsStep, 'verified'],
+  'postgres-offline': ['database-seed', 'instance-list-ready', 'control-projection', 'database-stop',
+    'offline-reads', 'offline-rejections', 'offline-restart', 'offline-session', 'database-restart', 'database-readback', 'verified'],
+} as const
 
 export type Resilience = {
   status: 'verified' | 'required' | 'risk-accepted'
@@ -71,27 +82,44 @@ export function resilienceReportIssue(report: any, commit: string, runtimeImage?
   )
 }
 
-function stageIssue(stages: any[], hasImage: boolean, requireNativeTools: boolean) {
+function stageIssue(stages: Stage[], hasImage: boolean, current: boolean) {
   if (!Array.isArray(stages) || stages.some((stage: any) => stage?.status !== 'passed' || stage.error)) {
     return '存在失败、中断或尚未完成的阶段'
   }
   for (const name of ['source', ...(hasImage ? ['runtime-image'] : []), 'dsh', 'postgres-image', 'lfx', 'dependencies', 'build', ...scenarioIds, 'source-recheck']) {
     if (stages.filter((stage: any) => stage.name === name).length !== 1) return '缺失或重复的阶段 ' + name
   }
-  for (const id of scenarioIds) {
-    const rule = targetFor(id, false)
-    if (rule.ownsResources) {
-      const stage = stages.find((stage: any) => stage.name === id)
-      if (!Array.isArray(stage.steps) || stage.steps.at(-1)?.step !== 'cleanup-complete') return '缺少清理完成记录 ' + id
-    }
+  for (const id of scenarioIds.filter(id => targetFor(id, false).ownsResources)) {
+    const steps = stages.find(stage => stage.name === id)?.steps
+    if (!Array.isArray(steps) || steps.at(-1)?.step !== 'cleanup-complete') return '缺少清理完成记录 ' + id
+    if (!current) continue
+    const issue = scenarioTraceIssue(id, steps)
+    if (issue) return issue
   }
-  if (!requireNativeTools) return
-  const steps = stages.find(stage => stage.name === 'model-429').steps
-  const tools = steps.findIndex((point: { step?: string } | null) => point?.step === nativeManagementToolsStep)
-  if (tools < 1 || !/^native-sandbox-(?:bwrap-full|landlock-(?:full|partial))$/u.test(steps[tools - 1]?.step ?? '')) {
+  if (!current) return
+  const steps = stages.find(stage => stage.name === 'model-429')?.steps ?? []
+  const tools = steps.findIndex(point => point.step === nativeManagementToolsStep)
+  if (!/^native-sandbox-(?:bwrap-full|landlock-(?:full|partial))$/u.test(steps[tools - 1]?.step ?? '')) {
     return '缺少原生管理工具、终端或沙箱后端和等级的实测记录'
   }
   if (steps[tools - 2]?.step !== nativeManagementApprovalStep) return '缺少管理会话原生审批的实测记录'
+}
+
+function scenarioTraceIssue(id: string, steps: TraceStep[]) {
+  if (steps.some((point, index) => typeof point?.step !== 'string' || !point.step.trim()
+    || !Number.isSafeInteger(point.atMs) || point.atMs < (steps[index - 1]?.atMs ?? 0))) {
+    return `${id} 的阶段时钟或事件无效`
+  }
+  const names = steps.map(point => point.step)
+  const required: readonly string[] = Object.hasOwn(requiredEvents, id) ? requiredEvents[id as keyof typeof requiredEvents] : []
+  let previous = -1
+  for (const name of [...required, 'cleanup', 'cleanup-complete']) {
+    const position = names.indexOf(name, previous + 1)
+    if (position < 0 || names.indexOf(name) !== names.lastIndexOf(name) && name !== 'plugin-apply-request') {
+      return `${id} 缺少唯一且按顺序登记的事件 ${name}`
+    }
+    previous = position
+  }
 }
 
 function recoveryIssue(recovery: { recoveryMs: number; healthRecoveryMs: number },

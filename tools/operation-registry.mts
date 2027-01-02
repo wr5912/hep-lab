@@ -17,6 +17,7 @@ const stateNames = ['active', 'held', 'succeeded', 'failed', 'cancelled'] as con
 type State = typeof stateNames[number]
 type Identity = { dev: number; ino: number }
 type Lease = { pid: number; start: string; boot: string }
+type Child = Lease & { name: string }
 type Reference = { path: string; reason: string }
 type Scratch = { name: string; base: string; baseIdentity: Identity; identity?: Identity; removedAt?: number }
 type Manifest = {
@@ -36,6 +37,7 @@ type Manifest = {
   progress?: unknown
   references: Reference[]
   scratch: Scratch[]
+  children?: Child[]
 }
 type ReconcileOptions = { apply?: boolean; now?: number; isReferenced?: (path: string) => boolean }
 type Entry = { operationId: string; path: string; state: State; reason: string }
@@ -110,15 +112,23 @@ function readManifest(directory: string, id: string): Manifest {
   }
   const value = JSON.parse(readFileSync(path, 'utf8')) as Manifest
   if (value?.schemaVersion !== 1 || value.id !== id || !resourceName.test(value.kind)) throw Error('登记文件头无效')
-  if (!stateNames.includes(value.state) || !Number.isSafeInteger(value.lease?.pid) || value.lease.pid <= 0
-    || !/^\d+$/.test(value.lease.start) || !/^[0-9a-f-]{36}$/.test(value.lease.boot)
+  if (!stateNames.includes(value.state) || !validLease(value.lease)
     || (value.state === 'held' && !Number.isFinite(value.retainUntil))) throw Error('登记的批次状态或租约无效')
   if (!Array.isArray(value.scratch) || !value.scratch.every(validScratch)
     || new Set(value.scratch.map(row => row.name)).size !== value.scratch.length) throw Error('登记的暂存对象无效')
   if (!Array.isArray(value.references) || !value.references.every(row => isAbsolute(row.path) && typeof row.reason === 'string')) {
     throw Error('登记的引用对象无效')
   }
+  if (value.children !== undefined && (!Array.isArray(value.children)
+    || !value.children.every(child => validLease(child) && typeof child.name === 'string' && resourceName.test(child.name)))) {
+    throw Error('登记的批次子进程无效')
+  }
   return value
+}
+
+function validLease(lease?: Lease) {
+  return Boolean(lease && Number.isSafeInteger(lease.pid) && lease.pid > 0
+    && /^\d+$/.test(lease.start) && /^[0-9a-f-]{36}$/.test(lease.boot))
 }
 
 function validScratch(row: Scratch) {
@@ -144,16 +154,20 @@ function bootId() {
   return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
 }
 
-function processStart(pid: number) {
+function processIdentity(pid: number) {
   try {
     const stat = readFileSync('/proc/' + pid + '/stat', 'utf8')
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
     if (!/^\d+$/.test(fields[19])) throw Error('进程出生标识无法核对')
-    return fields[0] === 'Z' ? undefined : fields[19]
+    return fields[0] === 'Z' ? undefined : { start: fields[19], parent: Number(fields[1]) }
   } catch (error) {
     if (!missing(error)) throw error
     return undefined
   }
+}
+
+function processStart(pid: number) {
+  return processIdentity(pid)?.start
 }
 
 function scratchPath(root: string, directory: string, manifest: Manifest, scratch: Scratch) {
@@ -163,7 +177,10 @@ function scratchPath(root: string, directory: string, manifest: Manifest, scratc
 }
 
 function retainedReason(manifest: Manifest, now: number) {
-  if (manifest.state === 'active' && bootId() === manifest.lease.boot && processStart(manifest.lease.pid) === manifest.lease.start) return '批次进程仍在运行'
+  const boot = bootId()
+  if (manifest.state === 'active' && boot === manifest.lease.boot && processStart(manifest.lease.pid) === manifest.lease.start) return '批次进程仍在运行'
+  const running = manifest.children?.find(child => child.boot === boot && processStart(child.pid) === child.start)
+  if (running) return `已登记子进程仍在运行：${running.name}（PID ${running.pid}）`
   if (manifest.state === 'held' && manifest.retainUntil! > now) return manifest.reason || '同批交接仍在保留期'
   return undefined
 }
@@ -458,7 +475,7 @@ export function resumeOperation(root: string, id: string, kind: string) {
   withBatchLock(directory, () => {
     const manifest = readManifest(directory, id)
     if (manifest.kind !== kind || retainedReason(manifest, Date.now())) throw Error('批次类型不匹配或仍由原进程持有')
-    Object.assign(manifest, { state: 'active', lease: { pid: process.pid, start, boot: bootId() } })
+    Object.assign(manifest, { state: 'active', lease: { pid: process.pid, start, boot: bootId() }, children: [] })
     delete manifest.finishedAt
     delete manifest.retainUntil
     delete manifest.reason
@@ -477,6 +494,22 @@ function operationHandle(root: string, directory: string, id: string) {
   })
   return {
     id, directory,
+    assertActive() { edit(() => undefined) },
+    registerChild(pid: number, name: string) {
+      if (!Number.isSafeInteger(pid) || pid <= 1 || !resourceName.test(name)) throw Error('批次子进程登记无效')
+      const processInfo = processIdentity(pid)
+      if (!processInfo) return () => {}
+      if (processInfo.parent !== process.pid) throw Error('仅登记当前批次直接创建的子进程')
+      const child = { pid, name, start: processInfo.start, boot: bootId() }
+      edit(manifest => {
+        manifest.children = [...manifest.children ?? [], child]
+        writeManifest(directory, manifest)
+      })
+      return () => edit(manifest => {
+        manifest.children = manifest.children?.filter(row => row.pid !== pid || row.start !== child.start)
+        writeManifest(directory, manifest)
+      })
+    },
     progress() { return edit(manifest => manifest.progress) },
     saveProgress(progress: unknown) {
       edit(manifest => {

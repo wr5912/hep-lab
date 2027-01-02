@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { beginOperation, resumeOperation } from './operation-registry.mts'
 import { checkPackageInputs, packageWithPlan, resilienceEvidence,
   type FrozenSources, type PackageOptions } from './package.mts'
-import { publicOutput, runPackageProcess } from './package-process.mts'
+import { publicOutput, runPackageProcess, withPackageProcessRegistry } from './package-process.mts'
 import { releaseResilienceReport, type ResilienceSources } from './resilience-evidence.mts'
 import type { PackageArguments } from './package-arguments.mts'
 
@@ -43,7 +43,7 @@ export async function runPackageOperation(root: string, values: PackageArguments
   console.error(`hep-lab package 批次 ${operation.id}`)
   try {
     journal = values.resume ? resumeJournal(operation.progress()) : { version: 1, options: values, attempts: [] }
-    const result = await runAttempt(root, journal, operation, safe, run)
+    const result = await withPackageProcessRegistry(operation, () => runAttempt(root, journal!, operation, safe, run))
     operation.close('succeeded')
     const report = { ...progress(), status: 'passed', result }
     if (values.json || journal.options.json) console.log(JSON.stringify(report, null, 2))
@@ -94,6 +94,7 @@ async function runAttempt(root: string, journal: Journal, operation: ReturnType<
       write()
     },
     async step(name, action) {
+      operation.assertActive()
       const started = performance.now()
       const stage: Stage = { name, startMs: started, startedAt: new Date().toISOString(), status: 'running' }
       attempt.stages.push(stage)
@@ -169,6 +170,8 @@ export async function automaticPackage(root: string, kind: string, values: Packa
   { log: operation.log('installation-contracts') }))
   await operation.step('workspace-check', () => runPackageProcess(root, join(root, 'tools/hep-lab'),
     ['check', '--strict', '--inventory', '--json'], { log: operation.log('workspace-check') }))
+  await operation.step('dsh-contract', () => runPackageProcess(root, join(root, 'tools/hep-lab'),
+    ['check', '--repo', 'platform', '--id', 'C-EXT-02', '--strict', '--json'], { log: operation.log('dsh-contract') }))
   const { preflightRelease } = await import('./release.mts')
   const expected = { repositories: frozen.repositories, kind, agent: values.agent, agentPlatformUrl: values['target-platform-url'],
     journeyStandalone: Boolean(values['journey-standalone']), environment: plan.environment, arch: plan.arch,

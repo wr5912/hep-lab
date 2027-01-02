@@ -1,8 +1,16 @@
 import { spawn } from 'node:child_process'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { closeSync, openSync, writeSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { superviseProcess } from './process-group.mts'
+import type { beginOperation } from './operation-registry.mts'
+
+type ProcessRegistry = Pick<ReturnType<typeof beginOperation>, 'assertActive' | 'registerChild'>
+const packageRegistry = new AsyncLocalStorage<ProcessRegistry>()
+export function withPackageProcessRegistry<T>(registry: ProcessRegistry, run: () => T) {
+  return packageRegistry.run(registry, run)
+}
 
 export const publicOutput = (value: string) => value
   .replace(/((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:Basic|Bearer)\s+)[^\s"'\\,&}]+/gi, '$1[REDACTED]')
@@ -22,16 +30,25 @@ export async function runPackageProcess(root: string, executable: string, args: 
   const fd = options.log ? openSync(options.log, 'wx', 0o600) : undefined
   try {
     return await new Promise<string>((done, fail) => {
+      const registry = packageRegistry.getStore()
+      registry?.assertActive()
       const child = spawn(executable, args, { cwd: root, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
-      const started = Date.now()
+      const started = performance.now()
       const captured = new StringDecoder('utf8')
       let lastOutput = started, stdout = '', failure: Error | undefined
       const processGroup = superviseProcess(child, options.terminationGraceMs)
+      let closedRegistration: (() => void) | undefined
+      try {
+        if (child.pid) closedRegistration = registry?.registerChild(child.pid, 'package-command')
+      } catch (error) {
+        failure = error as Error
+        processGroup.stop()
+      }
       const publish = (value: string) => {
         const text = publicOutput(value)
         process.stderr.write(text)
         if (fd !== undefined) writeSync(fd, text)
-        lastOutput = Date.now()
+        lastOutput = performance.now()
       }
       const stream = () => {
         const decoder = new StringDecoder('utf8')
@@ -55,12 +72,15 @@ export async function runPackageProcess(root: string, executable: string, args: 
       child.stderr.on('data', (chunk: Buffer) => errors.write(chunk))
       const heartbeatMs = options.heartbeatMs ?? 15_000
       const timer = setInterval(() => {
-        if (Date.now() - lastOutput >= heartbeatMs) publish(`hep-lab: ${args[0]} 仍在执行，已用时 ${Math.floor((Date.now() - started) / 1000)} 秒；等待子命令输出${options.log ? `，日志 ${relative(root, options.log)}` : ''}\n`)
+        const now = performance.now()
+        if (now - lastOutput >= heartbeatMs) publish(`hep-lab: ${args[0]} 仍在执行，已用时 ${Math.floor((now - started) / 1000)} 秒，等待子命令输出${options.log ? `，日志 ${relative(root, options.log)}` : ''}\n`)
       }, heartbeatMs)
       child.once('error', error => { failure = error })
       child.once('close', (code, signal) => {
         clearInterval(timer)
         processGroup.close()
+        try { closedRegistration?.() }
+        catch (error) { failure ??= error as Error }
         const interrupted = processGroup.interrupted
         output.end(); errors.end()
         stdout += captured.end()
