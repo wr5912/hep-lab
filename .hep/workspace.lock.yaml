@@ -44,8 +44,8 @@
     "workspace": {
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
-      "ref": "codex/platform-architecture-cutover-checks",
-      "commit": "fdd81e13d8d8f5827b6218e13f98264a5c62b6ca"
+      "ref": "codex/platform-architecture-cutover-business-gates-20270102",
+      "commit": "87f60ab8f773fa617174f94a6c091f6f6d03c759"
     },
     "platform": {
       "path": "harness-engineering-platform",
@@ -56,8 +56,8 @@
     "data": {
       "path": "harness-engineering-platform-data",
       "url": "git@github.com:wr5912/harness-engineering-platform-data.git",
-      "ref": null,
-      "commit": "7b84987b71fdedc48bbcc61fc34e015c58a58122"
+      "ref": "codex/platform-architecture-cutover-business-gates-20270102",
+      "commit": "68eed149bbbc921b5970a42c9dd28b559e499d78"
     },
     "platform_manager_dsh_home": {
       "path": "platform-manager-dsh-home",
@@ -68,8 +68,8 @@
     "business_agents": {
       "path": "manager-workspace/business-agents",
       "url": "git@github.com:wr5912/business-agents.git",
-      "ref": null,
-      "commit": "dc53f99e8dfd585a08397082d3b68e81dba8f3c3"
+      "ref": "codex/platform-architecture-cutover-business-gates-20270102",
+      "commit": "f9b7d0269f4a687f7ced6b4d3b1a3b1733ad800a"
     },
     "platform_plugins": {
       "path": "dsh-platform-plugins",
