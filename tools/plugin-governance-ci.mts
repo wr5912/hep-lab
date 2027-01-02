@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { domains, manifestFile, type Domain } from './plugin-release-contract.mts'
@@ -9,6 +9,7 @@ import { pluginOriginalsPath, restorePinnedPluginOriginals } from './plugin-inta
 import { originIdentity, readWorkspaceLock } from './workspace-lock.mts'
 
 type Repository = { path: string; url: string; commit: string }
+const programRepositoryCheckPackages = ['js-yaml', 'semver']
 
 function checkout(root: string, repo: Repository) {
   const url = originIdentity(repo.url)
@@ -23,17 +24,25 @@ function checkout(root: string, repo: Repository) {
   pluginGit(path, ['checkout', '--quiet', '--detach', repo.commit])
 }
 
+function prepareContractDependencies(root: string, program: string, names: string[], extra: string[] = []) {
+  const { dependencies } = JSON.parse(readFileSync(join(program, 'packages/host/hep-assets/package.json'), 'utf8'))
+  const packages = names.map(name => `${name}@${dependencies[name]}`)
+  const deps = join(root, '.tmp/ci-contract-deps')
+  const store = join(deps, 'node_modules')
+  const modules = join(program, 'node_modules')
+  const current = lstatSync(modules, { throwIfNoEntry: false })
+  assert.ok(!current || current.isSymbolicLink() && readlinkSync(modules) === store, '程序依赖目录已由其他环境准备')
+  execFileSync('npm', ['install', '--prefix', deps, '--ignore-scripts', '--no-package-lock', '--no-audit', '--no-fund',
+    ...packages, ...extra], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 120_000 })
+  if (!current) symlinkSync(store, modules, 'dir')
+}
+
 function prepareBusinessSources(root: string, fixturesOnly = false) {
   const lock = readWorkspaceLock(root)
   const roles = fixturesOnly ? ['platform'] : ['platform', 'platform_plugins', 'business_plugins']
   for (const role of roles) checkout(root, lock.repositories[role])
   const program = join(root, lock.repositories.platform.path)
-  const assets = JSON.parse(readFileSync(join(program, 'packages/host/hep-assets/package.json'), 'utf8')).dependencies
-  const npm = ['js-yaml', 'semver', 'typescript'].map(name => `${name}@${assets[name]}`)
-  const deps = join(root, '.tmp/ci-contract-deps')
-  execFileSync('npm', ['install', '--prefix', deps, '--ignore-scripts', '--no-package-lock', '--no-audit', '--no-fund',
-    ...npm, 'yaml@2.9.1'], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 120_000 })
-  symlinkSync(join(deps, 'node_modules'), join(program, 'node_modules'), 'dir')
+  prepareContractDependencies(root, program, [...programRepositoryCheckPackages, 'typescript'], ['yaml@2.9.1'])
 }
 
 async function verifyLiveTag(root: string, domain: Domain, pin: ReturnType<typeof readWorkspaceLock>['pluginSources']['tags'][Domain]) {
@@ -94,6 +103,7 @@ if (import.meta.main) {
     const root = resolve(cwd)
     if (mode === 'policy') selectPolicy(root)
     else if (mode === 'prepare' || mode === 'prepare-fixtures') prepareBusinessSources(root, mode === 'prepare-fixtures')
+    else if (mode === 'prepare-program') prepareContractDependencies(root, resolve(source), programRepositoryCheckPackages)
     else if (mode === 'cache-key') {
       const lock = readWorkspaceLock(root)
       const path = pluginOriginalsPath(root, lock.pluginSources.tags)

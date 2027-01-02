@@ -35,13 +35,16 @@ jobs:
         with:
           node-version: 24.22.3
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        if: ${{ inputs.domain == 'business' }}
+        if: ${{ inputs.domain == 'business' || inputs.domain == 'program' }}
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: verification
           fetch-depth: 0
           persist-credentials: false
+      - name: 准备程序合同测试依赖
+        if: ${{ inputs.domain == 'program' }}
+        run: node verification/tools/plugin-governance-ci.mts prepare-program verification "$PWD/source"
       - name: 准备插件验收来源
         if: ${{ inputs.domain == 'business' }}
         id: plugin-inputs
