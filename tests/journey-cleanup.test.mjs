@@ -83,6 +83,52 @@ test('按私有工作区预览并清理容器、卷和安装，保留签发原�
   assert.deepEqual(resumed.removed, [])
 })
 
+test('只解除已清理的私有安装引用，失败后可用同一回执重试', async t => {
+  const f = fixture(t)
+  const { runtime, objects } = stub(f)
+  const id = 'sha256:' + 'f'.repeat(64)
+  const reference = root => 'hep-runtime-reference:' + createHash('sha256').update(root).digest('hex').slice(0, 20) + '-' + id.slice(7)
+  const own = reference(f.data), foreign = reference(dirname(f.main)), cache = 'hep-runtime-cache:' + id.slice(7)
+  const tags = new Set([own, foreign])
+  const originalDocker = runtime.docker
+  let available = false
+  runtime.docker = args => {
+    const [kind, command, target] = args
+    if (kind !== 'image') return originalDocker(args)
+    if (command === 'ls') return [...tags].map(tag => {
+      const [Repository, Tag] = tag.split(':')
+      return JSON.stringify({ Repository, Tag, ID: id })
+    }).join('\n')
+    assert.deepEqual(objects, {})
+    assert.ok(existsSync(f.home))
+    if (command === 'tag') {
+      assert.deepEqual(args.slice(2), [id, cache])
+      tags.add(cache)
+      return ''
+    }
+    assert.equal(target, own)
+    if (command === 'inspect') return id
+    assert.equal(command, 'rm')
+    if (!available) throw Error('Docker 临时不可用')
+    tags.delete(own)
+    return ''
+  }
+  const options = { root: f.root, directory: f.directory }
+  const preview = await cleanupJourneyRuntime(options, runtime)
+  const action = { kind: 'image-reference', id: own }
+  assert.deepEqual(preview.candidates.filter(row => row.kind === 'image-reference'), [action])
+  assert.deepEqual([...tags], [own, foreign])
+  await assert.rejects(cleanupJourneyRuntime({ ...options, apply: true }, runtime), /工作区旧引用尚未解除/)
+  assert.deepEqual([...tags], [own, foreign, cache])
+  assert.ok(existsSync(f.home))
+  assert.equal(JSON.parse(readFileSync(join(f.directory, journeyCleanupReceipt))).state, 'running')
+  available = true
+  const resumed = await cleanupJourneyRuntime({ ...options, apply: true }, runtime)
+  assert.deepEqual(resumed.removed, [action, { kind: 'directory', path: f.home }])
+  assert.deepEqual([...tags], [foreign, cache])
+  assert.deepEqual((await cleanupJourneyRuntime(options, runtime)).candidates, [])
+})
+
 test('仅清理失败安装时保留通过的 01，失败或中断的安装可单独回收', async t => {
   const f = fixture(t)
   const { runtime, calls } = stub(f)

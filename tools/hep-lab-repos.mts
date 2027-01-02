@@ -4,8 +4,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createRequire } from 'node:module'
-import { names, repositoryPathsFor, sourceRemotes, gitCommandArgs, type Repo } from './hep-lab-space.mts'
-import { applyWorkspaceLock, readWorkspaceLock } from './workspace-lock.mts'
+import { names, repositoryPathsFor, repositoryPathsForLayout, sourceRemotes, gitCommandArgs, type Repo } from './hep-lab-space.mts'
+import { applyWorkspaceLock, originIdentity, readWorkspaceLock } from './workspace-lock.mts'
 
 type RepoConfig = Repo
 type Config = { directory_layout_version?: number; repositories: Record<string, RepoConfig> }
@@ -110,6 +110,54 @@ export function repositorySnapshot(root: string, requireClean = false) {
     const tree = requireClean ? commandGit(repo.path, ['rev-parse', `${repo.commit}^{tree}`], 5000) : undefined
     return [repo.key, tree === undefined ? source : { ...source, tree }]
   }))
+}
+
+function hasCommit(path: string, commit: string) {
+  try { return commandGit(path, ['--no-replace-objects', 'cat-file', '-t', commit]) === 'commit' }
+  catch { return false }
+}
+
+function referenceRepository(repository: Repository, commit: string, fetch: boolean) {
+  const current = inspect(repository, 'normal')
+  const result = { key: repository.key, path: repository.path, commit, head: current.commit, dirty: current.dirty }
+  if (current.error) return { ...result, available: false, error: current.error }
+  if (hasCommit(repository.path, commit)) return { ...result, available: true, fetched: false }
+  if (!fetch) return { ...result, available: false, error: '本地缺少指定提交，可加 --fetch 获取' }
+  for (const source of sourceRemotes(repository.path, repository)) {
+    if (!source.remote) continue
+    try {
+      commandGit(repository.path, ['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--refmap=', '--', source.remote, commit])
+      if (hasCommit(repository.path, commit)) return { ...result, available: true, fetched: true }
+    } catch { /* 继续核对已登记的其他远端。 */ }
+  }
+  return { ...result, available: false, error: '登记的远端未能提供指定提交' }
+}
+
+function referenceCommand(root: string, options: RepositoryOptions) {
+  if (!options.ref || options.check || options['dry-run'] || options['from-preview'] || options['business-plugins']) {
+    throw Error('使用 reference --ref 控制仓版本 [--fetch] [--json]')
+  }
+  const control = commandGit(root, ['--no-replace-objects', 'rev-parse', '--verify', '--end-of-options', options.ref + '^{commit}'])
+  const lock = JSON.parse(commandGit(root, ['--no-replace-objects', 'show', control + ':.hep/workspace.lock.yaml']))
+  if (![1, 2].includes(lock?.schemaVersion) || !lock.repositories?.workspace) throw Error('参考版本缺少有效的工作区来源锁')
+  const paths = repositoryPathsForLayout(lock.directoryLayoutVersion, lock.directoryLayoutVersion === 3)
+  if (Object.keys(lock.repositories).some(key => key !== 'workspace' && !Object.hasOwn(paths, key))) throw Error('参考版本包含未知仓库')
+  const registered = childRepositories(root, readConfig(root))
+  const targets = Object.entries(paths).map(([key, path]) => {
+    const repository = registered.find(item => item.key === key), pin = lock.repositories[key]
+    if (!repository || pin?.path !== path || typeof pin.url !== 'string' || typeof pin.commit !== 'string'
+      || ![repository.url, repository.internal_url].some(url => url && originIdentity(url) === originIdentity(pin.url))
+      || !/^[a-f0-9]{40}$/u.test(pin.commit)) throw Error(`参考版本的 ${key} 路径、来源或锁定提交无效`)
+    return { repository, commit: pin.commit as string }
+  })
+  const results = targets.map(({ repository, commit }) => referenceRepository(repository, commit, !!options.fetch))
+  const ok = results.every(item => item.available)
+  if (options.json) console.log(JSON.stringify({ control, ok, results }, null, 2))
+  else {
+    console.log(`控制仓 ${control}，按锁定提交查阅，工作树保持原样`)
+    for (const item of results) console.log(`${item.path}  ${item.commit}  ${item.error ?? (item.fetched ? '已获取' : '本地可读')}  HEAD=${item.head}${item.dirty ? '（有改动）' : ''}`)
+  }
+  if (!ok) process.exitCode = 1
 }
 
 function fetchSource(repository: Repository, sources: ReturnType<typeof sourceRemotes>, ref: string, progress?: Progress, preview = false) {
@@ -323,7 +371,7 @@ function parseRepositoryArgs() {
   return parseArgs({
     allowPositionals: true,
     options: { root: { type: 'string' }, ref: { type: 'string' }, json: { type: 'boolean' }, check: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
-      'from-preview': { type: 'string' }, 'business-plugins': { type: 'boolean' }, help: { type: 'boolean' } },
+      'from-preview': { type: 'string' }, 'business-plugins': { type: 'boolean' }, fetch: { type: 'boolean' }, help: { type: 'boolean' } },
   })
 }
 
@@ -363,11 +411,14 @@ function main() {
   const { values, positionals } = parseRepositoryArgs()
   const command = positionals[0] ?? 'status'
   if (values.help || command === 'help') {
+    console.log('hep-lab-repos reference --ref REV [--root PATH] [--fetch] [--json]')
     console.log('hep-lab-repos status|show [--root PATH] [--business-plugins] [--json] [--check [--ref BRANCH]]\nhep-lab-repos pull [--root PATH] [--business-plugins | --ref BRANCH] [--json] [--dry-run | --from-preview FILE]')
     return
   }
-  if (positionals.length > 1 || !['status', 'show', 'pull'].includes(command)) throw Error('未知命令，使用 status、show 或 pull')
+  if (positionals.length > 1 || !['status', 'show', 'pull', 'reference'].includes(command)) throw Error('未知命令，使用 status、show、pull 或 reference')
   const root = resolve(values.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
+  if (command === 'reference') return referenceCommand(root, values)
+  if (values.fetch) throw Error('--fetch 适用于 reference')
   if (command === 'pull') pullCommand(root, values)
   else statusCommand(root, values)
 }

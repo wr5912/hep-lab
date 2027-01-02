@@ -143,7 +143,7 @@ function packPlugins(context: BuildContext, deps: Record<string, string>) {
       && !pkg.private && Array.isArray(pkg.files), `插件发布声明无效：${file}`)
     if (pkg.dsh?.bundle || pkg.name.includes('/voice-')) archiveTests.push(...globSync(join(cwd, 'test/*.test.mjs')))
     if (pkg.name === '@hep-business/security-operations-common') {
-      for (const name of ['workspace-boundary', 'policy-input', 'workbook-relationships', 'notification-actions', 'notification-feed']) {
+      for (const name of ['workspace-boundary', 'policy-input', 'workbook-relationships', 'notification-actions', 'notification-feed', 'threat-admission']) {
         archiveTests.push(join(cwd, 'test', name + '.test.mjs'))
       }
       archiveTests.push(...globSync(join(cwd, 'test/threat-admission.test.mjs')))

@@ -508,3 +508,66 @@ test('七仓来源锁在正常冻结及仅刷新来源时更新两套仓库引�
   assert.equal(updated.status, 0, updated.stderr)
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), JSON.parse(preview.stdout))
 })
+
+test('fetch 失败保留两名开发者的本地身份', t => {
+  const f = fixture(t)
+  t.mock.method(os, 'networkInterfaces', () => ({ eth0: [{ address: '172.16.3.42', family: 'IPv4', internal: false }] }))
+  const paths = [repositoryPaths.data, repositoryPaths.platform].map(p => join(f.root, p))
+  for (const [i, path] of paths.entries()) {
+    git(path, 'config', 'user.name', 'Developer ' + i)
+    git(path, 'config', 'user.email', `developer-${i}@example.invalid`)
+    git(path, 'config', 'remote.origin.uploadpack', 'false')
+  }
+  assert.equal(pullRepositories(f.root).ok, false)
+  for (const [i, path] of paths.entries()) {
+    assert.equal(git(path, 'config', '--local', 'user.name'), 'Developer ' + i)
+    assert.equal(git(path, 'config', '--local', 'user.email'), `developer-${i}@example.invalid`)
+  }
+})
+
+test('reference 只读取指定控制提交的锁，按来源补取缺失对象并保留工作树和引用', t => {
+  const { root, paths, sources } = fixture(t, true)
+  const local = join(root, paths.platform), remote = sources.platform.url
+  const refs = () => git(local, 'show-ref')
+  const before = refs(), initial = commit(local)
+  const file = join(local, 'README.md')
+  writeFileSync(file, '本地改动')
+  git(remote, 'switch', '-c', 'other')
+  writeFileSync(join(remote, 'README.md'), '锁定的内容')
+  git(remote, 'commit', '-am', 'pinned')
+  const pin = commit(remote)
+  const repositories = { workspace: { path: '.', commit: commit(root) } }
+  for (const [key, path] of Object.entries(paths)) repositories[key] = { path, ...sources[key] }
+  repositories.platform.commit = pin
+  const save = () => {
+    writeFileSync(join(root, '.hep/workspace.lock.yaml'), JSON.stringify({ schemaVersion: 2, directoryLayoutVersion: 3, repositories }))
+    git(root, 'add', '.hep/workspace.lock.yaml')
+    git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'lock')
+    return commit(root)
+  }
+  const reference = save()
+  repositories.platform.url = sources.data.url
+  const invalid = save()
+  const run = (ref, ...args) => spawnSync(process.execPath, [resolve('tools/hep-lab-repos.mts'), 'reference', '--root', root,
+    '--json', '--ref', ref, ...args], { encoding: 'utf8' })
+  const rejected = run(invalid, '--fetch')
+  assert.equal(rejected.status, 1)
+  assert.match(rejected.stderr, /platform.*来源/)
+  const missing = run(reference)
+  assert.equal(missing.status, 1, missing.stderr)
+  assert.equal(JSON.parse(missing.stdout).results.find(row => row.key === 'platform').available, false)
+  const fetched = run(reference.slice(0, 10), '--fetch')
+  assert.equal(fetched.status, 0, fetched.stderr || fetched.stdout)
+  const report = JSON.parse(fetched.stdout)
+  assert.equal(report.control, reference)
+  assert.equal(report.results.length, 6)
+  assert.deepEqual(report.results.filter(row => row.fetched), [
+    { key: 'platform', path: local, commit: pin, head: initial, dirty: true, available: true, fetched: true },
+  ])
+  assert.equal(git(local, 'show', pin + ':README.md'), '锁定的内容')
+  assert.equal(readFileSync(file, 'utf8'), '本地改动')
+  assert.equal(refs(), before)
+  assert.equal(commit(local), initial)
+  assert.equal(commit(root), invalid)
+  assert.equal(run(reference).status, 0)
+})

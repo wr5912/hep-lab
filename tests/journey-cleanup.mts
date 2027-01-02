@@ -7,6 +7,7 @@ import { composeProcessEnvironment } from '../harness-engineering-platform/packa
 import { inspectStorageOccupancy } from '../harness-engineering-platform/packages/host/hep-context/contracts/temporary-gc.ts'
 import { standaloneInstallRoot } from '../harness-engineering-platform/packages/runtime/hep-business-runtime/adapter/install-location.mts'
 import { managedState } from '../harness-engineering-platform/packages/tooling/hep-deploy/platform-lifecycle.mts'
+import { retireWorkspaceRuntimeImageReferences } from '../harness-engineering-platform/packages/tooling/hep-deploy/runtime-image-references.mts'
 import { persistentOutput } from '../tools/storage.mts'
 import { repositoryPaths, repositoryPathsFor, repositoryPathsForLayout } from '../tools/hep-lab-space.mts'
 import { recoverOperationForReport } from '../tools/operation-registry.mts'
@@ -242,6 +243,8 @@ export async function cleanupJourneyRuntime(options: Options, runtime = host) {
   ]
   assert.equal(new Set(owners.map(owner => owner.value)).size, owners.length, '不同私有安装共用了工作区身份')
   const docker = owners.map(owner => ({ owner, resources: discover(runtime, owner) }))
+  const privateInstalls = installs.filter(item => item.workspaceId)
+  const imageDocker = (args: string[]) => runtime.docker(['image', ...args])
   const scratchRoots = [...new Set(installs.flatMap(item => {
     const path = item.record?.paths?.temporary
     if (typeof path !== 'string' || !isAbsolute(path) || !stat(path)) return []
@@ -262,8 +265,11 @@ export async function cleanupJourneyRuntime(options: Options, runtime = host) {
     const action = await restoreIfNeeded(root, directory, item, false)
     if (action) restore.push({ item, action })
   }
+  const references = (await Promise.all(privateInstalls.map(item => retireWorkspaceRuntimeImageReferences(item.data, false, imageDocker))))
+    .flat().map(({ tag }) => ({ kind: 'image-reference', id: tag }))
   const candidates = [...restore.map(({ action }) => action),
     ...docker.flatMap(group => group.resources.map(({ kind, id }) => ({ kind, id }))),
+    ...references,
     ...directories.map(path => ({ kind: 'directory', path })),
     ...registered.flatMap(batch => batch.scratch.flatMap(row => row.actual ? [{ kind: 'directory', path: row.actual }] : []))]
   const removed: typeof candidates = []
@@ -294,6 +300,11 @@ export async function cleanupJourneyRuntime(options: Options, runtime = host) {
       removed.push({ kind: item.kind, id: item.id })
     }
     assert.equal(discover(runtime, owner).length, 0, '本轮仍有容器、卷或网络，保留安装目录')
+  }
+  for (const item of privateInstalls) {
+    if (stat(item.home)) assert.ok(!runtime.occupied(item.home), `路径仍被进程或挂载使用，保留现场 ${item.home}`)
+    const refs = await retireWorkspaceRuntimeImageReferences(item.data, true, imageDocker)
+    removed.push(...refs.map(({ tag }) => ({ kind: 'image-reference', id: tag })))
   }
   for (const path of directories) {
     removeDirectory(path, runtime)
