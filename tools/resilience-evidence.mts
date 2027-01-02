@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { repositorySnapshot } from './hep-lab-repos.mts'
 import { candidateRepositoryPaths } from './release-directory-evidence.mts'
-import { nativeManagementToolsStep, resilienceSchemaVersion, scenarioIds, targetFor } from '../harness-engineering-platform/tests/support/resilience-contract.mts'
+import { nativeManagementApprovalStep, nativeManagementToolsStep, resilienceSchemaVersion, scenarioIds, targetFor } from '../harness-engineering-platform/tests/support/resilience-contract.mts'
 
 export const releaseResilienceReport = 'evidence/platform-resilience.json'
 
@@ -91,6 +91,7 @@ function stageIssue(stages: any[], hasImage: boolean, requireNativeTools: boolea
     if (tools < 1 || !/^native-sandbox-(?:bwrap-full|landlock-(?:full|partial))$/u.test(steps[tools - 1]?.step ?? '')) {
       return '缺少原生管理工具、终端或沙箱后端和等级的实测记录'
     }
+    if (steps[tools - 2]?.step !== nativeManagementApprovalStep) return '缺少管理会话原生审批的实测记录'
   }
 }
 

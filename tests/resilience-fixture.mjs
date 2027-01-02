@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { nativeManagementToolsStep, resilienceSchemaVersion, scenarioIds } from '../harness-engineering-platform/tests/support/resilience-contract.mts'
+import { nativeManagementApprovalStep, nativeManagementToolsStep, resilienceSchemaVersion, scenarioIds } from '../harness-engineering-platform/tests/support/resilience-contract.mts'
 
 export function resilienceFixture(commit, runtimeImage) {
   const runId = randomUUID()
@@ -13,6 +13,7 @@ export function resilienceFixture(commit, runtimeImage) {
         { step: 'http-recovered', atMs: 18_900, elapsedMs: 18_000 },
       ] : []),
       ...(name === 'model-429' ? [
+        { step: nativeManagementApprovalStep, atMs: 17_900 },
         { step: 'native-sandbox-landlock-partial', atMs: 18_000 },
         { step: nativeManagementToolsStep, atMs: 18_000 },
       ] : []),
