@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { applyGc, executeGc, planGc } from '../tools/gc.mts'
+import { applyGc, executeDockerGc, executeGc, planGc } from '../tools/gc.mts'
 import { repositoryPaths } from '../tools/hep-lab-space.mts'
 import { contract } from '../harness-engineering-platform/packages/host/hep-context/contracts/directory-layout.ts'
 import { createGitWorkspaceFixture, temporaryDirectory } from '../harness-engineering-platform/tests/support/testkit.mts'
@@ -40,6 +40,10 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
   const oldArm = release('old-arm', 12, { arch: 'arm64', otherArtifacts: [receiptArchive] })
   const archivedEvidence = put(join(releases, 'old-arm', receiptArchive), 'retain acceptance evidence', ago(14))
   const failed = release('failed', 8, { status: 'failed' })
+  const failedDigest = put(join(releases, 'failed', zip + '.sha256'), 'fixture digest', ago(9))
+  const oldReceipt = release('archived', 9, { status: 'failed' })
+  rmSync(oldReceipt)
+  const archivedDigest = put(join(releases, 'archived', zip + '.sha256'), 'fixture digest', ago(10))
   const building = release('building', 8, { status: 'building' })
   const local = put('operator-kept.zip', 'keep')
   rmSync(outdated)
@@ -64,7 +68,8 @@ test('回收按环境保留三份发布，保留锁、Run 引用与钉住制品'
   assert.equal(applied.removedBytes, 2 * Buffer.byteLength('fixture archive') + Buffer.byteLength('{"suite":"smoke","results":[]}'))
   assert.equal(existsSync(oldArm), false)
   assert.equal(readFileSync(join(root, applied.receipt), 'utf8').trim().split('\n').length, 4)
-  for (const rest of [building, pinned, another, young, keptEvidence, local, outdated, lockKept, linked, pinnedFile, digest, archivedEvidence]) {
+  for (const rest of [building, pinned, another, young, keptEvidence, local, outdated, lockKept, linked, pinnedFile, digest,
+    archivedEvidence, failedDigest, archivedDigest]) {
     assert.ok(existsSync(rest))
   }
 })
@@ -125,6 +130,27 @@ function gcWorkspace(t, layout) {
   }
   return { root, protectedEvidence, expiring, references }
 }
+
+test('控制仓 Docker GC 使用分离数据根，复用容器、Runtime 和构建缓存的各自入口', async t => {
+  const { root } = gcWorkspace(t, 'current')
+  const dataRoot = join(root, contract.splitWorkspace.data)
+  renameSync(join(root, repositoryPaths.data), dataRoot)
+  fixtureFile(root, '.hep/sources.json', JSON.stringify({ directory_layout_version: 3 }))
+  const programRoot = join(root, repositoryPaths.platform), tooling = join(programRoot, 'packages/tooling/hep-deploy')
+  fixtureFile(tooling, 'package.json', JSON.stringify({ exports: {
+    './storage-gc': './storage-gc.mts', './runtime-image': './runtime-image.mts', './build-cache-gc': './build-cache-gc.mts',
+  } }))
+  fixtureFile(tooling, 'storage-gc.mts', 'export const runGc = options => options\n')
+  fixtureFile(tooling, 'runtime-image.mts', 'export const pruneRuntimeImages = (...args) => args\n')
+  fixtureFile(tooling, 'build-cache-gc.mts', 'export const runBuildCacheGc = options => options\n')
+
+  assert.deepEqual(await executeDockerGc(root, 'docker', false), { controlRoot: root, programRoot, dataRoot, apply: false })
+  assert.deepEqual(await executeDockerGc(root, 'docker', true), { controlRoot: root, programRoot, dataRoot, apply: true })
+  assert.deepEqual(await executeDockerGc(root, 'runtime-images', false), [dataRoot, 'lab', true, undefined, programRoot])
+  assert.deepEqual(await executeDockerGc(root, 'runtime-images', true), [dataRoot, 'lab', false, undefined, programRoot])
+  const ids = ['a'.repeat(25)]
+  assert.deepEqual(await executeDockerGc(root, 'build-cache', false, ids), { apply: false, ids })
+})
 
 test('旧布局缺失或包含未登记目录时，GC 停在查询和写回执之前', async t => {
   const { root, expiring, references } = gcWorkspace(t, 'current')

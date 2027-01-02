@@ -39,7 +39,7 @@ source ./tools/hep-env.sh --inherit
 
 02 把私有安装服务清单内的 HTTP(S) 主机改为 `127.0.0.1`，仅在本轮使用的只读资产 MCP 上启用 Mock。结束、失败或收到可处理的中断信号时，通过平台入口恢复原配置并回读运行投影。进程被强制终止时，续跑在执行新阶段前先核对原配置恢复。恢复失败会使整批无法通过。
 
-成功后自动清理隔离实例、测试数据库和安装副本，保留用于签发的报告和原件。未完成批次保留续跑需要的运行状态。可用 `./tools/hep-lab gc --journey .hep/evidence/journeys.json --dry-run` 预览单轮清理，再以 `--apply` 执行。指定旧运行时，使用对应证据目录中的原始 `report.json`。
+成功后自动清理隔离实例、测试数据库和安装副本，并解除该安装的 Runtime 镜像引用。共享镜像交由 Runtime 回收命令复核，签发报告和原件继续留存。未完成批次保留续跑需要的运行状态。可用 `./tools/hep-lab gc --journey .hep/evidence/journeys.json --dry-run` 预览单轮清理，再以 `--apply` 执行。指定旧运行时，使用对应证据目录中的原始 `report.json`。
 
 正式签发回读[签发入口](../tools/release.mts)要求的来源锁、插件制品、两份 ZIP、镜像、各阶段原始回执和 MCP 恢复结果。先用 `--dry-run` 预览。
 

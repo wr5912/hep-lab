@@ -386,13 +386,21 @@ function operationBatches(base: string | undefined) {
     .map(entry => ({ id: entry.name, path: join(base, entry.name) }))
 }
 
-export function reconcileOperations(root: string, options: ReconcileOptions = {}): OperationGcResult {
+function unregisteredOperations(bases: (string | undefined)[]) {
+  return bases.flatMap(base => base ? readdirSync(base, { withFileTypes: true })
+    .filter(entry => (entry.isDirectory() && !batchName.test(entry.name)) || entry.isSymbolicLink())
+    .map(entry => ({ path: join(base, entry.name), reason: '缺少可执行的回收登记，须核对批次归属和保留证据' })) : [])
+}
+
+export function reconcileOperations(root: string, options: ReconcileOptions = {}) {
   root = resolve(root)
   const result = emptyResult()
-  for (const { id, path } of operationBatches(operationsDirectory(root, false))) {
+  const current = operationsDirectory(root, false)
+  const historical = operationsDirectory(root, false, '.hep-lab')
+  for (const { id, path } of operationBatches(current)) {
     reconcileBatch(root, path, id, options, result)
   }
-  for (const { id, path } of operationBatches(operationsDirectory(root, false, '.hep-lab'))) {
+  for (const { id, path } of operationBatches(historical)) {
     try {
       const manifest = readManifest(path, id)
       result.retained.push({ operationId: id, path, state: manifest.state, reason: '历史批次按原路径保留' })
@@ -400,7 +408,7 @@ export function reconcileOperations(root: string, options: ReconcileOptions = {}
       result.retained.push({ operationId: id, path, state: 'active', reason: (error as Error).message })
     }
   }
-  return result
+  return { ...result, unregistered: unregisteredOperations([current, historical]) }
 }
 
 /** 旅程续跑按阶段回执找回本轮暂存。移除容器后仍用常规回收检查处理目录。 */

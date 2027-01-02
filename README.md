@@ -49,12 +49,16 @@ mkdir -p .tmp/work
 ./tools/hep-lab workspace verify --fast
 ```
 
+跨仓查阅用 `./tools/hep-lab-repos reference --ref <控制仓版本>`。加 `--fetch` 只从登记远端补取缺少的提交，保留分支和工作树。使用 `git -C <子仓> show <锁定提交>:<文件>` 读取对应内容。
+
 `sync` 记录本机实际来源和研发上下文。要改变共同基线，先核对各子仓提交和环境摘要，再更新版本锁。推送后用 `./tools/hep-lab-repos status --check` 比对工作树、HEAD 和远端目标分支。
 
 - 服务状态用 `./tools/hep-lab platform platform status` 检查。默认平台入口为 `http://127.0.0.1:18120/hep/`。
 - `workspace verify --fast` 核对来源、实体布局及插件来源。完整 `workspace verify` 一并运行适用的仓库规则、业务资产、程序治理和冻结编排检查。报告列出执行范围和跳过原因。旧布局的只读核验使用 `--historical`。按[测试入口](tests/README.md)选取回归。
 - 本地状态与缓存以 `workspace migrate-layout --dry-run` 预演。数据仓移至集成根使用部署 CLI 的 `relocate --workspace --dry-run`。两种迁移分别核对挂载、工作树、写入状态和回执，按[数据根迁移说明](https://github.com/wr5912/harness-engineering-platform/blob/main/docs/platform-design/23_离线一键打包与安装.md#数据根迁移)执行。
-- 回收临时文件先用 `./tools/hep-lab gc --tmp --dry-run`，核对归属后用 `--apply`。发布制品和 Docker 资源分别用 `./tools/hep-lab gc`、`./tools/hep-lab platform gc` 预览。迁移打包机的 APT 缓存可用 `./tools/hep-lab image-cache export --arch amd64` 和 `import --arch amd64 --directory <备份目录>`。
+- `./tools/hep-lab gc` 默认预览发布制品回收，发布摘要随验收和签发回执留存。用 `--tmp` 选择临时文件，`--docker` 选择工作区的容器、镜像、卷和网络，`--runtime-images` 选择共享 Runtime 镜像。核对预览后用同一范围加 `--apply` 执行。
+- 用 `./tools/hep-lab gc --operations` 核对验收暂存及未登记的运维目录。用 `--build-cache` 预览本地默认构建器中闲置满七天且无保留依赖的私有构建层。已核定退役的层可用完整 `--cache-id` 指定。缓存挂载、共享镜像层及无容器挂载的独立构建器状态卷单独列入保留项。
+- 迁移打包机的 APT 缓存可用 `./tools/hep-lab image-cache export --arch amd64` 和 `import --arch amd64 --directory <备份目录>`。
 
 ## 插件签发
 

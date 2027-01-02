@@ -14,6 +14,20 @@ function fixture(t) {
   return { root, mounts }
 }
 
+test('未登记的运维目录和符号链接可见且不会被回收', t => {
+  const { root } = fixture(t)
+  const legacy = join(root, '.hep/operations/legacy-acceptance')
+  mkdirSync(legacy, { recursive: true })
+  const archive = join(legacy, 'retained.zip')
+  writeFileSync(archive, 'fixture')
+  const alias = join(root, '.hep/operations/operational-alias')
+  symlinkSync(legacy, alias)
+  const result = reconcileOperations(root, { apply: true })
+  assert.deepEqual(result.deleted, [])
+  assert.deepEqual(result.unregistered.map(record => record.path).sort(), [legacy, alias])
+  assert.equal(readFileSync(archive, 'utf8'), 'fixture')
+})
+
 test('已失败的打包批次可续接，活跃租约和错误批次类型拒绝接管', t => {
   const { root } = fixture(t)
   const first = beginOperation(root, { kind: 'release-package' })

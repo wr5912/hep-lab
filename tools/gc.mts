@@ -12,7 +12,7 @@ const day = 86_400_000
 const releasesPath = '.hep/releases'
 const artifactDirectories = ['platform-bundle', 'agent-bundles']
 const evidencePath = '.hep/evidence'
-const generatedArchive = /\.(?:zip|tar\.gz|tar\.zst)(?:\.sha256)?$/
+const generatedArchive = /\.(?:zip|tar\.gz|tar\.zst)$/
 type Candidate = {
   path: string
   reason: string
@@ -121,11 +121,10 @@ function releaseCandidates(root: string, now: number, references: string[], offe
     if (release.pinned || protects(root, release.dir, references) || release.status === 'completed' && rank < 3 || release.ended > now - (release.status === 'failed' ? day : 0)) continue
     const files = generatedFiles(release)
     const reason = release.status === 'completed' ? '超出此环境的最近三份已完成发布' : '已失败超过一天的打包制品'
+    // 归档摘要是历史验收和签发证据，随回执留存。
     for (const file of files.filter(file => generatedArchive.test(file))) {
       const path = resolve(release.dir, file)
-      const parent = dirname(path)
-      offer(parent, path, reason, release.ended)
-      if (!file.endsWith('.sha256')) offer(parent, path + '.sha256', reason, release.ended)
+      offer(dirname(path), path, reason, release.ended)
     }
   }
 }
@@ -146,7 +145,7 @@ export function planGc(root: string, now = Date.now(), externalReferences: strin
   const offer: Offer = (parent, path, reason, notAfter) => {
     if (!within(parent, path) || !existsSync(path) || realpathSync(path) !== path) return
     const stats = lstatSync(path)
-    const pair = path.endsWith('.sha256') ? path.slice(0, -7) : path + '.sha256'
+    const pair = path + '.sha256'
     if (!stats.isFile() || stats.mtimeMs > notAfter || stats.nlink !== 1
       || [path, pair].some(file => existsSync(file + '.pin') || protects(root, file, references))) return
     const key = relative(root, path)
@@ -252,53 +251,119 @@ export async function executeGc(root: string, apply: boolean, progress: Progress
     async () => apply ? applyGc(root, candidates, read, progress) : preview(candidates))
 }
 
+type DockerScope = 'docker' | 'runtime-images' | 'build-cache'
+
+export async function executeDockerGc(root: string, scope: DockerScope, apply: boolean, cacheIds?: string[]) {
+  root = requireLayout(root)
+  const { repositories } = workspaceDirectoryLayout(root)
+  const programRoot = join(root, repositories.program), dataRoot = join(root, repositories.data)
+  const tooling = join(programRoot, 'packages/tooling/hep-deploy')
+  const name = { docker: 'storage-gc', 'runtime-images': 'runtime-image', 'build-cache': 'build-cache-gc' }[scope]
+  const entry = programFile(join(tooling, name + '.mts'))
+  if (!entry || packageExports(tooling)['./' + name] !== './' + name + '.mts') {
+    throw Error('当前程序缺少 Docker 回收公开入口：' + name)
+  }
+  if (scope === 'docker') {
+    const { runGc } = await import(pathToFileURL(entry).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/storage-gc.mts')
+    return runGc({ programRoot, dataRoot, controlRoot: root, apply })
+  }
+  if (scope === 'build-cache') {
+    const { runBuildCacheGc } = await import(pathToFileURL(entry).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/build-cache-gc.mts')
+    return runBuildCacheGc({ apply, ids: cacheIds })
+  }
+  const { pruneRuntimeImages } = await import(pathToFileURL(entry).href) as typeof import('../harness-engineering-platform/packages/tooling/hep-deploy/runtime-image.mts')
+  return pruneRuntimeImages(dataRoot, 'lab', !apply, undefined, programRoot)
+}
+
+function dockerScope(values: Record<string, string | string[] | boolean | undefined>): DockerScope | undefined {
+  const scopes = (['docker', 'runtime-images', 'build-cache'] as const).filter(name => values[name])
+  if (values['cache-id'] && !values['build-cache']) throw Error('--cache-id 适用于 --build-cache')
+  if (!scopes.length) return
+  if (scopes.length > 1 || ['tmp', 'hep', 'automatic', 'operations', 'repo', 'journey'].some(name => values[name] !== undefined)) {
+    throw Error('每次须单独指定一个 Docker 回收范围')
+  }
+  return scopes[0]
+}
+
 const repositoryScopes = { control: 'control', platform: 'program', data: 'data',
   manager: 'managerHome', business: 'business' } as const
 
-async function main() {
-  const { values } = parseArgs({ options: { tmp: { type: 'boolean' }, hep: { type: 'boolean' },
-    automatic: { type: 'boolean' }, operations: { type: 'boolean' }, repo: { type: 'string' },
-    journey: { type: 'string' }, apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } } })
-  if (values.help) {
-    console.log('用法：tools/hep-lab gc [--tmp | --hep | --operations | --journey <报告.json 或运行目录>] [--repo 仓库] [--dry-run | --apply [--automatic]]\n--journey 清理指定旅程的私有安装和运行资源，保留签发证据。默认预览。')
-    return
-  }
-  if (values.apply && values['dry-run']) throw new Error('--apply 和 --dry-run 不能同时使用')
+type FileGcOptions = {
+  tmp?: boolean; hep?: boolean; automatic?: boolean; operations?: boolean; repo?: string; journey?: string; apply?: boolean
+}
+type RepositoryScope = typeof repositoryScopes[keyof typeof repositoryScopes]
+
+function printGc(result: unknown, failed = false) {
+  console.log(JSON.stringify(result, null, 2))
+  if (failed) process.exitCode = 1
+}
+
+function selectRepository(values: FileGcOptions) {
+  const { repo, tmp } = values
+  if (!repo) return
+  if (!tmp) throw Error('--repo 适用于 --tmp')
+  if (!Object.hasOwn(repositoryScopes, repo)) throw Error(`未知仓库：${repo}`)
+  return repositoryScopes[repo as keyof typeof repositoryScopes]
+}
+
+async function temporaryGc(values: FileGcOptions, apply: boolean, progress: Progress, repository?: RepositoryScope) {
+  if (values.operations) throw Error('--operations 须单独执行')
+  const result = cleanTmp(worktree, { automatic: values.automatic, apply, repository })
+  const operations = values.automatic ? reconcileOperations(worktree, { apply }) : undefined
+  const artifacts = values.hep ? await executeGc(worktree, apply, progress) : undefined
+  printGc({ ...result, operations, artifacts }, Boolean(('failed' in result && result.failed.length)
+    || operations?.failed.length || artifacts?.failed.length))
+}
+
+async function fileGc(values: FileGcOptions, progress: Progress) {
   if (values.automatic && !values.apply) throw Error('定期应用须使用 --apply')
-  if (values.repo && !values.tmp) throw Error('--repo 适用于 --tmp')
-  if (values.repo && !Object.hasOwn(repositoryScopes, values.repo)) throw Error(`未知仓库：${values.repo}`)
-  const repository = values.repo ? repositoryScopes[values.repo as keyof typeof repositoryScopes] : undefined
+  const repository = selectRepository(values)
   const temporary = Boolean(values.tmp || values.automatic)
+  const apply = values.apply === true
   if (values.journey !== undefined) {
     if (temporary || values.hep || values.operations || !values.journey) throw Error('--journey 须单独指定报告或运行目录')
     const { gcJourney } = await import('../tests/journey-cleanup.mts')
-    const result = await gcJourney(requireLayout(worktree), values.journey, values.apply === true, message => console.error(`hep-lab gc ${message}`))
-    console.log(JSON.stringify(result, null, 2))
+    printGc(await gcJourney(requireLayout(worktree), values.journey, apply, progress))
     return
   }
-  const progress = (message: string) => console.error(`hep-lab gc ${message}`)
-  const apply = values.apply === true, mode = apply ? 'apply' : 'dry-run'
   if (temporary) {
-    if (values.operations) throw Error('--operations 须单独执行')
-    const result = cleanTmp(worktree, { automatic: values.automatic, apply, repository })
-    const operations = values.automatic ? reconcileOperations(worktree, { apply }) : undefined
-    const artifacts = values.hep ? await executeGc(worktree, apply, progress) : undefined
-    console.log(JSON.stringify({ ...result, operations, artifacts }, null, 2))
-    if (('failed' in result && result.failed.length) || operations?.failed.length || artifacts?.failed.length) process.exitCode = 1
-    return
+    return temporaryGc(values, apply, progress, repository)
   }
   if (values.operations) {
     const result = reconcileOperations(requireLayout(worktree), { apply })
-    console.log(JSON.stringify({ mode, ...result }, null, 2))
-    if (result.failed.length) process.exitCode = 1
+    printGc({ mode: apply ? 'apply' : 'dry-run', ...result }, result.failed.length > 0)
     return
   }
   const result = await executeGc(worktree, apply, progress)
   progress('candidates' in result
     ? `预览完成，共 ${result.candidates.length} 个候选`
     : `清理完成，共 ${result.failed.length} 个失败项`)
-  console.log(JSON.stringify(result, null, 2))
-  if (result.failed.length) process.exitCode = 1
+  printGc(result, result.failed.length > 0)
+}
+
+async function main() {
+  const { values } = parseArgs({ options: { tmp: { type: 'boolean' }, hep: { type: 'boolean' },
+    automatic: { type: 'boolean' }, operations: { type: 'boolean' }, repo: { type: 'string' },
+    docker: { type: 'boolean' }, 'runtime-images': { type: 'boolean' },
+    'build-cache': { type: 'boolean' }, 'cache-id': { type: 'string', multiple: true },
+    journey: { type: 'string' }, apply: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } } })
+  if (values.help) {
+    console.log('用法：tools/hep-lab gc [--tmp | --hep | --operations | --docker | --runtime-images | --build-cache | --journey <报告.json 或运行目录>]'
+      + ' [--repo 仓库] [--dry-run | --apply [--automatic]]'
+      + '\n--docker 回收工作区 Docker 资源。--runtime-images 回收共享 Runtime 镜像。默认预览。'
+      + '\n--build-cache 回收本机构建缓存。已核定退役的缓存可重复指定 --cache-id <完整 ID>。'
+      + '\n--journey 清理指定旅程的私有安装和运行资源，保留签发证据。')
+    return
+  }
+  if (values.apply && values['dry-run']) throw new Error('--apply 和 --dry-run 不能同时使用')
+  const scope = dockerScope(values)
+  if (scope) {
+    const apply = values.apply === true
+    const result = await executeDockerGc(worktree, scope, apply, values['cache-id'])
+    printGc(result, Boolean(result.failed.length || apply && 'warnings' in result && result.warnings.length))
+    return
+  }
+  await fileGc(values, message => console.error(`hep-lab gc ${message}`))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
