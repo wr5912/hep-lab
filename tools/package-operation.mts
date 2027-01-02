@@ -171,7 +171,7 @@ export async function automaticPackage(root: string, kind: string, values: Packa
   await operation.step('workspace-check', () => runPackageProcess(root, join(root, 'tools/hep-lab'),
     ['check', '--strict', '--inventory', '--json'], { log: operation.log('workspace-check') }))
   await operation.step('dsh-contract', () => runPackageProcess(root, join(root, 'tools/hep-lab'),
-    ['check', '--repo', 'platform', '--id', 'C-EXT-02', '--strict', '--json'], { log: operation.log('dsh-contract') }))
+    ['check', '--repo', 'platform', '--point', 'B', '--id', 'C-EXT-02', '--strict', '--json'], { log: operation.log('dsh-contract') }))
   const { preflightRelease } = await import('./release.mts')
   const expected = { repositories: frozen.repositories, kind, agent: values.agent, agentPlatformUrl: values['target-platform-url'],
     journeyStandalone: Boolean(values['journey-standalone']), environment: plan.environment, arch: plan.arch,
