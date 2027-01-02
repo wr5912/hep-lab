@@ -45,13 +45,13 @@
       "path": ".",
       "url": "git@github.com:wr5912/hep-lab.git",
       "ref": "codex/manager-native-sandbox",
-      "commit": "8e53b23640d9d639ab5e6a893b47a076b4681bea"
+      "commit": "abad6fa4dc645b396799d8225ac2c62494a4d716"
     },
     "platform": {
       "path": "harness-engineering-platform",
       "url": "git@github.com:wr5912/harness-engineering-platform.git",
       "ref": "codex/manager-native-sandbox",
-      "commit": "726d1d4167267668831cf5afc4a79d7580135fc2"
+      "commit": "2bcc962900744f595d04065029f1e0dc4e54bf0f"
     },
     "data": {
       "path": "harness-engineering-platform-data",
